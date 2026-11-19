@@ -77,7 +77,8 @@ function MagicLinkForm() {
     const { error } = await supabase.auth.signInWithOtp({
       email,
       options: {
-        // Accounts are created by an administrator; a magic link never creates one.
+        // New accounts go through /signup, which collects the organization name.
+        // A magic link only signs in an existing account.
         shouldCreateUser: false,
         emailRedirectTo: `${window.location.origin}/auth/callback`,
       },
@@ -134,6 +135,12 @@ export function LoginPage() {
             <MagicLinkForm />
           </TabsContent>
         </Tabs>
+        <p className="mt-4 text-center text-sm text-muted-foreground">
+          New to AdNest?{' '}
+          <Link to="/signup" className="underline underline-offset-4">
+            Create an account
+          </Link>
+        </p>
       </CardContent>
     </Card>
   );

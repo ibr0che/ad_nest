@@ -1,6 +1,7 @@
 /**
- * Seeds one admin user and one test organization with one customer user.
- * Safe to run more than once: existing rows are reused, not duplicated.
+ * Seeds the first admin user. Customers register themselves at /signup, but an
+ * admin can only be created here or promoted by another admin.
+ * Safe to run more than once: an existing admin is reused, not duplicated.
  *
  *   pnpm db:seed
  *
@@ -8,18 +9,13 @@
  */
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { z } from 'zod';
-import type { Role } from '@adnest/shared';
 import { createSupabaseAdmin } from '../src/lib/supabase';
-
-const ORG_NAME = 'Test Organization';
 
 const seedEnvSchema = z.object({
   SUPABASE_URL: z.url(),
   SUPABASE_SERVICE_ROLE_KEY: z.string().min(1),
   SEED_ADMIN_EMAIL: z.email().default('admin@adnest.test'),
   SEED_ADMIN_PASSWORD: z.string().min(8, 'must be at least 8 characters'),
-  SEED_CUSTOMER_EMAIL: z.email().default('customer@adnest.test'),
-  SEED_CUSTOMER_PASSWORD: z.string().min(8, 'must be at least 8 characters'),
 });
 
 function loadSeedEnv() {
@@ -42,62 +38,37 @@ function check<T>(step: string, result: { data: T; error: { message: string } | 
   return result.data;
 }
 
-async function ensureOrganization(db: SupabaseClient): Promise<string> {
-  const existing = check(
-    'find organization',
-    await db.from('organizations').select('id').eq('name', ORG_NAME).limit(1).maybeSingle(),
-  ) as { id: string } | null;
-  if (existing) {
-    console.log(`= organization "${ORG_NAME}" already exists`);
-    return existing.id;
-  }
-
-  const created = check(
-    'create organization',
-    await db.from('organizations').insert({ name: ORG_NAME }).select('id').single(),
-  ) as { id: string };
-  console.log(`+ organization "${ORG_NAME}" created`);
-  return created.id;
-}
-
-async function ensureUser(
+async function ensureAdmin(
   db: SupabaseClient,
-  user: {
-    email: string;
-    password: string;
-    fullName: string;
-    role: Role;
-    organizationId: string | null;
-  },
+  admin: { email: string; password: string },
 ): Promise<void> {
   const existing = check(
     'find profile',
-    await db.from('profiles').select('id').eq('email', user.email).limit(1).maybeSingle(),
+    await db.from('profiles').select('id').eq('email', admin.email).limit(1).maybeSingle(),
   ) as { id: string } | null;
 
   let id = existing?.id;
   if (id) {
-    console.log(`= user ${user.email} already exists (password left unchanged)`);
+    console.log(`= user ${admin.email} already exists (password left unchanged)`);
   } else {
+    // No organization_name in the metadata, so the sign-up trigger creates no organization.
     const { data, error } = await db.auth.admin.createUser({
-      email: user.email,
-      password: user.password,
+      email: admin.email,
+      password: admin.password,
       email_confirm: true,
-      user_metadata: { full_name: user.fullName },
-      // Read by the on_auth_user_created trigger to place the user in an organization.
-      app_metadata: user.organizationId ? { organization_id: user.organizationId } : {},
+      user_metadata: { full_name: 'Admin User' },
     });
-    if (error) throw new Error(`create user ${user.email}: ${error.message}`);
+    if (error) throw new Error(`create user ${admin.email}: ${error.message}`);
     id = data.user.id;
-    console.log(`+ user ${user.email} created`);
+    console.log(`+ user ${admin.email} created`);
   }
 
-  // The trigger always creates customers; set the intended role and organization explicitly.
+  // The trigger always creates customers; promote explicitly. Admins belong to no organization.
   check(
     'update profile',
     await db
       .from('profiles')
-      .update({ role: user.role, organization_id: user.organizationId })
+      .update({ role: 'admin', organization_id: null })
       .eq('id', id)
       .select('id')
       .single(),
@@ -108,23 +79,12 @@ async function main() {
   const env = loadSeedEnv();
   const db = createSupabaseAdmin(env);
 
-  const organizationId = await ensureOrganization(db);
-  await ensureUser(db, {
-    email: env.SEED_ADMIN_EMAIL,
-    password: env.SEED_ADMIN_PASSWORD,
-    fullName: 'Admin User',
-    role: 'admin',
-    organizationId: null,
-  });
-  await ensureUser(db, {
-    email: env.SEED_CUSTOMER_EMAIL,
-    password: env.SEED_CUSTOMER_PASSWORD,
-    fullName: 'Test Customer',
-    role: 'customer',
-    organizationId,
-  });
+  await ensureAdmin(db, { email: env.SEED_ADMIN_EMAIL, password: env.SEED_ADMIN_PASSWORD });
 
-  console.log('\nSeed complete. Sign in with the emails above and the SEED_*_PASSWORD values.');
+  console.log(
+    `
+Seed complete. Sign in as ${env.SEED_ADMIN_EMAIL} with the SEED_ADMIN_PASSWORD value.`,
+  );
 }
 
 main().catch((error: unknown) => {

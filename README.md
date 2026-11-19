@@ -45,8 +45,10 @@ pnpm install
 
 1. Go to <https://supabase.com/dashboard> and create a new project. Save the database
    password; you need it once, when linking.
-2. **Authentication → Sign In / Providers → Email**: keep Email enabled and turn **off**
-   "Allow new users to sign up". Accounts are created by the seed script or an administrator.
+2. **Authentication → Sign In / Providers → Email**: keep Email enabled and leave "Allow new
+   users to sign up" **on**. Anyone can register at `/signup`; each sign-up creates a new
+   organization. "Confirm email" can be on or off: with it on, new users must open the link in
+   the confirmation email before they can sign in.
 3. **Authentication → URL Configuration**:
    - Site URL: `http://localhost:5173`
    - Redirect URLs: add `http://localhost:5173/auth/callback` and
@@ -77,9 +79,7 @@ cp apps/web/.env.example apps/web/.env
 | `SUPABASE_SERVICE_ROLE_KEY` | Project Settings → API Keys → the secret key (`sb_secret_…`) or legacy `service_role` key. **Secret.** |
 | `CORS_ORIGIN`               | The web app's origin, e.g. `http://localhost:5173`. Comma-separate several.                            |
 | `SEED_ADMIN_PASSWORD`       | Your choice (8+ characters). Only used by `pnpm db:seed`.                                              |
-| `SEED_CUSTOMER_PASSWORD`    | Your choice (8+ characters). Only used by `pnpm db:seed`.                                              |
 | `SEED_ADMIN_EMAIL`          | Optional. Default `admin@adnest.test`.                                                                 |
-| `SEED_CUSTOMER_EMAIL`       | Optional. Default `customer@adnest.test`.                                                              |
 
 `SUPABASE_JWT_SECRET` is not used. Tokens are verified with the public keys published at
 `<SUPABASE_URL>/auth/v1/.well-known/jwks.json`, so the API holds no signing secret.
@@ -115,12 +115,14 @@ project has not seen yet.
 pnpm db:seed
 ```
 
-Creates one admin, one organization ("Test Organization") and one customer in it, using the
-`SEED_*` values from `apps/api/.env`. It is safe to run again; existing rows are reused.
+Creates the first admin, using the `SEED_ADMIN_*` values from `apps/api/.env`. It is safe to run
+again; an existing admin is reused. Customers register themselves at `/signup`, but the seed is
+the only way to create the first admin. After that, an admin can promote other users from the
+Users page.
 
-The default seed emails are not real inboxes, so those accounts can only sign in with a
-password. To try magic links and password resets, set `SEED_ADMIN_EMAIL` /
-`SEED_CUSTOMER_EMAIL` to addresses you can read before seeding.
+The default admin email is not a real inbox, so that account can only sign in with a password.
+To use magic links and password resets for it, set `SEED_ADMIN_EMAIL` to an address you can
+read before seeding.
 
 ### 6. Run locally
 
@@ -131,7 +133,7 @@ pnpm dev
 - Web: <http://localhost:5173>
 - API: <http://localhost:4000/api/v1/health>
 
-Sign in as the seeded admin to reach `/admin`, or as the seeded customer to reach `/app`.
+Sign in as the seeded admin to reach `/admin`, or create an account at `/signup` to reach `/app`.
 
 ## Scripts
 
@@ -144,7 +146,7 @@ Sign in as the seeded admin to reach `/admin`, or as the seeded customer to reac
 | `pnpm typecheck`  | TypeScript in every package                               |
 | `pnpm format`     | Formats the repo with Prettier                            |
 | `pnpm db:migrate` | Applies migrations to the linked Supabase project         |
-| `pnpm db:seed`    | Creates the admin, test organization and customer         |
+| `pnpm db:seed`    | Creates the first admin user                              |
 
 ## API
 
@@ -173,7 +175,10 @@ next request. Admins cannot change their own role or access.
 - **`audit_log`** — append-only. A trigger rejects `UPDATE`, `DELETE` and `TRUNCATE` for every
   role, including the service role.
 - **Signup trigger** — creates a `profiles` row for each new auth user, always as `customer`.
-  The organization is read only from `app_metadata`, which only the service role can set.
+  A person who registers at `/signup` gets a brand-new organization named from the form. Joining
+  an _existing_ organization is only possible through `app_metadata`, which only the service
+  role can set, so nobody can sign themselves into another tenant. Admins are never created by
+  sign-up; the seed script or another admin promotes them.
 - **Row Level Security** — enabled on all three tables. Signed-in users can read their own
   profile and organization; admins can read everything; nobody but the service role can write.
 

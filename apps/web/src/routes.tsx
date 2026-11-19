@@ -14,6 +14,7 @@ import { AuthCallbackPage } from '@/pages/public/AuthCallbackPage';
 import { ForgotPasswordPage } from '@/pages/public/ForgotPasswordPage';
 import { LoginPage } from '@/pages/public/LoginPage';
 import { ResetPasswordPage } from '@/pages/public/ResetPasswordPage';
+import { SignUpPage } from '@/pages/public/SignUpPage';
 
 export const routes: RouteObject[] = [
   {
@@ -24,6 +25,7 @@ export const routes: RouteObject[] = [
         element: <PublicOnly />,
         children: [
           { path: '/login', element: <LoginPage /> },
+          { path: '/signup', element: <SignUpPage /> },
           { path: '/forgot-password', element: <ForgotPasswordPage /> },
         ],
       },
