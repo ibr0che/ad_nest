@@ -5,7 +5,10 @@ import type { Repositories } from '../repositories/types';
 import type { AuthUser } from '../types/auth';
 
 export function createOrganizationService(repos: Pick<Repositories, 'organizations'>) {
-  async function getOrganizationById(user: AuthUser, organizationId: string): Promise<Organization> {
+  async function getOrganizationById(
+    user: AuthUser,
+    organizationId: string,
+  ): Promise<Organization> {
     assertOrgAccess(user, organizationId);
     const organization = await repos.organizations.findById(organizationId);
     if (!organization) throw notFound('Organization not found');

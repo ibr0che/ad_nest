@@ -13,7 +13,7 @@
     "typecheck": "pnpm -r typecheck",
     "lint": "eslint . && prettier --check .",
     "format": "prettier --write .",
-    "db:migrate": "supabase db push",
+    "db:migrate": "supabase db push --remote",
     "db:seed": "pnpm --filter @adnest/api seed"
   },
   "devDependencies": {

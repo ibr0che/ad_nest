@@ -25,7 +25,6 @@ function clientStatusOf(error: unknown): number | undefined {
  */
 export function createErrorHandler(logger: Logger): ErrorRequestHandler {
   // Express identifies error handlers by their four-argument signature.
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
   return (error: unknown, req, res, _next) => {
     if (error instanceof AppError) {
       res.status(error.status).json(body(error.code, error.message));

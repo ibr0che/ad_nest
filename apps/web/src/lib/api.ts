@@ -1,0 +1,108 @@
+import type { z } from 'zod';
+import {
+  apiErrorSchema,
+  auditLogEntrySchema,
+  listResponseSchema,
+  meResponseSchema,
+  organizationSchema,
+  profileSchema,
+  type UpdateUserInput,
+} from '@adnest/shared';
+import { env } from '@/config/env';
+import { supabase } from './supabase';
+
+/** An error response from the API, or a failure to reach it. */
+export class ApiError extends Error {
+  constructor(
+    public readonly status: number,
+    public readonly code: string,
+    message: string,
+  ) {
+    super(message);
+    this.name = 'ApiError';
+  }
+}
+
+export type TokenProvider = () => Promise<string | null>;
+export type PageParams = { limit: number; offset: number };
+
+const supabaseToken: TokenProvider = async () => {
+  const { data } = await supabase.auth.getSession();
+  return data.session?.access_token ?? null;
+};
+
+/** Builds the typed API client. Dependencies are injectable for tests. */
+export function createApiClient(options: {
+  baseUrl: string;
+  getToken: TokenProvider;
+  fetch?: typeof fetch;
+}) {
+  const doFetch = options.fetch ?? ((...args: Parameters<typeof fetch>) => fetch(...args));
+
+  async function request<S extends z.ZodType>(
+    path: string,
+    schema: S,
+    init: { method?: 'GET' | 'PATCH'; body?: unknown; query?: Record<string, number> } = {},
+  ): Promise<z.infer<S>> {
+    const token = await options.getToken();
+    if (!token) throw new ApiError(401, 'unauthorized', 'You are not signed in');
+
+    const url = new URL(`${options.baseUrl}/api/v1${path}`);
+    for (const [key, value] of Object.entries(init.query ?? {})) {
+      url.searchParams.set(key, String(value));
+    }
+
+    let response: Response;
+    try {
+      response = await doFetch(url, {
+        method: init.method ?? 'GET',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          ...(init.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+        },
+        body: init.body !== undefined ? JSON.stringify(init.body) : undefined,
+      });
+    } catch {
+      throw new ApiError(0, 'network_error', 'Could not reach the server. Check your connection.');
+    }
+
+    const payload: unknown = await response.json().catch(() => null);
+
+    if (!response.ok) {
+      const parsed = apiErrorSchema.safeParse(payload);
+      throw parsed.success
+        ? new ApiError(response.status, parsed.data.error.code, parsed.data.error.message)
+        : new ApiError(response.status, 'unknown_error', 'Something went wrong');
+    }
+
+    const parsed = schema.safeParse(payload);
+    if (!parsed.success) {
+      throw new ApiError(
+        response.status,
+        'invalid_response',
+        'The server sent an unexpected response',
+      );
+    }
+    return parsed.data;
+  }
+
+  return {
+    getMe: () => request('/me', meResponseSchema),
+    getOrg: () => request('/org', organizationSchema),
+    admin: {
+      listOrganizations: (page: PageParams) =>
+        request('/admin/organizations', listResponseSchema(organizationSchema), { query: page }),
+      listUsers: (page: PageParams) =>
+        request('/admin/users', listResponseSchema(profileSchema), { query: page }),
+      updateUser: (id: string, input: UpdateUserInput) =>
+        request(`/admin/users/${encodeURIComponent(id)}`, profileSchema, {
+          method: 'PATCH',
+          body: input,
+        }),
+      listAuditLog: (page: PageParams) =>
+        request('/admin/audit-log', listResponseSchema(auditLogEntrySchema), { query: page }),
+    },
+  };
+}
+
+export const api = createApiClient({ baseUrl: env.VITE_API_URL, getToken: supabaseToken });

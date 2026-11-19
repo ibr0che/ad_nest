@@ -1,0 +1,214 @@
+import { useState } from 'react';
+import { toast } from 'sonner';
+import { ROLES, type Profile, type Role } from '@adnest/shared';
+import { useCurrentUser } from '@/auth/AuthContext';
+import { PageHeader } from '@/components/PageHeader';
+import { PAGE_SIZE, Pagination } from '@/components/Pagination';
+import { DataState } from '@/components/states';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table';
+import { useAdminOrganizations, useAdminUsers, useUpdateUser } from '@/hooks/queries';
+import { errorMessage } from '@/lib/format';
+
+const ROLE_LABELS: Record<Role, string> = { customer: 'Customer', admin: 'Admin' };
+
+/** A change waiting for the admin to confirm. */
+type PendingChange =
+  | { kind: 'role'; user: Profile; role: Role }
+  | { kind: 'access'; user: Profile; disabled: boolean };
+
+function describe(change: PendingChange): { title: string; body: string; confirm: string } {
+  const who = change.user.full_name ?? change.user.email;
+  if (change.kind === 'role') {
+    return {
+      title: `Make ${who} ${change.role === 'admin' ? 'an admin' : 'a customer'}?`,
+      body:
+        change.role === 'admin'
+          ? 'Admins can see every organization and user, and can change roles and access.'
+          : 'They will lose access to the admin area.',
+      confirm: 'Change role',
+    };
+  }
+  return change.disabled
+    ? {
+        title: `Disable access for ${who}?`,
+        body: 'They will be signed out and unable to sign in until access is restored.',
+        confirm: 'Disable access',
+      }
+    : {
+        title: `Restore access for ${who}?`,
+        body: 'They will be able to sign in again.',
+        confirm: 'Restore access',
+      };
+}
+
+export function UsersPage() {
+  const { user: me } = useCurrentUser();
+  const [offset, setOffset] = useState(0);
+  const [pending, setPending] = useState<PendingChange | null>(null);
+
+  const users = useAdminUsers({ limit: PAGE_SIZE, offset });
+  // Used only to show organization names; the table still works if this fails.
+  const organizations = useAdminOrganizations({ limit: 100, offset: 0 });
+  const updateUser = useUpdateUser();
+
+  const organizationName = (id: string | null) =>
+    id ? (organizations.data?.data.find((org) => org.id === id)?.name ?? 'Unknown') : '—';
+
+  function confirm() {
+    if (!pending) return;
+    const input = pending.kind === 'role' ? { role: pending.role } : { disabled: pending.disabled };
+    updateUser.mutate(
+      { id: pending.user.id, input },
+      {
+        onSuccess: () => toast.success('User updated'),
+        onError: (error) => toast.error(errorMessage(error)),
+        onSettled: () => setPending(null),
+      },
+    );
+  }
+
+  const dialog = pending ? describe(pending) : null;
+
+  return (
+    <>
+      <PageHeader title="Users" description="Change roles and turn access on or off." />
+      <DataState
+        query={users}
+        isEmpty={(page) => page.data.length === 0}
+        empty={{ title: 'No users yet', description: 'Users appear here once they are created.' }}
+      >
+        {(page) => (
+          <>
+            <div className="rounded-lg border">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>User</TableHead>
+                    <TableHead>Organization</TableHead>
+                    <TableHead>Role</TableHead>
+                    <TableHead>Status</TableHead>
+                    <TableHead className="text-right">Access</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {page.data.map((user) => {
+                    const isSelf = user.id === me.id;
+                    const disabled = user.disabled_at !== null;
+                    return (
+                      <TableRow key={user.id}>
+                        <TableCell>
+                          <div className="font-medium">
+                            {user.full_name ?? '—'}
+                            {isSelf ? (
+                              <span className="ml-2 text-xs font-normal text-muted-foreground">
+                                (you)
+                              </span>
+                            ) : null}
+                          </div>
+                          <div className="text-xs text-muted-foreground">{user.email}</div>
+                        </TableCell>
+                        <TableCell>{organizationName(user.organization_id)}</TableCell>
+                        <TableCell>
+                          <Select
+                            value={user.role}
+                            disabled={isSelf || updateUser.isPending}
+                            onValueChange={(role) => {
+                              if (role !== user.role) {
+                                setPending({ kind: 'role', user, role: role as Role });
+                              }
+                            }}
+                          >
+                            <SelectTrigger
+                              size="sm"
+                              className="w-32"
+                              aria-label={`Role for ${user.email}`}
+                            >
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                              {ROLES.map((role) => (
+                                <SelectItem key={role} value={role}>
+                                  {ROLE_LABELS[role]}
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                        </TableCell>
+                        <TableCell>
+                          <Badge variant={disabled ? 'destructive' : 'secondary'}>
+                            {disabled ? 'Disabled' : 'Active'}
+                          </Badge>
+                        </TableCell>
+                        <TableCell className="text-right">
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            disabled={isSelf || updateUser.isPending}
+                            onClick={() =>
+                              setPending({ kind: 'access', user, disabled: !disabled })
+                            }
+                          >
+                            {disabled ? 'Restore' : 'Disable'}
+                          </Button>
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })}
+                </TableBody>
+              </Table>
+            </div>
+            <Pagination offset={offset} total={page.total} onChange={setOffset} />
+          </>
+        )}
+      </DataState>
+
+      <AlertDialog open={pending !== null} onOpenChange={(open) => !open && setPending(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{dialog?.title}</AlertDialogTitle>
+            <AlertDialogDescription>{dialog?.body}</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={updateUser.isPending}>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={updateUser.isPending}
+              onClick={(event) => {
+                // Keep the dialog open until the request settles.
+                event.preventDefault();
+                confirm();
+              }}
+            >
+              {updateUser.isPending ? 'Saving…' : dialog?.confirm}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </>
+  );
+}
