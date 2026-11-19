@@ -7,3 +7,13 @@ export const organizationSchema = z.object({
   created_at: timestampSchema,
 });
 export type Organization = z.infer<typeof organizationSchema>;
+
+/** POST /admin/organizations */
+export const createOrganizationSchema = z
+  .object({
+    name: z.string().trim().min(1, 'Enter a name').max(120, 'Use 120 characters or fewer'),
+  })
+  .strict();
+export type CreateOrganizationInput = z.infer<typeof createOrganizationSchema>;
+
+export const organizationIdParamsSchema = z.object({ id: uuidSchema });

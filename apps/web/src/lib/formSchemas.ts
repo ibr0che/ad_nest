@@ -32,6 +32,20 @@ export const signUpSchema = z
   });
 export type SignUpValues = z.infer<typeof signUpSchema>;
 
+const name120 = (message: string) =>
+  z.string().trim().min(1, message).max(120, 'Use 120 characters or fewer');
+
+export const organizationNameSchema = z.object({ name: name120('Enter a name') });
+export type OrganizationNameValues = z.infer<typeof organizationNameSchema>;
+
+/** organizationId is only required when the form shows an organization picker. */
+export const inviteSchema = z.object({
+  email,
+  fullName: z.string().trim().max(120, 'Use 120 characters or fewer'),
+  organizationId: z.string(),
+});
+export type InviteValues = z.infer<typeof inviteSchema>;
+
 export const newPasswordSchema = z
   .object({
     password: newPassword,

@@ -7,6 +7,7 @@ import { PublicLayout } from '@/layouts/PublicLayout';
 import { AuditLogPage } from '@/pages/admin/AuditLogPage';
 import { OrganizationsPage } from '@/pages/admin/OrganizationsPage';
 import { UsersPage } from '@/pages/admin/UsersPage';
+import { ActivityPage } from '@/pages/customer/ActivityPage';
 import { OverviewPage } from '@/pages/customer/OverviewPage';
 import { SettingsPage } from '@/pages/customer/SettingsPage';
 import { NotFoundPage } from '@/pages/NotFoundPage';
@@ -50,7 +51,7 @@ export const routes: RouteObject[] = [
               { path: 'budget', element: <ComingSoon title="Budget" /> },
               { path: 'connections', element: <ComingSoon title="Connections" /> },
               { path: 'approvals', element: <ComingSoon title="Approvals" /> },
-              { path: 'activity', element: <ComingSoon title="Activity" /> },
+              { path: 'activity', element: <ActivityPage /> },
               { path: 'settings', element: <SettingsPage /> },
             ],
           },

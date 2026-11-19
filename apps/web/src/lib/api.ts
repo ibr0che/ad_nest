@@ -6,6 +6,10 @@ import {
   meResponseSchema,
   organizationSchema,
   profileSchema,
+  type AdminInviteUserInput,
+  type CreateOrganizationInput,
+  type InviteMemberInput,
+  type UpdateMemberInput,
   type UpdateUserInput,
 } from '@adnest/shared';
 import { env } from '@/config/env';
@@ -39,11 +43,14 @@ export function createApiClient(options: {
 }) {
   const doFetch = options.fetch ?? ((...args: Parameters<typeof fetch>) => fetch(...args));
 
-  async function request<S extends z.ZodType>(
-    path: string,
-    schema: S,
-    init: { method?: 'GET' | 'PATCH'; body?: unknown; query?: Record<string, number> } = {},
-  ): Promise<z.infer<S>> {
+  type Init = {
+    method?: 'GET' | 'POST' | 'PATCH' | 'DELETE';
+    body?: unknown;
+    query?: Record<string, number>;
+  };
+
+  /** Sends the request and returns the parsed JSON body (null when there is none). */
+  async function send(path: string, init: Init): Promise<{ status: number; payload: unknown }> {
     const token = await options.getToken();
     if (!token) throw new ApiError(401, 'unauthorized', 'You are not signed in');
 
@@ -74,24 +81,52 @@ export function createApiClient(options: {
         ? new ApiError(response.status, parsed.data.error.code, parsed.data.error.message)
         : new ApiError(response.status, 'unknown_error', 'Something went wrong');
     }
+    return { status: response.status, payload };
+  }
 
+  async function request<S extends z.ZodType>(
+    path: string,
+    schema: S,
+    init: Init = {},
+  ): Promise<z.infer<S>> {
+    const { status, payload } = await send(path, init);
     const parsed = schema.safeParse(payload);
     if (!parsed.success) {
-      throw new ApiError(
-        response.status,
-        'invalid_response',
-        'The server sent an unexpected response',
-      );
+      throw new ApiError(status, 'invalid_response', 'The server sent an unexpected response');
     }
     return parsed.data;
+  }
+
+  /** For endpoints that answer 204 No Content. */
+  async function requestEmpty(path: string, init: Init): Promise<void> {
+    await send(path, init);
   }
 
   return {
     getMe: () => request('/me', meResponseSchema),
     getOrg: () => request('/org', organizationSchema),
+    org: {
+      listMembers: (page: PageParams) =>
+        request('/org/members', listResponseSchema(profileSchema), { query: page }),
+      inviteMember: (input: InviteMemberInput) =>
+        request('/org/members/invite', profileSchema, { method: 'POST', body: input }),
+      updateMember: (id: string, input: UpdateMemberInput) =>
+        request(`/org/members/${encodeURIComponent(id)}`, profileSchema, {
+          method: 'PATCH',
+          body: input,
+        }),
+      listActivity: (page: PageParams) =>
+        request('/org/activity', listResponseSchema(auditLogEntrySchema), { query: page }),
+    },
     admin: {
       listOrganizations: (page: PageParams) =>
         request('/admin/organizations', listResponseSchema(organizationSchema), { query: page }),
+      createOrganization: (input: CreateOrganizationInput) =>
+        request('/admin/organizations', organizationSchema, { method: 'POST', body: input }),
+      deleteOrganization: (id: string) =>
+        requestEmpty(`/admin/organizations/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+      inviteUser: (input: AdminInviteUserInput) =>
+        request('/admin/users/invite', profileSchema, { method: 'POST', body: input }),
       listUsers: (page: PageParams) =>
         request('/admin/users', listResponseSchema(profileSchema), { query: page }),
       updateUser: (id: string, input: UpdateUserInput) =>

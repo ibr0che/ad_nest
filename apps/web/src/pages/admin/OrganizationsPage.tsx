@@ -1,7 +1,24 @@
 import { useState } from 'react';
+import { zodResolver } from '@hookform/resolvers/zod';
+import { useForm } from 'react-hook-form';
+import { toast } from 'sonner';
+import type { Organization } from '@adnest/shared';
+import { FormError, FormField } from '@/components/FormField';
 import { PageHeader } from '@/components/PageHeader';
 import { PAGE_SIZE, Pagination } from '@/components/Pagination';
 import { DataState } from '@/components/states';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import {
   Table,
   TableBody,
@@ -10,12 +27,75 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import { useAdminOrganizations } from '@/hooks/queries';
-import { formatDate } from '@/lib/format';
+import {
+  useAdminOrganizations,
+  useCreateOrganization,
+  useDeleteOrganization,
+} from '@/hooks/queries';
+import { organizationNameSchema, type OrganizationNameValues } from '@/lib/formSchemas';
+import { errorMessage, formatDate } from '@/lib/format';
+
+function CreateOrganizationCard() {
+  const createOrganization = useCreateOrganization();
+  const [formError, setFormError] = useState<string | null>(null);
+  const form = useForm<OrganizationNameValues>({
+    resolver: zodResolver(organizationNameSchema),
+    defaultValues: { name: '' },
+  });
+
+  const onSubmit = form.handleSubmit(async ({ name }) => {
+    setFormError(null);
+    try {
+      const organization = await createOrganization.mutateAsync({ name });
+      toast.success(`${organization.name} created`);
+      form.reset();
+    } catch (error) {
+      setFormError(errorMessage(error));
+    }
+  });
+
+  return (
+    <Card className="mb-6">
+      <CardHeader>
+        <CardTitle>New organization</CardTitle>
+        <CardDescription>
+          Create an empty organization, then invite people into it from Users.
+        </CardDescription>
+      </CardHeader>
+      <CardContent>
+        <form onSubmit={onSubmit} noValidate className="space-y-4">
+          <div className="max-w-sm">
+            <FormField
+              label="Name"
+              autoComplete="off"
+              error={form.formState.errors.name?.message}
+              {...form.register('name')}
+            />
+          </div>
+          <FormError message={formError} />
+          <Button type="submit" disabled={form.formState.isSubmitting}>
+            {form.formState.isSubmitting ? 'Creating…' : 'Create organization'}
+          </Button>
+        </form>
+      </CardContent>
+    </Card>
+  );
+}
 
 export function OrganizationsPage() {
   const [offset, setOffset] = useState(0);
+  const [toDelete, setToDelete] = useState<Organization | null>(null);
   const organizations = useAdminOrganizations({ limit: PAGE_SIZE, offset });
+  const deleteOrganization = useDeleteOrganization();
+
+  function confirmDelete() {
+    if (!toDelete) return;
+    deleteOrganization.mutate(toDelete.id, {
+      onSuccess: () => toast.success(`${toDelete.name} deleted`),
+      onError: (error) => toast.error(errorMessage(error)),
+      onSettled: () => setToDelete(null),
+    });
+  }
 
   return (
     <>
@@ -23,12 +103,13 @@ export function OrganizationsPage() {
         title="Organizations"
         description="Every customer organization on the platform."
       />
+      <CreateOrganizationCard />
       <DataState
         query={organizations}
         isEmpty={(page) => page.data.length === 0}
         empty={{
           title: 'No organizations yet',
-          description: 'Organizations appear here once they are created.',
+          description: 'Organizations appear here when someone signs up or you create one.',
         }}
       >
         {(page) => (
@@ -39,7 +120,8 @@ export function OrganizationsPage() {
                   <TableRow>
                     <TableHead>Name</TableHead>
                     <TableHead>ID</TableHead>
-                    <TableHead className="text-right">Created</TableHead>
+                    <TableHead>Created</TableHead>
+                    <TableHead className="text-right">Remove</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -49,8 +131,19 @@ export function OrganizationsPage() {
                       <TableCell className="font-mono text-xs text-muted-foreground">
                         {organization.id}
                       </TableCell>
-                      <TableCell className="text-right whitespace-nowrap">
+                      <TableCell className="whitespace-nowrap">
                         {formatDate(organization.created_at)}
+                      </TableCell>
+                      <TableCell className="text-right">
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          disabled={deleteOrganization.isPending}
+                          aria-label={`Delete ${organization.name}`}
+                          onClick={() => setToDelete(organization)}
+                        >
+                          Delete
+                        </Button>
                       </TableCell>
                     </TableRow>
                   ))}
@@ -61,6 +154,31 @@ export function OrganizationsPage() {
           </>
         )}
       </DataState>
+
+      <AlertDialog open={toDelete !== null} onOpenChange={(open) => !open && setToDelete(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete {toDelete?.name}?</AlertDialogTitle>
+            <AlertDialogDescription>
+              This cannot be undone. Only an organization with no users can be deleted; its audit
+              history is kept.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={deleteOrganization.isPending}>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={deleteOrganization.isPending}
+              onClick={(event) => {
+                // Keep the dialog open until the request settles.
+                event.preventDefault();
+                confirmDelete();
+              }}
+            >
+              {deleteOrganization.isPending ? 'Deleting…' : 'Delete organization'}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </>
   );
 }

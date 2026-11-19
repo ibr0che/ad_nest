@@ -1,0 +1,356 @@
+-- Database rule tests (pgTAP): the sign-up trigger, Row Level Security and the
+-- append-only audit log. Everything runs in one transaction and is rolled back,
+-- so no data is left behind.
+--
+--   pnpm test:db              against a local database (needs Docker)
+--   pnpm test:db --remote     against the linked Supabase project
+
+begin;
+
+create extension if not exists pgtap with schema extensions;
+
+select * from no_plan();
+
+-- ---------------------------------------------------------------------------
+-- Fixtures. Inserting into auth.users fires the sign-up trigger.
+-- ---------------------------------------------------------------------------
+insert into public.organizations (id, name) values
+  ('11111111-1111-4111-8111-111111111111', 'Org A'),
+  ('22222222-2222-4222-8222-222222222222', 'Org B');
+
+insert into auth.users (id, email, raw_app_meta_data, raw_user_meta_data) values
+  -- Placed in an existing organization by the service role (seed or invite).
+  ('aaaaaaaa-0000-4000-8000-000000000001', 'a1@example.com',
+   '{"organization_id": "11111111-1111-4111-8111-111111111111"}', '{"full_name": "A One"}'),
+  ('aaaaaaaa-0000-4000-8000-000000000002', 'a2@example.com',
+   '{"organization_id": "11111111-1111-4111-8111-111111111111"}', '{}'),
+  ('bbbbbbbb-0000-4000-8000-000000000001', 'b1@example.com',
+   '{"organization_id": "22222222-2222-4222-8222-222222222222"}', '{}'),
+  -- No organization at all: this is how an admin starts out.
+  ('cccccccc-0000-4000-8000-000000000001', 'admin@example.com', '{}', '{}'),
+  -- Self sign-up through the form.
+  ('dddddddd-0000-4000-8000-000000000001', 'founder@example.com', '{}',
+   '{"full_name": "Founder", "organization_name": "  New Co  "}'),
+  -- Self sign-up that tries to grant itself a role and someone else's organization.
+  ('eeeeeeee-0000-4000-8000-000000000001', 'attacker@example.com', '{}',
+   '{"organization_name": "Evil Co", "role": "admin",
+     "organization_id": "11111111-1111-4111-8111-111111111111"}');
+
+update public.profiles set role = 'admin' where id = 'cccccccc-0000-4000-8000-000000000001';
+
+insert into public.audit_log (organization_id, actor_id, action, target_type) values
+  ('11111111-1111-4111-8111-111111111111', 'cccccccc-0000-4000-8000-000000000001',
+   'user.invited', 'user'),
+  ('22222222-2222-4222-8222-222222222222', 'cccccccc-0000-4000-8000-000000000001',
+   'user.invited', 'user'),
+  (null, 'cccccccc-0000-4000-8000-000000000001', 'user.role_changed', 'user');
+
+-- ---------------------------------------------------------------------------
+-- Sign-up trigger
+-- ---------------------------------------------------------------------------
+select is(
+  (select count(*)::int from public.profiles where id::text like '%-0000-4000-8000-%'),
+  6,
+  'every new auth user gets a profile'
+);
+
+select is(
+  (select organization_id from public.profiles where id = 'aaaaaaaa-0000-4000-8000-000000000001'),
+  '11111111-1111-4111-8111-111111111111'::uuid,
+  'app_metadata places a user in an existing organization'
+);
+
+select is(
+  (select organization_id from public.profiles where id = 'cccccccc-0000-4000-8000-000000000001'),
+  null::uuid,
+  'a user created with no organization details gets no organization'
+);
+
+select is(
+  (select o.name
+     from public.profiles p join public.organizations o on o.id = p.organization_id
+    where p.id = 'dddddddd-0000-4000-8000-000000000001'),
+  'New Co',
+  'self sign-up creates a new organization with the trimmed name'
+);
+
+select is(
+  (select role::text from public.profiles where id = 'eeeeeeee-0000-4000-8000-000000000001'),
+  'customer',
+  'self sign-up cannot grant itself the admin role'
+);
+
+select isnt(
+  (select organization_id from public.profiles where id = 'eeeeeeee-0000-4000-8000-000000000001'),
+  '11111111-1111-4111-8111-111111111111'::uuid,
+  'self sign-up cannot join an existing organization through user metadata'
+);
+
+select is(
+  (select org_role::text from public.profiles where id = 'dddddddd-0000-4000-8000-000000000001'),
+  'owner',
+  'whoever creates an organization by signing up owns it'
+);
+
+select is(
+  (select org_role::text from public.profiles where id = 'aaaaaaaa-0000-4000-8000-000000000001'),
+  'member',
+  'a user placed in an existing organization starts as a member'
+);
+
+insert into auth.users (id, email, raw_app_meta_data, raw_user_meta_data) values
+  ('ffffffff-0000-4000-8000-000000000001', 'climber@example.com',
+   '{"organization_id": "11111111-1111-4111-8111-111111111111"}', '{"org_role": "owner"}');
+
+select is(
+  (select org_role::text from public.profiles where id = 'ffffffff-0000-4000-8000-000000000001'),
+  'member',
+  'user metadata cannot grant the owner role'
+);
+
+delete from auth.users where id = 'ffffffff-0000-4000-8000-000000000001';
+
+-- ---------------------------------------------------------------------------
+-- Audit log is append-only, even for the table owner
+-- ---------------------------------------------------------------------------
+select throws_ok(
+  $$ update public.audit_log set action = 'tampered' $$,
+  '42501',
+  null,
+  'audit_log rows cannot be updated'
+);
+
+select throws_ok(
+  $$ delete from public.audit_log $$,
+  '42501',
+  null,
+  'audit_log rows cannot be deleted'
+);
+
+select throws_ok(
+  $$ truncate public.audit_log $$,
+  '42501',
+  null,
+  'audit_log cannot be truncated'
+);
+
+-- An organization with history can still be deleted once it has no users.
+insert into public.organizations (id, name)
+  values ('33333333-3333-4333-8333-333333333333', 'Empty Co');
+insert into public.audit_log (organization_id, action, target_type)
+  values ('33333333-3333-4333-8333-333333333333', 'organization.created', 'organization');
+
+select lives_ok(
+  $$ delete from public.organizations where id = '33333333-3333-4333-8333-333333333333' $$,
+  'an empty organization with audit history can be deleted'
+);
+
+select is(
+  (select count(*)::int from public.audit_log
+    where organization_id = '33333333-3333-4333-8333-333333333333'),
+  1,
+  'audit history survives the deletion of its organization'
+);
+
+-- ---------------------------------------------------------------------------
+-- Customer in Org A
+-- ---------------------------------------------------------------------------
+set local role authenticated;
+select set_config(
+  'request.jwt.claims',
+  '{"sub": "aaaaaaaa-0000-4000-8000-000000000001", "role": "authenticated"}',
+  true
+);
+
+select results_eq(
+  $$ select name from public.organizations $$,
+  $$ values ('Org A') $$,
+  'customer A sees only their own organization'
+);
+
+select results_eq(
+  $$ select email from public.profiles order by email $$,
+  $$ values ('a1@example.com'), ('a2@example.com') $$,
+  'customer A sees only profiles in their own organization'
+);
+
+select results_eq(
+  $$ select organization_id from public.audit_log $$,
+  $$ values ('11111111-1111-4111-8111-111111111111'::uuid) $$,
+  'customer A sees only their own organization''s audit entries'
+);
+
+select is_empty(
+  $$ select 1 from public.organizations where id = '22222222-2222-4222-8222-222222222222' $$,
+  'customer A cannot read organization B by id'
+);
+
+select throws_ok(
+  $$ insert into public.organizations (name) values ('Sneaky') $$,
+  '42501',
+  null,
+  'customers cannot create organizations directly'
+);
+
+select throws_ok(
+  $$ update public.profiles set role = 'admin'
+      where id = 'aaaaaaaa-0000-4000-8000-000000000001' $$,
+  '42501',
+  null,
+  'customers cannot change their own role'
+);
+
+select throws_ok(
+  $$ update public.profiles set org_role = 'owner'
+      where id = 'aaaaaaaa-0000-4000-8000-000000000001' $$,
+  '42501',
+  null,
+  'customers cannot make themselves an owner'
+);
+
+select throws_ok(
+  $$ update public.profiles set organization_id = '22222222-2222-4222-8222-222222222222'
+      where id = 'aaaaaaaa-0000-4000-8000-000000000001' $$,
+  '42501',
+  null,
+  'customers cannot move themselves into another organization'
+);
+
+select throws_ok(
+  $$ insert into public.audit_log (action, target_type) values ('forged', 'user') $$,
+  '42501',
+  null,
+  'customers cannot write audit entries'
+);
+
+select throws_ok(
+  $$ delete from public.profiles $$,
+  '42501',
+  null,
+  'customers cannot delete profiles'
+);
+
+-- ---------------------------------------------------------------------------
+-- Customer in Org B sees the mirror image
+-- ---------------------------------------------------------------------------
+select set_config(
+  'request.jwt.claims',
+  '{"sub": "bbbbbbbb-0000-4000-8000-000000000001", "role": "authenticated"}',
+  true
+);
+
+select results_eq(
+  $$ select name from public.organizations $$,
+  $$ values ('Org B') $$,
+  'customer B sees only their own organization'
+);
+
+select results_eq(
+  $$ select email from public.profiles $$,
+  $$ values ('b1@example.com') $$,
+  'customer B cannot see profiles from organization A'
+);
+
+-- ---------------------------------------------------------------------------
+-- Admin sees everything, but still cannot write directly
+-- ---------------------------------------------------------------------------
+select set_config(
+  'request.jwt.claims',
+  '{"sub": "cccccccc-0000-4000-8000-000000000001", "role": "authenticated"}',
+  true
+);
+
+select ok(
+  (select count(*) from public.organizations
+    where id in ('11111111-1111-4111-8111-111111111111',
+                 '22222222-2222-4222-8222-222222222222')) = 2,
+  'an admin sees every organization'
+);
+
+select ok(
+  (select count(*) from public.profiles where id::text like '%-0000-4000-8000-%') = 6,
+  'an admin sees every profile'
+);
+
+select ok(
+  (select count(*) from public.audit_log where organization_id is null) >= 1,
+  'an admin sees audit entries that belong to no organization'
+);
+
+select throws_ok(
+  $$ update public.profiles set role = 'admin'
+      where id = 'aaaaaaaa-0000-4000-8000-000000000001' $$,
+  '42501',
+  null,
+  'even an admin cannot write without going through the API'
+);
+
+-- ---------------------------------------------------------------------------
+-- A disabled user loses access to organization data
+-- ---------------------------------------------------------------------------
+reset role;
+update public.profiles
+   set disabled_at = now()
+ where id in ('aaaaaaaa-0000-4000-8000-000000000002', 'cccccccc-0000-4000-8000-000000000001');
+
+set local role authenticated;
+select set_config(
+  'request.jwt.claims',
+  '{"sub": "aaaaaaaa-0000-4000-8000-000000000002", "role": "authenticated"}',
+  true
+);
+
+select is_empty(
+  $$ select 1 from public.organizations $$,
+  'a disabled customer cannot read any organization'
+);
+
+select is_empty(
+  $$ select 1 from public.audit_log $$,
+  'a disabled customer cannot read any audit entries'
+);
+
+select set_config(
+  'request.jwt.claims',
+  '{"sub": "cccccccc-0000-4000-8000-000000000001", "role": "authenticated"}',
+  true
+);
+
+select is_empty(
+  $$ select 1 from public.organizations $$,
+  'a disabled admin loses admin visibility'
+);
+
+-- ---------------------------------------------------------------------------
+-- Anonymous visitors (the publishable key with no sign-in) get nothing
+-- ---------------------------------------------------------------------------
+reset role;
+set local role anon;
+select set_config('request.jwt.claims', '{"role": "anon"}', true);
+
+select throws_ok(
+  $$ select 1 from public.organizations $$,
+  '42501',
+  null,
+  'anonymous visitors cannot read organizations'
+);
+
+select throws_ok(
+  $$ select 1 from public.profiles $$,
+  '42501',
+  null,
+  'anonymous visitors cannot read profiles'
+);
+
+select throws_ok(
+  $$ select 1 from public.audit_log $$,
+  '42501',
+  null,
+  'anonymous visitors cannot read the audit log'
+);
+
+reset role;
+
+select * from finish();
+
+rollback;

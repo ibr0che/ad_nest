@@ -1,17 +1,49 @@
 import type { RequestHandler } from 'express';
-import { paginationQuerySchema, updateUserSchema, userIdParamsSchema } from '@adnest/shared';
+import {
+  adminInviteUserSchema,
+  createOrganizationSchema,
+  organizationIdParamsSchema,
+  paginationQuerySchema,
+  updateUserSchema,
+  userIdParamsSchema,
+} from '@adnest/shared';
 import type { AdminService } from '../services/adminService';
+import type { InviteService } from '../services/inviteService';
 import { currentUser } from './currentUser';
 
 type AdminController = Record<
-  'listOrganizations' | 'listUsers' | 'updateUser' | 'listAuditLog',
+  | 'listOrganizations'
+  | 'createOrganization'
+  | 'deleteOrganization'
+  | 'listUsers'
+  | 'inviteUser'
+  | 'updateUser'
+  | 'listAuditLog',
   RequestHandler
 >;
 
-export function createAdminController(admin: AdminService): AdminController {
+export function createAdminController(
+  admin: AdminService,
+  invites: InviteService,
+): AdminController {
   return {
     async listOrganizations(req, res) {
       res.json(await admin.listOrganizations(paginationQuerySchema.parse(req.query)));
+    },
+    async createOrganization(req, res) {
+      const input = createOrganizationSchema.parse(req.body);
+      res.status(201).json(await admin.createOrganization(currentUser(req), input));
+    },
+    async deleteOrganization(req, res) {
+      const { id } = organizationIdParamsSchema.parse(req.params);
+      await admin.deleteOrganization(currentUser(req), id);
+      res.status(204).end();
+    },
+    async inviteUser(req, res) {
+      const { organization_id, ...input } = adminInviteUserSchema.parse(req.body);
+      res
+        .status(201)
+        .json(await invites.inviteToOrganization(currentUser(req), organization_id, input));
     },
     async listUsers(req, res) {
       res.json(await admin.listUsers(paginationQuerySchema.parse(req.query)));

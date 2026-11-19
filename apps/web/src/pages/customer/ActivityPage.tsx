@@ -1,0 +1,105 @@
+import { useState } from 'react';
+import type { AuditLogEntry, Profile } from '@adnest/shared';
+import { PageHeader } from '@/components/PageHeader';
+import { PAGE_SIZE, Pagination } from '@/components/Pagination';
+import { DataState } from '@/components/states';
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table';
+import { useOrgActivity, useOrgMembers } from '@/hooks/queries';
+import { formatDateTime } from '@/lib/format';
+
+const ACTION_LABELS: Record<string, string> = {
+  'user.invited': 'Team member invited',
+  'user.role_changed': 'Role changed',
+  'user.org_role_changed': 'Team role changed',
+  'user.disabled': 'Access disabled',
+  'user.enabled': 'Access restored',
+  'organization.created': 'Organization created',
+};
+
+/** Plain-language detail for an entry, using names from the team list where possible. */
+function describeEntry(entry: AuditLogEntry, members: Profile[]): string {
+  if (entry.target_type === 'user') {
+    const member = members.find((candidate) => candidate.id === entry.target_id);
+    const email = member?.email ?? entry.metadata.email;
+    const who = typeof email === 'string' ? email : 'A former team member';
+    if (entry.action === 'user.role_changed' || entry.action === 'user.org_role_changed') {
+      return `${who}: ${String(entry.metadata.from)} → ${String(entry.metadata.to)}`;
+    }
+    return who;
+  }
+  const name = entry.metadata.name;
+  return typeof name === 'string' ? name : '—';
+}
+
+export function ActivityPage() {
+  const [offset, setOffset] = useState(0);
+  const activity = useOrgActivity({ limit: PAGE_SIZE, offset });
+  // Used only to show names instead of ids; the table still works if this fails.
+  const members = useOrgMembers({ limit: 100, offset: 0 });
+  const team = members.data?.data ?? [];
+
+  const actorLabel = (id: string | null) => {
+    if (!id) return '—';
+    const member = team.find((candidate) => candidate.id === id);
+    // Anyone outside the team who can change this organization is platform staff.
+    return member ? (member.full_name ?? member.email) : 'AdNest support';
+  };
+
+  return (
+    <>
+      <PageHeader
+        title="Activity"
+        description="A permanent record of changes to your organization and team."
+      />
+      <DataState
+        query={activity}
+        isEmpty={(page) => page.data.length === 0}
+        empty={{
+          title: 'No activity yet',
+          description: 'Invitations and changes to your team appear here as they happen.',
+        }}
+      >
+        {(page) => (
+          <>
+            <div className="rounded-lg border">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>When</TableHead>
+                    <TableHead>What</TableHead>
+                    <TableHead>Details</TableHead>
+                    <TableHead>By</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {page.data.map((entry) => (
+                    <TableRow key={entry.id}>
+                      <TableCell className="whitespace-nowrap tabular-nums">
+                        {formatDateTime(entry.created_at)}
+                      </TableCell>
+                      <TableCell className="font-medium">
+                        {ACTION_LABELS[entry.action] ?? entry.action}
+                      </TableCell>
+                      <TableCell className="text-muted-foreground">
+                        {describeEntry(entry, team)}
+                      </TableCell>
+                      <TableCell>{actorLabel(entry.actor_id)}</TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </div>
+            <Pagination offset={offset} total={page.total} onChange={setOffset} />
+          </>
+        )}
+      </DataState>
+    </>
+  );
+}

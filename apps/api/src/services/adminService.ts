@@ -1,5 +1,6 @@
 import type {
   AuditLogEntry,
+  CreateOrganizationInput,
   NewAuditLogEntry,
   Organization,
   PaginationQuery,
@@ -9,11 +10,51 @@ import type {
 import { conflict, notFound } from '../lib/errors';
 import type { Page, Repositories } from '../repositories/types';
 import type { AuthUser } from '../types/auth';
+import { changeOrgRole } from './ownership';
 
 export function createAdminService(repos: Repositories) {
   return {
     listOrganizations: (page: PaginationQuery): Promise<Page<Organization>> =>
       repos.organizations.list(page),
+
+    async createOrganization(
+      actor: AuthUser,
+      input: CreateOrganizationInput,
+    ): Promise<Organization> {
+      const organization = await repos.organizations.create(input.name);
+      await repos.auditLog.insert({
+        organization_id: organization.id,
+        actor_id: actor.id,
+        action: 'organization.created',
+        target_type: 'organization',
+        target_id: organization.id,
+        metadata: { name: organization.name },
+      });
+      return organization;
+    },
+
+    /** Deletes an organization that has no users. Its audit history is kept. */
+    async deleteOrganization(actor: AuthUser, organizationId: string): Promise<void> {
+      const organization = await repos.organizations.findById(organizationId);
+      if (!organization) throw notFound('Organization not found');
+
+      const members = await repos.profiles.countByOrganization(organizationId);
+      if (members > 0) {
+        throw conflict(
+          `This organization still has ${members} user${members === 1 ? '' : 's'} and cannot be deleted`,
+        );
+      }
+
+      await repos.organizations.delete(organizationId);
+      await repos.auditLog.insert({
+        organization_id: organizationId,
+        actor_id: actor.id,
+        action: 'organization.deleted',
+        target_type: 'organization',
+        target_id: organizationId,
+        metadata: { name: organization.name },
+      });
+    },
 
     listUsers: (page: PaginationQuery): Promise<Page<Profile>> => repos.profiles.list(page),
 
@@ -33,7 +74,13 @@ export function createAdminService(repos: Repositories) {
       const wasDisabled = target.disabled_at !== null;
       const roleChanged = input.role !== undefined && input.role !== target.role;
       const accessChanged = input.disabled !== undefined && input.disabled !== wasDisabled;
-      if (!roleChanged && !accessChanged) return target;
+
+      // Validates (has an organization, not the last owner) before anything else is changed.
+      const afterOrgRole =
+        input.org_role !== undefined
+          ? await changeOrgRole(repos, actor, target, input.org_role)
+          : target;
+      if (!roleChanged && !accessChanged) return afterOrgRole;
 
       const patch: Parameters<Repositories['profiles']['update']>[1] = {};
       if (roleChanged) patch.role = input.role;

@@ -5,21 +5,26 @@ import { createMeController } from '../controllers/meController';
 import { requireRole } from '../middleware/requireRole';
 import type { Repositories } from '../repositories/types';
 import { createAdminService } from '../services/adminService';
+import { createInviteService } from '../services/inviteService';
 import { createMeService } from '../services/meService';
 import { createOrganizationService } from '../services/organizationService';
 
 type Deps = {
   repos: Repositories;
   authenticate: RequestHandler;
+  /** Where invitation emails send people, e.g. http://localhost:5173 */
+  webOrigin: string;
 };
 
 /** All `/api/v1` routes. Routes only wire middleware to controllers. */
-export function createV1Router({ repos, authenticate }: Deps): Router {
+export function createV1Router({ repos, authenticate, webOrigin }: Deps): Router {
+  const invites = createInviteService(repos, { webOrigin });
   const me = createMeController({
     me: createMeService(repos),
     organizations: createOrganizationService(repos),
+    invites,
   });
-  const admin = createAdminController(createAdminService(repos));
+  const admin = createAdminController(createAdminService(repos), invites);
 
   const router = Router();
 
@@ -30,11 +35,18 @@ export function createV1Router({ repos, authenticate }: Deps): Router {
   router.use(authenticate);
   router.get('/me', me.getMe);
   router.get('/org', me.getOrg);
+  router.get('/org/members', me.listMembers);
+  router.post('/org/members/invite', me.inviteMember);
+  router.patch('/org/members/:id', me.updateMember);
+  router.get('/org/activity', me.listActivity);
 
   const adminRouter = Router();
   adminRouter.use(requireRole('admin'));
   adminRouter.get('/organizations', admin.listOrganizations);
+  adminRouter.post('/organizations', admin.createOrganization);
+  adminRouter.delete('/organizations/:id', admin.deleteOrganization);
   adminRouter.get('/users', admin.listUsers);
+  adminRouter.post('/users/invite', admin.inviteUser);
   adminRouter.patch('/users/:id', admin.updateUser);
   adminRouter.get('/audit-log', admin.listAuditLog);
   router.use('/admin', adminRouter);

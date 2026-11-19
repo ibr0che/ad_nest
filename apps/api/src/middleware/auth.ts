@@ -41,6 +41,7 @@ export function createAuthMiddleware({ verifyToken, profiles }: Deps): RequestHa
       fullName: profile.full_name,
       role: profile.role,
       organizationId: profile.organization_id,
+      orgRole: profile.org_role,
     };
     next();
   };

@@ -146,6 +146,7 @@ Sign in as the seeded admin to reach `/admin`, or create an account at `/signup`
 | `pnpm typecheck`  | TypeScript in every package                               |
 | `pnpm format`     | Formats the repo with Prettier                            |
 | `pnpm db:migrate` | Applies migrations to the linked Supabase project         |
+| `pnpm test:db`    | Runs the database rule tests (pgTAP)                      |
 | `pnpm db:seed`    | Creates the first admin user                              |
 
 ## API
@@ -153,25 +154,58 @@ Sign in as the seeded admin to reach `/admin`, or create an account at `/signup`
 All routes are under `/api/v1`. Errors always look like
 `{ "error": { "code": "...", "message": "..." } }`.
 
-| Method  | Path                   | Access    | Notes                                                            |
-| ------- | ---------------------- | --------- | ---------------------------------------------------------------- |
-| `GET`   | `/health`              | Public    |                                                                  |
-| `GET`   | `/me`                  | Signed in | Current user, role and organization                              |
-| `GET`   | `/org`                 | Signed in | The caller's own organization                                    |
-| `GET`   | `/admin/organizations` | Admin     | `?limit=&offset=`                                                |
-| `GET`   | `/admin/users`         | Admin     | `?limit=&offset=`                                                |
-| `PATCH` | `/admin/users/:id`     | Admin     | Body: `{ "role"?: "customer" \| "admin", "disabled"?: boolean }` |
-| `GET`   | `/admin/audit-log`     | Admin     | `?limit=&offset=`                                                |
+| Method   | Path                       | Access    | Notes                                                        |
+| -------- | -------------------------- | --------- | ------------------------------------------------------------ |
+| `GET`    | `/health`                  | Public    |                                                              |
+| `GET`    | `/me`                      | Signed in | Current user, role and organization                          |
+| `GET`    | `/org`                     | Signed in | The caller's own organization                                |
+| `GET`    | `/org/members`             | Signed in | Everyone in the caller's organization. `?limit=&offset=`     |
+| `POST`   | `/org/members/invite`      | Owner     | Body: `{ "email": string, "full_name"?: string }`            |
+| `PATCH`  | `/org/members/:id`         | Owner     | Body: `{ "org_role": "owner" \| "member" }`                  |
+| `GET`    | `/org/activity`            | Signed in | The caller's organization's audit history. `?limit=&offset=` |
+| `GET`    | `/admin/organizations`     | Admin     | `?limit=&offset=`                                            |
+| `POST`   | `/admin/organizations`     | Admin     | Body: `{ "name": string }`                                   |
+| `DELETE` | `/admin/organizations/:id` | Admin     | Only when the organization has no users (otherwise `409`)    |
+| `GET`    | `/admin/users`             | Admin     | `?limit=&offset=`                                            |
+| `POST`   | `/admin/users/invite`      | Admin     | Body: `{ "email", "full_name"?, "organization_id" }`         |
+| `PATCH`  | `/admin/users/:id`         | Admin     | Body: `{ "role"?, "disabled"?, "org_role"? }`                |
+| `GET`    | `/admin/audit-log`         | Admin     | `?limit=&offset=`                                            |
 
 `PATCH /admin/users/:id` writes one `audit_log` entry per actual change. Disabling a user bans
 them in Supabase Auth and flags their profile, so tokens already issued stop working on the
 next request. Admins cannot change their own role or access.
 
+**Owners and members.** Besides the platform role (`customer` / `admin`), every profile has
+an `org_role` that applies inside its organization:
+
+- **Owner** — can invite people and make other people owners or members.
+- **Member** — can use the organization but not manage its people.
+
+Whoever creates an organization by signing up is its owner. Invited people join as members,
+except the first person invited into an organization that has no owner (for example one an
+admin just created), who becomes its owner. An organization's last active owner cannot be
+demoted, by anyone; make someone else an owner first. Admins can change `org_role` through
+`PATCH /admin/users/:id`.
+
+**Invitations.** An invitation creates the account, places it in the organization and emails
+a link that opens `/reset-password` in the web app, where the person chooses a password. An
+owner can only invite into their own organization (it is read from their profile, never
+from the request); an admin can invite into any. Invited users are always customers. Two
+things to know:
+
+- The link points at the first origin in `CORS_ORIGIN`, so list the web app's address first.
+- Supabase's built-in email service only sends a few emails per hour. Set up your own SMTP
+  provider under **Authentication → Emails** before inviting real users. When the limit is
+  hit the API answers `429`.
+
+Every write (role change, access change, invitation, organization created or deleted) adds an
+`audit_log` entry.
+
 ## Database
 
 - **`organizations`** — the tenant.
-- **`profiles`** — one row per auth user (`id` = `auth.users.id`). Adds `email` and
-  `disabled_at` to the columns in the original brief. `organization_id` is null for admins.
+- **`profiles`** — one row per auth user (`id` = `auth.users.id`). Adds `email`,
+  `disabled_at` and `org_role` (owner / member) to the columns in the original brief. `organization_id` is null for admins.
 - **`audit_log`** — append-only. A trigger rejects `UPDATE`, `DELETE` and `TRUNCATE` for every
   role, including the service role.
 - **Signup trigger** — creates a `profiles` row for each new auth user, always as `customer`.
@@ -180,7 +214,10 @@ next request. Admins cannot change their own role or access.
   role can set, so nobody can sign themselves into another tenant. Admins are never created by
   sign-up; the seed script or another admin promotes them.
 - **Row Level Security** — enabled on all three tables. Signed-in users can read their own
-  profile and organization; admins can read everything; nobody but the service role can write.
+  organization, the profiles in it and its audit entries; admins can read everything; nobody
+  but the service role can write. Disabled users can read nothing but their own profile.
+- **Deleting organizations** — `audit_log.organization_id` has no foreign key, so an
+  organization's history is kept after the organization itself is deleted.
 
 ## Project structure
 
@@ -200,7 +237,9 @@ apps/web/src
   components/    shared UI; components/ui is generated by shadcn
 packages/shared/src/schemas
 supabase/migrations
+supabase/tests            database rule tests (pgTAP)
 scripts/check-no-service-role.mjs
+.github/workflows/ci.yml
 ```
 
 ## Tests
@@ -209,8 +248,28 @@ scripts/check-no-service-role.mjs
 disabled user), the role guard, organization scoping (customer A cannot read organization B),
 audit logging, the error format, env validation in both apps, the web API client and the web
 route guards. Supabase is replaced by in-memory fakes; token verification runs for real against
-a locally generated key pair. The SQL migrations and RLS policies are not exercised by the
-automated tests.
+a locally generated key pair.
+
+**Database rules.** `supabase/tests/rls.test.sql` is a pgTAP suite for the parts Vitest cannot
+reach: the sign-up trigger, Row Level Security (customer A cannot read organization B, nobody
+can write directly, disabled and anonymous users see nothing) and the append-only audit log.
+It runs inside one transaction that is rolled back, so it leaves no data behind.
+
+```bash
+pnpm test:db              # local database; needs Docker and `pnpm exec supabase db start`
+pnpm test:db --remote     # the linked Supabase project
+```
+
+## Continuous integration
+
+`.github/workflows/ci.yml` runs on every push to `main` and on every pull request:
+
+- **Lint, typecheck, test, build** — including the check that fails the build if the
+  service-role key reaches the web app.
+- **Database rules** — starts a throwaway Postgres, applies every migration and runs the
+  pgTAP suite.
+
+No secrets are needed; the build uses placeholder values.
 
 ## Version notes
 

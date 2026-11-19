@@ -4,6 +4,7 @@ import { toast } from 'sonner';
 import { useAuth, useCurrentUser } from '@/auth/AuthContext';
 import { NewPasswordForm } from '@/components/NewPasswordForm';
 import { PageHeader } from '@/components/PageHeader';
+import { TeamCard } from '@/components/TeamCard';
 import { THEME_OPTIONS } from '@/components/ThemeToggle';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -31,7 +32,7 @@ export function SettingsPage() {
 
   return (
     <>
-      <PageHeader title="Settings" description="Your profile, appearance and sign-in." />
+      <PageHeader title="Settings" description="Your profile, team, appearance and sign-in." />
       <div className="grid max-w-2xl gap-4">
         <Card>
           <CardHeader>
@@ -46,6 +47,8 @@ export function SettingsPage() {
             </dl>
           </CardContent>
         </Card>
+
+        {organization ? <TeamCard /> : null}
 
         <Card>
           <CardHeader>

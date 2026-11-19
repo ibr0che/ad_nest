@@ -20,4 +20,5 @@ export const accountDisabled = () =>
   new AppError(403, ERROR_CODES.accountDisabled, 'This account has been disabled');
 export const notFound = (message = 'Resource not found') =>
   new AppError(404, ERROR_CODES.notFound, message);
+export const rateLimited = (message: string) => new AppError(429, ERROR_CODES.rateLimited, message);
 export const conflict = (message: string) => new AppError(409, ERROR_CODES.conflict, message);

@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { toast } from 'sonner';
-import { ROLES, type Profile, type Role } from '@adnest/shared';
+import { ORG_ROLES, ROLES, type OrgRole, type Profile, type Role } from '@adnest/shared';
 import { useCurrentUser } from '@/auth/AuthContext';
+import { InviteUserForm } from '@/components/InviteUserForm';
 import { PageHeader } from '@/components/PageHeader';
 import { PAGE_SIZE, Pagination } from '@/components/Pagination';
 import { DataState } from '@/components/states';
@@ -17,6 +18,7 @@ import {
 } from '@/components/ui/alert-dialog';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import {
   Select,
   SelectContent,
@@ -32,14 +34,21 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import { useAdminOrganizations, useAdminUsers, useUpdateUser } from '@/hooks/queries';
+import {
+  useAdminOrganizations,
+  useAdminUsers,
+  useInviteUser,
+  useUpdateUser,
+} from '@/hooks/queries';
 import { errorMessage } from '@/lib/format';
 
 const ROLE_LABELS: Record<Role, string> = { customer: 'Customer', admin: 'Admin' };
+const ORG_ROLE_LABELS: Record<OrgRole, string> = { owner: 'Owner', member: 'Member' };
 
 /** A change waiting for the admin to confirm. */
 type PendingChange =
   | { kind: 'role'; user: Profile; role: Role }
+  | { kind: 'orgRole'; user: Profile; orgRole: OrgRole }
   | { kind: 'access'; user: Profile; disabled: boolean };
 
 function describe(change: PendingChange): { title: string; body: string; confirm: string } {
@@ -52,6 +61,16 @@ function describe(change: PendingChange): { title: string; body: string; confirm
           ? 'Admins can see every organization and user, and can change roles and access.'
           : 'They will lose access to the admin area.',
       confirm: 'Change role',
+    };
+  }
+  if (change.kind === 'orgRole') {
+    return {
+      title: `Make ${who} ${change.orgRole === 'owner' ? 'an owner' : 'a member'}?`,
+      body:
+        change.orgRole === 'owner'
+          ? 'Owners can invite people into their organization and choose its other owners.'
+          : 'They will no longer be able to invite people or manage the team.',
+      confirm: 'Change team role',
     };
   }
   return change.disabled
@@ -76,13 +95,19 @@ export function UsersPage() {
   // Used only to show organization names; the table still works if this fails.
   const organizations = useAdminOrganizations({ limit: 100, offset: 0 });
   const updateUser = useUpdateUser();
+  const inviteUser = useInviteUser();
 
   const organizationName = (id: string | null) =>
     id ? (organizations.data?.data.find((org) => org.id === id)?.name ?? 'Unknown') : '—';
 
   function confirm() {
     if (!pending) return;
-    const input = pending.kind === 'role' ? { role: pending.role } : { disabled: pending.disabled };
+    const input =
+      pending.kind === 'role'
+        ? { role: pending.role }
+        : pending.kind === 'orgRole'
+          ? { org_role: pending.orgRole }
+          : { disabled: pending.disabled };
     updateUser.mutate(
       { id: pending.user.id, input },
       {
@@ -97,7 +122,26 @@ export function UsersPage() {
 
   return (
     <>
-      <PageHeader title="Users" description="Change roles and turn access on or off." />
+      <PageHeader
+        title="Users"
+        description="Invite people, change roles and turn access on or off."
+      />
+      <Card className="mb-6">
+        <CardHeader>
+          <CardTitle>Invite a user</CardTitle>
+          <CardDescription>
+            They join the organization you choose and get an email with a link to choose a password.
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <InviteUserForm
+            organizations={organizations.data?.data ?? []}
+            onInvite={({ email, full_name, organization_id }) =>
+              inviteUser.mutateAsync({ email, full_name, organization_id: organization_id ?? '' })
+            }
+          />
+        </CardContent>
+      </Card>
       <DataState
         query={users}
         isEmpty={(page) => page.data.length === 0}
@@ -133,7 +177,39 @@ export function UsersPage() {
                           </div>
                           <div className="text-xs text-muted-foreground">{user.email}</div>
                         </TableCell>
-                        <TableCell>{organizationName(user.organization_id)}</TableCell>
+                        <TableCell>
+                          <div>{organizationName(user.organization_id)}</div>
+                          {user.organization_id ? (
+                            <Select
+                              value={user.org_role}
+                              disabled={updateUser.isPending}
+                              onValueChange={(orgRole) => {
+                                if (orgRole !== user.org_role) {
+                                  setPending({
+                                    kind: 'orgRole',
+                                    user,
+                                    orgRole: orgRole as OrgRole,
+                                  });
+                                }
+                              }}
+                            >
+                              <SelectTrigger
+                                size="sm"
+                                className="mt-1 w-28"
+                                aria-label={`Team role for ${user.email}`}
+                              >
+                                <SelectValue />
+                              </SelectTrigger>
+                              <SelectContent>
+                                {ORG_ROLES.map((orgRole) => (
+                                  <SelectItem key={orgRole} value={orgRole}>
+                                    {ORG_ROLE_LABELS[orgRole]}
+                                  </SelectItem>
+                                ))}
+                              </SelectContent>
+                            </Select>
+                          ) : null}
+                        </TableCell>
                         <TableCell>
                           <Select
                             value={user.role}

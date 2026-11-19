@@ -1,8 +1,14 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { AuditLogEntry, Organization, PaginationQuery, Profile } from '@adnest/shared';
-import type { Page, Repositories } from './types';
+import {
+  EmailAlreadyRegisteredError,
+  InviteEmailRateLimitedError,
+  type Page,
+  type Repositories,
+} from './types';
 
-const PROFILE_COLUMNS = 'id, organization_id, email, full_name, role, disabled_at, created_at';
+const PROFILE_COLUMNS =
+  'id, organization_id, email, full_name, role, org_role, disabled_at, created_at';
 const ORG_COLUMNS = 'id, name, created_at';
 const AUDIT_COLUMNS =
   'id, organization_id, actor_id, action, target_type, target_id, metadata, created_at';
@@ -19,10 +25,11 @@ async function listPage<T>(
   table: string,
   columns: string,
   { limit, offset }: PaginationQuery,
+  organizationId?: string,
 ): Promise<Page<T>> {
-  const { data, error, count } = await db
-    .from(table)
-    .select(columns, { count: 'exact' })
+  let query = db.from(table).select(columns, { count: 'exact' });
+  if (organizationId !== undefined) query = query.eq('organization_id', organizationId);
+  const { data, error, count } = await query
     .order('created_at', { ascending: false })
     .range(offset, offset + limit - 1);
   if (error) fail(`${table}.list`, error);
@@ -45,6 +52,26 @@ export function createSupabaseRepositories(db: SupabaseClient): Repositories {
     profiles: {
       findById: (id) => findById<Profile>(db, 'profiles', PROFILE_COLUMNS, id),
       list: (page) => listPage<Profile>(db, 'profiles', PROFILE_COLUMNS, page),
+      listByOrganization: (organizationId, page) =>
+        listPage<Profile>(db, 'profiles', PROFILE_COLUMNS, page, organizationId),
+      async countByOrganization(organizationId) {
+        const { count, error } = await db
+          .from('profiles')
+          .select('id', { count: 'exact', head: true })
+          .eq('organization_id', organizationId);
+        if (error) fail('profiles.countByOrganization', error);
+        return count ?? 0;
+      },
+      async countOwners(organizationId) {
+        const { count, error } = await db
+          .from('profiles')
+          .select('id', { count: 'exact', head: true })
+          .eq('organization_id', organizationId)
+          .eq('org_role', 'owner')
+          .is('disabled_at', null);
+        if (error) fail('profiles.countOwners', error);
+        return count ?? 0;
+      },
       async update(id, patch) {
         const { data, error } = await db
           .from('profiles')
@@ -59,6 +86,19 @@ export function createSupabaseRepositories(db: SupabaseClient): Repositories {
     organizations: {
       findById: (id) => findById<Organization>(db, 'organizations', ORG_COLUMNS, id),
       list: (page) => listPage<Organization>(db, 'organizations', ORG_COLUMNS, page),
+      async create(name) {
+        const { data, error } = await db
+          .from('organizations')
+          .insert({ name })
+          .select(ORG_COLUMNS)
+          .single();
+        if (error) fail('organizations.create', error);
+        return data as Organization;
+      },
+      async delete(id) {
+        const { error } = await db.from('organizations').delete().eq('id', id);
+        if (error) fail('organizations.delete', error);
+      },
     },
     auditLog: {
       async insert(entry) {
@@ -66,6 +106,8 @@ export function createSupabaseRepositories(db: SupabaseClient): Repositories {
         if (error) fail('audit_log.insert', error);
       },
       list: (page) => listPage<AuditLogEntry>(db, 'audit_log', AUDIT_COLUMNS, page),
+      listByOrganization: (organizationId, page) =>
+        listPage<AuditLogEntry>(db, 'audit_log', AUDIT_COLUMNS, page, organizationId),
     },
     authAdmin: {
       async setBanned(userId, banned) {
@@ -73,6 +115,22 @@ export function createSupabaseRepositories(db: SupabaseClient): Repositories {
           ban_duration: banned ? BAN_FOREVER : 'none',
         });
         if (error) fail('auth.setBanned', error);
+      },
+      async inviteUser({ email, fullName, redirectTo }) {
+        const { data, error } = await db.auth.admin.inviteUserByEmail(email, {
+          data: fullName ? { full_name: fullName } : {},
+          redirectTo,
+        });
+        if (error) {
+          if (error.code === 'email_exists' || error.code === 'user_already_exists') {
+            throw new EmailAlreadyRegisteredError();
+          }
+          if (error.code === 'over_email_send_rate_limit') {
+            throw new InviteEmailRateLimitedError();
+          }
+          fail('auth.inviteUser', error);
+        }
+        return data.user.id;
       },
     },
   };

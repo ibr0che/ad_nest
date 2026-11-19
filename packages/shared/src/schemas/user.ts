@@ -6,12 +6,18 @@ export const ROLES = ['customer', 'admin'] as const;
 export const roleSchema = z.enum(ROLES);
 export type Role = z.infer<typeof roleSchema>;
 
+/** What a customer may do inside their own organization. Meaningless without one. */
+export const ORG_ROLES = ['owner', 'member'] as const;
+export const orgRoleSchema = z.enum(ORG_ROLES);
+export type OrgRole = z.infer<typeof orgRoleSchema>;
+
 export const profileSchema = z.object({
   id: uuidSchema,
   organization_id: uuidSchema.nullable(),
   email: z.string(),
   full_name: z.string().nullable(),
   role: roleSchema,
+  org_role: orgRoleSchema,
   disabled_at: timestampSchema.nullable(),
   created_at: timestampSchema,
 });
@@ -29,11 +35,36 @@ export const updateUserSchema = z
   .object({
     role: roleSchema.optional(),
     disabled: z.boolean().optional(),
+    org_role: orgRoleSchema.optional(),
   })
   .strict()
-  .refine((value) => value.role !== undefined || value.disabled !== undefined, {
-    message: 'Provide at least one of: role, disabled',
-  });
+  .refine(
+    (value) =>
+      value.role !== undefined || value.disabled !== undefined || value.org_role !== undefined,
+    { message: 'Provide at least one of: role, disabled, org_role' },
+  );
 export type UpdateUserInput = z.infer<typeof updateUserSchema>;
 
 export const userIdParamsSchema = z.object({ id: uuidSchema });
+
+const inviteFields = {
+  email: z
+    .email('Enter a valid email address')
+    .max(254)
+    .transform((value) => value.toLowerCase()),
+  full_name: z.string().trim().min(1).max(120).optional(),
+};
+
+/** POST /org/members/invite. The organization always comes from the caller's profile. */
+export const inviteMemberSchema = z.object(inviteFields).strict();
+export type InviteMemberInput = z.infer<typeof inviteMemberSchema>;
+
+/** POST /admin/users/invite */
+export const adminInviteUserSchema = z
+  .object({ ...inviteFields, organization_id: uuidSchema })
+  .strict();
+export type AdminInviteUserInput = z.infer<typeof adminInviteUserSchema>;
+
+/** PATCH /org/members/:id. Owners only. */
+export const updateMemberSchema = z.object({ org_role: orgRoleSchema }).strict();
+export type UpdateMemberInput = z.infer<typeof updateMemberSchema>;

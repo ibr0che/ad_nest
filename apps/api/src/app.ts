@@ -27,7 +27,7 @@ export function createApp({ env, logger, repos, verifyToken, rateLimit }: AppDep
   app.use(
     cors({
       origin: env.CORS_ORIGIN,
-      methods: ['GET', 'PATCH', 'OPTIONS'],
+      methods: ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'],
       allowedHeaders: ['Authorization', 'Content-Type'],
     }),
   );
@@ -36,7 +36,15 @@ export function createApp({ env, logger, repos, verifyToken, rateLimit }: AppDep
   app.use(express.json({ limit: '100kb' }));
 
   const authenticate = createAuthMiddleware({ verifyToken, profiles: repos.profiles });
-  app.use('/api/v1', createV1Router({ repos, authenticate }));
+  app.use(
+    '/api/v1',
+    createV1Router({
+      repos,
+      authenticate,
+      // Invitation links point at the web app, which is the first allowed origin.
+      webOrigin: env.CORS_ORIGIN[0] ?? 'http://localhost:5173',
+    }),
+  );
 
   app.use(notFoundHandler);
   app.use(createErrorHandler(logger));

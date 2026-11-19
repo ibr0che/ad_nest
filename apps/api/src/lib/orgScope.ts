@@ -13,6 +13,18 @@ export function requireOrganizationId(user: AuthUser): string {
 }
 
 /**
+ * For actions that manage an organization's people. Returns the organization id
+ * of a caller who is an owner of it; everyone else is refused.
+ */
+export function requireOrgOwner(user: AuthUser): string {
+  const organizationId = requireOrganizationId(user);
+  if (user.orgRole !== 'owner') {
+    throw forbidden('Only an owner of this organization can do that');
+  }
+  return organizationId;
+}
+
+/**
  * Guard for any code path that receives an organization id from outside the token
  * (URL, body, related row). Admins may access any organization; customers only their own.
  */

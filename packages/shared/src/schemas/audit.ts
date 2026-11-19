@@ -1,7 +1,15 @@
 import { z } from 'zod';
 import { timestampSchema, uuidSchema } from './common';
 
-export const AUDIT_ACTIONS = ['user.role_changed', 'user.disabled', 'user.enabled'] as const;
+export const AUDIT_ACTIONS = [
+  'user.role_changed',
+  'user.disabled',
+  'user.enabled',
+  'user.invited',
+  'user.org_role_changed',
+  'organization.created',
+  'organization.deleted',
+] as const;
 export const auditActionSchema = z.enum(AUDIT_ACTIONS);
 export type AuditAction = z.infer<typeof auditActionSchema>;
 

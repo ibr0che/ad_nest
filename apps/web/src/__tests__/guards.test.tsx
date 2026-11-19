@@ -26,6 +26,7 @@ function meAs(role: Role): MeResponse {
       email: 'user@example.com',
       full_name: 'Test User',
       role,
+      org_role: 'member',
       disabled_at: null,
       created_at: '2026-01-01T00:00:00.000Z',
     },

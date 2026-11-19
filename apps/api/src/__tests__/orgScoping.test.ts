@@ -28,6 +28,7 @@ const asUser = (p: typeof CUSTOMER_A): AuthUser => ({
   fullName: p.full_name,
   role: p.role,
   organizationId: p.organization_id,
+  orgRole: p.org_role,
 });
 
 describe('GET /org scoping', () => {

@@ -1,0 +1,120 @@
+import { toast } from 'sonner';
+import type { Profile } from '@adnest/shared';
+import { useCurrentUser } from '@/auth/AuthContext';
+import { InviteUserForm } from '@/components/InviteUserForm';
+import { DataState } from '@/components/states';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Separator } from '@/components/ui/separator';
+import { useInviteMember, useOrgMembers, useUpdateMember } from '@/hooks/queries';
+import { errorMessage } from '@/lib/format';
+
+/**
+ * The caller's colleagues. Owners can also invite people and choose who else is an owner;
+ * the API enforces the same rules.
+ */
+export function TeamCard() {
+  const { user: me } = useCurrentUser();
+  const isOwner = me.org_role === 'owner';
+  const members = useOrgMembers({ limit: 100, offset: 0 });
+  const invite = useInviteMember();
+  const updateMember = useUpdateMember();
+
+  function changeRole(member: Profile) {
+    const org_role = member.org_role === 'owner' ? 'member' : 'owner';
+    updateMember.mutate(
+      { id: member.id, input: { org_role } },
+      {
+        onSuccess: () =>
+          toast.success(
+            `${member.full_name ?? member.email} is now ${org_role === 'owner' ? 'an owner' : 'a member'}`,
+          ),
+        onError: (error) => toast.error(errorMessage(error)),
+      },
+    );
+  }
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Team</CardTitle>
+        <CardDescription>
+          Everyone here can use this organization&apos;s account. Owners can invite people and
+          choose other owners.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-6">
+        <DataState
+          query={members}
+          loadingRows={2}
+          isEmpty={(page) => page.data.length === 0}
+          empty={{ title: 'No team members yet' }}
+        >
+          {(page) => (
+            <ul className="divide-y">
+              {page.data.map((member) => {
+                const isSelf = member.id === me.id;
+                return (
+                  <li
+                    key={member.id}
+                    className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-2"
+                  >
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-medium">
+                        {member.full_name ?? member.email}
+                        {isSelf ? (
+                          <span className="ml-2 text-xs font-normal text-muted-foreground">
+                            (you)
+                          </span>
+                        ) : null}
+                      </p>
+                      {member.full_name ? (
+                        <p className="truncate text-xs text-muted-foreground">{member.email}</p>
+                      ) : null}
+                    </div>
+                    <div className="flex items-center gap-2">
+                      {member.disabled_at ? <Badge variant="destructive">Disabled</Badge> : null}
+                      <Badge variant={member.org_role === 'owner' ? 'default' : 'secondary'}>
+                        {member.org_role === 'owner' ? 'Owner' : 'Member'}
+                      </Badge>
+                      {isOwner && !isSelf ? (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          disabled={updateMember.isPending}
+                          aria-label={`${member.org_role === 'owner' ? 'Make member' : 'Make owner'}: ${member.email}`}
+                          onClick={() => changeRole(member)}
+                        >
+                          {member.org_role === 'owner' ? 'Make member' : 'Make owner'}
+                        </Button>
+                      ) : null}
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </DataState>
+        <Separator />
+        {isOwner ? (
+          <div className="space-y-3">
+            <div>
+              <p className="text-sm font-medium">Invite a team member</p>
+              <p className="text-sm text-muted-foreground">
+                They get an email with a link to choose a password, and join as a member.
+              </p>
+            </div>
+            <InviteUserForm
+              onInvite={({ email, full_name }) => invite.mutateAsync({ email, full_name })}
+            />
+          </div>
+        ) : (
+          <p className="text-sm text-muted-foreground">
+            Only an owner can invite people. Ask an owner of your organization to add them.
+          </p>
+        )}
+      </CardContent>
+    </Card>
+  );
+}

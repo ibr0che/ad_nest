@@ -14,7 +14,8 @@
     "lint": "eslint . && prettier --check .",
     "format": "prettier --write .",
     "db:migrate": "supabase db push --remote",
-    "db:seed": "pnpm --filter @adnest/api seed"
+    "db:seed": "pnpm --filter @adnest/api seed",
+    "test:db": "supabase test db"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
