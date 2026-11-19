@@ -154,26 +154,35 @@ Sign in as the seeded admin to reach `/admin`, or create an account at `/signup`
 All routes are under `/api/v1`. Errors always look like
 `{ "error": { "code": "...", "message": "..." } }`.
 
-| Method   | Path                       | Access    | Notes                                                        |
-| -------- | -------------------------- | --------- | ------------------------------------------------------------ |
-| `GET`    | `/health`                  | Public    |                                                              |
-| `GET`    | `/me`                      | Signed in | Current user, role and organization                          |
-| `GET`    | `/org`                     | Signed in | The caller's own organization                                |
-| `GET`    | `/org/members`             | Signed in | Everyone in the caller's organization. `?limit=&offset=`     |
-| `POST`   | `/org/members/invite`      | Owner     | Body: `{ "email": string, "full_name"?: string }`            |
-| `PATCH`  | `/org/members/:id`         | Owner     | Body: `{ "org_role": "owner" \| "member" }`                  |
-| `GET`    | `/org/activity`            | Signed in | The caller's organization's audit history. `?limit=&offset=` |
-| `GET`    | `/admin/organizations`     | Admin     | `?limit=&offset=`                                            |
-| `POST`   | `/admin/organizations`     | Admin     | Body: `{ "name": string }`                                   |
-| `DELETE` | `/admin/organizations/:id` | Admin     | Only when the organization has no users (otherwise `409`)    |
-| `GET`    | `/admin/users`             | Admin     | `?limit=&offset=`                                            |
-| `POST`   | `/admin/users/invite`      | Admin     | Body: `{ "email", "full_name"?, "organization_id" }`         |
-| `PATCH`  | `/admin/users/:id`         | Admin     | Body: `{ "role"?, "disabled"?, "org_role"? }`                |
-| `GET`    | `/admin/audit-log`         | Admin     | `?limit=&offset=`                                            |
+| Method   | Path                       | Access    | Notes                                                                                   |
+| -------- | -------------------------- | --------- | --------------------------------------------------------------------------------------- |
+| `GET`    | `/health`                  | Public    |                                                                                         |
+| `GET`    | `/me`                      | Signed in | Current user, role and organization                                                     |
+| `GET`    | `/org`                     | Signed in | The caller's own organization                                                           |
+| `GET`    | `/org/members`             | Signed in | Everyone in the caller's organization. `?limit=&offset=`                                |
+| `POST`   | `/org/members/invite`      | Owner     | Body: `{ "email": string, "full_name"?: string }`                                       |
+| `PATCH`  | `/org/members/:id`         | Owner     | Body: `{ "org_role": "owner" \| "member" }`                                             |
+| `GET`    | `/org/activity`            | Signed in | The caller's organization's audit history. `?limit=&offset=`                            |
+| `GET`    | `/org/budget`              | Signed in | The caller's organization's budget settings                                             |
+| `PUT`    | `/org/budget`              | Owner     | Body: `{ "currency", "monthly_budget_micros", "daily_cap_micros", "alert_thresholds" }` |
+| `GET`    | `/admin/organizations`     | Admin     | `?limit=&offset=`                                                                       |
+| `POST`   | `/admin/organizations`     | Admin     | Body: `{ "name": string }`                                                              |
+| `DELETE` | `/admin/organizations/:id` | Admin     | Only when the organization has no users (otherwise `409`)                               |
+| `GET`    | `/admin/users`             | Admin     | `?limit=&offset=`                                                                       |
+| `POST`   | `/admin/users/invite`      | Admin     | Body: `{ "email", "full_name"?, "organization_id" }`                                    |
+| `PATCH`  | `/admin/users/:id`         | Admin     | Body: `{ "role"?, "disabled"?, "org_role"? }`                                           |
+| `GET`    | `/admin/audit-log`         | Admin     | `?limit=&offset=`                                                                       |
 
 `PATCH /admin/users/:id` writes one `audit_log` entry per actual change. Disabling a user bans
 them in Supabase Auth and flags their profile, so tokens already issued stop working on the
 next request. Admins cannot change their own role or access.
+
+**Budget.** Each organization has one set of budget settings (table `budget_settings`): a
+currency, an optional monthly budget, an optional daily cap, and up to five alert levels
+(percentages of the monthly budget). Amounts are integers in micros (1,000,000 = one unit of
+the currency) and `null` means no limit. Every member can read them; only an owner can change
+them, and each change writes a `budget.updated` audit entry with the before and after values.
+Nothing enforces these limits yet, because no ad account can be connected yet.
 
 **Owners and members.** Besides the platform role (`customer` / `admin`), every profile has
 an `org_role` that applies inside its organization:
@@ -210,8 +219,10 @@ Every write (role change, access change, invitation, organization created or del
   role, including the service role.
 - **Signup trigger** — creates a `profiles` row for each new auth user, always as `customer`.
   A person who registers at `/signup` gets a brand-new organization named from the form. Joining
-  an _existing_ organization is only possible through `app_metadata`, which only the service
-  role can set, so nobody can sign themselves into another tenant. Admins are never created by
+  an _existing_ organization only happens through an invitation: the API places the new
+  profile in the organization itself, using the service role, so nobody can sign themselves
+  into another tenant. (Supabase Auth applies `app_metadata` after the row is inserted, so the
+  trigger cannot be used for this.) Admins are never created by
   sign-up; the seed script or another admin promotes them.
 - **Row Level Security** — enabled on all three tables. Signed-in users can read their own
   organization, the profiles in it and its audit entries; admins can read everything; nobody

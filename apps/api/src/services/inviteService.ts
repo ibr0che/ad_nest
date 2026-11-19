@@ -1,9 +1,10 @@
 import type { Profile } from '@adnest/shared';
-import { conflict, forbidden, notFound, rateLimited } from '../lib/errors';
+import { badRequest, conflict, forbidden, notFound, rateLimited } from '../lib/errors';
 import { assertOrgAccess } from '../lib/orgScope';
 import {
   EmailAlreadyRegisteredError,
   InviteEmailRateLimitedError,
+  InviteEmailRejectedError,
   type Repositories,
 } from '../repositories/types';
 import type { AuthUser } from '../types/auth';
@@ -44,6 +45,13 @@ export function createInviteService(
       } catch (error) {
         if (error instanceof EmailAlreadyRegisteredError) {
           throw conflict('That email address already has an account');
+        }
+        if (error instanceof InviteEmailRejectedError) {
+          throw badRequest(
+            error.reason === 'invalid'
+              ? 'That email address cannot receive mail. Check it for typos.'
+              : 'Invitations cannot be emailed to that address yet. Until a custom email (SMTP) provider is set up in Supabase, only your own Supabase team can receive them.',
+          );
         }
         if (error instanceof InviteEmailRateLimitedError) {
           throw rateLimited('Too many invitation emails were sent recently. Try again later.');

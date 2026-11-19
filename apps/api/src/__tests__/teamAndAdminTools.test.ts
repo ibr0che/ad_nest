@@ -242,6 +242,24 @@ describe('POST /org/members/invite', () => {
     expect(ctx.auditEntries).toHaveLength(0);
   });
 
+  it.each(['invalid', 'not_authorized'] as const)(
+    'returns a clear 400, not a 500, when the email provider refuses the address (%s)',
+    async (reason) => {
+      ctx.inviteBehaviour.rejected = reason;
+      const before = ctx.profiles.size;
+      const res = await request(ctx.app)
+        .post('/api/v1/org/members/invite')
+        .set(await as(CUSTOMER_A.id))
+        .send({ email: 'colleague@example.com' });
+
+      expect(res.status).toBe(400);
+      expect(res.body.error.code).toBe('validation_error');
+      expect(res.body.error.message).toMatch(reason === 'invalid' ? /typos/ : /SMTP/);
+      expect(ctx.profiles.size).toBe(before);
+      expect(ctx.auditEntries).toHaveLength(0);
+    },
+  );
+
   it('a user with no organization cannot invite anyone', async () => {
     for (const userId of [ORPHAN_CUSTOMER.id, ADMIN.id]) {
       const res = await request(ctx.app)

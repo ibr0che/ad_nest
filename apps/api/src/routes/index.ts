@@ -5,6 +5,7 @@ import { createMeController } from '../controllers/meController';
 import { requireRole } from '../middleware/requireRole';
 import type { Repositories } from '../repositories/types';
 import { createAdminService } from '../services/adminService';
+import { createBudgetService } from '../services/budgetService';
 import { createInviteService } from '../services/inviteService';
 import { createMeService } from '../services/meService';
 import { createOrganizationService } from '../services/organizationService';
@@ -23,6 +24,7 @@ export function createV1Router({ repos, authenticate, webOrigin }: Deps): Router
     me: createMeService(repos),
     organizations: createOrganizationService(repos),
     invites,
+    budgets: createBudgetService(repos),
   });
   const admin = createAdminController(createAdminService(repos), invites);
 
@@ -39,6 +41,8 @@ export function createV1Router({ repos, authenticate, webOrigin }: Deps): Router
   router.post('/org/members/invite', me.inviteMember);
   router.patch('/org/members/:id', me.updateMember);
   router.get('/org/activity', me.listActivity);
+  router.get('/org/budget', me.getBudget);
+  router.put('/org/budget', me.updateBudget);
 
   const adminRouter = Router();
   adminRouter.use(requireRole('admin'));

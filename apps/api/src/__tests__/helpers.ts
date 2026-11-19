@@ -1,11 +1,18 @@
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from 'jose';
 import pino from 'pino';
-import type { AuditLogEntry, NewAuditLogEntry, Organization, Profile } from '@adnest/shared';
+import type {
+  AuditLogEntry,
+  BudgetSettings,
+  NewAuditLogEntry,
+  Organization,
+  Profile,
+} from '@adnest/shared';
 import { createApp } from '../app';
 import { createTokenVerifier } from '../lib/tokenVerifier';
 import {
   EmailAlreadyRegisteredError,
   InviteEmailRateLimitedError,
+  InviteEmailRejectedError,
   type Repositories,
 } from '../repositories/types';
 
@@ -78,9 +85,13 @@ export function createFakeRepos() {
   );
   const organizations = new Map([ORG_A, ORG_B].map((o) => [o.id, o]));
   const auditEntries: NewAuditLogEntry[] = [];
+  const budgets = new Map<string, BudgetSettings>();
   const inviteCalls: Array<{ email: string; fullName?: string; redirectTo: string }> = [];
   /** Set to make the next invite fail the way the email provider would. */
-  const inviteBehaviour = { rateLimited: false };
+  const inviteBehaviour: { rateLimited: boolean; rejected: 'invalid' | 'not_authorized' | null } = {
+    rateLimited: false,
+    rejected: null,
+  };
   let nextId = 1;
   const newId = () => `99999999-9999-4999-8999-${String(nextId++).padStart(12, '0')}`;
   const toEntry = (entry: NewAuditLogEntry, index: number): AuditLogEntry => ({
@@ -150,12 +161,26 @@ export function createFakeRepos() {
           query,
         ),
     },
+    budgets: {
+      findByOrganization: async (organizationId) => budgets.get(organizationId) ?? null,
+      upsert: async (organizationId, settings, updatedBy) => {
+        const saved: BudgetSettings = {
+          organization_id: organizationId,
+          ...settings,
+          updated_by: updatedBy,
+          updated_at: '2026-05-01T00:00:00.000Z',
+        };
+        budgets.set(organizationId, saved);
+        return saved;
+      },
+    },
     authAdmin: {
       setBanned: async (userId, banned) => {
         banCalls.push({ userId, banned });
       },
       inviteUser: async (input) => {
         if (inviteBehaviour.rateLimited) throw new InviteEmailRateLimitedError();
+        if (inviteBehaviour.rejected) throw new InviteEmailRejectedError(inviteBehaviour.rejected);
         if ([...profiles.values()].some((p) => p.email === input.email)) {
           throw new EmailAlreadyRegisteredError();
         }
@@ -177,6 +202,7 @@ export function createFakeRepos() {
     profiles,
     organizations,
     auditEntries,
+    budgets,
     banCalls,
     inviteCalls,
     inviteBehaviour,

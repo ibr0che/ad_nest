@@ -45,6 +45,45 @@ insert into public.audit_log (organization_id, actor_id, action, target_type) va
    'user.invited', 'user'),
   (null, 'cccccccc-0000-4000-8000-000000000001', 'user.role_changed', 'user');
 
+insert into public.budget_settings (organization_id, monthly_budget_micros, alert_thresholds) values
+  ('11111111-1111-4111-8111-111111111111', 1000000000, '{50,90}'),
+  ('22222222-2222-4222-8222-222222222222', 2000000000, '{}');
+
+-- ---------------------------------------------------------------------------
+-- Budget settings reject impossible values, whoever writes them
+-- ---------------------------------------------------------------------------
+select throws_ok(
+  $$ update public.budget_settings set daily_cap_micros = 5000000000
+      where organization_id = '11111111-1111-4111-8111-111111111111' $$,
+  '23514',
+  null,
+  'a daily cap cannot exceed the monthly budget'
+);
+
+select throws_ok(
+  $$ update public.budget_settings set monthly_budget_micros = 0
+      where organization_id = '22222222-2222-4222-8222-222222222222' $$,
+  '23514',
+  null,
+  'a budget cannot be zero'
+);
+
+select throws_ok(
+  $$ update public.budget_settings set alert_thresholds = '{101}'
+      where organization_id = '11111111-1111-4111-8111-111111111111' $$,
+  '23514',
+  null,
+  'an alert level cannot be above 100 percent'
+);
+
+select throws_ok(
+  $$ update public.budget_settings set monthly_budget_micros = null
+      where organization_id = '11111111-1111-4111-8111-111111111111' $$,
+  '23514',
+  null,
+  'alert levels need a monthly budget'
+);
+
 -- ---------------------------------------------------------------------------
 -- Sign-up trigger
 -- ---------------------------------------------------------------------------
@@ -230,6 +269,34 @@ select throws_ok(
   'customers cannot delete profiles'
 );
 
+select results_eq(
+  $$ select organization_id from public.budget_settings $$,
+  $$ values ('11111111-1111-4111-8111-111111111111'::uuid) $$,
+  'customer A sees only their own organization''s budget'
+);
+
+select throws_ok(
+  $$ update public.budget_settings set monthly_budget_micros = 9000000000 $$,
+  '42501',
+  null,
+  'customers cannot change a budget directly'
+);
+
+select throws_ok(
+  $$ insert into public.budget_settings (organization_id)
+      values ('22222222-2222-4222-8222-222222222222') $$,
+  '42501',
+  null,
+  'customers cannot create budget settings directly'
+);
+
+select throws_ok(
+  $$ delete from public.budget_settings $$,
+  '42501',
+  null,
+  'customers cannot delete budget settings'
+);
+
 -- ---------------------------------------------------------------------------
 -- Customer in Org B sees the mirror image
 -- ---------------------------------------------------------------------------
@@ -273,6 +340,13 @@ select ok(
 );
 
 select ok(
+  (select count(*) from public.budget_settings
+    where organization_id in ('11111111-1111-4111-8111-111111111111',
+                              '22222222-2222-4222-8222-222222222222')) = 2,
+  'an admin sees every organization''s budget'
+);
+
+select ok(
   (select count(*) from public.audit_log where organization_id is null) >= 1,
   'an admin sees audit entries that belong to no organization'
 );
@@ -308,6 +382,11 @@ select is_empty(
 select is_empty(
   $$ select 1 from public.audit_log $$,
   'a disabled customer cannot read any audit entries'
+);
+
+select is_empty(
+  $$ select 1 from public.budget_settings $$,
+  'a disabled customer cannot read any budget'
 );
 
 select set_config(
@@ -347,6 +426,13 @@ select throws_ok(
   '42501',
   null,
   'anonymous visitors cannot read the audit log'
+);
+
+select throws_ok(
+  $$ select 1 from public.budget_settings $$,
+  '42501',
+  null,
+  'anonymous visitors cannot read budgets'
 );
 
 reset role;

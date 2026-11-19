@@ -3,6 +3,7 @@ import type {
   AdminInviteUserInput,
   CreateOrganizationInput,
   InviteMemberInput,
+  UpdateBudgetSettingsInput,
   UpdateMemberInput,
   UpdateUserInput,
 } from '@adnest/shared';
@@ -13,6 +14,7 @@ export const queryKeys = {
   org: ['org'] as const,
   orgMembers: (page: PageParams) => ['org', 'members', page] as const,
   orgActivity: (page: PageParams) => ['org', 'activity', page] as const,
+  orgBudget: ['org', 'budget'] as const,
   adminOrganizations: (page: PageParams) => ['admin', 'organizations', page] as const,
   adminUsers: (page: PageParams) => ['admin', 'users', page] as const,
   adminAuditLog: (page: PageParams) => ['admin', 'audit-log', page] as const,
@@ -76,6 +78,19 @@ export function useOrgActivity(page: PageParams) {
     queryKey: queryKeys.orgActivity(page),
     queryFn: () => api.org.listActivity(page),
     placeholderData: keepPreviousData,
+  });
+}
+
+export function useBudget() {
+  return useQuery({ queryKey: queryKeys.orgBudget, queryFn: api.org.getBudget });
+}
+
+export function useUpdateBudget() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (input: UpdateBudgetSettingsInput) => api.org.updateBudget(input),
+    // Refreshes the budget and the activity log.
+    onSuccess: () => client.invalidateQueries({ queryKey: ['org'] }),
   });
 }
 

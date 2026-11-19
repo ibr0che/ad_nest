@@ -21,7 +21,30 @@ const ACTION_LABELS: Record<string, string> = {
   'user.disabled': 'Access disabled',
   'user.enabled': 'Access restored',
   'organization.created': 'Organization created',
+  'budget.updated': 'Budget changed',
 };
+
+const BUDGET_FIELD_LABELS: Record<string, string> = {
+  currency: 'currency',
+  monthly_budget_micros: 'monthly budget',
+  daily_cap_micros: 'daily cap',
+  alert_thresholds: 'alert levels',
+};
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null;
+
+/** Which budget settings differ between the entry's before and after. */
+function changedBudgetFields(entry: AuditLogEntry): string {
+  const { from, to } = entry.metadata;
+  if (!isRecord(from) || !isRecord(to)) return '—';
+  const changed = Object.entries(BUDGET_FIELD_LABELS)
+    .filter(([key]) => JSON.stringify(from[key]) !== JSON.stringify(to[key]))
+    .map(([, label]) => label);
+  if (changed.length === 0) return '—';
+  const text = changed.join(', ');
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
 
 /** Plain-language detail for an entry, using names from the team list where possible. */
 function describeEntry(entry: AuditLogEntry, members: Profile[]): string {
@@ -34,6 +57,7 @@ function describeEntry(entry: AuditLogEntry, members: Profile[]): string {
     }
     return who;
   }
+  if (entry.target_type === 'budget') return changedBudgetFields(entry);
   const name = entry.metadata.name;
   return typeof name === 'string' ? name : '—';
 }
@@ -56,14 +80,15 @@ export function ActivityPage() {
     <>
       <PageHeader
         title="Activity"
-        description="A permanent record of changes to your organization and team."
+        description="A permanent record of changes to your organization, team and budget."
       />
       <DataState
         query={activity}
         isEmpty={(page) => page.data.length === 0}
         empty={{
           title: 'No activity yet',
-          description: 'Invitations and changes to your team appear here as they happen.',
+          description:
+            'Invitations and changes to your team and budget appear here as they happen.',
         }}
       >
         {(page) => (

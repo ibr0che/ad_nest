@@ -1,7 +1,7 @@
-import type { ReactNode } from 'react';
 import { useTheme } from '@/components/theme-provider';
 import { toast } from 'sonner';
 import { useAuth, useCurrentUser } from '@/auth/AuthContext';
+import { Detail } from '@/components/Detail';
 import { NewPasswordForm } from '@/components/NewPasswordForm';
 import { PageHeader } from '@/components/PageHeader';
 import { TeamCard } from '@/components/TeamCard';
@@ -15,15 +15,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-
-function Detail({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div className="flex items-baseline justify-between gap-4 py-2 text-sm">
-      <dt className="shrink-0 text-muted-foreground">{label}</dt>
-      <dd className="min-w-0 truncate text-right font-medium">{children}</dd>
-    </div>
-  );
-}
 
 export function SettingsPage() {
   const { signOut } = useAuth();

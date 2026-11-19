@@ -12,6 +12,7 @@ export class AppError extends Error {
   }
 }
 
+export const badRequest = (message: string) => new AppError(400, ERROR_CODES.validation, message);
 export const unauthorized = (message = 'Authentication required') =>
   new AppError(401, ERROR_CODES.unauthorized, message);
 export const forbidden = (message = 'You do not have access to this resource') =>

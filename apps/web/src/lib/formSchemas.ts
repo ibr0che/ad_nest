@@ -1,4 +1,6 @@
 import { z } from 'zod';
+import { MAX_BUDGET_MICROS, currencySchema } from '@adnest/shared';
+import { inputToMicros } from './money';
 
 const email = z.email('Enter a valid email address');
 
@@ -45,6 +47,40 @@ export const inviteSchema = z.object({
   organizationId: z.string(),
 });
 export type InviteValues = z.infer<typeof inviteSchema>;
+
+/** An amount field: empty means "no limit". */
+const amountText = z.string().superRefine((text, ctx) => {
+  const micros = inputToMicros(text);
+  if (micros === null) return;
+  if (Number.isNaN(micros)) {
+    ctx.addIssue({ code: 'custom', message: 'Enter an amount like 1500 or 1500.50' });
+  } else if (micros <= 0) {
+    ctx.addIssue({ code: 'custom', message: 'Enter an amount greater than zero' });
+  } else if (micros > MAX_BUDGET_MICROS) {
+    ctx.addIssue({ code: 'custom', message: 'That amount is too large' });
+  }
+});
+
+export const budgetFormSchema = z
+  .object({
+    currency: currencySchema,
+    monthlyBudget: amountText,
+    dailyCap: amountText,
+    alertThresholds: z.array(z.number()),
+  })
+  .refine(
+    (values) => {
+      const monthly = inputToMicros(values.monthlyBudget);
+      const daily = inputToMicros(values.dailyCap);
+      // Invalid amounts are reported on their own field.
+      if (monthly === null || daily === null || Number.isNaN(monthly) || Number.isNaN(daily)) {
+        return true;
+      }
+      return daily <= monthly;
+    },
+    { path: ['dailyCap'], message: 'The daily cap cannot be higher than the monthly budget' },
+  );
+export type BudgetFormValues = z.infer<typeof budgetFormSchema>;
 
 export const newPasswordSchema = z
   .object({

@@ -27,7 +27,7 @@ export function createApp({ env, logger, repos, verifyToken, rateLimit }: AppDep
   app.use(
     cors({
       origin: env.CORS_ORIGIN,
-      methods: ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'],
+      methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
       allowedHeaders: ['Authorization', 'Content-Type'],
     }),
   );

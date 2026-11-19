@@ -1,6 +1,5 @@
 import { Navigate, type RouteObject } from 'react-router';
 import { PublicOnly, RequireAuth, RequireRole, RoleHomeRedirect } from '@/auth/guards';
-import { ComingSoon } from '@/components/ComingSoon';
 import { AdminLayout } from '@/layouts/AdminLayout';
 import { CustomerLayout } from '@/layouts/CustomerLayout';
 import { PublicLayout } from '@/layouts/PublicLayout';
@@ -8,6 +7,10 @@ import { AuditLogPage } from '@/pages/admin/AuditLogPage';
 import { OrganizationsPage } from '@/pages/admin/OrganizationsPage';
 import { UsersPage } from '@/pages/admin/UsersPage';
 import { ActivityPage } from '@/pages/customer/ActivityPage';
+import { ApprovalsPage } from '@/pages/customer/ApprovalsPage';
+import { BudgetPage } from '@/pages/customer/BudgetPage';
+import { CampaignsPage } from '@/pages/customer/CampaignsPage';
+import { ConnectionsPage } from '@/pages/customer/ConnectionsPage';
 import { OverviewPage } from '@/pages/customer/OverviewPage';
 import { SettingsPage } from '@/pages/customer/SettingsPage';
 import { NotFoundPage } from '@/pages/NotFoundPage';
@@ -47,10 +50,10 @@ export const routes: RouteObject[] = [
             element: <CustomerLayout />,
             children: [
               { index: true, element: <OverviewPage /> },
-              { path: 'campaigns', element: <ComingSoon title="Campaigns" /> },
-              { path: 'budget', element: <ComingSoon title="Budget" /> },
-              { path: 'connections', element: <ComingSoon title="Connections" /> },
-              { path: 'approvals', element: <ComingSoon title="Approvals" /> },
+              { path: 'campaigns', element: <CampaignsPage /> },
+              { path: 'budget', element: <BudgetPage /> },
+              { path: 'connections', element: <ConnectionsPage /> },
+              { path: 'approvals', element: <ApprovalsPage /> },
               { path: 'activity', element: <ActivityPage /> },
               { path: 'settings', element: <SettingsPage /> },
             ],

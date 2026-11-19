@@ -2,6 +2,7 @@ import type { z } from 'zod';
 import {
   apiErrorSchema,
   auditLogEntrySchema,
+  budgetSettingsSchema,
   listResponseSchema,
   meResponseSchema,
   organizationSchema,
@@ -9,6 +10,7 @@ import {
   type AdminInviteUserInput,
   type CreateOrganizationInput,
   type InviteMemberInput,
+  type UpdateBudgetSettingsInput,
   type UpdateMemberInput,
   type UpdateUserInput,
 } from '@adnest/shared';
@@ -44,7 +46,7 @@ export function createApiClient(options: {
   const doFetch = options.fetch ?? ((...args: Parameters<typeof fetch>) => fetch(...args));
 
   type Init = {
-    method?: 'GET' | 'POST' | 'PATCH' | 'DELETE';
+    method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
     body?: unknown;
     query?: Record<string, number>;
   };
@@ -117,6 +119,9 @@ export function createApiClient(options: {
         }),
       listActivity: (page: PageParams) =>
         request('/org/activity', listResponseSchema(auditLogEntrySchema), { query: page }),
+      getBudget: () => request('/org/budget', budgetSettingsSchema),
+      updateBudget: (input: UpdateBudgetSettingsInput) =>
+        request('/org/budget', budgetSettingsSchema, { method: 'PUT', body: input }),
     },
     admin: {
       listOrganizations: (page: PageParams) =>
