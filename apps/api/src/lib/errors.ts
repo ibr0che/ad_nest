@@ -1,0 +1,23 @@
+import { ERROR_CODES, type ErrorCode } from '@adnest/shared';
+
+/** An error that is safe to show to API clients. */
+export class AppError extends Error {
+  constructor(
+    public readonly status: number,
+    public readonly code: ErrorCode,
+    message: string,
+  ) {
+    super(message);
+    this.name = 'AppError';
+  }
+}
+
+export const unauthorized = (message = 'Authentication required') =>
+  new AppError(401, ERROR_CODES.unauthorized, message);
+export const forbidden = (message = 'You do not have access to this resource') =>
+  new AppError(403, ERROR_CODES.forbidden, message);
+export const accountDisabled = () =>
+  new AppError(403, ERROR_CODES.accountDisabled, 'This account has been disabled');
+export const notFound = (message = 'Resource not found') =>
+  new AppError(404, ERROR_CODES.notFound, message);
+export const conflict = (message: string) => new AppError(409, ERROR_CODES.conflict, message);

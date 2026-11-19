@@ -1,0 +1,28 @@
+import { z } from 'zod';
+import { timestampSchema, uuidSchema } from './common';
+
+export const AUDIT_ACTIONS = ['user.role_changed', 'user.disabled', 'user.enabled'] as const;
+export const auditActionSchema = z.enum(AUDIT_ACTIONS);
+export type AuditAction = z.infer<typeof auditActionSchema>;
+
+export const auditLogEntrySchema = z.object({
+  id: uuidSchema,
+  organization_id: uuidSchema.nullable(),
+  actor_id: uuidSchema.nullable(),
+  action: z.string(),
+  target_type: z.string(),
+  target_id: z.string().nullable(),
+  metadata: z.record(z.string(), z.unknown()),
+  created_at: timestampSchema,
+});
+export type AuditLogEntry = z.infer<typeof auditLogEntrySchema>;
+
+/** What the API writes; id and created_at are set by the database. */
+export type NewAuditLogEntry = {
+  organization_id: string | null;
+  actor_id: string;
+  action: AuditAction;
+  target_type: string;
+  target_id: string | null;
+  metadata: Record<string, unknown>;
+};
