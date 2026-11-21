@@ -9,6 +9,13 @@ features yet.
 - **`packages/shared`** — zod schemas and TypeScript types used by both apps
 - **`supabase/migrations`** — Postgres schema, Row Level Security and triggers
 
+## Shopify setup status
+
+AdNest's Shopify developer app has been registered. See the
+[Shopify developer handoff](docs/shopify-setup.md) for its dashboard link, current
+configuration, and remaining integration work. Registration does not connect stores;
+the Connections page is still a placeholder.
+
 ## How it fits together
 
 ```
