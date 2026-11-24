@@ -1,39 +1,198 @@
+import { useEffect, useState } from 'react';
 import { MegaphoneIcon, ShoppingBagIcon, type LucideIcon } from 'lucide-react';
+import { useSearchParams } from 'react-router';
+import { toast } from 'sonner';
+import type { Connection, ConnectionProvider } from '@adnest/shared';
 import { useCurrentUser } from '@/auth/AuthContext';
+import { FormError, FormSuccess } from '@/components/FormField';
 import { PageHeader } from '@/components/PageHeader';
+import { ShopifyConnect, ShopifyDetails } from '@/components/ShopifyConnection';
+import { DataState } from '@/components/states';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import {
+  useConnections,
+  useDisconnectGoogleAds,
+  useSelectGoogleAdsAccount,
+  useStartGoogleAds,
+} from '@/hooks/queries';
+import { errorMessage, formatDate } from '@/lib/format';
 
 type ConnectionOption = {
-  id: string;
+  provider: ConnectionProvider;
   name: string;
   description: string;
   icon: LucideIcon;
 };
 
-/**
- * The accounts an organization will be able to link. These are placeholders:
- * nothing can be connected yet, and nothing is stored when the page is used.
- */
+/** The accounts an organization can link. Which ones this server can link comes from the API. */
 export const CONNECTION_OPTIONS: ConnectionOption[] = [
   {
-    id: 'google-ads',
+    provider: 'google_ads',
     name: 'Google Ads',
     description: 'Link your ad account so campaigns, spend and results can be managed here.',
     icon: MegaphoneIcon,
   },
   {
-    id: 'shopify',
+    provider: 'shopify',
     name: 'Shopify',
     description: 'Link your store so products and orders can inform your advertising.',
     icon: ShoppingBagIcon,
   },
 ];
 
+/** What the API reports after the round trip to the provider, as `?<provider>=<outcome>`. */
+const OUTCOME_MESSAGES: Record<string, Record<string, { ok: boolean; text: string }>> = {
+  google_ads: {
+    connected: { ok: true, text: 'Google Ads is connected.' },
+    denied: { ok: false, text: 'Google Ads was not connected because access was not granted.' },
+    no_accounts: {
+      ok: false,
+      text: 'That Google sign-in has no Google Ads accounts. Sign in with one that does.',
+    },
+    failed: { ok: false, text: 'Google Ads could not be connected. Please try again.' },
+  },
+  shopify: {
+    connected: { ok: true, text: 'Shopify is connected. Sync it to bring in your products.' },
+    denied: { ok: false, text: 'Shopify was not connected because access was not approved.' },
+    failed: { ok: false, text: 'Shopify could not be connected. Please try again.' },
+  },
+};
+const OUTCOME_PARAMS = Object.keys(OUTCOME_MESSAGES);
+
+/** 1234567890 -> 123-456-7890, the way Google Ads shows account ids. */
+const formatAccountId = (id: string) =>
+  id.length === 10 ? `${id.slice(0, 3)}-${id.slice(3, 6)}-${id.slice(6)}` : id;
+
+/** Shown once, then removed from the address so a reload does not repeat it. */
+function useConnectOutcome() {
+  const [params, setParams] = useSearchParams();
+  const [outcome] = useState(() => {
+    for (const name of OUTCOME_PARAMS) {
+      const message = OUTCOME_MESSAGES[name]?.[params.get(name) ?? ''];
+      if (message) return message;
+    }
+    return null;
+  });
+  useEffect(() => {
+    if (OUTCOME_PARAMS.some((name) => params.has(name))) {
+      const next = new URLSearchParams(params);
+      for (const name of OUTCOME_PARAMS) next.delete(name);
+      setParams(next, { replace: true });
+    }
+  }, [params, setParams]);
+  return outcome;
+}
+
+function GoogleAdsDetails({ connection, isOwner }: { connection: Connection; isOwner: boolean }) {
+  const selectAccount = useSelectGoogleAdsAccount();
+  const disconnect = useDisconnectGoogleAds();
+  const [confirming, setConfirming] = useState(false);
+  const choices = connection.pending_account_ids;
+
+  function choose(customerId: string) {
+    selectAccount.mutate(customerId, {
+      onSuccess: () => toast.success(`Using account ${formatAccountId(customerId)}`),
+      onError: (error) => toast.error(errorMessage(error)),
+    });
+  }
+
+  function confirmDisconnect() {
+    disconnect.mutate(undefined, {
+      onSuccess: () => toast.success('Google Ads disconnected'),
+      onError: (error) => toast.error(errorMessage(error)),
+      onSettled: () => setConfirming(false),
+    });
+  }
+
+  return (
+    <div className="w-full space-y-3">
+      <p className="text-sm text-muted-foreground">
+        {connection.external_account_id
+          ? `Account ${formatAccountId(connection.external_account_id)}`
+          : 'No account chosen yet'}{' '}
+        · linked {formatDate(connection.connected_at)}
+      </p>
+      {choices.length > 1 ? (
+        <fieldset disabled={!isOwner || selectAccount.isPending} className="space-y-2">
+          <legend className="text-sm font-medium">
+            {isOwner
+              ? 'This sign-in can reach several accounts. Choose the one to use:'
+              : 'An owner chooses which account is used:'}
+          </legend>
+          {choices.map((id) => (
+            <label key={id} className="flex items-center gap-2 text-sm">
+              <input
+                type="radio"
+                name="google-ads-account"
+                className="size-4 accent-primary"
+                checked={connection.external_account_id === id}
+                onChange={() => choose(id)}
+              />
+              {formatAccountId(id)}
+            </label>
+          ))}
+        </fieldset>
+      ) : null}
+      {isOwner ? (
+        <Button variant="outline" size="sm" onClick={() => setConfirming(true)}>
+          Disconnect
+        </Button>
+      ) : null}
+
+      <AlertDialog open={confirming} onOpenChange={setConfirming}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Disconnect Google Ads?</AlertDialogTitle>
+            <AlertDialogDescription>
+              AdNest loses access to the account and deletes the stored sign-in. You can connect
+              again at any time.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={disconnect.isPending}>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={disconnect.isPending}
+              onClick={(event) => {
+                // Keep the dialog open until the request settles.
+                event.preventDefault();
+                confirmDisconnect();
+              }}
+            >
+              {disconnect.isPending ? 'Disconnecting…' : 'Disconnect Google Ads'}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </div>
+  );
+}
+
 export function ConnectionsPage() {
   const { user } = useCurrentUser();
   const isOwner = user.org_role === 'owner';
+  const connections = useConnections();
+  const startGoogleAds = useStartGoogleAds();
+  const outcome = useConnectOutcome();
+
+  function connectGoogleAds() {
+    startGoogleAds.mutate(undefined, {
+      // Leaves AdNest for Google's consent screen; Google sends the browser back here.
+      onSuccess: ({ url }) => window.location.assign(url),
+      onError: (error) => toast.error(errorMessage(error)),
+    });
+  }
 
   return (
     <>
@@ -42,30 +201,72 @@ export function ConnectionsPage() {
         description="The accounts your organization links to AdNest."
       />
       <div className="grid max-w-2xl gap-4">
-        {CONNECTION_OPTIONS.map(({ id, name, description, icon: Icon }) => (
-          <Card key={id}>
-            <CardHeader>
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <CardTitle className="flex items-center gap-2">
-                  <Icon className="size-5 text-muted-foreground" aria-hidden />
-                  {name}
-                </CardTitle>
-                <Badge variant="secondary">Not connected</Badge>
-              </div>
-              <CardDescription>{description}</CardDescription>
-            </CardHeader>
-            <CardContent className="flex flex-wrap items-center gap-3">
-              <Button variant="outline" disabled aria-label={`Connect ${name}`}>
-                Connect
-              </Button>
-              <p className="text-sm text-muted-foreground">Coming soon</p>
-            </CardContent>
-          </Card>
-        ))}
+        {outcome ? (
+          outcome.ok ? (
+            <FormSuccess message={outcome.text} />
+          ) : (
+            <FormError message={outcome.text} />
+          )
+        ) : null}
+        <DataState query={connections} loadingRows={3}>
+          {(page) =>
+            CONNECTION_OPTIONS.map(({ provider, name, description, icon: Icon }) => {
+              const connection = page.data.find((candidate) => candidate.provider === provider);
+              const canConnect = isOwner && page.connectable.includes(provider);
+              return (
+                <Card key={provider}>
+                  <CardHeader>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <CardTitle className="flex items-center gap-2">
+                        <Icon className="size-5 text-muted-foreground" aria-hidden />
+                        {name}
+                      </CardTitle>
+                      {connection ? (
+                        <Badge
+                          variant={connection.status === 'connected' ? 'default' : 'destructive'}
+                        >
+                          {connection.status === 'connected' ? 'Connected' : 'Needs attention'}
+                        </Badge>
+                      ) : (
+                        <Badge variant="secondary">Not connected</Badge>
+                      )}
+                    </div>
+                    <CardDescription>{description}</CardDescription>
+                  </CardHeader>
+                  <CardContent className="flex flex-wrap items-center gap-3">
+                    {connection && provider === 'google_ads' ? (
+                      <GoogleAdsDetails connection={connection} isOwner={isOwner} />
+                    ) : connection ? (
+                      <ShopifyDetails connection={connection} isOwner={isOwner} />
+                    ) : provider === 'shopify' && canConnect ? (
+                      <ShopifyConnect />
+                    ) : (
+                      <>
+                        <Button
+                          variant="outline"
+                          disabled={!canConnect || startGoogleAds.isPending}
+                          aria-label={`Connect ${name}`}
+                          onClick={provider === 'google_ads' ? connectGoogleAds : undefined}
+                        >
+                          Connect
+                        </Button>
+                        <p className="text-sm text-muted-foreground">
+                          {!page.connectable.includes(provider)
+                            ? 'Coming soon'
+                            : isOwner
+                              ? 'You will be sent to Google to grant access.'
+                              : 'Only an owner of your organization can connect it.'}
+                        </p>
+                      </>
+                    )}
+                  </CardContent>
+                </Card>
+              );
+            })
+          }
+        </DataState>
         <p className="text-sm text-muted-foreground">
-          {isOwner
-            ? 'Connecting accounts is not available yet. When it is, you will be able to link them here as an owner.'
-            : 'Connecting accounts is not available yet. When it is, only an owner of your organization will be able to link them.'}
+          Only owners can connect, change or disconnect accounts. Stored sign-ins are encrypted.
         </p>
       </div>
     </>

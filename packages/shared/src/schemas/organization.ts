@@ -16,4 +16,8 @@ export const createOrganizationSchema = z
   .strict();
 export type CreateOrganizationInput = z.infer<typeof createOrganizationSchema>;
 
+/** PATCH /org. Owners only. */
+export const updateOrganizationSchema = createOrganizationSchema;
+export type UpdateOrganizationInput = z.infer<typeof updateOrganizationSchema>;
+
 export const organizationIdParamsSchema = z.object({ id: uuidSchema });

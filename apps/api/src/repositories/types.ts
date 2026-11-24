@@ -1,12 +1,18 @@
 import type {
+  ApprovalListQuery,
+  ApprovalRequest,
   AuditLogEntry,
   BudgetSettings,
+  Campaign,
+  CampaignStatus,
+  Connection,
   OrgRole,
   NewAuditLogEntry,
   Organization,
   PaginationQuery,
   Profile,
   Role,
+  Product,
   UpdateBudgetSettingsInput,
 } from '@adnest/shared';
 
@@ -17,6 +23,7 @@ export type ProfilePatch = {
   disabled_at?: string | null;
   organization_id?: string | null;
   org_role?: OrgRole;
+  full_name?: string;
 };
 
 /** Thrown by AuthAdmin.inviteUser when the email already belongs to an account. */
@@ -63,6 +70,7 @@ export interface OrganizationRepository {
   findById(id: string): Promise<Organization | null>;
   list(page: PaginationQuery): Promise<Page<Organization>>;
   create(name: string): Promise<Organization>;
+  rename(id: string, name: string): Promise<Organization>;
   delete(id: string): Promise<void>;
 }
 
@@ -70,6 +78,109 @@ export interface AuditLogRepository {
   insert(entry: NewAuditLogEntry): Promise<void>;
   list(page: PaginationQuery): Promise<Page<AuditLogEntry>>;
   listByOrganization(organizationId: string, page: PaginationQuery): Promise<Page<AuditLogEntry>>;
+}
+
+/** A campaign as it arrives from its source; ids and timestamps are set by the database. */
+export type NewCampaign = Pick<
+  Campaign,
+  | 'source'
+  | 'external_id'
+  | 'name'
+  | 'status'
+  | 'currency'
+  | 'daily_budget_micros'
+  | 'spend_month_micros'
+  | 'clicks_month'
+  | 'conversions_month'
+>;
+
+export type CampaignPatch = { status?: CampaignStatus; daily_budget_micros?: number };
+
+export interface CampaignRepository {
+  listByOrganization(organizationId: string, page: PaginationQuery): Promise<Page<Campaign>>;
+  findById(id: string): Promise<Campaign | null>;
+  /** Inserts the campaigns, or updates the ones the organization already has. Returns how many. */
+  upsertMany(organizationId: string, campaigns: NewCampaign[]): Promise<number>;
+  update(id: string, patch: CampaignPatch): Promise<Campaign>;
+}
+
+export type NewApprovalRequest = Pick<
+  ApprovalRequest,
+  | 'organization_id'
+  | 'campaign_id'
+  | 'campaign_name'
+  | 'kind'
+  | 'proposed'
+  | 'previous'
+  | 'note'
+  | 'requested_by'
+>;
+
+export type ApprovalDecision = {
+  status: 'approved' | 'rejected';
+  decided_by: string;
+  decision_note: string | null;
+};
+
+export interface ApprovalRepository {
+  listByOrganization(
+    organizationId: string,
+    query: ApprovalListQuery,
+  ): Promise<Page<ApprovalRequest>>;
+  findById(id: string): Promise<ApprovalRequest | null>;
+  create(request: NewApprovalRequest): Promise<ApprovalRequest>;
+  /** Records the decision only if the request is still pending; null if it no longer is. */
+  decide(id: string, decision: ApprovalDecision): Promise<ApprovalRequest | null>;
+}
+
+export type NewConnection = Pick<
+  Connection,
+  | 'provider'
+  | 'status'
+  | 'external_account_id'
+  | 'account_name'
+  | 'pending_account_ids'
+  | 'connected_by'
+> & { credentials_encrypted: string };
+
+/** Only getCredentials ever returns the stored (encrypted) credentials. */
+export interface ConnectionRepository {
+  listByOrganization(organizationId: string): Promise<Connection[]>;
+  findByProvider(
+    organizationId: string,
+    provider: Connection['provider'],
+  ): Promise<Connection | null>;
+  /** Creates the organization's connection for this provider, or replaces it. */
+  upsert(organizationId: string, connection: NewConnection): Promise<Connection>;
+  setAccount(id: string, externalAccountId: string): Promise<Connection>;
+  getCredentials(id: string): Promise<string | null>;
+  /** Replaces the stored (encrypted) credentials, e.g. after a token refresh. */
+  setCredentials(id: string, credentialsEncrypted: string): Promise<void>;
+  setStatus(id: string, status: Connection['status']): Promise<void>;
+  markSynced(id: string, syncedAt: string): Promise<void>;
+  delete(id: string): Promise<void>;
+}
+
+/** A product as it arrives from a store; ids and timestamps are set by the database. */
+export type NewProduct = Pick<
+  Product,
+  | 'source'
+  | 'external_id'
+  | 'title'
+  | 'status'
+  | 'currency'
+  | 'price_micros'
+  | 'total_inventory'
+  | 'source_updated_at'
+>;
+
+export interface ProductRepository {
+  listByOrganization(organizationId: string, page: PaginationQuery): Promise<Page<Product>>;
+  /** Inserts the products, or updates the ones already stored, stamping them with `syncedAt`. */
+  upsertMany(organizationId: string, products: NewProduct[], syncedAt: string): Promise<void>;
+  /** Removes the source's products that were last synced before `syncedBefore`. */
+  deleteStale(organizationId: string, source: string, syncedBefore: string): Promise<void>;
+  deleteBySource(organizationId: string, source: string): Promise<void>;
 }
 
 export interface BudgetRepository {
@@ -101,5 +212,9 @@ export type Repositories = {
   organizations: OrganizationRepository;
   auditLog: AuditLogRepository;
   budgets: BudgetRepository;
+  campaigns: CampaignRepository;
+  approvals: ApprovalRepository;
+  connections: ConnectionRepository;
+  products: ProductRepository;
   authAdmin: AuthAdmin;
 };

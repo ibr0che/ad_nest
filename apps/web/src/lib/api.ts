@@ -1,6 +1,14 @@
 import type { z } from 'zod';
 import {
   apiErrorSchema,
+  approvalRequestSchema,
+  campaignSchema,
+  connectionSchema,
+  connectionsResponseSchema,
+  startConnectionResponseSchema,
+  productSchema,
+  syncResponseSchema,
+  sampleCampaignsResponseSchema,
   auditLogEntrySchema,
   budgetSettingsSchema,
   listResponseSchema,
@@ -8,6 +16,10 @@ import {
   organizationSchema,
   profileSchema,
   type AdminInviteUserInput,
+  type CreateApprovalInput,
+  type DecideApprovalInput,
+  type UpdateOrganizationInput,
+  type UpdateProfileInput,
   type CreateOrganizationInput,
   type InviteMemberInput,
   type UpdateBudgetSettingsInput,
@@ -31,6 +43,7 @@ export class ApiError extends Error {
 
 export type TokenProvider = () => Promise<string | null>;
 export type PageParams = { limit: number; offset: number };
+export type ApprovalListParams = PageParams & { state?: 'pending' | 'decided' };
 
 const supabaseToken: TokenProvider = async () => {
   const { data } = await supabase.auth.getSession();
@@ -48,7 +61,7 @@ export function createApiClient(options: {
   type Init = {
     method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
     body?: unknown;
-    query?: Record<string, number>;
+    query?: Record<string, string | number>;
   };
 
   /** Sends the request and returns the parsed JSON body (null when there is none). */
@@ -106,7 +119,11 @@ export function createApiClient(options: {
 
   return {
     getMe: () => request('/me', meResponseSchema),
+    updateMe: (input: UpdateProfileInput) =>
+      request('/me', profileSchema, { method: 'PATCH', body: input }),
     getOrg: () => request('/org', organizationSchema),
+    updateOrg: (input: UpdateOrganizationInput) =>
+      request('/org', organizationSchema, { method: 'PATCH', body: input }),
     org: {
       listMembers: (page: PageParams) =>
         request('/org/members', listResponseSchema(profileSchema), { query: page }),
@@ -119,6 +136,40 @@ export function createApiClient(options: {
         }),
       listActivity: (page: PageParams) =>
         request('/org/activity', listResponseSchema(auditLogEntrySchema), { query: page }),
+      removeMember: (id: string) =>
+        requestEmpty(`/org/members/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+      listCampaigns: (page: PageParams) =>
+        request('/org/campaigns', listResponseSchema(campaignSchema), { query: page }),
+      listApprovals: (params: ApprovalListParams) =>
+        request('/org/approvals', listResponseSchema(approvalRequestSchema), { query: params }),
+      createApproval: (input: CreateApprovalInput) =>
+        request('/org/approvals', approvalRequestSchema, { method: 'POST', body: input }),
+      decideApproval: (id: string, input: DecideApprovalInput) =>
+        request(`/org/approvals/${encodeURIComponent(id)}/decision`, approvalRequestSchema, {
+          method: 'POST',
+          body: input,
+        }),
+      listConnections: () => request('/org/connections', connectionsResponseSchema),
+      startGoogleAds: () =>
+        request('/org/connections/google_ads/start', startConnectionResponseSchema, {
+          method: 'POST',
+        }),
+      selectGoogleAdsAccount: (customerId: string) =>
+        request('/org/connections/google_ads/account', connectionSchema, {
+          method: 'PUT',
+          body: { customer_id: customerId },
+        }),
+      startShopify: (shop: string) =>
+        request('/org/connections/shopify/start', startConnectionResponseSchema, {
+          method: 'POST',
+          body: { shop },
+        }),
+      syncShopify: () =>
+        request('/org/connections/shopify/sync', syncResponseSchema, { method: 'POST' }),
+      disconnectShopify: () => requestEmpty('/org/connections/shopify', { method: 'DELETE' }),
+      listProducts: (page: PageParams) =>
+        request('/org/products', listResponseSchema(productSchema), { query: page }),
+      disconnectGoogleAds: () => requestEmpty('/org/connections/google_ads', { method: 'DELETE' }),
       getBudget: () => request('/org/budget', budgetSettingsSchema),
       updateBudget: (input: UpdateBudgetSettingsInput) =>
         request('/org/budget', budgetSettingsSchema, { method: 'PUT', body: input }),
@@ -130,6 +181,12 @@ export function createApiClient(options: {
         request('/admin/organizations', organizationSchema, { method: 'POST', body: input }),
       deleteOrganization: (id: string) =>
         requestEmpty(`/admin/organizations/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+      loadSampleCampaigns: (id: string) =>
+        request(
+          `/admin/organizations/${encodeURIComponent(id)}/sample-campaigns`,
+          sampleCampaignsResponseSchema,
+          { method: 'POST' },
+        ),
       inviteUser: (input: AdminInviteUserInput) =>
         request('/admin/users/invite', profileSchema, { method: 'POST', body: input }),
       listUsers: (page: PageParams) =>

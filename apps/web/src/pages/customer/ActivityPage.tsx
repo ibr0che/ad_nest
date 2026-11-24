@@ -11,7 +11,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import { useOrgActivity, useOrgMembers } from '@/hooks/queries';
+import { useMemberNames, useOrgActivity } from '@/hooks/queries';
 import { formatDateTime } from '@/lib/format';
 
 const ACTION_LABELS: Record<string, string> = {
@@ -22,7 +22,20 @@ const ACTION_LABELS: Record<string, string> = {
   'user.enabled': 'Access restored',
   'organization.created': 'Organization created',
   'budget.updated': 'Budget changed',
+  'organization.renamed': 'Organization renamed',
+  'user.removed_from_org': 'Team member removed',
+  'user.profile_updated': 'Name changed',
+  'campaigns.sample_loaded': 'Sample campaigns loaded',
+  'approval.requested': 'Change proposed',
+  'approval.approved': 'Change approved',
+  'approval.rejected': 'Change rejected',
+  'connection.connected': 'Account connected',
+  'connection.account_selected': 'Connected account chosen',
+  'connection.disconnected': 'Account disconnected',
+  'connection.synced': 'Data synced',
 };
+
+const PROVIDER_NAMES: Record<string, string> = { google_ads: 'Google Ads', shopify: 'Shopify' };
 
 const BUDGET_FIELD_LABELS: Record<string, string> = {
   currency: 'currency',
@@ -58,6 +71,22 @@ function describeEntry(entry: AuditLogEntry, members: Profile[]): string {
     return who;
   }
   if (entry.target_type === 'budget') return changedBudgetFields(entry);
+  if (entry.target_type === 'approval') {
+    const campaign = entry.metadata.campaign;
+    return typeof campaign === 'string' ? campaign : '—';
+  }
+  if (entry.target_type === 'connection') {
+    const provider = PROVIDER_NAMES[String(entry.metadata.provider)] ?? 'Account';
+    return typeof entry.metadata.products === 'number'
+      ? `${provider}: ${entry.metadata.products} products`
+      : provider;
+  }
+  if (entry.action === 'organization.renamed') {
+    return `${String(entry.metadata.from)} → ${String(entry.metadata.to)}`;
+  }
+  if (entry.action === 'campaigns.sample_loaded') {
+    return `${String(entry.metadata.count)} campaigns`;
+  }
   const name = entry.metadata.name;
   return typeof name === 'string' ? name : '—';
 }
@@ -65,22 +94,13 @@ function describeEntry(entry: AuditLogEntry, members: Profile[]): string {
 export function ActivityPage() {
   const [offset, setOffset] = useState(0);
   const activity = useOrgActivity({ limit: PAGE_SIZE, offset });
-  // Used only to show names instead of ids; the table still works if this fails.
-  const members = useOrgMembers({ limit: 100, offset: 0 });
-  const team = members.data?.data ?? [];
-
-  const actorLabel = (id: string | null) => {
-    if (!id) return '—';
-    const member = team.find((candidate) => candidate.id === id);
-    // Anyone outside the team who can change this organization is platform staff.
-    return member ? (member.full_name ?? member.email) : 'AdNest support';
-  };
+  const { team, nameOf: actorLabel } = useMemberNames();
 
   return (
     <>
       <PageHeader
         title="Activity"
-        description="A permanent record of changes to your organization, team and budget."
+        description="A permanent record of changes to your organization, team, budget and campaigns."
       />
       <DataState
         query={activity}

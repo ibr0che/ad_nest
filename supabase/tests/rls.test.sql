@@ -49,6 +49,74 @@ insert into public.budget_settings (organization_id, monthly_budget_micros, aler
   ('11111111-1111-4111-8111-111111111111', 1000000000, '{50,90}'),
   ('22222222-2222-4222-8222-222222222222', 2000000000, '{}');
 
+insert into public.campaigns (id, organization_id, source, external_id, name) values
+  ('aaaa1111-0000-4000-8000-000000000001', '11111111-1111-4111-8111-111111111111', 'sample', 'a-1', 'Campaign A'),
+  ('bbbb2222-0000-4000-8000-000000000001', '22222222-2222-4222-8222-222222222222', 'sample', 'b-1', 'Campaign B');
+
+insert into public.approval_requests
+  (organization_id, campaign_id, campaign_name, kind, proposed, previous) values
+  ('11111111-1111-4111-8111-111111111111', 'aaaa1111-0000-4000-8000-000000000001', 'Campaign A', 'campaign.set_status',
+   '{"status": "paused"}',
+   '{"status": "enabled", "currency": "USD", "daily_budget_micros": null}'),
+  ('22222222-2222-4222-8222-222222222222', 'bbbb2222-0000-4000-8000-000000000001', 'Campaign B', 'campaign.set_status',
+   '{"status": "paused"}',
+   '{"status": "enabled", "currency": "USD", "daily_budget_micros": null}');
+
+insert into public.connections (organization_id, provider, credentials_encrypted) values
+  ('11111111-1111-4111-8111-111111111111', 'google_ads', 'v1.secret-a'),
+  ('22222222-2222-4222-8222-222222222222', 'google_ads', 'v1.secret-b');
+
+insert into public.products (organization_id, source, external_id, title, status) values
+  ('11111111-1111-4111-8111-111111111111', 'shopify', 'gid://shopify/Product/1', 'Product A', 'active'),
+  ('22222222-2222-4222-8222-222222222222', 'shopify', 'gid://shopify/Product/1', 'Product B', 'active');
+
+select throws_ok(
+  $$ insert into public.products (organization_id, source, external_id, title, status)
+      values ('11111111-1111-4111-8111-111111111111', 'shopify', 'gid://shopify/Product/1', 'Duplicate', 'active') $$,
+  '23505',
+  null,
+  'the same product cannot be stored twice for one organization'
+);
+
+-- ---------------------------------------------------------------------------
+-- Campaigns, approvals and connections reject impossible values
+-- ---------------------------------------------------------------------------
+select throws_ok(
+  $$ insert into public.campaigns (organization_id, source, external_id, name)
+      values ('11111111-1111-4111-8111-111111111111', 'sample', 'a-1', 'Duplicate') $$,
+  '23505',
+  null,
+  'the same campaign cannot be stored twice for one organization'
+);
+
+select throws_ok(
+  $$ update public.approval_requests set previous = '{}' $$,
+  '23514',
+  null,
+  'an approval request must keep the values the API reads'
+);
+
+select throws_ok(
+  $$ update public.approval_requests set status = 'approved' $$,
+  '23514',
+  null,
+  'a decided request must have a decision time'
+);
+
+select throws_ok(
+  $$ insert into public.connections (organization_id, provider) values ('11111111-1111-4111-8111-111111111111', 'google_ads') $$,
+  '23505',
+  null,
+  'an organization has at most one connection per provider'
+);
+
+select throws_ok(
+  $$ insert into public.connections (organization_id, provider) values ('11111111-1111-4111-8111-111111111111', 'myspace') $$,
+  '23514',
+  null,
+  'unknown providers are rejected'
+);
+
 -- ---------------------------------------------------------------------------
 -- Budget settings reject impossible values, whoever writes them
 -- ---------------------------------------------------------------------------
@@ -297,6 +365,88 @@ select throws_ok(
   'customers cannot delete budget settings'
 );
 
+select results_eq(
+  $$ select name from public.campaigns $$,
+  $$ values ('Campaign A') $$,
+  'customer A sees only their own organization''s campaigns'
+);
+
+select results_eq(
+  $$ select campaign_name from public.approval_requests $$,
+  $$ values ('Campaign A') $$,
+  'customer A sees only their own organization''s approval requests'
+);
+
+select results_eq(
+  $$ select organization_id from public.connections $$,
+  $$ values ('11111111-1111-4111-8111-111111111111'::uuid) $$,
+  'customer A sees only their own organization''s connections'
+);
+
+select results_eq(
+  $$ select title from public.products $$,
+  $$ values ('Product A') $$,
+  'customer A sees only their own organization''s products'
+);
+
+select lives_ok(
+  $$ select last_synced_at, pending_account_ids from public.connections $$,
+  'customers can read when their connection last synced'
+);
+
+select throws_ok(
+  $$ update public.products set title = 'Hijacked' $$,
+  '42501',
+  null,
+  'customers cannot change products directly'
+);
+
+select throws_ok(
+  $$ delete from public.products $$,
+  '42501',
+  null,
+  'customers cannot delete products directly'
+);
+
+select throws_ok(
+  $$ select credentials_encrypted from public.connections $$,
+  '42501',
+  null,
+  'customers cannot read stored credentials, even their own organization''s'
+);
+
+select throws_ok(
+  $$ update public.campaigns set daily_budget_micros = 1000000 $$,
+  '42501',
+  null,
+  'customers cannot change campaigns directly'
+);
+
+select throws_ok(
+  $$ update public.approval_requests set status = 'approved', decided_at = now() $$,
+  '42501',
+  null,
+  'customers cannot approve requests directly'
+);
+
+select throws_ok(
+  $$ insert into public.approval_requests
+       (organization_id, campaign_name, kind, proposed, previous)
+     values ('11111111-1111-4111-8111-111111111111', 'Campaign A', 'campaign.set_status',
+             '{"status": "paused"}',
+             '{"status": "enabled", "currency": "USD", "daily_budget_micros": null}') $$,
+  '42501',
+  null,
+  'customers cannot create approval requests directly'
+);
+
+select throws_ok(
+  $$ insert into public.connections (organization_id, provider) values ('11111111-1111-4111-8111-111111111111', 'shopify') $$,
+  '42501',
+  null,
+  'customers cannot create connections directly'
+);
+
 -- ---------------------------------------------------------------------------
 -- Customer in Org B sees the mirror image
 -- ---------------------------------------------------------------------------
@@ -433,6 +583,34 @@ select throws_ok(
   '42501',
   null,
   'anonymous visitors cannot read budgets'
+);
+
+select throws_ok(
+  $$ select 1 from public.campaigns $$,
+  '42501',
+  null,
+  'anonymous visitors cannot read campaigns'
+);
+
+select throws_ok(
+  $$ select 1 from public.approval_requests $$,
+  '42501',
+  null,
+  'anonymous visitors cannot read approval requests'
+);
+
+select throws_ok(
+  $$ select id from public.connections $$,
+  '42501',
+  null,
+  'anonymous visitors cannot read connections'
+);
+
+select throws_ok(
+  $$ select 1 from public.products $$,
+  '42501',
+  null,
+  'anonymous visitors cannot read products'
 );
 
 reset role;

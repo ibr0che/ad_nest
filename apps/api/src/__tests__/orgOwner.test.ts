@@ -206,3 +206,53 @@ describe('PATCH /admin/users/:id with org_role', () => {
     expect(ctx.profiles.get(ORPHAN_CUSTOMER.id)?.org_role).toBe('member');
   });
 });
+
+describe('promoting a customer to admin', () => {
+  const promote = async (userId: string) =>
+    request(ctx.app)
+      .patch(`/api/v1/admin/users/${userId}`)
+      .set(await as(ADMIN.id))
+      .send({ role: 'admin' });
+
+  it('takes them out of their organization, and records both changes', async () => {
+    const res = await promote(MEMBER_A.id);
+
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ role: 'admin', organization_id: null, org_role: 'member' });
+    expect(ctx.auditEntries.map((entry) => entry.action)).toEqual([
+      'user.role_changed',
+      'user.removed_from_org',
+    ]);
+    expect(ctx.auditEntries.every((entry) => entry.organization_id === ORG_A.id)).toBe(true);
+  });
+
+  it('is refused for the only owner of an organization', async () => {
+    const res = await promote(CUSTOMER_A.id);
+    expect(res.status).toBe(409);
+    expect(ctx.profiles.get(CUSTOMER_A.id)).toMatchObject({
+      role: 'customer',
+      organization_id: ORG_A.id,
+      org_role: 'owner',
+    });
+    expect(ctx.auditEntries).toHaveLength(0);
+  });
+
+  it('an admin whose profile still names an organization has no powers inside it', async () => {
+    // Data written before this rule existed, or directly in the database.
+    ctx.profiles.set(CUSTOMER_A.id, { ...CUSTOMER_A, role: 'admin' });
+    const admin = await as(CUSTOMER_A.id);
+
+    const budget = await request(ctx.app).put('/api/v1/org/budget').set(admin).send({
+      currency: 'USD',
+      monthly_budget_micros: 1_000_000,
+      daily_cap_micros: null,
+      alert_thresholds: [],
+    });
+    const remove = await request(ctx.app).delete(`/api/v1/org/members/${MEMBER_A.id}`).set(admin);
+    const read = await request(ctx.app).get('/api/v1/org/campaigns').set(admin);
+
+    expect([budget.status, remove.status, read.status]).toEqual([403, 403, 403]);
+    expect(ctx.budgets.size).toBe(0);
+    expect(ctx.profiles.get(MEMBER_A.id)?.organization_id).toBe(ORG_A.id);
+  });
+});

@@ -167,7 +167,7 @@ describe('ActivityPage', () => {
     expect(await screen.findByText('Team member invited')).toBeInTheDocument();
     expect(screen.getByText('Access disabled')).toBeInTheDocument();
     expect(screen.getByText('Me Myself')).toBeInTheDocument();
-    expect(screen.getByText('AdNest support')).toBeInTheDocument();
+    expect(screen.getByText('Support or a former member')).toBeInTheDocument();
     expect(screen.queryByText(ADMIN_ID)).not.toBeInTheDocument();
   });
 

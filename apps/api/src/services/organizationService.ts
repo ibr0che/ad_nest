@@ -5,7 +5,7 @@ import type {
   PaginationQuery,
   Profile,
 } from '@adnest/shared';
-import { notFound } from '../lib/errors';
+import { conflict, notFound } from '../lib/errors';
 import { assertOrgAccess, requireOrganizationId, requireOrgOwner } from '../lib/orgScope';
 import type { Page, Repositories } from '../repositories/types';
 import type { AuthUser } from '../types/auth';
@@ -31,6 +31,51 @@ export function createOrganizationService(
     /** The caller's own organization. The id comes from their profile, never from the request. */
     getCurrentOrganization(user: AuthUser): Promise<Organization> {
       return getOrganizationById(user, requireOrganizationId(user));
+    },
+
+    /** Renames the caller's own organization. Only owners may do this. */
+    async renameOrganization(actor: AuthUser, name: string): Promise<Organization> {
+      const organizationId = requireOrgOwner(actor);
+      const organization = await repos.organizations.findById(organizationId);
+      if (!organization) throw notFound('Organization not found');
+      if (organization.name === name) return organization;
+
+      const renamed = await repos.organizations.rename(organizationId, name);
+      await repos.auditLog.insert({
+        organization_id: organizationId,
+        actor_id: actor.id,
+        action: 'organization.renamed',
+        target_type: 'organization',
+        target_id: organizationId,
+        metadata: { name, from: organization.name, to: name },
+      });
+      return renamed;
+    },
+
+    /**
+     * Takes a colleague out of the organization. Only owners may do this. The person
+     * keeps their account but no longer sees anything of this organization.
+     */
+    async removeMember(actor: AuthUser, memberId: string): Promise<void> {
+      const organizationId = requireOrgOwner(actor);
+      const target = await repos.profiles.findById(memberId);
+      if (!target || target.organization_id !== organizationId) {
+        throw notFound('Team member not found');
+      }
+      // Also guarantees the organization keeps an owner: the caller is one and stays.
+      if (target.id === actor.id) {
+        throw conflict('You cannot remove yourself from your organization');
+      }
+
+      await repos.profiles.update(target.id, { organization_id: null, org_role: 'member' });
+      await repos.auditLog.insert({
+        organization_id: organizationId,
+        actor_id: actor.id,
+        action: 'user.removed_from_org',
+        target_type: 'user',
+        target_id: target.id,
+        metadata: { email: target.email },
+      });
     },
 
     /** Everyone in the caller's own organization. */

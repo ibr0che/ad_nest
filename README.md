@@ -154,28 +154,120 @@ Sign in as the seeded admin to reach `/admin`, or create an account at `/signup`
 All routes are under `/api/v1`. Errors always look like
 `{ "error": { "code": "...", "message": "..." } }`.
 
-| Method   | Path                       | Access    | Notes                                                                                   |
-| -------- | -------------------------- | --------- | --------------------------------------------------------------------------------------- |
-| `GET`    | `/health`                  | Public    |                                                                                         |
-| `GET`    | `/me`                      | Signed in | Current user, role and organization                                                     |
-| `GET`    | `/org`                     | Signed in | The caller's own organization                                                           |
-| `GET`    | `/org/members`             | Signed in | Everyone in the caller's organization. `?limit=&offset=`                                |
-| `POST`   | `/org/members/invite`      | Owner     | Body: `{ "email": string, "full_name"?: string }`                                       |
-| `PATCH`  | `/org/members/:id`         | Owner     | Body: `{ "org_role": "owner" \| "member" }`                                             |
-| `GET`    | `/org/activity`            | Signed in | The caller's organization's audit history. `?limit=&offset=`                            |
-| `GET`    | `/org/budget`              | Signed in | The caller's organization's budget settings                                             |
-| `PUT`    | `/org/budget`              | Owner     | Body: `{ "currency", "monthly_budget_micros", "daily_cap_micros", "alert_thresholds" }` |
-| `GET`    | `/admin/organizations`     | Admin     | `?limit=&offset=`                                                                       |
-| `POST`   | `/admin/organizations`     | Admin     | Body: `{ "name": string }`                                                              |
-| `DELETE` | `/admin/organizations/:id` | Admin     | Only when the organization has no users (otherwise `409`)                               |
-| `GET`    | `/admin/users`             | Admin     | `?limit=&offset=`                                                                       |
-| `POST`   | `/admin/users/invite`      | Admin     | Body: `{ "email", "full_name"?, "organization_id" }`                                    |
-| `PATCH`  | `/admin/users/:id`         | Admin     | Body: `{ "role"?, "disabled"?, "org_role"? }`                                           |
-| `GET`    | `/admin/audit-log`         | Admin     | `?limit=&offset=`                                                                       |
+| Method   | Path                                        | Access    | Notes                                                                                   |
+| -------- | ------------------------------------------- | --------- | --------------------------------------------------------------------------------------- |
+| `GET`    | `/health`                                   | Public    |                                                                                         |
+| `GET`    | `/me`                                       | Signed in | Current user, role and organization                                                     |
+| `GET`    | `/org`                                      | Signed in | The caller's own organization                                                           |
+| `GET`    | `/org/members`                              | Signed in | Everyone in the caller's organization. `?limit=&offset=`                                |
+| `POST`   | `/org/members/invite`                       | Owner     | Body: `{ "email": string, "full_name"?: string }`                                       |
+| `PATCH`  | `/org/members/:id`                          | Owner     | Body: `{ "org_role": "owner" \| "member" }`                                             |
+| `GET`    | `/org/activity`                             | Signed in | The caller's organization's audit history. `?limit=&offset=`                            |
+| `GET`    | `/org/budget`                               | Signed in | The caller's organization's budget settings                                             |
+| `PUT`    | `/org/budget`                               | Owner     | Body: `{ "currency", "monthly_budget_micros", "daily_cap_micros", "alert_thresholds" }` |
+| `PATCH`  | `/me`                                       | Signed in | Body: `{ "full_name": string }`                                                         |
+| `PATCH`  | `/org`                                      | Owner     | Body: `{ "name": string }`                                                              |
+| `DELETE` | `/org/members/:id`                          | Owner     | Takes someone out of the organization (not yourself)                                    |
+| `GET`    | `/org/campaigns`                            | Signed in | The caller's organization's campaigns. `?limit=&offset=`                                |
+| `GET`    | `/org/campaigns/:id`                        | Signed in | One campaign                                                                            |
+| `GET`    | `/org/approvals`                            | Signed in | `?state=pending\|decided&limit=&offset=`                                                |
+| `POST`   | `/org/approvals`                            | Signed in | Proposes a campaign change (see below)                                                  |
+| `POST`   | `/org/approvals/:id/decision`               | Owner     | Body: `{ "decision": "approve" \| "reject", "note"?: string }`                          |
+| `GET`    | `/org/connections`                          | Signed in | Linked accounts, never their credentials                                                |
+| `POST`   | `/org/connections/google_ads/start`         | Owner     | Returns `{ "url" }`: the Google page to send the browser to                             |
+| `PUT`    | `/org/connections/google_ads/account`       | Owner     | Body: `{ "customer_id": string }`, one of the reachable accounts                        |
+| `DELETE` | `/org/connections/google_ads`               | Owner     | Revokes the grant at Google and deletes the stored sign-in                              |
+| `GET`    | `/connections/google-ads/callback`          | Public    | Where Google redirects back to; trusts only its encrypted `state`                       |
+| `POST`   | `/org/connections/shopify/start`            | Owner     | Body: `{ "shop": string }`. Returns `{ "url" }`: the store page to send the browser to  |
+| `POST`   | `/org/connections/shopify/sync`             | Owner     | Copies the store's products. Returns `{ "count" }`                                      |
+| `DELETE` | `/org/connections/shopify`                  | Owner     | Deletes the stored tokens and the copied products                                       |
+| `GET`    | `/connections/shopify/callback`             | Public    | Where Shopify redirects back to; needs Shopify's signature and our encrypted `state`    |
+| `GET`    | `/org/products`                             | Signed in | The caller's organization's products. `?limit=&offset=`                                 |
+| `POST`   | `/admin/organizations/:id/sample-campaigns` | Admin     | Loads or resets the sample campaigns                                                    |
+| `GET`    | `/admin/organizations`                      | Admin     | `?limit=&offset=`                                                                       |
+| `POST`   | `/admin/organizations`                      | Admin     | Body: `{ "name": string }`                                                              |
+| `DELETE` | `/admin/organizations/:id`                  | Admin     | Only when the organization has no users (otherwise `409`)                               |
+| `GET`    | `/admin/users`                              | Admin     | `?limit=&offset=`                                                                       |
+| `POST`   | `/admin/users/invite`                       | Admin     | Body: `{ "email", "full_name"?, "organization_id" }`                                    |
+| `PATCH`  | `/admin/users/:id`                          | Admin     | Body: `{ "role"?, "disabled"?, "org_role"? }`                                           |
+| `GET`    | `/admin/audit-log`                          | Admin     | `?limit=&offset=`                                                                       |
 
 `PATCH /admin/users/:id` writes one `audit_log` entry per actual change. Disabling a user bans
 them in Supabase Auth and flags their profile, so tokens already issued stop working on the
 next request. Admins cannot change their own role or access.
+
+**Campaigns.** Table `campaigns` is AdNest's own copy of an organization's campaigns.
+`source` + `external_id` identify a campaign where it came from, so loading it again updates
+the row. No ad account can be connected yet, so the only source is `sample`: an admin can load
+four made-up campaigns into an organization from the Organizations page (customers see them
+marked "Sample"). A real sync will later fill the same table.
+
+**Approvals.** Any member can propose a change to a campaign from the Campaigns page: a new
+daily budget (`{ "kind": "campaign.set_daily_budget", "campaign_id", "daily_budget_micros" }`)
+or pausing / resuming it (`{ "kind": "campaign.set_status", "campaign_id", "status" }`), with an
+optional `note`. Nothing changes until an owner approves it on the Approvals page; approving
+applies the change to the campaign row, rejecting leaves it alone. A request can be decided
+once, and proposing, approving and rejecting are all written to the audit log. Today "applying"
+only changes AdNest's own record; pushing the change to an ad platform comes with the connection.
+
+**Connections.** Table `connections` holds one linked account per organization and provider
+(`google_ads`, `shopify`). Credentials are stored in `credentials_encrypted`, encrypted by the
+API with AES-256-GCM (`apps/api/src/lib/secretBox.ts`, key in `CONNECTIONS_ENCRYPTION_KEY`).
+Signed-in users have no database permission to read that column, and the API never returns it.
+
+**Connecting Google Ads.** An owner clicks Connect, is sent to Google to grant access, and
+Google redirects back to the API, which stores the refresh token encrypted and lists the
+Google Ads accounts that sign-in can reach. With one account it is chosen automatically; with
+several the owner picks one on the Connections page. Disconnecting revokes the grant at Google
+and deletes the stored sign-in. Connecting, choosing and disconnecting are audit-logged.
+
+Connecting is off until the API has all three of `GOOGLE_ADS_CLIENT_ID`,
+`GOOGLE_ADS_CLIENT_SECRET` and `CONNECTIONS_ENCRYPTION_KEY` (see `apps/api/.env.example`). To
+get the first two, in Google Cloud:
+
+1. Create (or choose) a project and enable **Google Ads API** for it.
+2. Configure the OAuth consent screen, adding the scope `https://www.googleapis.com/auth/adwords`.
+3. Create an **OAuth client ID** of type _Web application_ with the authorized redirect URI
+   `http://localhost:4000/api/v1/connections/google-ads/callback` (your real API address in
+   production, and set `API_PUBLIC_URL` to match).
+
+Google retired developer tokens in September 2026: access to the Google Ads API now belongs to
+the Cloud project that owns the OAuth client. A new project has **Test** access, which only
+reaches Google Ads _test accounts_; apply for Explorer, Basic or Standard access on the Google
+Ads API page of the Cloud Console to reach real accounts. The API version in use is set in
+`apps/api/src/lib/googleAds.ts` (`v26`); Google retires each version about a year after release.
+
+Nothing is read from or written to Google Ads yet beyond the list of account ids: campaigns
+still come only from the sample data, and approving a change still only updates AdNest's record.
+
+**Connecting Shopify and syncing products.** An owner enters their store address
+(`my-store.myshopify.com`), approves read-only access to products in their store, and Shopify
+redirects back to the API. The redirect is accepted only with Shopify's HMAC signature and
+AdNest's own encrypted, expiring `state` for that same store. Tokens are stored encrypted;
+Shopify's access tokens last an hour, so the API refreshes them when needed and stores the
+replacement refresh token each time. If Shopify stops accepting the refresh token (after 90
+days without use, or when the app is uninstalled from the store) the connection shows "Needs
+attention" and the owner connects again.
+
+**Sync now** on the Connections page copies the store's products into table `products`
+(title, status, lowest price, stock): new ones are added, existing ones updated, and ones no
+longer in the store removed. Every member can see them on the Products page. The sync is
+manual and one-way: nothing is written to Shopify, and orders and customers are not read.
+Disconnecting deletes the tokens and the copied products; the app stays installed on the store
+until its owner uninstalls it in the Shopify admin.
+
+Connecting is off until the API has `SHOPIFY_CLIENT_ID`, `SHOPIFY_CLIENT_SECRET` and
+`CONNECTIONS_ENCRYPTION_KEY`. Create the app in Shopify's Dev Dashboard with the access scope
+`read_products` and the redirect URL
+`http://localhost:4000/api/v1/connections/shopify/callback` (your real API address in
+production, with `API_PUBLIC_URL` set to match); the client ID and secret are under the app's
+Settings. The Admin API version in use is set in `apps/api/src/lib/shopify.ts` (`2026-10`);
+Shopify retires each version about a year after release.
+
+**Account.** People can change their own name (Settings). Owners can rename their organization
+and remove people from it; a removed person keeps their account but belongs to no organization.
+Nobody can remove themselves, so an organization always keeps an owner. Admins have their own
+Settings page.
 
 **Budget.** Each organization has one set of budget settings (table `budget_settings`): a
 currency, an optional monthly budget, an optional daily cap, and up to five alert levels

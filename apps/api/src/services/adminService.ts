@@ -84,6 +84,22 @@ export function createAdminService(repos: Repositories) {
 
       const patch: Parameters<Repositories['profiles']['update']>[1] = {};
       if (roleChanged) patch.role = input.role;
+      // An admin belongs to no organization, so promotion takes the user out of theirs.
+      const leavesOrganization =
+        roleChanged && input.role === 'admin' && afterOrgRole.organization_id !== null;
+      if (leavesOrganization) {
+        if (
+          afterOrgRole.org_role === 'owner' &&
+          !afterOrgRole.disabled_at &&
+          (await repos.profiles.countOwners(afterOrgRole.organization_id!)) <= 1
+        ) {
+          throw conflict(
+            'This user is the only owner of their organization. Make someone else an owner first.',
+          );
+        }
+        patch.organization_id = null;
+        patch.org_role = 'member';
+      }
       if (accessChanged) {
         patch.disabled_at = input.disabled ? new Date().toISOString() : null;
         // Revoke sign-in and refresh in Supabase Auth first; the profile flag
@@ -105,6 +121,13 @@ export function createAdminService(repos: Repositories) {
           action: 'user.role_changed',
           metadata: { from: target.role, to: updated.role },
         });
+        if (leavesOrganization) {
+          await repos.auditLog.insert({
+            ...base,
+            action: 'user.removed_from_org',
+            metadata: { email: target.email },
+          });
+        }
       }
       if (accessChanged) {
         await repos.auditLog.insert({

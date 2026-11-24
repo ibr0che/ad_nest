@@ -1,8 +1,24 @@
 import { z } from 'zod';
+import { decodeEncryptionKey } from '../lib/secretBox';
+
+/** Optional text where an empty value counts as not set. */
+const optionalString = z
+  .string()
+  .optional()
+  // Trimmed: a stray space pasted around a secret would otherwise break it silently.
+  .transform((value) => value?.trim() || undefined);
 
 const envSchema = z.object({
   PORT: z.coerce.number().int().min(1).max(65535).default(4000),
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+  /**
+   * How much the API prints. Default `info`: warnings, errors and start-up lines.
+   * `debug` adds a line for every request. An empty value counts as not set.
+   */
+  LOG_LEVEL: z.preprocess(
+    (value) => (value === '' ? undefined : value),
+    z.enum(['debug', 'info', 'warn', 'error', 'silent']).optional(),
+  ),
   SUPABASE_URL: z.url({ error: 'must be a valid URL, e.g. https://abc123.supabase.co' }),
   SUPABASE_SERVICE_ROLE_KEY: z.string({ error: 'is required' }).min(1, 'is required'),
   CORS_ORIGIN: z
@@ -14,6 +30,33 @@ const envSchema = z.object({
         .map((origin) => origin.trim())
         .filter(Boolean),
     ),
+  /**
+   * Encrypts the credentials of connected accounts before they are stored.
+   * Optional until accounts can be connected; an empty value counts as not set.
+   */
+  /**
+   * The OAuth client (Google Cloud > Credentials) used to link Google Ads accounts.
+   * Connecting is switched on when both of these and CONNECTIONS_ENCRYPTION_KEY are set.
+   */
+  GOOGLE_ADS_CLIENT_ID: optionalString,
+  GOOGLE_ADS_CLIENT_SECRET: optionalString,
+  /**
+   * The Shopify app (Dev Dashboard > app > Settings) used to link stores. Connecting
+   * is switched on when both of these and CONNECTIONS_ENCRYPTION_KEY are set.
+   */
+  SHOPIFY_CLIENT_ID: optionalString,
+  SHOPIFY_CLIENT_SECRET: optionalString,
+  /** Where this API is reachable from a browser; Google redirects back to it. */
+  API_PUBLIC_URL: optionalString.refine((value) => value === undefined || URL.canParse(value), {
+    error: 'must be a valid URL, e.g. https://api.example.com',
+  }),
+  CONNECTIONS_ENCRYPTION_KEY: z
+    .string()
+    .optional()
+    .transform((value) => value || undefined)
+    .refine((value) => value === undefined || decodeEncryptionKey(value) !== null, {
+      error: 'must be 32 random bytes, base64-encoded',
+    }),
 });
 
 export type Env = z.infer<typeof envSchema>;

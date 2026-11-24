@@ -1,42 +1,99 @@
 import type { RequestHandler } from 'express';
 import {
+  approvalIdParamsSchema,
+  approvalListQuerySchema,
+  campaignIdParamsSchema,
+  createApprovalSchema,
+  decideApprovalSchema,
   inviteMemberSchema,
   paginationQuerySchema,
+  selectAccountSchema,
+  startShopifySchema,
   updateBudgetSettingsSchema,
   updateMemberSchema,
+  updateOrganizationSchema,
+  updateProfileSchema,
   userIdParamsSchema,
 } from '@adnest/shared';
+import { conflict } from '../lib/errors';
 import { requireOrganizationId } from '../lib/orgScope';
+import type { ApprovalService } from '../services/approvalService';
 import type { BudgetService } from '../services/budgetService';
+import type { CampaignService } from '../services/campaignService';
+import type { ConnectionService } from '../services/connectionService';
+import type { GoogleAdsConnectService } from '../services/googleAdsConnectService';
 import type { InviteService } from '../services/inviteService';
 import type { MeService } from '../services/meService';
 import type { OrganizationService } from '../services/organizationService';
+import type { ProductService, ShopifyService } from '../services/shopifyService';
 import { currentUser } from './currentUser';
 
 type MeController = Record<
   | 'getMe'
+  | 'updateMe'
   | 'getOrg'
+  | 'updateOrg'
   | 'listMembers'
   | 'inviteMember'
   | 'updateMember'
+  | 'removeMember'
   | 'listActivity'
   | 'getBudget'
-  | 'updateBudget',
+  | 'updateBudget'
+  | 'listCampaigns'
+  | 'getCampaign'
+  | 'listApprovals'
+  | 'createApproval'
+  | 'decideApproval'
+  | 'listConnections'
+  | 'startGoogleAds'
+  | 'selectGoogleAdsAccount'
+  | 'disconnectGoogleAds'
+  | 'startShopify'
+  | 'syncShopify'
+  | 'disconnectShopify'
+  | 'listProducts',
   RequestHandler
 >;
 
+/** Everything a signed-in customer does for themselves and their own organization. */
 export function createMeController(services: {
   me: MeService;
   organizations: OrganizationService;
   invites: InviteService;
   budgets: BudgetService;
+  campaigns: CampaignService;
+  approvals: ApprovalService;
+  connections: ConnectionService;
+  /** Null when this server is not configured to link Google Ads. */
+  googleAds: GoogleAdsConnectService | null;
+  /** Null when this server is not configured to link Shopify. */
+  shopify: ShopifyService | null;
+  products: ProductService;
 }): MeController {
+  const shopify = (): ShopifyService => {
+    if (!services.shopify) throw conflict('Connecting Shopify is not set up on this server');
+    return services.shopify;
+  };
+  const googleAds = (): GoogleAdsConnectService => {
+    if (!services.googleAds) throw conflict('Connecting Google Ads is not set up on this server');
+    return services.googleAds;
+  };
+
   return {
     async getMe(req, res) {
       res.json(await services.me.getMe(currentUser(req)));
     },
+    async updateMe(req, res) {
+      const input = updateProfileSchema.parse(req.body);
+      res.json(await services.me.updateProfile(currentUser(req), input));
+    },
     async getOrg(req, res) {
       res.json(await services.organizations.getCurrentOrganization(currentUser(req)));
+    },
+    async updateOrg(req, res) {
+      const { name } = updateOrganizationSchema.parse(req.body);
+      res.json(await services.organizations.renameOrganization(currentUser(req), name));
     },
     async listMembers(req, res) {
       const page = paginationQuerySchema.parse(req.query);
@@ -56,6 +113,15 @@ export function createMeController(services: {
       const { org_role } = updateMemberSchema.parse(req.body);
       res.json(await services.organizations.updateMemberRole(currentUser(req), id, org_role));
     },
+    async removeMember(req, res) {
+      const { id } = userIdParamsSchema.parse(req.params);
+      await services.organizations.removeMember(currentUser(req), id);
+      res.status(204).end();
+    },
+    async listActivity(req, res) {
+      const page = paginationQuerySchema.parse(req.query);
+      res.json(await services.organizations.listActivity(currentUser(req), page));
+    },
     async getBudget(req, res) {
       res.json(await services.budgets.getBudget(currentUser(req)));
     },
@@ -63,9 +129,55 @@ export function createMeController(services: {
       const input = updateBudgetSettingsSchema.parse(req.body);
       res.json(await services.budgets.updateBudget(currentUser(req), input));
     },
-    async listActivity(req, res) {
+    async listCampaigns(req, res) {
       const page = paginationQuerySchema.parse(req.query);
-      res.json(await services.organizations.listActivity(currentUser(req), page));
+      res.json(await services.campaigns.listCampaigns(currentUser(req), page));
+    },
+    async getCampaign(req, res) {
+      const { id } = campaignIdParamsSchema.parse(req.params);
+      res.json(await services.campaigns.getCampaign(currentUser(req), id));
+    },
+    async listApprovals(req, res) {
+      const query = approvalListQuerySchema.parse(req.query);
+      res.json(await services.approvals.listApprovals(currentUser(req), query));
+    },
+    async createApproval(req, res) {
+      const input = createApprovalSchema.parse(req.body);
+      res.status(201).json(await services.approvals.createApproval(currentUser(req), input));
+    },
+    async decideApproval(req, res) {
+      const { id } = approvalIdParamsSchema.parse(req.params);
+      const input = decideApprovalSchema.parse(req.body);
+      res.json(await services.approvals.decideApproval(currentUser(req), id, input));
+    },
+    async listConnections(req, res) {
+      res.json(await services.connections.listConnections(currentUser(req)));
+    },
+    async startGoogleAds(req, res) {
+      res.json(googleAds().start(currentUser(req)));
+    },
+    async selectGoogleAdsAccount(req, res) {
+      const { customer_id } = selectAccountSchema.parse(req.body);
+      res.json(await googleAds().selectAccount(currentUser(req), customer_id));
+    },
+    async disconnectGoogleAds(req, res) {
+      await googleAds().disconnect(currentUser(req));
+      res.status(204).end();
+    },
+    async startShopify(req, res) {
+      const { shop } = startShopifySchema.parse(req.body);
+      res.json(shopify().start(currentUser(req), shop));
+    },
+    async syncShopify(req, res) {
+      res.json(await shopify().syncProducts(currentUser(req)));
+    },
+    async disconnectShopify(req, res) {
+      await shopify().disconnect(currentUser(req));
+      res.status(204).end();
+    },
+    async listProducts(req, res) {
+      const page = paginationQuerySchema.parse(req.query);
+      res.json(await services.products.listProducts(currentUser(req), page));
     },
   };
 }

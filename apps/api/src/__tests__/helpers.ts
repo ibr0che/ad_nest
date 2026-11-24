@@ -2,12 +2,16 @@ import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from 'jose';
 import pino from 'pino';
 import type {
   AuditLogEntry,
+  ApprovalRequest,
   BudgetSettings,
+  Campaign,
+  Connection,
+  Product,
   NewAuditLogEntry,
   Organization,
   Profile,
 } from '@adnest/shared';
-import { createApp } from '../app';
+import { createApp, type AppDeps } from '../app';
 import { createTokenVerifier } from '../lib/tokenVerifier';
 import {
   EmailAlreadyRegisteredError,
@@ -86,6 +90,12 @@ export function createFakeRepos() {
   const organizations = new Map([ORG_A, ORG_B].map((o) => [o.id, o]));
   const auditEntries: NewAuditLogEntry[] = [];
   const budgets = new Map<string, BudgetSettings>();
+  const campaigns = new Map<string, Campaign>();
+  const approvals = new Map<string, ApprovalRequest>();
+  const connections: Connection[] = [];
+  /** Stored (encrypted) credentials by connection id. */
+  const connectionCredentials = new Map<string, string>();
+  const products = new Map<string, Product>();
   const inviteCalls: Array<{ email: string; fullName?: string; redirectTo: string }> = [];
   /** Set to make the next invite fail the way the email provider would. */
   const inviteBehaviour: { rateLimited: boolean; rejected: 'invalid' | 'not_authorized' | null } = {
@@ -146,6 +156,13 @@ export function createFakeRepos() {
         organizations.set(organization.id, organization);
         return organization;
       },
+      rename: async (id, name) => {
+        const existing = organizations.get(id);
+        if (!existing) throw new Error('organization not found');
+        const updated = { ...existing, name };
+        organizations.set(id, updated);
+        return updated;
+      },
       delete: async (id) => {
         organizations.delete(id);
       },
@@ -160,6 +177,171 @@ export function createFakeRepos() {
           auditEntries.map(toEntry).filter((entry) => entry.organization_id === organizationId),
           query,
         ),
+    },
+    campaigns: {
+      listByOrganization: async (organizationId, query) =>
+        page(
+          [...campaigns.values()].filter((c) => c.organization_id === organizationId),
+          query,
+        ),
+      findById: async (id) => campaigns.get(id) ?? null,
+      upsertMany: async (organizationId, rows) => {
+        for (const row of rows) {
+          const existing = [...campaigns.values()].find(
+            (c) =>
+              c.organization_id === organizationId &&
+              c.source === row.source &&
+              c.external_id === row.external_id,
+          );
+          const campaign: Campaign = {
+            id: existing?.id ?? newId(),
+            organization_id: organizationId,
+            created_at: existing?.created_at ?? '2026-06-01T00:00:00.000Z',
+            synced_at: '2026-06-02T00:00:00.000Z',
+            ...row,
+          };
+          campaigns.set(campaign.id, campaign);
+        }
+        return rows.length;
+      },
+      update: async (id, patch) => {
+        const existing = campaigns.get(id);
+        if (!existing) throw new Error('campaign not found');
+        const updated = { ...existing, ...patch };
+        campaigns.set(id, updated);
+        return updated;
+      },
+    },
+    approvals: {
+      listByOrganization: async (organizationId, { state, ...query }) =>
+        page(
+          [...approvals.values()]
+            .filter((a) => a.organization_id === organizationId)
+            .filter(
+              (a) => state === undefined || (state === 'pending') === (a.status === 'pending'),
+            )
+            .reverse(),
+          query,
+        ),
+      findById: async (id) => approvals.get(id) ?? null,
+      create: async (request) => {
+        const created: ApprovalRequest = {
+          ...request,
+          id: newId(),
+          status: 'pending',
+          decided_by: null,
+          decided_at: null,
+          decision_note: null,
+          created_at: '2026-06-03T00:00:00.000Z',
+        };
+        approvals.set(created.id, created);
+        return created;
+      },
+      decide: async (id, decision) => {
+        const existing = approvals.get(id);
+        if (!existing || existing.status !== 'pending') return null;
+        const decided = { ...existing, ...decision, decided_at: '2026-06-04T00:00:00.000Z' };
+        approvals.set(id, decided);
+        return decided;
+      },
+    },
+    connections: {
+      listByOrganization: async (organizationId) =>
+        connections.filter((c) => c.organization_id === organizationId),
+      findByProvider: async (organizationId, provider) =>
+        connections.find((c) => c.organization_id === organizationId && c.provider === provider) ??
+        null,
+      upsert: async (organizationId, { credentials_encrypted, ...row }) => {
+        const index = connections.findIndex(
+          (c) => c.organization_id === organizationId && c.provider === row.provider,
+        );
+        const connection: Connection = {
+          id: index >= 0 ? connections[index]!.id : newId(),
+          organization_id: organizationId,
+          last_synced_at: index >= 0 ? connections[index]!.last_synced_at : null,
+          connected_at: '2026-07-01T00:00:00.000Z',
+          updated_at: '2026-07-01T00:00:00.000Z',
+          ...row,
+        };
+        if (index >= 0) connections[index] = connection;
+        else connections.push(connection);
+        connectionCredentials.set(connection.id, credentials_encrypted);
+        return connection;
+      },
+      setAccount: async (id, externalAccountId) => {
+        const index = connections.findIndex((c) => c.id === id);
+        if (index < 0) throw new Error('connection not found');
+        connections[index] = { ...connections[index]!, external_account_id: externalAccountId };
+        return connections[index]!;
+      },
+      getCredentials: async (id) => connectionCredentials.get(id) ?? null,
+      delete: async (id) => {
+        const index = connections.findIndex((c) => c.id === id);
+        if (index >= 0) connections.splice(index, 1);
+        connectionCredentials.delete(id);
+      },
+      setCredentials: async (id, credentialsEncrypted) => {
+        connectionCredentials.set(id, credentialsEncrypted);
+      },
+      setStatus: async (id, status) => {
+        const index = connections.findIndex((c) => c.id === id);
+        if (index >= 0) connections[index] = { ...connections[index]!, status };
+      },
+      markSynced: async (id, syncedAt) => {
+        const index = connections.findIndex((c) => c.id === id);
+        if (index >= 0) {
+          connections[index] = {
+            ...connections[index]!,
+            status: 'connected',
+            last_synced_at: syncedAt,
+          };
+        }
+      },
+    },
+    products: {
+      listByOrganization: async (organizationId, query) =>
+        page(
+          [...products.values()]
+            .filter((p) => p.organization_id === organizationId)
+            .sort((a, b) => a.title.localeCompare(b.title)),
+          query,
+        ),
+      upsertMany: async (organizationId, rows, syncedAt) => {
+        for (const row of rows) {
+          const existing = [...products.values()].find(
+            (p) =>
+              p.organization_id === organizationId &&
+              p.source === row.source &&
+              p.external_id === row.external_id,
+          );
+          const product: Product = {
+            id: existing?.id ?? newId(),
+            organization_id: organizationId,
+            created_at: existing?.created_at ?? syncedAt,
+            synced_at: syncedAt,
+            ...row,
+          };
+          products.set(product.id, product);
+        }
+      },
+      deleteStale: async (organizationId, source, syncedBefore) => {
+        for (const product of [...products.values()]) {
+          if (
+            product.organization_id === organizationId &&
+            product.source === source &&
+            product.synced_at < syncedBefore
+          ) {
+            products.delete(product.id);
+          }
+        }
+      },
+      deleteBySource: async (organizationId, source) => {
+        for (const product of [...products.values()]) {
+          if (product.organization_id === organizationId && product.source === source) {
+            products.delete(product.id);
+          }
+        }
+      },
     },
     budgets: {
       findByOrganization: async (organizationId) => budgets.get(organizationId) ?? null,
@@ -203,6 +385,11 @@ export function createFakeRepos() {
     organizations,
     auditEntries,
     budgets,
+    campaigns,
+    approvals,
+    connections,
+    connectionCredentials,
+    products,
     banCalls,
     inviteCalls,
     inviteBehaviour,
@@ -222,7 +409,13 @@ type TokenOptions = {
  * Builds the real app with real token verification against a locally generated key pair,
  * and in-memory repositories.
  */
-export async function createTestContext(options: { rateLimit?: { limit: number } } = {}) {
+export async function createTestContext(
+  options: {
+    rateLimit?: { limit: number };
+    googleAds?: AppDeps['googleAds'];
+    shopify?: AppDeps['shopify'];
+  } = {},
+) {
   const trusted = await generateKeyPair('ES256');
   const untrusted = await generateKeyPair('ES256');
   const jwk = { ...(await exportJWK(trusted.publicKey)), kid: 'test-key', alg: 'ES256' };
@@ -234,6 +427,8 @@ export async function createTestContext(options: { rateLimit?: { limit: number }
     repos: fakes.repos,
     verifyToken: createTokenVerifier({ issuer: ISSUER, keys: createLocalJWKSet({ keys: [jwk] }) }),
     rateLimit: options.rateLimit,
+    googleAds: options.googleAds,
+    shopify: options.shopify,
   });
 
   async function tokenFor(userId: string, token: TokenOptions = {}): Promise<string> {

@@ -5,50 +5,126 @@ import { createMeController } from '../controllers/meController';
 import { requireRole } from '../middleware/requireRole';
 import type { Repositories } from '../repositories/types';
 import { createAdminService } from '../services/adminService';
+import { createApprovalService } from '../services/approvalService';
 import { createBudgetService } from '../services/budgetService';
+import { createCampaignService } from '../services/campaignService';
+import { createConnectionService } from '../services/connectionService';
+import {
+  createGoogleAdsConnectService,
+  type GoogleAdsConnectDeps,
+} from '../services/googleAdsConnectService';
 import { createInviteService } from '../services/inviteService';
 import { createMeService } from '../services/meService';
 import { createOrganizationService } from '../services/organizationService';
+import {
+  createProductService,
+  createShopifyService,
+  type ShopifyDeps,
+} from '../services/shopifyService';
 
 type Deps = {
   repos: Repositories;
   authenticate: RequestHandler;
   /** Where invitation emails send people, e.g. http://localhost:5173 */
   webOrigin: string;
+  googleAds?: GoogleAdsConnectDeps;
+  shopify?: ShopifyDeps;
 };
 
 /** All `/api/v1` routes. Routes only wire middleware to controllers. */
-export function createV1Router({ repos, authenticate, webOrigin }: Deps): Router {
+export function createV1Router({
+  repos,
+  authenticate,
+  webOrigin,
+  googleAds,
+  shopify,
+}: Deps): Router {
+  const shopifyService = shopify ? createShopifyService(repos, shopify) : null;
+  const googleAdsConnect = googleAds ? createGoogleAdsConnectService(repos, googleAds) : null;
   const invites = createInviteService(repos, { webOrigin });
+  const campaigns = createCampaignService(repos);
   const me = createMeController({
     me: createMeService(repos),
     organizations: createOrganizationService(repos),
     invites,
     budgets: createBudgetService(repos),
+    campaigns,
+    approvals: createApprovalService(repos),
+    connections: createConnectionService(repos, [
+      ...(googleAdsConnect ? (['google_ads'] as const) : []),
+      ...(shopifyService ? (['shopify'] as const) : []),
+    ]),
+    shopify: shopifyService,
+    products: createProductService(repos),
+    googleAds: googleAdsConnect,
   });
-  const admin = createAdminController(createAdminService(repos), invites);
+  const admin = createAdminController(createAdminService(repos), invites, campaigns);
 
   const router = Router();
 
   // Public
   router.get('/health', getHealth);
 
+  // Google sends the owner's browser back here after they grant (or refuse) access.
+  // There is no bearer token on a browser navigation; the encrypted `state` says who
+  // started the flow. The outcome is shown by the Connections page.
+  router.get('/connections/google-ads/callback', async (req, res) => {
+    const text = (value: unknown) => (typeof value === 'string' ? value : undefined);
+    const outcome = googleAdsConnect
+      ? await googleAdsConnect.complete({
+          code: text(req.query.code),
+          state: text(req.query.state),
+          error: text(req.query.error),
+        })
+      : 'failed';
+    res.redirect(303, `${webOrigin}/app/connections?google_ads=${outcome}`);
+  });
+
+  // Shopify sends the owner's browser back here after they install the app on their store.
+  // Trusted only with Shopify's signature and our own encrypted `state`.
+  router.get('/connections/shopify/callback', async (req, res) => {
+    const query: Record<string, string> = {};
+    for (const [key, value] of Object.entries(req.query)) {
+      if (typeof value === 'string') query[key] = value;
+    }
+    const rawQuery = req.originalUrl.split('?')[1] ?? '';
+    const outcome = shopifyService ? await shopifyService.complete(query, rawQuery) : 'failed';
+    res.redirect(303, `${webOrigin}/app/connections?shopify=${outcome}`);
+  });
+
   // Everything below requires a valid token.
   router.use(authenticate);
   router.get('/me', me.getMe);
+  router.patch('/me', me.updateMe);
   router.get('/org', me.getOrg);
+  router.patch('/org', me.updateOrg);
   router.get('/org/members', me.listMembers);
   router.post('/org/members/invite', me.inviteMember);
   router.patch('/org/members/:id', me.updateMember);
+  router.delete('/org/members/:id', me.removeMember);
   router.get('/org/activity', me.listActivity);
   router.get('/org/budget', me.getBudget);
   router.put('/org/budget', me.updateBudget);
+  router.get('/org/campaigns', me.listCampaigns);
+  router.get('/org/campaigns/:id', me.getCampaign);
+  router.get('/org/approvals', me.listApprovals);
+  router.post('/org/approvals', me.createApproval);
+  router.post('/org/approvals/:id/decision', me.decideApproval);
+  router.get('/org/connections', me.listConnections);
+  router.post('/org/connections/google_ads/start', me.startGoogleAds);
+  router.put('/org/connections/google_ads/account', me.selectGoogleAdsAccount);
+  router.delete('/org/connections/google_ads', me.disconnectGoogleAds);
+  router.post('/org/connections/shopify/start', me.startShopify);
+  router.post('/org/connections/shopify/sync', me.syncShopify);
+  router.delete('/org/connections/shopify', me.disconnectShopify);
+  router.get('/org/products', me.listProducts);
 
   const adminRouter = Router();
   adminRouter.use(requireRole('admin'));
   adminRouter.get('/organizations', admin.listOrganizations);
   adminRouter.post('/organizations', admin.createOrganization);
   adminRouter.delete('/organizations/:id', admin.deleteOrganization);
+  adminRouter.post('/organizations/:id/sample-campaigns', admin.loadSampleCampaigns);
   adminRouter.get('/users', admin.listUsers);
   adminRouter.post('/users/invite', admin.inviteUser);
   adminRouter.patch('/users/:id', admin.updateUser);

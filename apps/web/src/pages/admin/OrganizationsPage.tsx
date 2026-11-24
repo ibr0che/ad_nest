@@ -31,6 +31,7 @@ import {
   useAdminOrganizations,
   useCreateOrganization,
   useDeleteOrganization,
+  useLoadSampleCampaigns,
 } from '@/hooks/queries';
 import { organizationNameSchema, type OrganizationNameValues } from '@/lib/formSchemas';
 import { errorMessage, formatDate } from '@/lib/format';
@@ -87,6 +88,15 @@ export function OrganizationsPage() {
   const [toDelete, setToDelete] = useState<Organization | null>(null);
   const organizations = useAdminOrganizations({ limit: PAGE_SIZE, offset });
   const deleteOrganization = useDeleteOrganization();
+  const loadSamples = useLoadSampleCampaigns();
+
+  function loadSampleCampaigns(organization: Organization) {
+    loadSamples.mutate(organization.id, {
+      onSuccess: ({ count }) =>
+        toast.success(`${count} sample campaigns loaded into ${organization.name}`),
+      onError: (error) => toast.error(errorMessage(error)),
+    });
+  }
 
   function confirmDelete() {
     if (!toDelete) return;
@@ -121,7 +131,7 @@ export function OrganizationsPage() {
                     <TableHead>Name</TableHead>
                     <TableHead>ID</TableHead>
                     <TableHead>Created</TableHead>
-                    <TableHead className="text-right">Remove</TableHead>
+                    <TableHead className="text-right">Actions</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -134,7 +144,16 @@ export function OrganizationsPage() {
                       <TableCell className="whitespace-nowrap">
                         {formatDate(organization.created_at)}
                       </TableCell>
-                      <TableCell className="text-right">
+                      <TableCell className="space-x-2 text-right whitespace-nowrap">
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          disabled={loadSamples.isPending}
+                          aria-label={`Load sample campaigns into ${organization.name}`}
+                          onClick={() => loadSampleCampaigns(organization)}
+                        >
+                          Load samples
+                        </Button>
                         <Button
                           variant="outline"
                           size="sm"

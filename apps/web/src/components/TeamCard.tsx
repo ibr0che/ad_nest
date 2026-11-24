@@ -1,13 +1,24 @@
+import { useState } from 'react';
 import { toast } from 'sonner';
 import type { Profile } from '@adnest/shared';
 import { useCurrentUser } from '@/auth/AuthContext';
 import { InviteUserForm } from '@/components/InviteUserForm';
 import { DataState } from '@/components/states';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Separator } from '@/components/ui/separator';
-import { useInviteMember, useOrgMembers, useUpdateMember } from '@/hooks/queries';
+import { useInviteMember, useOrgMembers, useRemoveMember, useUpdateMember } from '@/hooks/queries';
 import { errorMessage } from '@/lib/format';
 
 /**
@@ -20,6 +31,17 @@ export function TeamCard() {
   const members = useOrgMembers({ limit: 100, offset: 0 });
   const invite = useInviteMember();
   const updateMember = useUpdateMember();
+  const removeMember = useRemoveMember();
+  const [toRemove, setToRemove] = useState<Profile | null>(null);
+
+  function confirmRemove() {
+    if (!toRemove) return;
+    removeMember.mutate(toRemove.id, {
+      onSuccess: () => toast.success(`${toRemove.full_name ?? toRemove.email} was removed`),
+      onError: (error) => toast.error(errorMessage(error)),
+      onSettled: () => setToRemove(null),
+    });
+  }
 
   function changeRole(member: Profile) {
     const org_role = member.org_role === 'owner' ? 'member' : 'owner';
@@ -40,8 +62,8 @@ export function TeamCard() {
       <CardHeader>
         <CardTitle>Team</CardTitle>
         <CardDescription>
-          Everyone here can use this organization&apos;s account. Owners can invite people and
-          choose other owners.
+          Everyone here can use this organization&apos;s account. Owners can invite people, choose
+          other owners and remove people.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-6">
@@ -89,6 +111,17 @@ export function TeamCard() {
                           {member.org_role === 'owner' ? 'Make member' : 'Make owner'}
                         </Button>
                       ) : null}
+                      {isOwner && !isSelf ? (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          disabled={removeMember.isPending}
+                          aria-label={`Remove: ${member.email}`}
+                          onClick={() => setToRemove(member)}
+                        >
+                          Remove
+                        </Button>
+                      ) : null}
                     </div>
                   </li>
                 );
@@ -115,6 +148,31 @@ export function TeamCard() {
           </p>
         )}
       </CardContent>
+
+      <AlertDialog open={toRemove !== null} onOpenChange={(open) => !open && setToRemove(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Remove {toRemove?.full_name ?? toRemove?.email}?</AlertDialogTitle>
+            <AlertDialogDescription>
+              They keep their account but lose access to this organization. You can invite them back
+              only by asking support, because their email already has an account.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={removeMember.isPending}>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={removeMember.isPending}
+              onClick={(event) => {
+                // Keep the dialog open until the request settles.
+                event.preventDefault();
+                confirmRemove();
+              }}
+            >
+              {removeMember.isPending ? 'Removing…' : 'Remove from organization'}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </Card>
   );
 }

@@ -1,91 +1,71 @@
-import { useTheme } from '@/components/theme-provider';
-import { toast } from 'sonner';
-import { useAuth, useCurrentUser } from '@/auth/AuthContext';
+import { useCurrentUser } from '@/auth/AuthContext';
+import {
+  AppearanceCard,
+  NameForm,
+  PasswordCard,
+  ProfileCard,
+  SessionCard,
+} from '@/components/AccountCards';
 import { Detail } from '@/components/Detail';
-import { NewPasswordForm } from '@/components/NewPasswordForm';
 import { PageHeader } from '@/components/PageHeader';
 import { TeamCard } from '@/components/TeamCard';
-import { THEME_OPTIONS } from '@/components/ThemeToggle';
-import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
+import { useRenameOrganization } from '@/hooks/queries';
+
+/** The organization's name: owners can change it, members only see it. */
+export function OrganizationCard() {
+  const { user, organization } = useCurrentUser();
+  const rename = useRenameOrganization();
+  if (!organization) return null;
+  const isOwner = user.org_role === 'owner';
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Organization</CardTitle>
+        <CardDescription>
+          {isOwner
+            ? 'The name of your workspace.'
+            : 'Only an owner of your organization can change its name.'}
+        </CardDescription>
+      </CardHeader>
+      <CardContent>
+        {isOwner ? (
+          <NameForm
+            // A new key resets the form if the name changes elsewhere.
+            key={organization.name}
+            label="Organization name"
+            initial={organization.name}
+            submitLabel="Save organization name"
+            savedMessage="Organization renamed"
+            onSave={(name) => rename.mutateAsync({ name })}
+          />
+        ) : (
+          <dl className="divide-y">
+            <Detail label="Name">{organization.name}</Detail>
+          </dl>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
 
 export function SettingsPage() {
-  const { signOut } = useAuth();
-  const { user, organization } = useCurrentUser();
-  const { theme = 'system', setTheme } = useTheme();
+  const { organization } = useCurrentUser();
 
   return (
     <>
-      <PageHeader title="Settings" description="Your profile, team, appearance and sign-in." />
+      <PageHeader
+        title="Settings"
+        description="Your profile, organization, team, appearance and sign-in."
+      />
       <div className="grid max-w-2xl gap-4">
-        <Card>
-          <CardHeader>
-            <CardTitle>Profile</CardTitle>
-            <CardDescription>Contact your administrator to change these details.</CardDescription>
-          </CardHeader>
-          <CardContent>
-            <dl className="divide-y">
-              <Detail label="Name">{user.full_name ?? '—'}</Detail>
-              <Detail label="Email">{user.email}</Detail>
-              <Detail label="Organization">{organization?.name ?? '—'}</Detail>
-            </dl>
-          </CardContent>
-        </Card>
-
+        <ProfileCard />
+        <OrganizationCard />
         {organization ? <TeamCard /> : null}
-
-        <Card>
-          <CardHeader>
-            <CardTitle>Appearance</CardTitle>
-            <CardDescription>Choose light or dark, or follow your device.</CardDescription>
-          </CardHeader>
-          <CardContent>
-            <Select value={theme} onValueChange={setTheme}>
-              <SelectTrigger className="w-48" aria-label="Theme">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {THEME_OPTIONS.map(({ value, label }) => (
-                  <SelectItem key={value} value={value}>
-                    {label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader>
-            <CardTitle>Password</CardTitle>
-            <CardDescription>Set a new password for signing in.</CardDescription>
-          </CardHeader>
-          <CardContent>
-            <NewPasswordForm
-              submitLabel="Update password"
-              onDone={() => toast.success('Password updated')}
-            />
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader>
-            <CardTitle>Session</CardTitle>
-            <CardDescription>Sign out of AdNest on this browser.</CardDescription>
-          </CardHeader>
-          <CardContent>
-            <Button variant="outline" onClick={() => void signOut()}>
-              Sign out
-            </Button>
-          </CardContent>
-        </Card>
+        <AppearanceCard />
+        <PasswordCard />
+        <SessionCard />
       </div>
     </>
   );

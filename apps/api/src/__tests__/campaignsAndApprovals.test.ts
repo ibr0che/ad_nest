@@ -1,0 +1,339 @@
+import request from 'supertest';
+import { beforeEach, describe, expect, it } from 'vitest';
+import type { Campaign } from '@adnest/shared';
+import {
+  ADMIN,
+  CUSTOMER_A,
+  CUSTOMER_B,
+  MEMBER_A,
+  ORG_A,
+  ORG_B,
+  ORPHAN_CUSTOMER,
+  createTestContext,
+} from './helpers';
+
+type Context = Awaited<ReturnType<typeof createTestContext>>;
+let ctx: Context;
+let campaignA: Campaign;
+let pausedA: Campaign;
+let campaignB: Campaign;
+
+const as = async (userId: string) => ({ Authorization: await ctx.bearer(userId) });
+const get = async (userId: string, path: string) =>
+  request(ctx.app)
+    .get(`/api/v1${path}`)
+    .set(await as(userId));
+const post = async (userId: string, path: string, body: unknown = {}) =>
+  request(ctx.app)
+    .post(`/api/v1${path}`)
+    .set(await as(userId))
+    .send(body as object);
+
+const byName = (organizationId: string, name: string) =>
+  [...ctx.campaigns.values()].find((c) => c.organization_id === organizationId && c.name === name)!;
+
+beforeEach(async () => {
+  ctx = await createTestContext();
+  ctx.profiles.set(MEMBER_A.id, { ...MEMBER_A });
+  await post(ADMIN.id, `/admin/organizations/${ORG_A.id}/sample-campaigns`);
+  await post(ADMIN.id, `/admin/organizations/${ORG_B.id}/sample-campaigns`);
+  ctx.auditEntries.length = 0;
+  campaignA = byName(ORG_A.id, 'Brand search');
+  pausedA = byName(ORG_A.id, 'Returning customers');
+  campaignB = byName(ORG_B.id, 'Brand search');
+});
+
+describe('POST /admin/organizations/:id/sample-campaigns', () => {
+  it('gives an organization the sample campaigns and records it', async () => {
+    const created = await post(ADMIN.id, '/admin/organizations', { name: 'Fresh Co' });
+    ctx.auditEntries.length = 0;
+    const res = await post(ADMIN.id, `/admin/organizations/${created.body.id}/sample-campaigns`);
+
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ count: 4 });
+    expect(ctx.auditEntries).toEqual([
+      expect.objectContaining({
+        organization_id: created.body.id,
+        actor_id: ADMIN.id,
+        action: 'campaigns.sample_loaded',
+        metadata: { name: 'Fresh Co', count: 4 },
+      }),
+    ]);
+  });
+
+  it('loading again resets the samples instead of duplicating them', async () => {
+    ctx.campaigns.set(campaignA.id, { ...campaignA, status: 'paused' });
+    await post(ADMIN.id, `/admin/organizations/${ORG_A.id}/sample-campaigns`);
+
+    const mine = [...ctx.campaigns.values()].filter((c) => c.organization_id === ORG_A.id);
+    expect(mine).toHaveLength(4);
+    expect(ctx.campaigns.get(campaignA.id)?.status).toBe('enabled');
+  });
+
+  it('is for admins only, and needs a real organization', async () => {
+    const asCustomer = await post(
+      CUSTOMER_A.id,
+      `/admin/organizations/${ORG_A.id}/sample-campaigns`,
+    );
+    expect(asCustomer.status).toBe(403);
+    const missing = await post(
+      ADMIN.id,
+      '/admin/organizations/33333333-3333-4333-8333-333333333333/sample-campaigns',
+    );
+    expect(missing.status).toBe(404);
+  });
+});
+
+describe('GET /org/campaigns', () => {
+  it('lists only the caller’s own organization’s campaigns', async () => {
+    const res = await get(MEMBER_A.id, '/org/campaigns');
+    expect(res.status).toBe(200);
+    expect(res.body.total).toBe(4);
+    expect(res.body.data.every((c: Campaign) => c.organization_id === ORG_A.id)).toBe(true);
+    expect(res.body.data[0]).toMatchObject({ source: 'sample', currency: 'USD' });
+  });
+
+  it('reads one campaign, and hides another organization’s as if it did not exist', async () => {
+    const own = await get(CUSTOMER_A.id, `/org/campaigns/${campaignA.id}`);
+    expect(own.status).toBe(200);
+    expect(own.body.name).toBe('Brand search');
+
+    const other = await get(CUSTOMER_A.id, `/org/campaigns/${campaignB.id}`);
+    const missing = await get(CUSTOMER_A.id, '/org/campaigns/33333333-3333-4333-8333-333333333333');
+    expect(other.status).toBe(404);
+    expect(other.body).toEqual(missing.body);
+  });
+
+  it('refuses users with no organization, admins, and missing tokens', async () => {
+    for (const userId of [ORPHAN_CUSTOMER.id, ADMIN.id]) {
+      expect((await get(userId, '/org/campaigns')).status).toBe(403);
+    }
+    expect((await request(ctx.app).get('/api/v1/org/campaigns')).status).toBe(401);
+  });
+});
+
+describe('POST /org/approvals', () => {
+  const budgetChange = () => ({
+    kind: 'campaign.set_daily_budget',
+    campaign_id: campaignA.id,
+    daily_budget_micros: 80_000_000,
+  });
+
+  it('a member can propose a budget change; the campaign is untouched until approved', async () => {
+    const res = await post(MEMBER_A.id, '/org/approvals', { ...budgetChange(), note: 'Q4 push' });
+
+    expect(res.status).toBe(201);
+    expect(res.body).toMatchObject({
+      organization_id: ORG_A.id,
+      campaign_id: campaignA.id,
+      campaign_name: 'Brand search',
+      kind: 'campaign.set_daily_budget',
+      proposed: { daily_budget_micros: 80_000_000 },
+      previous: { daily_budget_micros: 50_000_000, status: 'enabled', currency: 'USD' },
+      note: 'Q4 push',
+      status: 'pending',
+      requested_by: MEMBER_A.id,
+      decided_by: null,
+    });
+    expect(ctx.campaigns.get(campaignA.id)?.daily_budget_micros).toBe(50_000_000);
+    expect(ctx.auditEntries).toEqual([
+      expect.objectContaining({
+        organization_id: ORG_A.id,
+        actor_id: MEMBER_A.id,
+        action: 'approval.requested',
+        target_type: 'approval',
+        target_id: res.body.id,
+      }),
+    ]);
+  });
+
+  it('cannot propose a change to another organization’s campaign', async () => {
+    const res = await post(CUSTOMER_A.id, '/org/approvals', {
+      ...budgetChange(),
+      campaign_id: campaignB.id,
+    });
+    expect(res.status).toBe(404);
+    expect(ctx.approvals.size).toBe(0);
+  });
+
+  it('refuses a change that would change nothing, or one to a removed campaign', async () => {
+    const same = await post(CUSTOMER_A.id, '/org/approvals', {
+      kind: 'campaign.set_status',
+      campaign_id: campaignA.id,
+      status: 'enabled',
+    });
+    expect(same.status).toBe(409);
+
+    ctx.campaigns.set(campaignA.id, { ...campaignA, status: 'removed' });
+    const removed = await post(CUSTOMER_A.id, '/org/approvals', budgetChange());
+    expect(removed.status).toBe(409);
+    expect(ctx.approvals.size).toBe(0);
+  });
+
+  it.each([
+    ['an unknown kind', { kind: 'campaign.delete' }],
+    ['removing a campaign', { kind: 'campaign.set_status', status: 'removed' }],
+    ['a budget of zero', { daily_budget_micros: 0 }],
+    ['fractions of a cent', { daily_budget_micros: 1_000_001 }],
+    ['an organization in the body', { organization_id: ORG_B.id }],
+    ['a status on a budget change', { status: 'paused' }],
+    ['a campaign id that is not an id', { campaign_id: 'nope' }],
+  ])('rejects %s', async (_name, override) => {
+    const res = await post(CUSTOMER_A.id, '/org/approvals', { ...budgetChange(), ...override });
+    expect(res.status).toBe(400);
+    expect(ctx.approvals.size).toBe(0);
+  });
+});
+
+describe('POST /org/approvals/:id/decision', () => {
+  const propose = async (userId: string, body: object) =>
+    (await post(userId, '/org/approvals', body)).body.id as string;
+  const proposeBudget = () =>
+    propose(MEMBER_A.id, {
+      kind: 'campaign.set_daily_budget',
+      campaign_id: campaignA.id,
+      daily_budget_micros: 80_000_000,
+    });
+  const decide = (userId: string, id: string, body: object) =>
+    post(userId, `/org/approvals/${id}/decision`, body);
+
+  it('an owner approving applies the change and records the decision', async () => {
+    const id = await proposeBudget();
+    ctx.auditEntries.length = 0;
+    const res = await decide(CUSTOMER_A.id, id, { decision: 'approve', note: 'Go ahead' });
+
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({
+      status: 'approved',
+      decided_by: CUSTOMER_A.id,
+      decision_note: 'Go ahead',
+    });
+    expect(res.body.decided_at).toEqual(expect.any(String));
+    expect(ctx.campaigns.get(campaignA.id)?.daily_budget_micros).toBe(80_000_000);
+    expect(ctx.auditEntries).toEqual([
+      {
+        organization_id: ORG_A.id,
+        actor_id: CUSTOMER_A.id,
+        action: 'approval.approved',
+        target_type: 'approval',
+        target_id: id,
+        metadata: {
+          kind: 'campaign.set_daily_budget',
+          campaign: 'Brand search',
+          proposed: { daily_budget_micros: 80_000_000 },
+          note: 'Go ahead',
+        },
+      },
+    ]);
+  });
+
+  it('approving a status change pauses or resumes the campaign', async () => {
+    const pause = await propose(CUSTOMER_A.id, {
+      kind: 'campaign.set_status',
+      campaign_id: campaignA.id,
+      status: 'paused',
+    });
+    const resume = await propose(MEMBER_A.id, {
+      kind: 'campaign.set_status',
+      campaign_id: pausedA.id,
+      status: 'enabled',
+    });
+    await decide(CUSTOMER_A.id, pause, { decision: 'approve' });
+    await decide(CUSTOMER_A.id, resume, { decision: 'approve' });
+
+    expect(ctx.campaigns.get(campaignA.id)?.status).toBe('paused');
+    expect(ctx.campaigns.get(pausedA.id)?.status).toBe('enabled');
+  });
+
+  it('rejecting leaves the campaign alone and records the decision', async () => {
+    const id = await proposeBudget();
+    ctx.auditEntries.length = 0;
+    const res = await decide(CUSTOMER_A.id, id, { decision: 'reject' });
+
+    expect(res.status).toBe(200);
+    expect(res.body.status).toBe('rejected');
+    expect(ctx.campaigns.get(campaignA.id)?.daily_budget_micros).toBe(50_000_000);
+    expect(ctx.auditEntries[0]).toMatchObject({ action: 'approval.rejected', target_id: id });
+  });
+
+  it('a member cannot decide, not even on their own proposal', async () => {
+    const id = await proposeBudget();
+    const res = await decide(MEMBER_A.id, id, { decision: 'approve' });
+
+    expect(res.status).toBe(403);
+    expect(ctx.approvals.get(id)?.status).toBe('pending');
+    expect(ctx.campaigns.get(campaignA.id)?.daily_budget_micros).toBe(50_000_000);
+  });
+
+  it('a request can only be decided once', async () => {
+    const id = await proposeBudget();
+    await decide(CUSTOMER_A.id, id, { decision: 'reject' });
+    const again = await decide(CUSTOMER_A.id, id, { decision: 'approve' });
+
+    expect(again.status).toBe(409);
+    expect(ctx.approvals.get(id)?.status).toBe('rejected');
+    expect(ctx.campaigns.get(campaignA.id)?.daily_budget_micros).toBe(50_000_000);
+  });
+
+  it('an owner of organization B cannot decide, or even find, organization A’s request', async () => {
+    const id = await proposeBudget();
+    const other = await decide(CUSTOMER_B.id, id, { decision: 'approve' });
+    const missing = await decide(CUSTOMER_B.id, '33333333-3333-4333-8333-333333333333', {
+      decision: 'approve',
+    });
+
+    expect(other.status).toBe(404);
+    expect(other.body).toEqual(missing.body);
+    expect(ctx.approvals.get(id)?.status).toBe('pending');
+  });
+
+  it('a request for a campaign that has gone can be rejected but not approved', async () => {
+    const id = await proposeBudget();
+    ctx.campaigns.set(campaignA.id, { ...campaignA, status: 'removed' });
+
+    expect((await decide(CUSTOMER_A.id, id, { decision: 'approve' })).status).toBe(409);
+    expect(ctx.approvals.get(id)?.status).toBe('pending');
+    expect((await decide(CUSTOMER_A.id, id, { decision: 'reject' })).status).toBe(200);
+  });
+
+  it('rejects anything but approve or reject', async () => {
+    const id = await proposeBudget();
+    for (const body of [{}, { decision: 'maybe' }, { decision: 'approve', status: 'approved' }]) {
+      expect((await decide(CUSTOMER_A.id, id, body)).status).toBe(400);
+    }
+    expect(ctx.approvals.get(id)?.status).toBe('pending');
+  });
+});
+
+describe('GET /org/approvals', () => {
+  it('lists only the caller’s organization, and can be narrowed to pending or decided', async () => {
+    const first = (
+      await post(MEMBER_A.id, '/org/approvals', {
+        kind: 'campaign.set_daily_budget',
+        campaign_id: campaignA.id,
+        daily_budget_micros: 80_000_000,
+      })
+    ).body.id;
+    await post(MEMBER_A.id, '/org/approvals', {
+      kind: 'campaign.set_status',
+      campaign_id: campaignA.id,
+      status: 'paused',
+    });
+    await post(CUSTOMER_B.id, '/org/approvals', {
+      kind: 'campaign.set_status',
+      campaign_id: campaignB.id,
+      status: 'paused',
+    });
+    await post(CUSTOMER_A.id, `/org/approvals/${first}/decision`, { decision: 'reject' });
+
+    const all = await get(MEMBER_A.id, '/org/approvals');
+    const pending = await get(MEMBER_A.id, '/org/approvals?state=pending');
+    const decided = await get(MEMBER_A.id, '/org/approvals?state=decided');
+
+    expect(all.body.total).toBe(2);
+    expect(pending.body.data.map((a: { status: string }) => a.status)).toEqual(['pending']);
+    expect(decided.body.data.map((a: { id: string }) => a.id)).toEqual([first]);
+    expect((await get(CUSTOMER_B.id, '/org/approvals')).body.total).toBe(1);
+    expect((await get(MEMBER_A.id, '/org/approvals?state=other')).status).toBe(400);
+  });
+});

@@ -1,6 +1,13 @@
 import request from 'supertest';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { ADMIN, CUSTOMER_A, CUSTOMER_B, ORG_A, createTestContext } from './helpers';
+import {
+  ADMIN,
+  CUSTOMER_A,
+  CUSTOMER_B,
+  ORG_A,
+  ORPHAN_CUSTOMER,
+  createTestContext,
+} from './helpers';
 
 type Context = Awaited<ReturnType<typeof createTestContext>>;
 let ctx: Context;
@@ -48,7 +55,7 @@ describe('requireRole("admin")', () => {
 describe('PATCH /admin/users/:id', () => {
   it('changes a role and records an audit entry', async () => {
     const res = await request(ctx.app)
-      .patch(`/api/v1/admin/users/${CUSTOMER_A.id}`)
+      .patch(`/api/v1/admin/users/${ORPHAN_CUSTOMER.id}`)
       .set('Authorization', await ctx.bearer(ADMIN.id))
       .send({ role: 'admin' });
 
@@ -56,11 +63,11 @@ describe('PATCH /admin/users/:id', () => {
     expect(res.body.role).toBe('admin');
     expect(ctx.auditEntries).toEqual([
       {
-        organization_id: ORG_A.id,
+        organization_id: null,
         actor_id: ADMIN.id,
         action: 'user.role_changed',
         target_type: 'user',
-        target_id: CUSTOMER_A.id,
+        target_id: ORPHAN_CUSTOMER.id,
         metadata: { from: 'customer', to: 'admin' },
       },
     ]);

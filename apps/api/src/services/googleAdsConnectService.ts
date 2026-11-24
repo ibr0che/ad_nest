@@ -1,0 +1,185 @@
+import type { Logger } from 'pino';
+import type { Connection } from '@adnest/shared';
+import { badRequest, conflict, notFound } from '../lib/errors';
+import type { GoogleAdsClient } from '../lib/googleAds';
+import { requireOrgOwner } from '../lib/orgScope';
+import type { SecretBox } from '../lib/secretBox';
+import type { Repositories } from '../repositories/types';
+import type { AuthUser } from '../types/auth';
+
+const PROVIDER = 'google_ads';
+const STATE_LIFETIME_MS = 10 * 60 * 1000;
+
+/** What the Connections page is told after the round trip to Google. */
+export type ConnectOutcome = 'connected' | 'denied' | 'no_accounts' | 'failed';
+
+export type GoogleAdsConnectDeps = {
+  client: GoogleAdsClient;
+  box: SecretBox;
+  /** Must match a redirect URI registered on the OAuth client in Google Cloud. */
+  redirectUri: string;
+  logger: Pick<Logger, 'warn'>;
+  now?: () => number;
+};
+
+type State = { organizationId: string; userId: string; expiresAt: number };
+
+/**
+ * Links a Google Ads account to an organization with Google's sign-in flow:
+ * start -> the owner consents at Google -> Google redirects to the callback ->
+ * the refresh token is stored encrypted. Only owners can link, choose and unlink.
+ */
+export function createGoogleAdsConnectService(
+  repos: Pick<Repositories, 'connections' | 'profiles' | 'auditLog'>,
+  { client, box, redirectUri, logger, now = Date.now }: GoogleAdsConnectDeps,
+) {
+  function readState(raw: string): State | null {
+    try {
+      const state = JSON.parse(box.decrypt(raw)) as Partial<State>;
+      if (
+        typeof state.organizationId !== 'string' ||
+        typeof state.userId !== 'string' ||
+        typeof state.expiresAt !== 'number' ||
+        state.expiresAt < now()
+      ) {
+        return null;
+      }
+      return state as State;
+    } catch {
+      // Not ours, altered, or encrypted with another key.
+      return null;
+    }
+  }
+
+  return {
+    /**
+     * The Google page to send the owner to. `state` is encrypted, so the callback
+     * can trust who started the flow and for which organization, and it expires.
+     */
+    start(actor: AuthUser): { url: string } {
+      const organizationId = requireOrgOwner(actor);
+      const state: State = {
+        organizationId,
+        userId: actor.id,
+        expiresAt: now() + STATE_LIFETIME_MS,
+      };
+      return {
+        url: client.authorizationUrl({ redirectUri, state: box.encrypt(JSON.stringify(state)) }),
+      };
+    },
+
+    /**
+     * Handles Google's redirect. There is no signed-in user on this request (it is a
+     * browser navigation from Google), so everything is taken from the encrypted state.
+     * Never throws: the result is reported to the Connections page as an outcome.
+     */
+    async complete(query: {
+      code?: string;
+      state?: string;
+      error?: string;
+    }): Promise<ConnectOutcome> {
+      const state = query.state ? readState(query.state) : null;
+      if (!state) return 'failed';
+      if (query.error || !query.code) return 'denied';
+
+      // They may have been removed, demoted or disabled while at Google.
+      const profile = await repos.profiles.findById(state.userId);
+      if (
+        !profile ||
+        profile.role !== 'customer' ||
+        profile.disabled_at ||
+        profile.organization_id !== state.organizationId ||
+        profile.org_role !== 'owner'
+      ) {
+        return 'failed';
+      }
+
+      try {
+        const tokens = await client.exchangeCode({ code: query.code, redirectUri });
+        if (!tokens.refreshToken) {
+          logger.warn('Google returned no refresh token; the connection was not saved');
+          return 'failed';
+        }
+        const accountIds = await client.listAccessibleCustomers(tokens.accessToken);
+        if (accountIds.length === 0) return 'no_accounts';
+
+        const connection = await repos.connections.upsert(state.organizationId, {
+          provider: PROVIDER,
+          status: 'connected',
+          // With several accounts the owner chooses one on the Connections page.
+          external_account_id: accountIds.length === 1 ? accountIds[0]! : null,
+          account_name: null,
+          pending_account_ids: accountIds,
+          credentials_encrypted: box.encrypt(
+            JSON.stringify({ refresh_token: tokens.refreshToken }),
+          ),
+          connected_by: profile.id,
+        });
+        await repos.auditLog.insert({
+          organization_id: state.organizationId,
+          actor_id: profile.id,
+          action: 'connection.connected',
+          target_type: 'connection',
+          target_id: connection.id,
+          metadata: { provider: PROVIDER, accounts: accountIds.length },
+        });
+        return 'connected';
+      } catch (error) {
+        logger.warn({ err: error }, 'Connecting Google Ads failed');
+        return 'failed';
+      }
+    },
+
+    /** Chooses which of the reachable Google Ads accounts this organization uses. */
+    async selectAccount(actor: AuthUser, customerId: string): Promise<Connection> {
+      const organizationId = requireOrgOwner(actor);
+      const connection = await repos.connections.findByProvider(organizationId, PROVIDER);
+      if (!connection) throw notFound('Google Ads is not connected');
+      if (!connection.pending_account_ids.includes(customerId)) {
+        throw badRequest('That account is not one this connection can reach');
+      }
+      if (connection.external_account_id === customerId) return connection;
+
+      const updated = await repos.connections.setAccount(connection.id, customerId);
+      await repos.auditLog.insert({
+        organization_id: organizationId,
+        actor_id: actor.id,
+        action: 'connection.account_selected',
+        target_type: 'connection',
+        target_id: connection.id,
+        metadata: { provider: PROVIDER, account: customerId },
+      });
+      return updated;
+    },
+
+    /** Unlinks Google Ads: withdraws the grant at Google and deletes the stored credentials. */
+    async disconnect(actor: AuthUser): Promise<void> {
+      const organizationId = requireOrgOwner(actor);
+      const connection = await repos.connections.findByProvider(organizationId, PROVIDER);
+      if (!connection) throw conflict('Google Ads is not connected');
+
+      const stored = await repos.connections.getCredentials(connection.id);
+      if (stored) {
+        try {
+          const { refresh_token } = JSON.parse(box.decrypt(stored)) as { refresh_token?: string };
+          if (refresh_token) await client.revoke(refresh_token);
+        } catch (error) {
+          // Our copy is deleted either way; the grant can also be removed in the Google account.
+          logger.warn({ err: error }, 'Could not revoke the Google grant while disconnecting');
+        }
+      }
+
+      await repos.connections.delete(connection.id);
+      await repos.auditLog.insert({
+        organization_id: organizationId,
+        actor_id: actor.id,
+        action: 'connection.disconnected',
+        target_type: 'connection',
+        target_id: connection.id,
+        metadata: { provider: PROVIDER },
+      });
+    },
+  };
+}
+
+export type GoogleAdsConnectService = ReturnType<typeof createGoogleAdsConnectService>;

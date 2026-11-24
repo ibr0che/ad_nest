@@ -5,6 +5,9 @@ export const BUDGET_CURRENCIES = ['USD', 'EUR', 'GBP', 'CAD', 'AUD'] as const;
 export const currencySchema = z.enum(BUDGET_CURRENCIES);
 export type Currency = z.infer<typeof currencySchema>;
 
+/** Any three-letter currency code, as campaigns from an ad platform may carry. */
+export const currencyCodeSchema = z.string().regex(/^[A-Z]{3}$/);
+
 /**
  * Money is stored in micros: 1,000,000 micros = one unit of the currency.
  * Amounts stay exact integers, in the unit ad platforms report spend in.
@@ -15,7 +18,8 @@ export const MICROS_PER_CENT = 10_000;
 export const MAX_BUDGET_MICROS = 100_000_000 * MICROS_PER_UNIT;
 export const MAX_ALERT_THRESHOLDS = 5;
 
-const amountMicrosSchema = z
+/** A positive amount in micros, in whole cents. */
+export const amountMicrosSchema = z
   .number()
   .int()
   .positive('Enter an amount greater than zero')

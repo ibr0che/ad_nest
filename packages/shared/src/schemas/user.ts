@@ -30,6 +30,14 @@ export const meResponseSchema = z.object({
 });
 export type MeResponse = z.infer<typeof meResponseSchema>;
 
+/** PATCH /me. The only thing people can change about their own profile. */
+export const updateProfileSchema = z
+  .object({
+    full_name: z.string().trim().min(1, 'Enter your name').max(120, 'Use 120 characters or fewer'),
+  })
+  .strict();
+export type UpdateProfileInput = z.infer<typeof updateProfileSchema>;
+
 /** PATCH /admin/users/:id */
 export const updateUserSchema = z
   .object({

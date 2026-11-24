@@ -1,13 +1,17 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type {
   AdminInviteUserInput,
+  CreateApprovalInput,
+  DecideApprovalInput,
+  UpdateOrganizationInput,
+  UpdateProfileInput,
   CreateOrganizationInput,
   InviteMemberInput,
   UpdateBudgetSettingsInput,
   UpdateMemberInput,
   UpdateUserInput,
 } from '@adnest/shared';
-import { api, type PageParams } from '@/lib/api';
+import { api, type ApprovalListParams, type PageParams } from '@/lib/api';
 
 export const queryKeys = {
   me: (userId: string) => ['me', userId] as const,
@@ -15,6 +19,10 @@ export const queryKeys = {
   orgMembers: (page: PageParams) => ['org', 'members', page] as const,
   orgActivity: (page: PageParams) => ['org', 'activity', page] as const,
   orgBudget: ['org', 'budget'] as const,
+  orgCampaigns: (page: PageParams) => ['org', 'campaigns', page] as const,
+  orgApprovals: (params: ApprovalListParams) => ['org', 'approvals', params] as const,
+  orgConnections: ['org', 'connections'] as const,
+  orgProducts: (page: PageParams) => ['org', 'products', page] as const,
   adminOrganizations: (page: PageParams) => ['admin', 'organizations', page] as const,
   adminUsers: (page: PageParams) => ['admin', 'users', page] as const,
   adminAuditLog: (page: PageParams) => ['admin', 'audit-log', page] as const,
@@ -73,6 +81,24 @@ export function useOrgMembers(page: PageParams) {
   });
 }
 
+/**
+ * Names for user ids, from the team list. Someone who is not on the team (any more)
+ * is either a former member or AdNest staff; the page cannot tell which, so says so.
+ * Still works, with that fallback for everyone, if the team list fails to load.
+ */
+export function useMemberNames() {
+  const members = useOrgMembers({ limit: 100, offset: 0 });
+  const team = members.data?.data ?? [];
+  return {
+    team,
+    nameOf(id: string | null): string {
+      if (!id) return '—';
+      const member = team.find((candidate) => candidate.id === id);
+      return member ? (member.full_name ?? member.email) : 'Support or a former member';
+    },
+  };
+}
+
 export function useOrgActivity(page: PageParams) {
   return useQuery({
     queryKey: queryKeys.orgActivity(page),
@@ -91,6 +117,133 @@ export function useUpdateBudget() {
     mutationFn: (input: UpdateBudgetSettingsInput) => api.org.updateBudget(input),
     // Refreshes the budget and the activity log.
     onSuccess: () => client.invalidateQueries({ queryKey: ['org'] }),
+  });
+}
+
+export function useCampaigns(page: PageParams) {
+  return useQuery({
+    queryKey: queryKeys.orgCampaigns(page),
+    queryFn: () => api.org.listCampaigns(page),
+    placeholderData: keepPreviousData,
+  });
+}
+
+export function useApprovals(params: ApprovalListParams) {
+  return useQuery({
+    queryKey: queryKeys.orgApprovals(params),
+    queryFn: () => api.org.listApprovals(params),
+    placeholderData: keepPreviousData,
+  });
+}
+
+export function useCreateApproval() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (input: CreateApprovalInput) => api.org.createApproval(input),
+    onSuccess: () => client.invalidateQueries({ queryKey: ['org'] }),
+  });
+}
+
+export function useDecideApproval() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, input }: { id: string; input: DecideApprovalInput }) =>
+      api.org.decideApproval(id, input),
+    // Approving changes a campaign, so campaigns, approvals and activity all refresh.
+    onSuccess: () => client.invalidateQueries({ queryKey: ['org'] }),
+  });
+}
+
+export function useConnections() {
+  return useQuery({ queryKey: queryKeys.orgConnections, queryFn: api.org.listConnections });
+}
+
+export function useStartGoogleAds() {
+  return useMutation({ mutationFn: () => api.org.startGoogleAds() });
+}
+
+export function useSelectGoogleAdsAccount() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (customerId: string) => api.org.selectGoogleAdsAccount(customerId),
+    onSuccess: () => client.invalidateQueries({ queryKey: ['org'] }),
+  });
+}
+
+export function useDisconnectGoogleAds() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: () => api.org.disconnectGoogleAds(),
+    onSuccess: () => client.invalidateQueries({ queryKey: ['org'] }),
+  });
+}
+
+export function useStartShopify() {
+  return useMutation({ mutationFn: (shop: string) => api.org.startShopify(shop) });
+}
+
+export function useSyncShopify() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: () => api.org.syncShopify(),
+    // Products, the connection's last-synced time and the activity log all change.
+    onSuccess: () => client.invalidateQueries({ queryKey: ['org'] }),
+    // A failed sync can mark the connection as needing attention.
+    onError: () => client.invalidateQueries({ queryKey: ['org', 'connections'] }),
+  });
+}
+
+export function useDisconnectShopify() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: () => api.org.disconnectShopify(),
+    onSuccess: () => client.invalidateQueries({ queryKey: ['org'] }),
+  });
+}
+
+export function useProducts(page: PageParams) {
+  return useQuery({
+    queryKey: queryKeys.orgProducts(page),
+    queryFn: () => api.org.listProducts(page),
+    placeholderData: keepPreviousData,
+  });
+}
+
+export function useRemoveMember() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.org.removeMember(id),
+    onSuccess: () => client.invalidateQueries({ queryKey: ['org'] }),
+  });
+}
+
+/** The caller's own name is shown in /me, the team list and the admin user list. */
+export function useUpdateProfile() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (input: UpdateProfileInput) => api.updateMe(input),
+    onSuccess: () =>
+      Promise.all(
+        ['me', 'org', 'admin'].map((key) => client.invalidateQueries({ queryKey: [key] })),
+      ),
+  });
+}
+
+export function useRenameOrganization() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (input: UpdateOrganizationInput) => api.updateOrg(input),
+    onSuccess: () =>
+      Promise.all(['me', 'org'].map((key) => client.invalidateQueries({ queryKey: [key] }))),
+  });
+}
+
+export function useLoadSampleCampaigns() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.admin.loadSampleCampaigns(id),
+    // Loading samples writes an audit entry.
+    onSuccess: () => client.invalidateQueries({ queryKey: ['admin'] }),
   });
 }
 

@@ -3,6 +3,7 @@ import { PublicOnly, RequireAuth, RequireRole, RoleHomeRedirect } from '@/auth/g
 import { AdminLayout } from '@/layouts/AdminLayout';
 import { CustomerLayout } from '@/layouts/CustomerLayout';
 import { PublicLayout } from '@/layouts/PublicLayout';
+import { AdminSettingsPage } from '@/pages/admin/AdminSettingsPage';
 import { AuditLogPage } from '@/pages/admin/AuditLogPage';
 import { OrganizationsPage } from '@/pages/admin/OrganizationsPage';
 import { UsersPage } from '@/pages/admin/UsersPage';
@@ -12,6 +13,7 @@ import { BudgetPage } from '@/pages/customer/BudgetPage';
 import { CampaignsPage } from '@/pages/customer/CampaignsPage';
 import { ConnectionsPage } from '@/pages/customer/ConnectionsPage';
 import { OverviewPage } from '@/pages/customer/OverviewPage';
+import { ProductsPage } from '@/pages/customer/ProductsPage';
 import { SettingsPage } from '@/pages/customer/SettingsPage';
 import { NotFoundPage } from '@/pages/NotFoundPage';
 import { AuthCallbackPage } from '@/pages/public/AuthCallbackPage';
@@ -52,6 +54,7 @@ export const routes: RouteObject[] = [
               { index: true, element: <OverviewPage /> },
               { path: 'campaigns', element: <CampaignsPage /> },
               { path: 'budget', element: <BudgetPage /> },
+              { path: 'products', element: <ProductsPage /> },
               { path: 'connections', element: <ConnectionsPage /> },
               { path: 'approvals', element: <ApprovalsPage /> },
               { path: 'activity', element: <ActivityPage /> },
@@ -71,6 +74,7 @@ export const routes: RouteObject[] = [
               { path: 'organizations', element: <OrganizationsPage /> },
               { path: 'users', element: <UsersPage /> },
               { path: 'audit-log', element: <AuditLogPage /> },
+              { path: 'settings', element: <AdminSettingsPage /> },
             ],
           },
         ],

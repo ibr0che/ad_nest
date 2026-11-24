@@ -202,7 +202,9 @@ export function BudgetPage() {
           <DataState query={budget} loadingRows={3}>
             {(settings) =>
               user.org_role === 'owner' ? (
-                <BudgetForm settings={settings} />
+                // Keyed by the last change, so a change made elsewhere refills the form
+                // instead of being silently overwritten by stale values.
+                <BudgetForm key={settings.updated_at ?? 'unset'} settings={settings} />
               ) : (
                 <BudgetSummary settings={settings} />
               )

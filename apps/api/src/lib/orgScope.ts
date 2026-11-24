@@ -6,7 +6,9 @@ import { forbidden } from './errors';
  * Users with no organization have no organization data access at all.
  */
 export function requireOrganizationId(user: AuthUser): string {
-  if (!user.organizationId) {
+  // Platform staff act through the admin routes, never as a member of an organization,
+  // even if their profile still names one.
+  if (user.role === 'admin' || !user.organizationId) {
     throw forbidden('Your account is not linked to an organization');
   }
   return user.organizationId;

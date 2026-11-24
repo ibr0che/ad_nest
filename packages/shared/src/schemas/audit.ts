@@ -10,6 +10,17 @@ export const AUDIT_ACTIONS = [
   'organization.created',
   'organization.deleted',
   'budget.updated',
+  'campaigns.sample_loaded',
+  'approval.requested',
+  'approval.approved',
+  'approval.rejected',
+  'user.removed_from_org',
+  'user.profile_updated',
+  'organization.renamed',
+  'connection.connected',
+  'connection.account_selected',
+  'connection.disconnected',
+  'connection.synced',
 ] as const;
 export const auditActionSchema = z.enum(AUDIT_ACTIONS);
 export type AuditAction = z.infer<typeof auditActionSchema>;

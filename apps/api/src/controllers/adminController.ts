@@ -7,6 +7,7 @@ import {
   updateUserSchema,
   userIdParamsSchema,
 } from '@adnest/shared';
+import type { CampaignService } from '../services/campaignService';
 import type { AdminService } from '../services/adminService';
 import type { InviteService } from '../services/inviteService';
 import { currentUser } from './currentUser';
@@ -18,13 +19,15 @@ type AdminController = Record<
   | 'listUsers'
   | 'inviteUser'
   | 'updateUser'
-  | 'listAuditLog',
+  | 'listAuditLog'
+  | 'loadSampleCampaigns',
   RequestHandler
 >;
 
 export function createAdminController(
   admin: AdminService,
   invites: InviteService,
+  campaigns: CampaignService,
 ): AdminController {
   return {
     async listOrganizations(req, res) {
@@ -52,6 +55,10 @@ export function createAdminController(
       const { id } = userIdParamsSchema.parse(req.params);
       const input = updateUserSchema.parse(req.body);
       res.json(await admin.updateUser(currentUser(req), id, input));
+    },
+    async loadSampleCampaigns(req, res) {
+      const { id } = organizationIdParamsSchema.parse(req.params);
+      res.json(await campaigns.loadSampleCampaigns(currentUser(req), id));
     },
     async listAuditLog(req, res) {
       res.json(await admin.listAuditLog(paginationQuerySchema.parse(req.query)));

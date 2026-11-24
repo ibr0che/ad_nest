@@ -1,0 +1,709 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ApprovalRequest, Campaign, Connection, MeResponse, Profile } from '@adnest/shared';
+import { CurrentUserContext } from '@/auth/AuthContext';
+import { ProfileCard } from '@/components/AccountCards';
+import { TeamCard } from '@/components/TeamCard';
+import { ApiError } from '@/lib/api';
+import type * as ApiModule from '@/lib/api';
+import { describeApproval } from '@/lib/approvals';
+import { ApprovalsPage } from '@/pages/customer/ApprovalsPage';
+import { CampaignsPage } from '@/pages/customer/CampaignsPage';
+import { ProductsPage } from '@/pages/customer/ProductsPage';
+import { CONNECTION_OPTIONS, ConnectionsPage } from '@/pages/customer/ConnectionsPage';
+import { OrganizationCard } from '@/pages/customer/SettingsPage';
+
+const mocks = vi.hoisted(() => ({
+  org: {
+    listMembers: vi.fn(),
+    inviteMember: vi.fn(),
+    updateMember: vi.fn(),
+    removeMember: vi.fn(),
+    listCampaigns: vi.fn(),
+    listApprovals: vi.fn(),
+    createApproval: vi.fn(),
+    decideApproval: vi.fn(),
+    listConnections: vi.fn(),
+    startGoogleAds: vi.fn(),
+    selectGoogleAdsAccount: vi.fn(),
+    disconnectGoogleAds: vi.fn(),
+    startShopify: vi.fn(),
+    syncShopify: vi.fn(),
+    disconnectShopify: vi.fn(),
+    listProducts: vi.fn(),
+  },
+  updateMe: vi.fn(),
+  updateOrg: vi.fn(),
+}));
+const { org } = mocks;
+
+vi.mock('@/lib/api', async (importOriginal) => {
+  const actual = await importOriginal<typeof ApiModule>();
+  return { ...actual, api: { ...actual.api, ...mocks } };
+});
+
+const ORG_ID = '11111111-1111-4111-8111-111111111111';
+const profile = (id: string, email: string, orgRole: Profile['org_role']): Profile => ({
+  id,
+  organization_id: ORG_ID,
+  email,
+  full_name: null,
+  role: 'customer',
+  org_role: orgRole,
+  disabled_at: null,
+  created_at: '2026-01-01T00:00:00.000Z',
+});
+const ME = {
+  ...profile('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', 'me@example.com', 'owner'),
+  full_name: 'Me Myself',
+};
+const COLLEAGUE = profile(
+  'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
+  'colleague@example.com',
+  'member',
+);
+
+const owner: MeResponse = {
+  user: ME,
+  organization: { id: ORG_ID, name: 'Org A', created_at: '2026-01-01T00:00:00.000Z' },
+};
+const member: MeResponse = { ...owner, user: { ...ME, org_role: 'member' } };
+
+const campaign = (overrides: Partial<Campaign> = {}): Campaign => ({
+  id: '44444444-4444-4444-8444-444444444444',
+  organization_id: ORG_ID,
+  source: 'sample',
+  external_id: 'sample-1',
+  name: 'Brand search',
+  status: 'enabled',
+  currency: 'USD',
+  daily_budget_micros: 50_000_000,
+  spend_month_micros: 612_400_000,
+  clicks_month: 1840,
+  conversions_month: 96,
+  synced_at: '2026-06-02T00:00:00.000Z',
+  created_at: '2026-06-01T00:00:00.000Z',
+  ...overrides,
+});
+
+const approval = (overrides: Partial<ApprovalRequest> = {}): ApprovalRequest => ({
+  id: '55555555-5555-4555-8555-555555555555',
+  organization_id: ORG_ID,
+  campaign_id: campaign().id,
+  campaign_name: 'Brand search',
+  kind: 'campaign.set_daily_budget',
+  proposed: { daily_budget_micros: 80_000_000 },
+  previous: { daily_budget_micros: 50_000_000, status: 'enabled', currency: 'USD' },
+  note: 'Q4 push',
+  status: 'pending',
+  requested_by: COLLEAGUE.id,
+  decided_by: null,
+  decided_at: null,
+  decision_note: null,
+  created_at: '2026-06-03T00:00:00.000Z',
+  ...overrides,
+});
+
+function renderAs(as: MeResponse, ui: React.ReactNode, path = '/') {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <MemoryRouter initialEntries={[path]}>
+      <QueryClientProvider client={client}>
+        <CurrentUserContext.Provider value={as}>{ui}</CurrentUserContext.Provider>
+      </QueryClientProvider>
+    </MemoryRouter>,
+  );
+}
+
+const page = <T,>(data: T[]) => ({ data, total: data.length });
+const connectionsPage = (data: Connection[], connectable: string[] = []) => ({
+  ...page(data),
+  connectable,
+});
+
+beforeEach(() => {
+  for (const fn of [...Object.values(org), mocks.updateMe, mocks.updateOrg]) fn.mockReset();
+  org.listMembers.mockResolvedValue(page([ME, COLLEAGUE]));
+  org.listCampaigns.mockResolvedValue(page([]));
+  org.listApprovals.mockResolvedValue(page([]));
+  org.listConnections.mockResolvedValue(connectionsPage([]));
+});
+
+describe('CampaignsPage', () => {
+  it('shows an empty state pointing to Connections when there are no campaigns', async () => {
+    renderAs(owner, <CampaignsPage />);
+    expect(await screen.findByText('No campaigns yet')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'View connections' })).toHaveAttribute(
+      'href',
+      '/app/connections',
+    );
+  });
+
+  it('lists campaigns with money and marks sample data', async () => {
+    org.listCampaigns.mockResolvedValue(
+      page([
+        campaign(),
+        campaign({
+          id: '44444444-4444-4444-8444-444444444445',
+          name: 'Old one',
+          status: 'paused',
+          daily_budget_micros: null,
+        }),
+      ]),
+    );
+    renderAs(member, <CampaignsPage />);
+
+    const row = (await screen.findByText('Brand search')).closest('tr')!;
+    expect(within(row).getByText('Running')).toBeInTheDocument();
+    expect(within(row).getByText('$50.00')).toBeInTheDocument();
+    expect(within(row).getByText('$612.40')).toBeInTheDocument();
+    expect(within(row).getByText('1,840')).toBeInTheDocument();
+    expect(screen.getByText('Paused')).toBeInTheDocument();
+    expect(screen.getAllByText('Sample')).toHaveLength(2);
+    expect(screen.getByText(/made-up examples/)).toBeInTheDocument();
+  });
+
+  it('lets a member propose a new daily budget, in micros', async () => {
+    org.listCampaigns.mockResolvedValue(page([campaign()]));
+    org.createApproval.mockResolvedValue(approval());
+    renderAs(member, <CampaignsPage />);
+
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Propose a change to Brand search' }),
+    );
+    fireEvent.change(screen.getByLabelText('New daily budget (USD)'), { target: { value: '80' } });
+    fireEvent.change(screen.getByLabelText('Note (optional)'), { target: { value: 'Q4 push' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send for approval' }));
+
+    await waitFor(() => expect(org.createApproval).toHaveBeenCalledTimes(1));
+    expect(org.createApproval).toHaveBeenCalledWith({
+      kind: 'campaign.set_daily_budget',
+      campaign_id: campaign().id,
+      daily_budget_micros: 80_000_000,
+      note: 'Q4 push',
+    });
+    // The form closes once it is sent.
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: 'Send for approval' })).not.toBeInTheDocument(),
+    );
+  });
+
+  it('proposes pausing a running campaign', async () => {
+    org.listCampaigns.mockResolvedValue(page([campaign()]));
+    org.createApproval.mockResolvedValue(approval());
+    renderAs(owner, <CampaignsPage />);
+
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Propose a change to Brand search' }),
+    );
+    fireEvent.click(screen.getByLabelText('Pause this campaign'));
+    fireEvent.click(screen.getByRole('button', { name: 'Send for approval' }));
+
+    await waitFor(() =>
+      expect(org.createApproval).toHaveBeenCalledWith({
+        kind: 'campaign.set_status',
+        campaign_id: campaign().id,
+        status: 'paused',
+      }),
+    );
+  });
+
+  it('asks for an amount before sending a budget change, and shows API errors', async () => {
+    org.listCampaigns.mockResolvedValue(page([campaign()]));
+    org.createApproval.mockRejectedValue(
+      new ApiError(409, 'conflict', 'The campaign already has that value'),
+    );
+    renderAs(owner, <CampaignsPage />);
+
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Propose a change to Brand search' }),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Send for approval' }));
+    expect(await screen.findByText('Enter the new daily budget')).toBeInTheDocument();
+    expect(org.createApproval).not.toHaveBeenCalled();
+
+    fireEvent.change(screen.getByLabelText('New daily budget (USD)'), { target: { value: '50' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send for approval' }));
+    expect(await screen.findByText('The campaign already has that value')).toBeInTheDocument();
+  });
+
+  it('shows an error state when campaigns cannot be loaded', async () => {
+    org.listCampaigns.mockRejectedValue(new ApiError(500, 'internal_error', 'Server is down'));
+    renderAs(owner, <CampaignsPage />);
+    expect(await screen.findByText('Server is down')).toBeInTheDocument();
+  });
+});
+
+describe('describeApproval', () => {
+  it('puts each kind of change in plain language', () => {
+    expect(describeApproval(approval())).toBe('Change daily budget from $50.00 to $80.00');
+    expect(
+      describeApproval(
+        approval({ previous: { daily_budget_micros: null, status: 'enabled', currency: 'USD' } }),
+      ),
+    ).toBe('Set a daily budget of $80.00');
+    expect(describeApproval(approval({ proposed: { status: 'paused' } }))).toBe(
+      'Pause the campaign',
+    );
+    expect(describeApproval(approval({ proposed: { status: 'enabled' } }))).toBe(
+      'Resume the campaign',
+    );
+  });
+});
+
+describe('ApprovalsPage', () => {
+  const withRequests = () =>
+    org.listApprovals.mockImplementation(async ({ state }: { state?: string }) =>
+      state === 'pending'
+        ? page([approval()])
+        : page([
+            approval({
+              id: '55555555-5555-4555-8555-555555555556',
+              proposed: { status: 'paused' },
+              status: 'rejected',
+              decided_by: ME.id,
+              decided_at: '2026-06-04T00:00:00.000Z',
+            }),
+          ]),
+    );
+
+  it('shows empty states when nothing is waiting and nothing was decided', async () => {
+    renderAs(owner, <ApprovalsPage />);
+    expect(await screen.findByText('Nothing to approve')).toBeInTheDocument();
+    expect(await screen.findByText('No decisions yet')).toBeInTheDocument();
+  });
+
+  it('shows an owner what is waiting, who proposed it, and the history', async () => {
+    withRequests();
+    renderAs(owner, <ApprovalsPage />);
+
+    expect(
+      await screen.findByText('Change daily budget from $50.00 to $80.00'),
+    ).toBeInTheDocument();
+    expect(await screen.findByText(/proposed by colleague@example.com/)).toBeInTheDocument();
+    expect(screen.getByText('“Q4 push”')).toBeInTheDocument();
+    expect(await screen.findByText('Pause the campaign')).toBeInTheDocument();
+    expect(screen.getByText('Rejected')).toBeInTheDocument();
+    expect(await screen.findByText('Me Myself')).toBeInTheDocument();
+  });
+
+  it.each([
+    ['Approve', 'approve'],
+    ['Reject', 'reject'],
+  ])('an owner can %s a waiting request', async (label, decision) => {
+    withRequests();
+    org.decideApproval.mockResolvedValue(approval({ status: 'approved' }));
+    renderAs(owner, <ApprovalsPage />);
+
+    fireEvent.click(await screen.findByRole('button', { name: new RegExp(`^${label}:`) }));
+    await waitFor(() =>
+      expect(org.decideApproval).toHaveBeenCalledWith(approval().id, { decision }),
+    );
+  });
+
+  it('gives a member no way to decide', async () => {
+    withRequests();
+    renderAs(member, <ApprovalsPage />);
+
+    expect(await screen.findByText('Waiting for an owner')).toBeInTheDocument();
+    expect(screen.getByText(/Only an owner of your organization can approve/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^(Approve|Reject):/ })).not.toBeInTheDocument();
+  });
+
+  it('shows an error state when requests cannot be loaded', async () => {
+    org.listApprovals.mockRejectedValue(new ApiError(403, 'forbidden', 'No access'));
+    renderAs(owner, <ApprovalsPage />);
+    expect(await screen.findAllByText('No access')).toHaveLength(2);
+  });
+});
+
+describe('ConnectionsPage', () => {
+  it('lists every option as not connected, with a disabled Connect button', async () => {
+    renderAs(owner, <ConnectionsPage />);
+
+    expect(CONNECTION_OPTIONS.map((option) => option.provider)).toEqual(['google_ads', 'shopify']);
+    for (const { name } of CONNECTION_OPTIONS) {
+      expect(await screen.findByRole('button', { name: `Connect ${name}` })).toBeDisabled();
+    }
+    expect(screen.getAllByText('Not connected')).toHaveLength(2);
+    expect(screen.getAllByText('Coming soon')).toHaveLength(2);
+  });
+
+  it('shows a linked account as connected', async () => {
+    const linked: Connection = {
+      id: '77777777-7777-4777-8777-777777777777',
+      organization_id: ORG_ID,
+      provider: 'google_ads',
+      status: 'connected',
+      external_account_id: '123-456-7890',
+      account_name: 'Main account',
+      pending_account_ids: ['1234567890'],
+      connected_by: ME.id,
+      last_synced_at: null,
+      connected_at: '2026-07-01T00:00:00.000Z',
+      updated_at: '2026-07-01T00:00:00.000Z',
+    };
+    org.listConnections.mockResolvedValue(connectionsPage([linked]));
+    renderAs(member, <ConnectionsPage />);
+
+    expect(await screen.findByText('Connected')).toBeInTheDocument();
+    expect(screen.getByText(/Account 123-456-7890/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Connect Google Ads' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Connect Shopify' })).toBeDisabled();
+  });
+
+  const linkedTo = (ids: string[], chosen: string | null): Connection => ({
+    id: '77777777-7777-4777-8777-777777777777',
+    organization_id: ORG_ID,
+    provider: 'google_ads',
+    status: 'connected',
+    external_account_id: chosen,
+    account_name: null,
+    pending_account_ids: ids,
+    connected_by: ME.id,
+    last_synced_at: null,
+    connected_at: '2026-07-01T00:00:00.000Z',
+    updated_at: '2026-07-01T00:00:00.000Z',
+  });
+
+  it('sends an owner to Google when the server can connect Google Ads', async () => {
+    const assign = vi.fn();
+    vi.stubGlobal('location', { ...window.location, assign });
+    org.listConnections.mockResolvedValue(connectionsPage([], ['google_ads']));
+    org.startGoogleAds.mockResolvedValue({
+      url: 'https://accounts.google.com/o/oauth2/v2/auth?x=1',
+    });
+    renderAs(owner, <ConnectionsPage />);
+
+    const connect = await screen.findByRole('button', { name: 'Connect Google Ads' });
+    expect(connect).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Connect Shopify' })).toBeDisabled();
+    fireEvent.click(connect);
+
+    await waitFor(() =>
+      expect(assign).toHaveBeenCalledWith('https://accounts.google.com/o/oauth2/v2/auth?x=1'),
+    );
+    vi.unstubAllGlobals();
+  });
+
+  it('keeps Connect disabled for a member even when the server can connect', async () => {
+    org.listConnections.mockResolvedValue(connectionsPage([], ['google_ads']));
+    renderAs(member, <ConnectionsPage />);
+
+    expect(await screen.findByRole('button', { name: 'Connect Google Ads' })).toBeDisabled();
+    expect(
+      screen.getByText('Only an owner of your organization can connect it.'),
+    ).toBeInTheDocument();
+  });
+
+  it('lets an owner choose between several accounts and disconnect', async () => {
+    org.listConnections.mockResolvedValue(
+      connectionsPage([linkedTo(['1111111111', '2222222222'], null)], ['google_ads']),
+    );
+    org.selectGoogleAdsAccount.mockResolvedValue(
+      linkedTo(['1111111111', '2222222222'], '2222222222'),
+    );
+    org.disconnectGoogleAds.mockResolvedValue(undefined);
+    renderAs(owner, <ConnectionsPage />);
+
+    expect(await screen.findByText(/No account chosen yet/)).toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText('222-222-2222'));
+    await waitFor(() => expect(org.selectGoogleAdsAccount).toHaveBeenCalledWith('2222222222'));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Disconnect' }));
+    expect(org.disconnectGoogleAds).not.toHaveBeenCalled();
+    fireEvent.click(await screen.findByRole('button', { name: 'Disconnect Google Ads' }));
+    await waitFor(() => expect(org.disconnectGoogleAds).toHaveBeenCalledTimes(1));
+  });
+
+  it('gives a member no way to choose an account or disconnect', async () => {
+    org.listConnections.mockResolvedValue(
+      connectionsPage([linkedTo(['1111111111', '2222222222'], '1111111111')], ['google_ads']),
+    );
+    renderAs(member, <ConnectionsPage />);
+
+    expect(await screen.findByText(/Account 111-111-1111/)).toBeInTheDocument();
+    expect(screen.getByLabelText('222-222-2222')).toBeDisabled();
+    expect(screen.queryByRole('button', { name: 'Disconnect' })).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ['connected', 'Google Ads is connected.'],
+    ['denied', 'Google Ads was not connected because access was not granted.'],
+    ['no_accounts', 'That Google sign-in has no Google Ads accounts. Sign in with one that does.'],
+    ['failed', 'Google Ads could not be connected. Please try again.'],
+  ])('reports the outcome "%s" after returning from Google', async (outcome, text) => {
+    renderAs(owner, <ConnectionsPage />, `/app/connections?google_ads=${outcome}`);
+    expect(await screen.findByText(text)).toBeInTheDocument();
+  });
+
+  it('shows an error state when connections cannot be loaded', async () => {
+    org.listConnections.mockRejectedValue(new ApiError(500, 'internal_error', 'Server is down'));
+    renderAs(owner, <ConnectionsPage />);
+    expect(await screen.findByText('Server is down')).toBeInTheDocument();
+  });
+});
+
+describe('Shopify on the Connections page', () => {
+  const store = (overrides: Partial<Connection> = {}): Connection => ({
+    id: '88888888-8888-4888-8888-888888888888',
+    organization_id: ORG_ID,
+    provider: 'shopify',
+    status: 'connected',
+    external_account_id: 'my-store.myshopify.com',
+    account_name: 'my-store.myshopify.com',
+    pending_account_ids: ['my-store.myshopify.com'],
+    connected_by: ME.id,
+    last_synced_at: null,
+    connected_at: '2026-07-01T00:00:00.000Z',
+    updated_at: '2026-07-01T00:00:00.000Z',
+    ...overrides,
+  });
+
+  it('asks an owner for the store address and sends them to the store', async () => {
+    const assign = vi.fn();
+    vi.stubGlobal('location', { ...window.location, assign });
+    org.listConnections.mockResolvedValue(connectionsPage([], ['shopify']));
+    org.startShopify.mockResolvedValue({
+      url: 'https://my-store.myshopify.com/admin/oauth/authorize?x=1',
+    });
+    renderAs(owner, <ConnectionsPage />);
+
+    fireEvent.change(await screen.findByLabelText('Store address'), {
+      target: { value: ' my-store ' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Connect Shopify' }));
+
+    await waitFor(() => expect(org.startShopify).toHaveBeenCalledWith('my-store'));
+    await waitFor(() =>
+      expect(assign).toHaveBeenCalledWith(
+        'https://my-store.myshopify.com/admin/oauth/authorize?x=1',
+      ),
+    );
+    vi.unstubAllGlobals();
+  });
+
+  it('shows the API message when the address is not a Shopify store', async () => {
+    org.listConnections.mockResolvedValue(connectionsPage([], ['shopify']));
+    org.startShopify.mockRejectedValue(
+      new ApiError(
+        400,
+        'validation_error',
+        'Enter your store address, for example my-store.myshopify.com',
+      ),
+    );
+    renderAs(owner, <ConnectionsPage />);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Connect Shopify' }));
+    expect(await screen.findByText('Enter your store address')).toBeInTheDocument();
+    expect(org.startShopify).not.toHaveBeenCalled();
+
+    fireEvent.change(screen.getByLabelText('Store address'), { target: { value: 'evil.com' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Connect Shopify' }));
+    expect(await screen.findByText(/for example my-store.myshopify.com/)).toBeInTheDocument();
+  });
+
+  it('prefills the store when Shopify opens the page after an install there', async () => {
+    org.listConnections.mockResolvedValue(connectionsPage([], ['shopify']));
+    renderAs(owner, <ConnectionsPage />, '/app/connections?shop=my-store.myshopify.com&hmac=abc');
+
+    expect(await screen.findByLabelText('Store address')).toHaveValue('my-store.myshopify.com');
+    expect(screen.getByText(/Click Connect to finish linking it/)).toBeInTheDocument();
+    // Nothing is connected until the owner clicks.
+    expect(org.startShopify).not.toHaveBeenCalled();
+  });
+
+  it('ignores a store in the address that is not a Shopify store', async () => {
+    org.listConnections.mockResolvedValue(connectionsPage([], ['shopify']));
+    renderAs(owner, <ConnectionsPage />, '/app/connections?shop=evil.com');
+    expect(await screen.findByLabelText('Store address')).toHaveValue('');
+  });
+
+  it('gives a member no store form', async () => {
+    org.listConnections.mockResolvedValue(connectionsPage([], ['shopify']));
+    renderAs(member, <ConnectionsPage />);
+
+    expect(await screen.findByRole('button', { name: 'Connect Shopify' })).toBeDisabled();
+    expect(screen.queryByLabelText('Store address')).not.toBeInTheDocument();
+  });
+
+  it('lets an owner sync and disconnect a connected store', async () => {
+    org.listConnections.mockResolvedValue(connectionsPage([store()], ['shopify']));
+    org.syncShopify.mockResolvedValue({ count: 3 });
+    org.disconnectShopify.mockResolvedValue(undefined);
+    renderAs(owner, <ConnectionsPage />);
+
+    expect(await screen.findByText(/my-store.myshopify.com/)).toBeInTheDocument();
+    expect(screen.getByText(/Products have not been synced yet/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Sync now' }));
+    await waitFor(() => expect(org.syncShopify).toHaveBeenCalledTimes(1));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Disconnect' }));
+    expect(org.disconnectShopify).not.toHaveBeenCalled();
+    fireEvent.click(await screen.findByRole('button', { name: 'Disconnect Shopify' }));
+    await waitFor(() => expect(org.disconnectShopify).toHaveBeenCalledTimes(1));
+  });
+
+  it('shows a member the store without sync or disconnect', async () => {
+    org.listConnections.mockResolvedValue(
+      connectionsPage([store({ last_synced_at: '2026-11-23T10:00:00.000Z' })], ['shopify']),
+    );
+    renderAs(member, <ConnectionsPage />);
+
+    expect(await screen.findByText(/Products last synced/)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'View products' })).toHaveAttribute(
+      'href',
+      '/app/products',
+    );
+    expect(screen.queryByRole('button', { name: 'Sync now' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Disconnect' })).not.toBeInTheDocument();
+  });
+
+  it('says when access has expired and stops offering a sync', async () => {
+    org.listConnections.mockResolvedValue(
+      connectionsPage([store({ status: 'error' })], ['shopify']),
+    );
+    renderAs(owner, <ConnectionsPage />);
+
+    expect(await screen.findByText(/access has expired or was removed/)).toBeInTheDocument();
+    expect(screen.getByText('Needs attention')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Sync now' })).toBeDisabled();
+  });
+
+  it.each([
+    ['connected', 'Shopify is connected. Sync it to bring in your products.'],
+    ['denied', 'Shopify was not connected because access was not approved.'],
+    ['failed', 'Shopify could not be connected. Please try again.'],
+  ])('reports the outcome "%s" after returning from Shopify', async (outcome, text) => {
+    renderAs(owner, <ConnectionsPage />, `/app/connections?shopify=${outcome}`);
+    expect(await screen.findByText(text)).toBeInTheDocument();
+  });
+});
+
+describe('ProductsPage', () => {
+  it('points to Connections when there are no products', async () => {
+    org.listProducts.mockResolvedValue(page([]));
+    renderAs(member, <ProductsPage />);
+    expect(await screen.findByText('No products yet')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'View connections' })).toHaveAttribute(
+      'href',
+      '/app/connections',
+    );
+  });
+
+  it('lists products with price, stock and status', async () => {
+    const base = {
+      organization_id: ORG_ID,
+      source: 'shopify',
+      source_updated_at: '2026-11-01T00:00:00Z',
+      synced_at: '2026-11-23T10:00:00.000Z',
+      created_at: '2026-11-23T10:00:00.000Z',
+    };
+    org.listProducts.mockResolvedValue(
+      page([
+        {
+          ...base,
+          id: '99999999-9999-4999-8999-000000000001',
+          external_id: 'gid://shopify/Product/1',
+          title: 'Blue mug',
+          status: 'active',
+          currency: 'USD',
+          price_micros: 19_990_000,
+          total_inventory: 1200,
+        },
+        {
+          ...base,
+          id: '99999999-9999-4999-8999-000000000002',
+          external_id: 'gid://shopify/Product/2',
+          title: 'Poster',
+          status: 'draft',
+          currency: null,
+          price_micros: null,
+          total_inventory: null,
+        },
+      ]),
+    );
+    renderAs(owner, <ProductsPage />);
+
+    const row = (await screen.findByText('Blue mug')).closest('tr')!;
+    expect(within(row).getByText('Active')).toBeInTheDocument();
+    expect(within(row).getByText('$19.99')).toBeInTheDocument();
+    expect(within(row).getByText('1,200')).toBeInTheDocument();
+    const poster = screen.getByText('Poster').closest('tr')!;
+    expect(within(poster).getByText('Draft')).toBeInTheDocument();
+    expect(within(poster).getAllByText('—')).toHaveLength(2);
+  });
+
+  it('shows an error state when products cannot be loaded', async () => {
+    org.listProducts.mockRejectedValue(new ApiError(500, 'internal_error', 'Server is down'));
+    renderAs(owner, <ProductsPage />);
+    expect(await screen.findByText('Server is down')).toBeInTheDocument();
+  });
+});
+
+describe('account settings', () => {
+  it('saves a new name for the signed-in person', async () => {
+    mocks.updateMe.mockResolvedValue({ ...ME, full_name: 'New Name' });
+    renderAs(owner, <ProfileCard />);
+
+    expect(screen.getByLabelText('Your name')).toHaveValue('Me Myself');
+    fireEvent.change(screen.getByLabelText('Your name'), { target: { value: ' New Name ' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save name' }));
+
+    await waitFor(() => expect(mocks.updateMe).toHaveBeenCalledWith({ full_name: 'New Name' }));
+  });
+
+  it('refuses an empty name without calling the API', async () => {
+    renderAs(owner, <ProfileCard />);
+    fireEvent.change(screen.getByLabelText('Your name'), { target: { value: '  ' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save name' }));
+
+    expect(await screen.findByText('Enter a name')).toBeInTheDocument();
+    expect(mocks.updateMe).not.toHaveBeenCalled();
+  });
+
+  it('lets an owner rename the organization and shows a refusal from the API', async () => {
+    mocks.updateOrg.mockRejectedValue(
+      new ApiError(403, 'forbidden', 'Only an owner of this organization can do that'),
+    );
+    renderAs(owner, <OrganizationCard />);
+
+    fireEvent.change(screen.getByLabelText('Organization name'), { target: { value: 'Acme' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save organization name' }));
+
+    await waitFor(() => expect(mocks.updateOrg).toHaveBeenCalledWith({ name: 'Acme' }));
+    expect(
+      await screen.findByText('Only an owner of this organization can do that'),
+    ).toBeInTheDocument();
+  });
+
+  it('shows a member the organization name read-only', () => {
+    renderAs(member, <OrganizationCard />);
+    expect(screen.getByText('Org A')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Organization name')).not.toBeInTheDocument();
+  });
+});
+
+describe('removing a team member', () => {
+  it('asks an owner to confirm, then removes the colleague', async () => {
+    org.removeMember.mockResolvedValue(undefined);
+    renderAs(owner, <TeamCard />);
+
+    const buttons = await screen.findAllByRole('button', { name: /^Remove:/ });
+    // Only the colleague: an owner gets no Remove button for themselves.
+    expect(buttons).toHaveLength(1);
+    fireEvent.click(buttons[0]!);
+    expect(org.removeMember).not.toHaveBeenCalled();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove from organization' }));
+    await waitFor(() => expect(org.removeMember).toHaveBeenCalledWith(COLLEAGUE.id));
+  });
+
+  it('offers a member no Remove buttons', async () => {
+    renderAs(member, <TeamCard />);
+    expect(await screen.findByText('colleague@example.com')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Remove:/ })).not.toBeInTheDocument();
+  });
+});
