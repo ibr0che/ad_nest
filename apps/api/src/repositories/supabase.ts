@@ -31,7 +31,7 @@ const APPROVAL_COLUMNS =
   'id, organization_id, campaign_id, campaign_name, kind, proposed, previous, note, status, requested_by, decided_by, decided_at, decision_note, created_at';
 /** Deliberately without credentials_encrypted. */
 const CONNECTION_COLUMNS =
-  'id, organization_id, provider, status, external_account_id, account_name, pending_account_ids, connected_by, last_synced_at, connected_at, updated_at';
+  'id, organization_id, provider, status, external_account_id, account_name, pending_account_ids, account_options, login_account_id, connected_by, last_synced_at, connected_at, updated_at';
 const PRODUCT_COLUMNS =
   'id, organization_id, source, external_id, title, status, currency, price_micros, total_inventory, source_updated_at, synced_at, created_at';
 /** Rows per write, so one large catalogue does not become one enormous request. */
@@ -75,6 +75,16 @@ export function createSupabaseRepositories(db: SupabaseClient): Repositories {
   return {
     profiles: {
       findById: (id) => findById<Profile>(db, 'profiles', PROFILE_COLUMNS, id),
+      async findByEmail(email) {
+        const { data, error } = await db
+          .from('profiles')
+          .select(PROFILE_COLUMNS)
+          .eq('email', email)
+          .limit(1)
+          .maybeSingle();
+        if (error) fail('profiles.findByEmail', error);
+        return (data as Profile | null) ?? null;
+      },
       list: (page) => listPage<Profile>(db, 'profiles', PROFILE_COLUMNS, page),
       listByOrganization: (organizationId, page) =>
         listPage<Profile>(db, 'profiles', PROFILE_COLUMNS, page, organizationId),
@@ -157,8 +167,26 @@ export function createSupabaseRepositories(db: SupabaseClient): Repositories {
         return { data: (data ?? []) as Campaign[], total: count ?? 0 };
       },
       findById: (id) => findById<Campaign>(db, 'campaigns', CAMPAIGN_COLUMNS, id),
-      async upsertMany(organizationId, campaigns) {
-        const synced_at = new Date().toISOString();
+      async deleteStale(organizationId, source, syncedBefore) {
+        const { error } = await db
+          .from('campaigns')
+          .delete()
+          .eq('organization_id', organizationId)
+          .eq('source', source)
+          .lt('synced_at', syncedBefore);
+        if (error) fail('campaigns.deleteStale', error);
+      },
+      async deleteBySource(organizationId, source) {
+        const { error } = await db
+          .from('campaigns')
+          .delete()
+          .eq('organization_id', organizationId)
+          .eq('source', source);
+        if (error) fail('campaigns.deleteBySource', error);
+      },
+      async upsertMany(organizationId, campaigns, syncedAt) {
+        if (campaigns.length === 0) return 0;
+        const synced_at = syncedAt ?? new Date().toISOString();
         const { data, error } = await db
           .from('campaigns')
           .upsert(
@@ -231,6 +259,14 @@ export function createSupabaseRepositories(db: SupabaseClient): Repositories {
         if (error) fail('connections.listByOrganization', error);
         return (data ?? []) as Connection[];
       },
+      async listByProvider(provider) {
+        const { data, error } = await db
+          .from('connections')
+          .select(CONNECTION_COLUMNS)
+          .eq('provider', provider);
+        if (error) fail('connections.listByProvider', error);
+        return (data ?? []) as Connection[];
+      },
       async findByProvider(organizationId, provider) {
         const { data, error } = await db
           .from('connections')
@@ -254,10 +290,10 @@ export function createSupabaseRepositories(db: SupabaseClient): Repositories {
         if (error) fail('connections.upsert', error);
         return data as Connection;
       },
-      async setAccount(id, externalAccountId) {
+      async setAccount(id, account) {
         const { data, error } = await db
           .from('connections')
-          .update({ external_account_id: externalAccountId, updated_at: new Date().toISOString() })
+          .update({ ...account, updated_at: new Date().toISOString() })
           .eq('id', id)
           .select(CONNECTION_COLUMNS)
           .single();

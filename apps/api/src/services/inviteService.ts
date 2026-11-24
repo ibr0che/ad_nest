@@ -17,8 +17,10 @@ export function createInviteService(
 ) {
   return {
     /**
-     * Invites a new person into an existing organization. They receive an email
-     * with a link to choose a password. Only an owner may invite into their own
+     * Invites a person into an existing organization. Someone new receives an email
+     * with a link to choose a password. Someone who already has an account but belongs
+     * to no organization (for example after being removed) is added straight away,
+     * with no email, and signs in as before. Only an owner may invite into their own
      * organization; admins may invite into any. The first person invited into an
      * organization that has no owner becomes its owner.
      */
@@ -36,6 +38,7 @@ export function createInviteService(
       if (!organization) throw notFound('Organization not found');
 
       let userId: string;
+      let rejoined = false;
       try {
         userId = await repos.authAdmin.inviteUser({
           email: input.email,
@@ -44,25 +47,36 @@ export function createInviteService(
         });
       } catch (error) {
         if (error instanceof EmailAlreadyRegisteredError) {
-          throw conflict('That email address already has an account');
-        }
-        if (error instanceof InviteEmailRejectedError) {
+          const existing = await repos.profiles.findByEmail(input.email);
+          // Only a customer who is in no organization can be added. Someone in another
+          // organization, platform staff, or a disabled account stays where they are.
+          if (
+            !existing ||
+            existing.role !== 'customer' ||
+            existing.organization_id !== null ||
+            existing.disabled_at !== null
+          ) {
+            throw conflict('That email address already has an account');
+          }
+          userId = existing.id;
+          rejoined = true;
+        } else if (error instanceof InviteEmailRejectedError) {
           throw badRequest(
             error.reason === 'invalid'
               ? 'That email address cannot receive mail. Check it for typos.'
               : 'Invitations cannot be emailed to that address yet. Until a custom email (SMTP) provider is set up in Supabase, only your own Supabase team can receive them.',
           );
-        }
-        if (error instanceof InviteEmailRateLimitedError) {
+        } else if (error instanceof InviteEmailRateLimitedError) {
           throw rateLimited('Too many invitation emails were sent recently. Try again later.');
+        } else {
+          throw error;
         }
-        throw error;
       }
 
       const owners = await repos.profiles.countOwners(organization.id);
       const orgRole = owners === 0 ? 'owner' : 'member';
 
-      // The sign-up trigger created the profile with no organization; place it now.
+      // The profile has no organization yet (new: the sign-up trigger made it so); place it now.
       const profile = await repos.profiles.update(userId, {
         organization_id: organization.id,
         org_role: orgRole,
@@ -74,7 +88,11 @@ export function createInviteService(
         action: 'user.invited',
         target_type: 'user',
         target_id: userId,
-        metadata: { email: input.email, org_role: orgRole },
+        metadata: {
+          email: input.email,
+          org_role: orgRole,
+          ...(rejoined ? { rejoined: true } : {}),
+        },
       });
 
       return profile;

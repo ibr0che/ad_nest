@@ -114,6 +114,8 @@ describe('GET /org/connections', () => {
     account_name: 'Main account',
     pending_account_ids: ['1234567890'],
     connected_by: CUSTOMER_A.id,
+    account_options: [],
+    login_account_id: null,
     last_synced_at: null,
     connected_at: '2026-07-01T00:00:00.000Z',
     updated_at: '2026-07-01T00:00:00.000Z',
@@ -216,6 +218,65 @@ describe('PATCH /org', () => {
     for (const body of [{ name: ' ' }, { name: 'x'.repeat(121) }, { name: 'Ok', id: ORG_B.id }]) {
       expect((await call('patch', CUSTOMER_A.id, '/org', body)).status).toBe(400);
     }
+  });
+});
+
+describe('adding back someone who already has an account', () => {
+  const invite = async (userId: string, email: string) =>
+    request(ctx.app)
+      .post('/api/v1/org/members/invite')
+      .set(await as(userId))
+      .send({ email });
+
+  it('an owner can re-add a member they removed, with no invitation email', async () => {
+    await call('delete', CUSTOMER_A.id, `/org/members/${MEMBER_A.id}`);
+    ctx.auditEntries.length = 0;
+    const res = await invite(CUSTOMER_A.id, MEMBER_A.email);
+
+    expect(res.status).toBe(201);
+    expect(res.body).toMatchObject({
+      id: MEMBER_A.id,
+      organization_id: ORG_A.id,
+      org_role: 'member',
+    });
+    expect(ctx.inviteCalls).toHaveLength(0);
+    expect(ctx.auditEntries).toEqual([
+      expect.objectContaining({
+        organization_id: ORG_A.id,
+        actor_id: CUSTOMER_A.id,
+        action: 'user.invited',
+        target_id: MEMBER_A.id,
+        metadata: { email: MEMBER_A.email, org_role: 'member', rejoined: true },
+      }),
+    ]);
+    // They can use the organization again.
+    expect((await call('get', MEMBER_A.id, '/org')).status).toBe(200);
+  });
+
+  it('adds someone who signed up but never had an organization', async () => {
+    const res = await invite(CUSTOMER_A.id, ORPHAN_CUSTOMER.email);
+    expect(res.status).toBe(201);
+    expect(ctx.profiles.get(ORPHAN_CUSTOMER.id)?.organization_id).toBe(ORG_A.id);
+  });
+
+  it('never takes someone from another organization, an admin, or a disabled account', async () => {
+    ctx.profiles.set(ORPHAN_CUSTOMER.id, {
+      ...ORPHAN_CUSTOMER,
+      disabled_at: '2026-02-01T00:00:00.000Z',
+    });
+    for (const email of [CUSTOMER_B.email, ADMIN.email, ORPHAN_CUSTOMER.email]) {
+      const res = await invite(CUSTOMER_A.id, email);
+      expect(res.status).toBe(409);
+    }
+    expect(ctx.profiles.get(CUSTOMER_B.id)?.organization_id).toBe(ORG_B.id);
+    expect(ctx.profiles.get(ADMIN.id)?.organization_id).toBeNull();
+    expect(ctx.profiles.get(ORPHAN_CUSTOMER.id)?.organization_id).toBeNull();
+    expect(ctx.auditEntries).toHaveLength(0);
+  });
+
+  it('a member still cannot add anyone', async () => {
+    expect((await invite(MEMBER_A.id, ORPHAN_CUSTOMER.email)).status).toBe(403);
+    expect(ctx.profiles.get(ORPHAN_CUSTOMER.id)?.organization_id).toBeNull();
   });
 });
 

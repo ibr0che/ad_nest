@@ -1,0 +1,171 @@
+# AdNest
+
+An AI-assisted Google Ads management platform for small businesses. Customers connect their
+Google Ads account and Shopify store; changes to campaigns are proposed, approved by an owner,
+and then applied. The AI that will write those proposals is **not built yet**.
+
+`README.md` is the detailed reference (setup, every endpoint, each feature). This file is the
+working context: rules, how things are done here, and where the project stands.
+
+## Rules from the owner (binding)
+
+- **Never read, load, print or run anything with the `.env` files.** This includes
+  `apps/api/.env` and `apps/web/.env`. The one exception: `apps/api/.env.local` holds a test
+  customer's `email` and `password`, and may be read to sign in to the app for testing customer
+  pages. Never print the password.
+- **You do not run the dev servers.** The owner runs `pnpm dev` (API on :4000, web on :5173).
+  If they are not running, say so and ask. Never start a copy with placeholder env values: an
+  earlier one held port 4000 and broke real sign-ins.
+- **The owner applies migrations** (`pnpm db:migrate`, which pushes to the live Supabase
+  project) and **makes the commits and pushes**. Do not commit, push, or migrate unless asked.
+  `pnpm exec supabase migration list --remote` is read-only and fine for checking what is applied.
+- **Do not substitute the tech stack without asking.**
+- **Secrets stay in `apps/api`.** The Supabase service-role key, OAuth client secrets and the
+  encryption key must never be imported into or bundled in the web app. The web build runs
+  `scripts/check-no-service-role.mjs` and fails if the service-role key leaks.
+- Only `.env.example` files are committed, with placeholders and comments.
+- **Run lint, typecheck and tests before saying something is done**, and fix failures.
+- Check installed package versions and current vendor docs instead of trusting memory. Google
+  and Shopify both changed their auth rules in 2026 (see "External APIs" below).
+- Work one feature at a time, finish it, and test at each stage.
+
+## Stack
+
+pnpm workspaces, Node 22, TypeScript, on Windows (Git Bash and PowerShell).
+
+- `apps/web` — React 19, Vite, React Router 7, TanStack Query, Tailwind 4, shadcn/ui,
+  react-hook-form + zod.
+- `apps/api` — Express 5, zod, helmet, cors, rate limiting, pino. Verifies Supabase JWTs with
+  `jose` (JWKS, ES256).
+- `packages/shared` — zod schemas and types used by both.
+- `supabase/` — Postgres migrations, Row Level Security, pgTAP tests (`supabase/tests/rls.test.sql`).
+- Vitest + Supertest, ESLint, Prettier. CI in `.github/workflows/ci.yml`.
+
+Commands: `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm build`, `pnpm test:db` (needs
+Docker), `pnpm db:migrate`, `pnpm db:seed`.
+
+The web build needs three variables; for a local build check use placeholders:
+`VITE_SUPABASE_URL=https://example.supabase.co VITE_SUPABASE_ANON_KEY=public-anon-placeholder VITE_API_URL=http://localhost:4000 pnpm build`
+
+## How the code is organized
+
+API layering is **routes → controllers → services → repositories**.
+
+- `apps/api/src/app.ts` — `createApp({ env, logger, repos, verifyToken, rateLimit?, googleAds?, shopify? })`.
+  Everything with I/O is injected, so tests replace it.
+- `apps/api/src/routes/index.ts` — all `/api/v1` routes.
+- `apps/api/src/repositories/types.ts` — repository interfaces; `supabase.ts` implements them.
+- `apps/api/src/__tests__/helpers.ts` — in-memory fake repositories and `createTestContext()`.
+  **Every repository method added must also be added to the fakes.**
+- `apps/api/src/lib/` — `googleAds.ts`, `shopify.ts` (vendor HTTP clients, `fetch` injectable),
+  `secretBox.ts` (AES-256-GCM), `orgScope.ts`, `logger.ts`, `errors.ts`.
+- Errors are always `{ "error": { "code", "message" } }`. Throw the helpers in `lib/errors.ts`.
+- Web: `lib/api.ts` (typed client, zod-validated responses), `hooks/queries.ts` (all TanStack
+  hooks), `pages/customer`, `pages/admin`, `components/`. Use `DataState` from
+  `components/states.tsx` for loading / error / empty states.
+
+## Security model (do not weaken)
+
+- **Two kinds of role.** Platform role: `customer` or `admin` (AdNest staff). Role inside an
+  organization: `owner` or `member` (`profiles.org_role`).
+- **Tenant isolation.** The organization always comes from the caller's profile via
+  `requireOrganizationId` / `requireOrgOwner`, never from the request. Another organization's
+  row is reported exactly like a missing one (404).
+- **Admins have no organization** and are refused by every `/org` route, even if their profile
+  still names one. Promoting a customer to admin removes them from their organization.
+- **Owners only:** change budget, decide approvals, rename the organization, invite / remove /
+  re-role members, connect / choose account / sync / disconnect Google Ads and Shopify.
+- **Every write by a person is audit-logged** (`audit_log`, append-only, enforced by triggers).
+  Add new actions to `AUDIT_ACTIONS` in `packages/shared/src/schemas/audit.ts` and a label in
+  `apps/web/src/pages/customer/ActivityPage.tsx`. Automatic background syncs are logged, not audited.
+- **RLS** is the second layer: signed-in users can only `SELECT` their own organization's rows;
+  all writes go through the API with the service role. New tables follow the same pattern
+  (revoke all, grant select, enable RLS, one select policy).
+- **Connection credentials** are encrypted by the API before storage. Signed-in users have no
+  column permission on `connections.credentials_encrypted`; new columns on `connections` need
+  their own `grant select (column)`.
+- OAuth callbacks are public routes trusted only through an encrypted, expiring `state`
+  (plus Shopify's HMAC signature). Query strings are never logged.
+
+## Money
+
+Amounts are integers in **micros** (1,000,000 = one unit of currency), the unit Google Ads uses.
+`apps/web/src/lib/money.ts` converts typed amounts without floating point.
+
+## What exists
+
+| Area       | State                                                                                                           |
+| ---------- | --------------------------------------------------------------------------------------------------------------- |
+| Auth       | Supabase email/password + magic link, open sign-up creates an organization and its owner                        |
+| Team       | Invite, owner/member roles, remove, re-add someone who already has an account                                   |
+| Budget     | Per-organization settings; saved and audited, **not enforced** against spend                                    |
+| Campaigns  | Own table. Sources: `sample` (admin loads four examples) and `google_ads` (synced)                              |
+| Approvals  | Any member proposes a budget change or pause/resume; an owner approves or rejects                               |
+| Shopify    | Connect (OAuth), sync products (button + automatic every 6 h), Products page                                    |
+| Google Ads | Connect (OAuth), manager → client account discovery, sync campaigns (button), approved changes pushed to Google |
+| Admin      | Organizations, users, audit log, settings, "Load samples"                                                       |
+| Logging    | Quiet by default: nothing for successful requests. `LOG_LEVEL=debug` shows them                                 |
+
+## External APIs: facts that differ from older knowledge
+
+**Google Ads** (`apps/api/src/lib/googleAds.ts`, API `v26`)
+
+- Developer tokens were retired on 2026-09-09. Access belongs to the Google Cloud project that
+  owns the OAuth client; requests carry only the user's bearer token.
+- A new project has **Test** access: Google Ads **test accounts** only. Explorer / Basic /
+  Standard are applied for on the Google Ads API Overview page in the Cloud Console.
+- Google requires a **passkey** on the account that grants access.
+- Accounts under a manager need the `login-customer-id` header set to the manager's id.
+- Test accounts never report spend, clicks or conversions.
+
+**Shopify** (`apps/api/src/lib/shopify.ts`, Admin API `2026-10`)
+
+- New apps get **expiring** offline tokens (`expiring=1`): access tokens last one hour, and each
+  refresh returns a new refresh token that must be stored.
+- The Shopify app must be configured with `embedded = false` and
+  `use_legacy_install_flow = true`, otherwise Shopify installs the app without redirecting back
+  with a code. App URL: the web Connections page. Scope: `read_products`.
+
+## Not verified yet
+
+- **Google Ads sync and push have never run against a real account.** The GAQL queries and the
+  mutate request bodies in `googleAdsSyncService.ts` / `googleAds.ts` were written from memory
+  because Google's reference pages would not load. The tests use a fake Google built on the same
+  assumptions. First live failures are most likely wrong field names; the API log shows
+  Google's reply.
+- The pgTAP suite (`supabase/tests/rls.test.sql`) has been extended for every table but has
+  **never been executed**. Running it on the live project needs the owner's explicit consent.
+- The GitHub Actions workflow result has not been checked.
+- Shopify connect and product sync **do** work against the owner's test store.
+
+## Pending for the owner
+
+- Apply migration `20261124000001_google_ads_accounts.sql` (`pnpm db:migrate`).
+- Disconnect and reconnect Google Ads once (the old connection predates manager-account handling),
+  then try **Sync now**.
+- Uncommitted work at the time of writing: re-adding members, automatic Shopify sync, Google
+  campaign sync and push, this file.
+
+## What comes next
+
+`docs/AGENT_BUILD_PLAN.md` is the phased plan (Phase 0 to 9) for everything up to the AI agent
+and automatic actions. Read it before starting a phase and implement only the phase asked for.
+**Current phase: 0** (make what exists real; build the worker). Not started.
+
+Decided with the owner: the background worker is a second entry point in `apps/api` using a
+`jobs` table in Postgres (no Redis / BullMQ); Stripe billing is out of the first milestone;
+AI proposals go into the existing `approval_requests`, never a second queue.
+
+Not in the plan, still needed before a real customer: deployment (hosting, a separate
+production Supabase project, real email (SMTP), production redirect URLs for Google and
+Shopify, Shopify app review).
+
+## Working notes
+
+- Large multi-file edits are done with a small Node script that does exact string replacement,
+  written to a scratch directory and run with `node`. Long shell heredocs and `node -e` with
+  nested quotes break in this environment.
+- Prettier reformats files after edits, so re-read the exact text before a second edit.
+- `gh` is not installed here.
+- When reporting to the owner, write plainly: what changed, what was and was not tested, what
+  they need to do. They are not a specialist in every part of the stack.

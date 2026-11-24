@@ -177,6 +177,7 @@ All routes are under `/api/v1`. Errors always look like
 | `POST`   | `/org/connections/google_ads/start`         | Owner     | Returns `{ "url" }`: the Google page to send the browser to                             |
 | `PUT`    | `/org/connections/google_ads/account`       | Owner     | Body: `{ "customer_id": string }`, one of the reachable accounts                        |
 | `DELETE` | `/org/connections/google_ads`               | Owner     | Revokes the grant at Google and deletes the stored sign-in                              |
+| `POST`   | `/org/connections/google_ads/sync`          | Owner     | Copies the account's campaigns. Returns `{ "count" }`                                   |
 | `GET`    | `/connections/google-ads/callback`          | Public    | Where Google redirects back to; trusts only its encrypted `state`                       |
 | `POST`   | `/org/connections/shopify/start`            | Owner     | Body: `{ "shop": string }`. Returns `{ "url" }`: the store page to send the browser to  |
 | `POST`   | `/org/connections/shopify/sync`             | Owner     | Copies the store's products. Returns `{ "count" }`                                      |
@@ -237,8 +238,16 @@ reaches Google Ads _test accounts_; apply for Explorer, Basic or Standard access
 Ads API page of the Cloud Console to reach real accounts. The API version in use is set in
 `apps/api/src/lib/googleAds.ts` (`v26`); Google retires each version about a year after release.
 
-Nothing is read from or written to Google Ads yet beyond the list of account ids: campaigns
-still come only from the sample data, and approving a change still only updates AdNest's record.
+**Syncing campaigns and applying changes.** A Google sign-in often reaches a manager account;
+AdNest lists the client accounts inside it and remembers the manager each is reached through
+(sent to Google as `login-customer-id`). **Sync now** copies the chosen account's campaigns into
+table `campaigns` with source `google_ads`: name, status, daily budget and this month's spend,
+clicks and conversions. Campaigns removed in Google Ads disappear on the next sync; sample
+campaigns are left alone. Approving a change to a Google Ads campaign is sent to Google Ads
+first (pause/resume on the campaign, a new amount on its budget) and AdNest's record is only
+updated if Google accepts it; if Google refuses, the request stays pending. A campaign that
+shares its budget with other campaigns changes that shared budget. Google Ads campaigns are not
+yet synced automatically, only with the button.
 
 **Connecting Shopify and syncing products.** An owner enters their store address
 (`my-store.myshopify.com`), approves read-only access to products in their store, and Shopify
@@ -252,7 +261,9 @@ attention" and the owner connects again.
 **Sync now** on the Connections page copies the store's products into table `products`
 (title, status, lowest price, stock): new ones are added, existing ones updated, and ones no
 longer in the store removed. Every member can see them on the Products page. The sync is
-manual and one-way: nothing is written to Shopify, and orders and customers are not read.
+one-way: nothing is written to Shopify, and orders and customers are not read. Besides the
+button, the API syncs every connected store automatically every 6 hours
+(`SHOPIFY_SYNC_INTERVAL_MINUTES`, 0 to turn it off); automatic runs are logged, not audit-logged.
 Disconnecting deletes the tokens and the copied products; the app stays installed on the store
 until its owner uninstalls it in the Shopify admin.
 
@@ -266,6 +277,8 @@ Shopify retires each version about a year after release.
 
 **Account.** People can change their own name (Settings). Owners can rename their organization
 and remove people from it; a removed person keeps their account but belongs to no organization.
+Inviting the email of someone who already has an account and is in no organization adds them
+straight away, with no email; someone in another organization is never moved.
 Nobody can remove themselves, so an organization always keeps an owner. Admins have their own
 Settings page.
 

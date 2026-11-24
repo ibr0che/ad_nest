@@ -31,6 +31,22 @@ export type GoogleTokens = {
   refreshToken: string | null;
 };
 
+/** One Google Ads account, and the manager account it is reached through (if any). */
+export type GoogleAdsTarget = {
+  accessToken: string;
+  customerId: string;
+  loginCustomerId: string | null;
+};
+
+/** An account the owner can choose to use. */
+export type GoogleAdsAccountOption = { id: string; name: string | null; login_id: string | null };
+
+const ACCOUNTS_QUERY = `
+  SELECT customer_client.id, customer_client.descriptive_name, customer_client.manager,
+         customer_client.level
+  FROM customer_client
+  WHERE customer_client.level <= 1`;
+
 export type GoogleAdsClient = ReturnType<typeof createGoogleAdsClient>;
 
 export function createGoogleAdsClient(options: {
@@ -51,6 +67,13 @@ export function createGoogleAdsClient(options: {
     }
     return body as Record<string, unknown>;
   }
+
+  const adsHeaders = (target: GoogleAdsTarget): Record<string, string> => ({
+    'Content-Type': 'application/json',
+    Authorization: `Bearer ${target.accessToken}`,
+    // Only needed, and only allowed, when the account is reached through a manager.
+    ...(target.loginCustomerId ? { 'login-customer-id': target.loginCustomerId } : {}),
+  });
 
   async function tokenRequest(params: Record<string, string>, what: string): Promise<GoogleTokens> {
     const response = await doFetch(TOKEN_ENDPOINT, {
@@ -118,6 +141,87 @@ export function createGoogleAdsClient(options: {
           typeof name === 'string' ? /^customers\/(\d+)$/.exec(name)?.[1] : undefined,
         )
         .filter((id): id is string => id !== undefined);
+    },
+
+    /** Runs a Google Ads query and returns every row. */
+    async search(target: GoogleAdsTarget, query: string): Promise<unknown[]> {
+      const response = await doFetch(
+        `${ADS_BASE_URL}/customers/${target.customerId}/googleAds:searchStream`,
+        {
+          method: 'POST',
+          headers: adsHeaders(target),
+          body: JSON.stringify({ query }),
+        },
+      );
+      const body: unknown = await response.json().catch(() => null);
+      if (!response.ok) {
+        throw new GoogleAdsError(
+          `Google Ads query failed: ${JSON.stringify(body)}`,
+          response.status,
+        );
+      }
+      // The stream arrives as a list of batches, each with its own `results`.
+      const batches = Array.isArray(body) ? body : [body];
+      return batches.flatMap((batch) => {
+        const results = (batch as { results?: unknown } | null)?.results;
+        return Array.isArray(results) ? results : [];
+      });
+    },
+
+    /** Changes campaigns or campaign budgets. Each operation names its own resource. */
+    async mutate(
+      target: GoogleAdsTarget,
+      resource: 'campaigns' | 'campaignBudgets',
+      operations: unknown[],
+    ): Promise<void> {
+      const response = await doFetch(
+        `${ADS_BASE_URL}/customers/${target.customerId}/${resource}:mutate`,
+        {
+          method: 'POST',
+          headers: adsHeaders(target),
+          body: JSON.stringify({ operations }),
+        },
+      );
+      await readJson(response, `Changing Google Ads ${resource}`);
+    },
+
+    /**
+     * The accounts that can hold campaigns, out of everything the sign-in reaches.
+     * A manager account cannot hold campaigns itself, so its client accounts are listed
+     * in its place, remembering that they are reached through that manager.
+     */
+    async listSelectableAccounts(
+      accessToken: string,
+      accessibleIds: string[],
+    ): Promise<GoogleAdsAccountOption[]> {
+      const options = new Map<string, GoogleAdsAccountOption>();
+      for (const rootId of accessibleIds) {
+        let rows: unknown[];
+        try {
+          rows = await this.search(
+            { accessToken, customerId: rootId, loginCustomerId: rootId },
+            ACCOUNTS_QUERY,
+          );
+        } catch {
+          // Could not look inside this account: offer it as it is.
+          if (!options.has(rootId)) options.set(rootId, { id: rootId, name: null, login_id: null });
+          continue;
+        }
+        for (const row of rows) {
+          const client = (row as { customerClient?: Record<string, unknown> }).customerClient;
+          const id = client?.id === undefined ? null : String(client.id);
+          if (!id || client?.manager === true) continue;
+          const direct = id === rootId;
+          // An account reachable directly keeps that route in preference to a manager's.
+          if (options.has(id) && !direct) continue;
+          options.set(id, {
+            id,
+            name: typeof client?.descriptiveName === 'string' ? client.descriptiveName : null,
+            login_id: direct ? null : rootId,
+          });
+        }
+      }
+      return [...options.values()];
     },
 
     /** Withdraws the grant at Google. Best effort: the caller decides what a failure means. */

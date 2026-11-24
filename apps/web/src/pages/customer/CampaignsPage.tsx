@@ -142,7 +142,7 @@ export function CampaignsPage() {
             <EmptyState
               icon={<MegaphoneIcon className="size-8 text-muted-foreground" aria-hidden />}
               title="No campaigns yet"
-              description="Campaigns appear here once an ad account is connected. Connecting accounts is not available yet."
+              description="Connect your Google Ads account and sync it on the Connections page to see your campaigns here."
               action={
                 <Button asChild variant="outline" size="sm">
                   <Link to="/app/connections">View connections</Link>

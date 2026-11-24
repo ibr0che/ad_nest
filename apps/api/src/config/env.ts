@@ -46,6 +46,14 @@ const envSchema = z.object({
    */
   SHOPIFY_CLIENT_ID: optionalString,
   SHOPIFY_CLIENT_SECRET: optionalString,
+  /**
+   * How often connected stores are synced automatically, in minutes.
+   * Default 360 (every 6 hours); 0 turns automatic syncing off.
+   */
+  SHOPIFY_SYNC_INTERVAL_MINUTES: z.preprocess(
+    (value) => (value === '' ? undefined : value),
+    z.coerce.number().int().min(0).max(10080).default(360),
+  ),
   /** Where this API is reachable from a browser; Google redirects back to it. */
   API_PUBLIC_URL: optionalString.refine((value) => value === undefined || URL.canParse(value), {
     error: 'must be a valid URL, e.g. https://api.example.com',

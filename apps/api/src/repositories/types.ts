@@ -57,6 +57,8 @@ export class InviteEmailRejectedError extends Error {
 
 export interface ProfileRepository {
   findById(id: string): Promise<Profile | null>;
+  /** Emails are stored lower-case; pass a lower-cased address. */
+  findByEmail(email: string): Promise<Profile | null>;
   list(page: PaginationQuery): Promise<Page<Profile>>;
   /** Members of one organization. The filter is part of the query, never applied afterwards. */
   listByOrganization(organizationId: string, page: PaginationQuery): Promise<Page<Profile>>;
@@ -100,7 +102,11 @@ export interface CampaignRepository {
   listByOrganization(organizationId: string, page: PaginationQuery): Promise<Page<Campaign>>;
   findById(id: string): Promise<Campaign | null>;
   /** Inserts the campaigns, or updates the ones the organization already has. Returns how many. */
-  upsertMany(organizationId: string, campaigns: NewCampaign[]): Promise<number>;
+  upsertMany(organizationId: string, campaigns: NewCampaign[], syncedAt?: string): Promise<number>;
+  /** Removes every campaign the organization has from one source. */
+  deleteBySource(organizationId: string, source: string): Promise<void>;
+  /** Removes the source's campaigns that were last synced before `syncedBefore`. */
+  deleteStale(organizationId: string, source: string, syncedBefore: string): Promise<void>;
   update(id: string, patch: CampaignPatch): Promise<Campaign>;
 }
 
@@ -140,19 +146,26 @@ export type NewConnection = Pick<
   | 'external_account_id'
   | 'account_name'
   | 'pending_account_ids'
+  | 'account_options'
+  | 'login_account_id'
   | 'connected_by'
 > & { credentials_encrypted: string };
 
 /** Only getCredentials ever returns the stored (encrypted) credentials. */
 export interface ConnectionRepository {
   listByOrganization(organizationId: string): Promise<Connection[]>;
+  /** Every organization's connection to one provider. For background jobs only. */
+  listByProvider(provider: Connection['provider']): Promise<Connection[]>;
   findByProvider(
     organizationId: string,
     provider: Connection['provider'],
   ): Promise<Connection | null>;
   /** Creates the organization's connection for this provider, or replaces it. */
   upsert(organizationId: string, connection: NewConnection): Promise<Connection>;
-  setAccount(id: string, externalAccountId: string): Promise<Connection>;
+  setAccount(
+    id: string,
+    account: Pick<Connection, 'external_account_id' | 'account_name' | 'login_account_id'>,
+  ): Promise<Connection>;
   getCredentials(id: string): Promise<string | null>;
   /** Replaces the stored (encrypted) credentials, e.g. after a token refresh. */
   setCredentials(id: string, credentialsEncrypted: string): Promise<void>;

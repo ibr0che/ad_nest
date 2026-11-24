@@ -169,6 +169,8 @@ export function createApiClient(options: {
       disconnectShopify: () => requestEmpty('/org/connections/shopify', { method: 'DELETE' }),
       listProducts: (page: PageParams) =>
         request('/org/products', listResponseSchema(productSchema), { query: page }),
+      syncGoogleAds: () =>
+        request('/org/connections/google_ads/sync', syncResponseSchema, { method: 'POST' }),
       disconnectGoogleAds: () => requestEmpty('/org/connections/google_ads', { method: 'DELETE' }),
       getBudget: () => request('/org/budget', budgetSettingsSchema),
       updateBudget: (input: UpdateBudgetSettingsInput) =>

@@ -21,6 +21,12 @@ export const connectionSchema = z.object({
   account_name: z.string().nullable(),
   /** Every account the sign-in can reach; the owner picks one when there are several. */
   pending_account_ids: z.array(z.string()),
+  /** The same accounts with their names, and the manager each is reached through. */
+  account_options: z.array(
+    z.object({ id: z.string(), name: z.string().nullable(), login_id: z.string().nullable() }),
+  ),
+  /** The manager account the chosen account is reached through; null when direct. */
+  login_account_id: z.string().nullable(),
   connected_by: uuidSchema.nullable(),
   /** When data was last copied from the linked account; null if never. */
   last_synced_at: timestampSchema.nullable(),

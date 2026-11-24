@@ -13,6 +13,7 @@ import {
   createGoogleAdsConnectService,
   type GoogleAdsConnectDeps,
 } from '../services/googleAdsConnectService';
+import { createGoogleAdsSyncService } from '../services/googleAdsSyncService';
 import { createInviteService } from '../services/inviteService';
 import { createMeService } from '../services/meService';
 import { createOrganizationService } from '../services/organizationService';
@@ -41,6 +42,7 @@ export function createV1Router({
 }: Deps): Router {
   const shopifyService = shopify ? createShopifyService(repos, shopify) : null;
   const googleAdsConnect = googleAds ? createGoogleAdsConnectService(repos, googleAds) : null;
+  const googleAdsSync = googleAds ? createGoogleAdsSyncService(repos, googleAds) : null;
   const invites = createInviteService(repos, { webOrigin });
   const campaigns = createCampaignService(repos);
   const me = createMeController({
@@ -49,7 +51,11 @@ export function createV1Router({
     invites,
     budgets: createBudgetService(repos),
     campaigns,
-    approvals: createApprovalService(repos),
+    approvals: createApprovalService(
+      repos,
+      googleAdsSync ? { google_ads: googleAdsSync.pushCampaignChange } : {},
+    ),
+    googleAdsSync,
     connections: createConnectionService(repos, [
       ...(googleAdsConnect ? (['google_ads'] as const) : []),
       ...(shopifyService ? (['shopify'] as const) : []),
@@ -114,6 +120,7 @@ export function createV1Router({
   router.post('/org/connections/google_ads/start', me.startGoogleAds);
   router.put('/org/connections/google_ads/account', me.selectGoogleAdsAccount);
   router.delete('/org/connections/google_ads', me.disconnectGoogleAds);
+  router.post('/org/connections/google_ads/sync', me.syncGoogleAds);
   router.post('/org/connections/shopify/start', me.startShopify);
   router.post('/org/connections/shopify/sync', me.syncShopify);
   router.delete('/org/connections/shopify', me.disconnectShopify);

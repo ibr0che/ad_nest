@@ -48,7 +48,7 @@ export function InviteUserForm({
         ...(values.fullName ? { full_name: values.fullName } : {}),
         ...(needsOrganization ? { organization_id: values.organizationId } : {}),
       });
-      toast.success(`Invitation sent to ${values.email}`);
+      toast.success(`${values.email} was added`);
       form.reset();
     } catch (error) {
       setFormError(errorMessage(error));

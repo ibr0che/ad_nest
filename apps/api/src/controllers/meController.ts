@@ -22,6 +22,7 @@ import type { BudgetService } from '../services/budgetService';
 import type { CampaignService } from '../services/campaignService';
 import type { ConnectionService } from '../services/connectionService';
 import type { GoogleAdsConnectService } from '../services/googleAdsConnectService';
+import type { GoogleAdsSyncService } from '../services/googleAdsSyncService';
 import type { InviteService } from '../services/inviteService';
 import type { MeService } from '../services/meService';
 import type { OrganizationService } from '../services/organizationService';
@@ -49,6 +50,7 @@ type MeController = Record<
   | 'startGoogleAds'
   | 'selectGoogleAdsAccount'
   | 'disconnectGoogleAds'
+  | 'syncGoogleAds'
   | 'startShopify'
   | 'syncShopify'
   | 'disconnectShopify'
@@ -67,6 +69,7 @@ export function createMeController(services: {
   connections: ConnectionService;
   /** Null when this server is not configured to link Google Ads. */
   googleAds: GoogleAdsConnectService | null;
+  googleAdsSync: GoogleAdsSyncService | null;
   /** Null when this server is not configured to link Shopify. */
   shopify: ShopifyService | null;
   products: ProductService;
@@ -163,6 +166,12 @@ export function createMeController(services: {
     async disconnectGoogleAds(req, res) {
       await googleAds().disconnect(currentUser(req));
       res.status(204).end();
+    },
+    async syncGoogleAds(req, res) {
+      if (!services.googleAdsSync) {
+        throw conflict('Connecting Google Ads is not set up on this server');
+      }
+      res.json(await services.googleAdsSync.syncCampaigns(currentUser(req)));
     },
     async startShopify(req, res) {
       const { shop } = startShopifySchema.parse(req.body);

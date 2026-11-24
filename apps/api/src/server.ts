@@ -1,4 +1,4 @@
-import { createApp } from './app';
+import { createApp, startBackgroundJobs } from './app';
 import { loadEnv } from './config/env';
 import { createGoogleAdsClient } from './lib/googleAds';
 import { createLogger } from './lib/logger';
@@ -44,10 +44,12 @@ const shopify =
     : undefined;
 logger.info(`Shopify connections are ${shopify ? 'enabled' : 'not configured'}`);
 
+const repos = createSupabaseRepositories(createSupabaseAdmin(env));
+
 const app = createApp({
   env,
   logger,
-  repos: createSupabaseRepositories(createSupabaseAdmin(env)),
+  repos,
   verifyToken: createSupabaseTokenVerifier(env.SUPABASE_URL),
   googleAds,
   shopify,
@@ -57,7 +59,13 @@ const server = app.listen(env.PORT, () => {
   logger.info(`API listening on http://localhost:${env.PORT}/api/v1`);
 });
 
+const stopBackgroundJobs = startBackgroundJobs(
+  { repos, logger, shopify },
+  { shopifySyncIntervalMinutes: env.SHOPIFY_SYNC_INTERVAL_MINUTES },
+);
+
 function shutdown(signal: string) {
+  stopBackgroundJobs();
   logger.info(`${signal} received, shutting down`);
   server.close(() => process.exit(0));
 }

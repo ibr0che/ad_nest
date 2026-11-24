@@ -3,6 +3,7 @@ import request from 'supertest';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createSecretBox } from '../lib/secretBox';
 import { createShopifyClient, normalizeShop } from '../lib/shopify';
+import { createShopifyService } from '../services/shopifyService';
 import {
   ADMIN,
   CUSTOMER_A,
@@ -434,6 +435,66 @@ describe('syncing products', () => {
     // Organization B has no Shopify connection of its own.
     expect((await sync(CUSTOMER_B.id)).status).toBe(409);
     expect(calls).toHaveLength(0);
+  });
+});
+
+describe('automatic sync', () => {
+  const service = () =>
+    createShopifyService(ctx.repos, {
+      client: createShopifyClient({
+        clientId: 'shopify-client',
+        clientSecret: SECRET,
+        fetch: shopifyFetch,
+        now: () => clock,
+      }),
+      box,
+      redirectUri: REDIRECT_URI,
+      logger: { warn: vi.fn() },
+      now: () => clock,
+    });
+  const SIX_HOURS = 6 * 3600 * 1000;
+
+  beforeEach(async () => {
+    await connect(CUSTOMER_A.id);
+    ctx.auditEntries.length = 0;
+    calls.length = 0;
+  });
+
+  it('syncs a store that has never synced, without an audit entry', async () => {
+    shopify.pages = [page([product(1, 'Blue mug')])];
+    expect(await service().syncDue(SIX_HOURS)).toEqual({ synced: 1, failed: 0 });
+
+    expect(ctx.products.size).toBe(1);
+    expect(ctx.connections[0]?.last_synced_at).toBe('2026-11-23T10:00:00.000Z');
+    // The audit log records what people did; automatic runs are only logged.
+    expect(ctx.auditEntries).toHaveLength(0);
+  });
+
+  it('leaves a recently synced store alone until the interval has passed', async () => {
+    shopify.pages = [page([product(1, 'Blue mug')])];
+    await service().syncDue(SIX_HOURS);
+    calls.length = 0;
+
+    clock += SIX_HOURS - 60_000;
+    expect(await service().syncDue(SIX_HOURS)).toEqual({ synced: 0, failed: 0 });
+    expect(calls).toHaveLength(0);
+
+    clock += 2 * 60_000;
+    shopify.token.body = tokens(2);
+    shopify.pages = [page([product(1, 'Blue mug'), product(2, 'Red mug')])];
+    expect(await service().syncDue(SIX_HOURS)).toEqual({ synced: 1, failed: 0 });
+    expect(ctx.products.size).toBe(2);
+  });
+
+  it('skips a connection that needs attention, and survives a store that fails', async () => {
+    ctx.connections[0] = { ...ctx.connections[0]!, status: 'error' };
+    expect(await service().syncDue(SIX_HOURS)).toEqual({ synced: 0, failed: 0 });
+    expect(calls).toHaveLength(0);
+
+    ctx.connections[0] = { ...ctx.connections[0]!, status: 'connected' };
+    shopify.pages = [{ status: 500, body: { errors: 'Internal error' } }];
+    expect(await service().syncDue(SIX_HOURS)).toEqual({ synced: 0, failed: 1 });
+    expect(ctx.products.size).toBe(0);
   });
 });
 

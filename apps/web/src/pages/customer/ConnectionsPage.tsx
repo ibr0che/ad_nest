@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { MegaphoneIcon, ShoppingBagIcon, type LucideIcon } from 'lucide-react';
-import { useSearchParams } from 'react-router';
+import { Link, useSearchParams } from 'react-router';
 import { toast } from 'sonner';
 import type { Connection, ConnectionProvider } from '@adnest/shared';
 import { useCurrentUser } from '@/auth/AuthContext';
@@ -24,10 +24,11 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import {
   useConnections,
   useDisconnectGoogleAds,
+  useSyncGoogleAds,
   useSelectGoogleAdsAccount,
   useStartGoogleAds,
 } from '@/hooks/queries';
-import { errorMessage, formatDate } from '@/lib/format';
+import { errorMessage, formatDate, formatDateTime } from '@/lib/format';
 
 type ConnectionOption = {
   provider: ConnectionProvider;
@@ -98,12 +99,26 @@ function useConnectOutcome() {
 function GoogleAdsDetails({ connection, isOwner }: { connection: Connection; isOwner: boolean }) {
   const selectAccount = useSelectGoogleAdsAccount();
   const disconnect = useDisconnectGoogleAds();
+  const sync = useSyncGoogleAds();
   const [confirming, setConfirming] = useState(false);
   const choices = connection.pending_account_ids;
+  /** "My shop (123-456-7890)" when Google gave the account a name. */
+  const label = (id: string) => {
+    const name = connection.account_options.find((option) => option.id === id)?.name;
+    return name ? `${name} (${formatAccountId(id)})` : formatAccountId(id);
+  };
+
+  function syncNow() {
+    sync.mutate(undefined, {
+      onSuccess: ({ count }) =>
+        toast.success(`${count} campaign${count === 1 ? '' : 's'} synced from Google Ads`),
+      onError: (error) => toast.error(errorMessage(error)),
+    });
+  }
 
   function choose(customerId: string) {
     selectAccount.mutate(customerId, {
-      onSuccess: () => toast.success(`Using account ${formatAccountId(customerId)}`),
+      onSuccess: () => toast.success(`Using account ${label(customerId)}`),
       onError: (error) => toast.error(errorMessage(error)),
     });
   }
@@ -120,7 +135,7 @@ function GoogleAdsDetails({ connection, isOwner }: { connection: Connection; isO
     <div className="w-full space-y-3">
       <p className="text-sm text-muted-foreground">
         {connection.external_account_id
-          ? `Account ${formatAccountId(connection.external_account_id)}`
+          ? `Account ${label(connection.external_account_id)}`
           : 'No account chosen yet'}{' '}
         · linked {formatDate(connection.connected_at)}
       </p>
@@ -140,15 +155,37 @@ function GoogleAdsDetails({ connection, isOwner }: { connection: Connection; isO
                 checked={connection.external_account_id === id}
                 onChange={() => choose(id)}
               />
-              {formatAccountId(id)}
+              {label(id)}
             </label>
           ))}
         </fieldset>
       ) : null}
+      <p className="text-sm text-muted-foreground">
+        {connection.last_synced_at
+          ? `Campaigns last synced ${formatDateTime(connection.last_synced_at)}.`
+          : 'Campaigns have not been synced yet.'}{' '}
+        <Link to="/app/campaigns" className="font-medium text-foreground underline">
+          View campaigns
+        </Link>
+      </p>
+      {connection.status === 'error' ? (
+        <FormError message="Google Ads access has expired or was removed. Disconnect, then connect again." />
+      ) : null}
       {isOwner ? (
-        <Button variant="outline" size="sm" onClick={() => setConfirming(true)}>
-          Disconnect
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          <Button
+            size="sm"
+            disabled={
+              sync.isPending || connection.status === 'error' || !connection.external_account_id
+            }
+            onClick={syncNow}
+          >
+            {sync.isPending ? 'Syncing…' : 'Sync now'}
+          </Button>
+          <Button variant="outline" size="sm" onClick={() => setConfirming(true)}>
+            Disconnect
+          </Button>
+        </div>
       ) : null}
 
       <AlertDialog open={confirming} onOpenChange={setConfirming}>
@@ -156,8 +193,8 @@ function GoogleAdsDetails({ connection, isOwner }: { connection: Connection; isO
           <AlertDialogHeader>
             <AlertDialogTitle>Disconnect Google Ads?</AlertDialogTitle>
             <AlertDialogDescription>
-              AdNest loses access to the account and deletes the stored sign-in. You can connect
-              again at any time.
+              AdNest loses access to the account and deletes the stored sign-in and its copy of your
+              campaigns. You can connect again at any time.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

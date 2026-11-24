@@ -121,6 +121,7 @@ export function createFakeRepos() {
   const repos: Repositories = {
     profiles: {
       findById: async (id) => profiles.get(id) ?? null,
+      findByEmail: async (email) => [...profiles.values()].find((p) => p.email === email) ?? null,
       list: async (query) => page([...profiles.values()], query),
       listByOrganization: async (organizationId, query) =>
         page(
@@ -185,7 +186,25 @@ export function createFakeRepos() {
           query,
         ),
       findById: async (id) => campaigns.get(id) ?? null,
-      upsertMany: async (organizationId, rows) => {
+      deleteBySource: async (organizationId, source) => {
+        for (const campaign of [...campaigns.values()]) {
+          if (campaign.organization_id === organizationId && campaign.source === source) {
+            campaigns.delete(campaign.id);
+          }
+        }
+      },
+      deleteStale: async (organizationId, source, syncedBefore) => {
+        for (const campaign of [...campaigns.values()]) {
+          if (
+            campaign.organization_id === organizationId &&
+            campaign.source === source &&
+            campaign.synced_at < syncedBefore
+          ) {
+            campaigns.delete(campaign.id);
+          }
+        }
+      },
+      upsertMany: async (organizationId, rows, syncedAt) => {
         for (const row of rows) {
           const existing = [...campaigns.values()].find(
             (c) =>
@@ -197,7 +216,7 @@ export function createFakeRepos() {
             id: existing?.id ?? newId(),
             organization_id: organizationId,
             created_at: existing?.created_at ?? '2026-06-01T00:00:00.000Z',
-            synced_at: '2026-06-02T00:00:00.000Z',
+            synced_at: syncedAt ?? '2026-06-02T00:00:00.000Z',
             ...row,
           };
           campaigns.set(campaign.id, campaign);
@@ -248,6 +267,7 @@ export function createFakeRepos() {
     connections: {
       listByOrganization: async (organizationId) =>
         connections.filter((c) => c.organization_id === organizationId),
+      listByProvider: async (provider) => connections.filter((c) => c.provider === provider),
       findByProvider: async (organizationId, provider) =>
         connections.find((c) => c.organization_id === organizationId && c.provider === provider) ??
         null,
@@ -268,10 +288,10 @@ export function createFakeRepos() {
         connectionCredentials.set(connection.id, credentials_encrypted);
         return connection;
       },
-      setAccount: async (id, externalAccountId) => {
+      setAccount: async (id, account) => {
         const index = connections.findIndex((c) => c.id === id);
         if (index < 0) throw new Error('connection not found');
-        connections[index] = { ...connections[index]!, external_account_id: externalAccountId };
+        connections[index] = { ...connections[index]!, ...account };
         return connections[index]!;
       },
       getCredentials: async (id) => connectionCredentials.get(id) ?? null,

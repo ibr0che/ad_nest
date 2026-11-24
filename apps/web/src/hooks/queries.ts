@@ -170,6 +170,17 @@ export function useSelectGoogleAdsAccount() {
   });
 }
 
+export function useSyncGoogleAds() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: () => api.org.syncGoogleAds(),
+    // Campaigns, the connection's last-synced time and the activity log all change.
+    onSuccess: () => client.invalidateQueries({ queryKey: ['org'] }),
+    // A failed sync can mark the connection as needing attention.
+    onError: () => client.invalidateQueries({ queryKey: ['org', 'connections'] }),
+  });
+}
+
 export function useDisconnectGoogleAds() {
   const client = useQueryClient();
   return useMutation({

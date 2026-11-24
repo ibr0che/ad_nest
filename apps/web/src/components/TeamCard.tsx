@@ -135,7 +135,8 @@ export function TeamCard() {
             <div>
               <p className="text-sm font-medium">Invite a team member</p>
               <p className="text-sm text-muted-foreground">
-                They get an email with a link to choose a password, and join as a member.
+                They join as a member. Someone new gets an email with a link to choose a password;
+                someone who already has an account is added straight away.
               </p>
             </div>
             <InviteUserForm
@@ -154,8 +155,8 @@ export function TeamCard() {
           <AlertDialogHeader>
             <AlertDialogTitle>Remove {toRemove?.full_name ?? toRemove?.email}?</AlertDialogTitle>
             <AlertDialogDescription>
-              They keep their account but lose access to this organization. You can invite them back
-              only by asking support, because their email already has an account.
+              They keep their account but lose access to this organization. You can add them back
+              later by inviting the same email address.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

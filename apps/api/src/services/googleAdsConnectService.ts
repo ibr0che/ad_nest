@@ -30,7 +30,7 @@ type State = { organizationId: string; userId: string; expiresAt: number };
  * the refresh token is stored encrypted. Only owners can link, choose and unlink.
  */
 export function createGoogleAdsConnectService(
-  repos: Pick<Repositories, 'connections' | 'profiles' | 'auditLog'>,
+  repos: Pick<Repositories, 'connections' | 'campaigns' | 'profiles' | 'auditLog'>,
   { client, box, redirectUri, logger, now = Date.now }: GoogleAdsConnectDeps,
 ) {
   function readState(raw: string): State | null {
@@ -100,16 +100,23 @@ export function createGoogleAdsConnectService(
           logger.warn('Google returned no refresh token; the connection was not saved');
           return 'failed';
         }
-        const accountIds = await client.listAccessibleCustomers(tokens.accessToken);
-        if (accountIds.length === 0) return 'no_accounts';
+        const reachable = await client.listAccessibleCustomers(tokens.accessToken);
+        if (reachable.length === 0) return 'no_accounts';
+        // Managers are replaced by the client accounts inside them.
+        const options = await client.listSelectableAccounts(tokens.accessToken, reachable);
+        if (options.length === 0) return 'no_accounts';
+        const accountIds = options.map((option) => option.id);
+        const only = options.length === 1 ? options[0]! : null;
 
         const connection = await repos.connections.upsert(state.organizationId, {
           provider: PROVIDER,
           status: 'connected',
           // With several accounts the owner chooses one on the Connections page.
-          external_account_id: accountIds.length === 1 ? accountIds[0]! : null,
-          account_name: null,
+          external_account_id: only?.id ?? null,
+          account_name: only?.name ?? null,
+          login_account_id: only?.login_id ?? null,
           pending_account_ids: accountIds,
+          account_options: options,
           credentials_encrypted: box.encrypt(
             JSON.stringify({ refresh_token: tokens.refreshToken }),
           ),
@@ -140,7 +147,14 @@ export function createGoogleAdsConnectService(
       }
       if (connection.external_account_id === customerId) return connection;
 
-      const updated = await repos.connections.setAccount(connection.id, customerId);
+      const option = connection.account_options.find((candidate) => candidate.id === customerId);
+      const updated = await repos.connections.setAccount(connection.id, {
+        external_account_id: customerId,
+        account_name: option?.name ?? null,
+        login_account_id: option?.login_id ?? null,
+      });
+      // Campaigns copied from the previously chosen account no longer apply.
+      await repos.campaigns.deleteBySource(organizationId, PROVIDER);
       await repos.auditLog.insert({
         organization_id: organizationId,
         actor_id: actor.id,
@@ -170,6 +184,7 @@ export function createGoogleAdsConnectService(
       }
 
       await repos.connections.delete(connection.id);
+      await repos.campaigns.deleteBySource(organizationId, PROVIDER);
       await repos.auditLog.insert({
         organization_id: organizationId,
         actor_id: actor.id,

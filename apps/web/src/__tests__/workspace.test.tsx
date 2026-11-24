@@ -29,6 +29,7 @@ const mocks = vi.hoisted(() => ({
     startGoogleAds: vi.fn(),
     selectGoogleAdsAccount: vi.fn(),
     disconnectGoogleAds: vi.fn(),
+    syncGoogleAds: vi.fn(),
     startShopify: vi.fn(),
     syncShopify: vi.fn(),
     disconnectShopify: vi.fn(),
@@ -341,6 +342,8 @@ describe('ConnectionsPage', () => {
       account_name: 'Main account',
       pending_account_ids: ['1234567890'],
       connected_by: ME.id,
+      account_options: [],
+      login_account_id: null,
       last_synced_at: null,
       connected_at: '2026-07-01T00:00:00.000Z',
       updated_at: '2026-07-01T00:00:00.000Z',
@@ -363,6 +366,8 @@ describe('ConnectionsPage', () => {
     account_name: null,
     pending_account_ids: ids,
     connected_by: ME.id,
+    account_options: [],
+    login_account_id: null,
     last_synced_at: null,
     connected_at: '2026-07-01T00:00:00.000Z',
     updated_at: '2026-07-01T00:00:00.000Z',
@@ -418,6 +423,34 @@ describe('ConnectionsPage', () => {
     await waitFor(() => expect(org.disconnectGoogleAds).toHaveBeenCalledTimes(1));
   });
 
+  it('shows account names and lets an owner sync campaigns', async () => {
+    const named: Connection = {
+      ...linkedTo(['1111111111'], '1111111111'),
+      account_options: [{ id: '1111111111', name: 'My shop', login_id: '9999999999' }],
+      login_account_id: '9999999999',
+    };
+    org.listConnections.mockResolvedValue(connectionsPage([named], ['google_ads']));
+    org.syncGoogleAds.mockResolvedValue({ count: 2 });
+    renderAs(owner, <ConnectionsPage />);
+
+    expect(await screen.findByText(/Account My shop \(111-111-1111\)/)).toBeInTheDocument();
+    expect(screen.getByText(/Campaigns have not been synced yet/)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'View campaigns' })).toHaveAttribute(
+      'href',
+      '/app/campaigns',
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Sync now' }));
+    await waitFor(() => expect(org.syncGoogleAds).toHaveBeenCalledTimes(1));
+  });
+
+  it('will not sync until an account is chosen', async () => {
+    org.listConnections.mockResolvedValue(
+      connectionsPage([linkedTo(['1111111111', '2222222222'], null)], ['google_ads']),
+    );
+    renderAs(owner, <ConnectionsPage />);
+    expect(await screen.findByRole('button', { name: 'Sync now' })).toBeDisabled();
+  });
+
   it('gives a member no way to choose an account or disconnect', async () => {
     org.listConnections.mockResolvedValue(
       connectionsPage([linkedTo(['1111111111', '2222222222'], '1111111111')], ['google_ads']),
@@ -427,6 +460,7 @@ describe('ConnectionsPage', () => {
     expect(await screen.findByText(/Account 111-111-1111/)).toBeInTheDocument();
     expect(screen.getByLabelText('222-222-2222')).toBeDisabled();
     expect(screen.queryByRole('button', { name: 'Disconnect' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Sync now' })).not.toBeInTheDocument();
   });
 
   it.each([
@@ -456,6 +490,8 @@ describe('Shopify on the Connections page', () => {
     account_name: 'my-store.myshopify.com',
     pending_account_ids: ['my-store.myshopify.com'],
     connected_by: ME.id,
+    account_options: [],
+    login_account_id: null,
     last_synced_at: null,
     connected_at: '2026-07-01T00:00:00.000Z',
     updated_at: '2026-07-01T00:00:00.000Z',

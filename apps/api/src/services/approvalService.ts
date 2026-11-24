@@ -1,16 +1,23 @@
-import type {
-  ApprovalListQuery,
-  ApprovalRequest,
-  CreateApprovalInput,
-  DecideApprovalInput,
+import {
+  SAMPLE_CAMPAIGN_SOURCE,
+  type Campaign,
+  type ApprovalListQuery,
+  type ApprovalRequest,
+  type CreateApprovalInput,
+  type DecideApprovalInput,
 } from '@adnest/shared';
 import { conflict, notFound } from '../lib/errors';
 import { requireOrganizationId, requireOrgOwner } from '../lib/orgScope';
 import type { CampaignPatch, Page, Repositories } from '../repositories/types';
 import type { AuthUser } from '../types/auth';
 
+/** Applies a change where the campaign really lives (e.g. Google Ads). */
+export type CampaignChangePusher = (campaign: Campaign, patch: CampaignPatch) => Promise<void>;
+
 export function createApprovalService(
   repos: Pick<Repositories, 'approvals' | 'campaigns' | 'auditLog'>,
+  /** One per campaign source. Sample campaigns have none: they exist only in AdNest. */
+  pushers: Partial<Record<string, CampaignChangePusher>> = {},
 ) {
   return {
     /** The caller's own organization's requests, newest first. */
@@ -84,12 +91,27 @@ export function createApprovalService(
       }
 
       const approving = input.decision === 'approve';
+      const patch: CampaignPatch = {};
+      if (request.proposed.daily_budget_micros !== undefined) {
+        patch.daily_budget_micros = request.proposed.daily_budget_micros;
+      }
+      if (request.proposed.status !== undefined) patch.status = request.proposed.status;
+
       if (approving) {
         const campaign = request.campaign_id
           ? await repos.campaigns.findById(request.campaign_id)
           : null;
         if (!campaign || campaign.status === 'removed') {
           throw conflict('The campaign no longer exists, so this can only be rejected');
+        }
+        // A campaign that lives in an ad platform is changed there first. If the platform
+        // refuses, this throws and the request stays pending, with nothing changed.
+        if (campaign.source !== SAMPLE_CAMPAIGN_SOURCE) {
+          const push = pushers[campaign.source];
+          if (!push) {
+            throw conflict('This campaign cannot be changed from AdNest on this server');
+          }
+          await push(campaign, patch);
         }
       }
 
@@ -103,11 +125,6 @@ export function createApprovalService(
       if (!decided) throw conflict('This request has already been decided');
 
       if (approving && request.campaign_id) {
-        const patch: CampaignPatch = {};
-        if (request.proposed.daily_budget_micros !== undefined) {
-          patch.daily_budget_micros = request.proposed.daily_budget_micros;
-        }
-        if (request.proposed.status !== undefined) patch.status = request.proposed.status;
         await repos.campaigns.update(request.campaign_id, patch);
       }
 

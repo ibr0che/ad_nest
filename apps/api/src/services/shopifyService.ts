@@ -1,5 +1,5 @@
 import type { Logger } from 'pino';
-import type { PaginationQuery, Product } from '@adnest/shared';
+import type { Connection, PaginationQuery, Product } from '@adnest/shared';
 import { badRequest, conflict } from '../lib/errors';
 import { requireOrganizationId, requireOrgOwner } from '../lib/orgScope';
 import type { SecretBox } from '../lib/secretBox';
@@ -84,6 +84,45 @@ export function createShopifyService(
     }
   }
 
+  /** Copies one store's products. The caller has already decided this may happen. */
+  async function syncConnection(connection: Connection): Promise<number> {
+    const organizationId = connection.organization_id;
+    const shop = connection.external_account_id;
+    if (!shop) throw conflict('Shopify is not connected');
+    const accessToken = await accessTokenFor(connection.id, shop);
+
+    const startedAt = new Date(now()).toISOString();
+    const products: NewProduct[] = [];
+    let cursor: string | null = null;
+    let complete = false;
+    for (let page = 0; page < MAX_PAGES; page += 1) {
+      const result = await client.listProducts({ shop, accessToken, cursor });
+      for (const product of result.products) {
+        products.push({
+          source: PROVIDER,
+          external_id: product.id,
+          title: product.title,
+          status: product.status,
+          currency: product.currency,
+          price_micros: product.priceMicros,
+          total_inventory: product.totalInventory,
+          source_updated_at: product.updatedAt,
+        });
+      }
+      cursor = result.nextCursor;
+      if (!cursor) {
+        complete = true;
+        break;
+      }
+    }
+
+    await repos.products.upsertMany(organizationId, products, startedAt);
+    // Only a sync that saw the whole catalogue may conclude that a product is gone.
+    if (complete) await repos.products.deleteStale(organizationId, PROVIDER, startedAt);
+    await repos.connections.markSynced(connection.id, startedAt);
+    return products.length;
+  }
+
   return {
     /** The Shopify page to send the owner to, for the store they named. */
     start(actor: AuthUser, shopInput: string): { url: string } {
@@ -157,6 +196,8 @@ export function createShopifyService(
           external_account_id: state.shop,
           account_name: state.shop,
           pending_account_ids: [state.shop],
+          account_options: [],
+          login_account_id: null,
           credentials_encrypted: seal(tokens),
           connected_by: profile.id,
         });
@@ -183,47 +224,48 @@ export function createShopifyService(
       const organizationId = requireOrgOwner(actor);
       const connection = await repos.connections.findByProvider(organizationId, PROVIDER);
       if (!connection?.external_account_id) throw conflict('Shopify is not connected');
-      const shop = connection.external_account_id;
-      const accessToken = await accessTokenFor(connection.id, shop);
 
-      const startedAt = new Date(now()).toISOString();
-      const products: NewProduct[] = [];
-      let cursor: string | null = null;
-      let complete = false;
-      for (let page = 0; page < MAX_PAGES; page += 1) {
-        const result = await client.listProducts({ shop, accessToken, cursor });
-        for (const product of result.products) {
-          products.push({
-            source: PROVIDER,
-            external_id: product.id,
-            title: product.title,
-            status: product.status,
-            currency: product.currency,
-            price_micros: product.priceMicros,
-            total_inventory: product.totalInventory,
-            source_updated_at: product.updatedAt,
-          });
-        }
-        cursor = result.nextCursor;
-        if (!cursor) {
-          complete = true;
-          break;
-        }
-      }
-
-      await repos.products.upsertMany(organizationId, products, startedAt);
-      // Only a sync that saw the whole catalogue may conclude that a product is gone.
-      if (complete) await repos.products.deleteStale(organizationId, PROVIDER, startedAt);
-      await repos.connections.markSynced(connection.id, startedAt);
+      const count = await syncConnection(connection);
       await repos.auditLog.insert({
         organization_id: organizationId,
         actor_id: actor.id,
         action: 'connection.synced',
         target_type: 'connection',
         target_id: connection.id,
-        metadata: { provider: PROVIDER, products: products.length },
+        metadata: { provider: PROVIDER, products: count },
       });
-      return { count: products.length };
+      return { count };
+    },
+
+    /**
+     * Background job: syncs every connected store that has not synced within
+     * `intervalMs`. One store failing never stops the others. Automatic runs are
+     * logged, not written to the audit log, which records what people did.
+     */
+    async syncDue(intervalMs: number): Promise<{ synced: number; failed: number }> {
+      const cutoff = now() - intervalMs;
+      const due = (await repos.connections.listByProvider(PROVIDER)).filter(
+        (connection) =>
+          connection.status === 'connected' &&
+          connection.external_account_id !== null &&
+          (connection.last_synced_at === null || Date.parse(connection.last_synced_at) <= cutoff),
+      );
+
+      let synced = 0;
+      let failed = 0;
+      for (const connection of due) {
+        try {
+          await syncConnection(connection);
+          synced += 1;
+        } catch (error) {
+          failed += 1;
+          logger.warn(
+            { err: error, shop: connection.external_account_id },
+            'Automatic Shopify sync failed',
+          );
+        }
+      }
+      return { synced, failed };
     },
 
     /**

@@ -77,9 +77,13 @@ function describeEntry(entry: AuditLogEntry, members: Profile[]): string {
   }
   if (entry.target_type === 'connection') {
     const provider = PROVIDER_NAMES[String(entry.metadata.provider)] ?? 'Account';
-    return typeof entry.metadata.products === 'number'
-      ? `${provider}: ${entry.metadata.products} products`
-      : provider;
+    if (typeof entry.metadata.products === 'number') {
+      return `${provider}: ${entry.metadata.products} products`;
+    }
+    if (typeof entry.metadata.campaigns === 'number') {
+      return `${provider}: ${entry.metadata.campaigns} campaigns`;
+    }
+    return provider;
   }
   if (entry.action === 'organization.renamed') {
     return `${String(entry.metadata.from)} → ${String(entry.metadata.to)}`;
