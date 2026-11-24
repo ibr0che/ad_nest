@@ -1,9 +1,11 @@
 import type { ReactNode } from 'react';
+import { Building2, UserRound } from 'lucide-react';
 import { useCurrentUser } from '@/auth/AuthContext';
 import { Detail } from '@/components/Detail';
 import { PageHeader } from '@/components/PageHeader';
 import { EmptyState, ErrorState, LoadingState } from '@/components/states';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { VividCard, VividIcon } from '@/components/VividCard';
 import { useOrg } from '@/hooks/queries';
 import { ApiError } from '@/lib/api';
 import { formatDate } from '@/lib/format';
@@ -35,13 +37,21 @@ function OrganizationCard() {
   }
 
   return (
-    <Card>
+    <VividCard gradientClassName="bg-gradient-to-r from-primary via-chart-3 to-chart-2">
       <CardHeader>
-        <CardTitle>Organization</CardTitle>
-        <CardDescription>The workspace your account belongs to.</CardDescription>
+        <div className="flex items-center gap-3">
+          <VividIcon
+            icon={<Building2 className="size-5" />}
+            className="bg-primary/15 text-primary group-hover:bg-primary/25"
+          />
+          <div>
+            <CardTitle>Organization</CardTitle>
+            <CardDescription>The workspace your account belongs to.</CardDescription>
+          </div>
+        </div>
       </CardHeader>
       <CardContent>{body}</CardContent>
-    </Card>
+    </VividCard>
   );
 }
 
@@ -57,10 +67,18 @@ export function OverviewPage() {
       />
       <div className="grid gap-4 md:grid-cols-2">
         <OrganizationCard />
-        <Card>
+        <VividCard gradientClassName="bg-gradient-to-r from-chart-2 via-chart-3 to-primary">
           <CardHeader>
-            <CardTitle>Your account</CardTitle>
-            <CardDescription>How you are signed in.</CardDescription>
+            <div className="flex items-center gap-3">
+              <VividIcon
+                icon={<UserRound className="size-5" />}
+                className="bg-chart-2/20 text-chart-2 group-hover:bg-chart-2/30"
+              />
+              <div>
+                <CardTitle>Your account</CardTitle>
+                <CardDescription>How you are signed in.</CardDescription>
+              </div>
+            </div>
           </CardHeader>
           <CardContent>
             <dl className="divide-y">
@@ -69,7 +87,7 @@ export function OverviewPage() {
               <Detail label="Member since">{formatDate(user.created_at)}</Detail>
             </dl>
           </CardContent>
-        </Card>
+        </VividCard>
       </div>
     </>
   );

@@ -20,7 +20,8 @@ import {
 } from '@/components/ui/alert-dialog';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { VividCard, VividIcon } from '@/components/VividCard';
 import {
   useConnections,
   useDisconnectGoogleAds,
@@ -52,6 +53,18 @@ export const CONNECTION_OPTIONS: ConnectionOption[] = [
     icon: ShoppingBagIcon,
   },
 ];
+
+/** A distinct, earth-toned accent per provider so the connection cards read as colorful, not uniform. */
+const PROVIDER_ACCENT: Record<ConnectionProvider, { gradient: string; icon: string }> = {
+  google_ads: {
+    gradient: 'bg-gradient-to-r from-primary via-chart-1 to-chart-4',
+    icon: 'bg-primary/15 text-primary group-hover:bg-primary/25',
+  },
+  shopify: {
+    gradient: 'bg-gradient-to-r from-chart-2 via-accent to-chart-3',
+    icon: 'bg-chart-2/20 text-chart-2 group-hover:bg-chart-2/30',
+  },
+};
 
 /** What the API reports after the round trip to the provider, as `?<provider>=<outcome>`. */
 const OUTCOME_MESSAGES: Record<string, Record<string, { ok: boolean; text: string }>> = {
@@ -250,12 +263,16 @@ export function ConnectionsPage() {
             CONNECTION_OPTIONS.map(({ provider, name, description, icon: Icon }) => {
               const connection = page.data.find((candidate) => candidate.provider === provider);
               const canConnect = isOwner && page.connectable.includes(provider);
+              const accent = PROVIDER_ACCENT[provider];
               return (
-                <Card key={provider}>
+                <VividCard key={provider} gradientClassName={accent.gradient}>
                   <CardHeader>
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <CardTitle className="flex items-center gap-2">
-                        <Icon className="size-5 text-muted-foreground" aria-hidden />
+                        <VividIcon
+                          icon={<Icon className="size-5" aria-hidden />}
+                          className={accent.icon}
+                        />
                         {name}
                       </CardTitle>
                       {connection ? (
@@ -297,7 +314,7 @@ export function ConnectionsPage() {
                       </>
                     )}
                   </CardContent>
-                </Card>
+                </VividCard>
               );
             })
           }
