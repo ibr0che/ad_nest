@@ -1,6 +1,6 @@
-import { useState, type ComponentType } from 'react';
-import { LogOutIcon, MenuIcon } from 'lucide-react';
-import { NavLink, Outlet } from 'react-router';
+import { useEffect, type ComponentType } from 'react';
+import { LogOutIcon } from 'lucide-react';
+import { Outlet } from 'react-router';
 import { useAuth, useCurrentUser } from '@/auth/AuthContext';
 import { Button } from '@/components/ui/button';
 import {
@@ -11,14 +11,8 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import {
-  Sheet,
-  SheetContent,
-  SheetDescription,
-  SheetHeader,
-  SheetTitle,
-} from '@/components/ui/sheet';
-import { cn } from '@/lib/utils';
+import { Dock } from './glass/Dock';
+import { GlassBackground } from './glass/GlassBackground';
 import { ThemeToggle } from './ThemeToggle';
 
 export type NavItem = {
@@ -29,38 +23,12 @@ export type NavItem = {
   end?: boolean;
 };
 
-function NavList({ items, onNavigate }: { items: NavItem[]; onNavigate?: () => void }) {
-  return (
-    <nav aria-label="Main" className="flex flex-col gap-1">
-      {items.map(({ to, label, icon: Icon, end }) => (
-        <NavLink
-          key={to}
-          to={to}
-          end={end}
-          onClick={onNavigate}
-          className={({ isActive }) =>
-            cn(
-              'flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring',
-              isActive
-                ? 'bg-sidebar-accent text-sidebar-accent-foreground'
-                : 'text-sidebar-foreground/70 hover:bg-sidebar-accent/60 hover:text-sidebar-accent-foreground',
-            )
-          }
-        >
-          <Icon className="size-4 shrink-0" aria-hidden />
-          {label}
-        </NavLink>
-      ))}
-    </nav>
-  );
-}
-
 function Brand({ badge }: { badge?: string }) {
   return (
-    <div className="flex items-center gap-2 px-3 py-1">
+    <div className="flex items-center gap-2 px-1">
       <span className="text-lg font-semibold tracking-tight">AdNest</span>
       {badge ? (
-        <span className="rounded bg-sidebar-primary px-1.5 py-0.5 text-xs font-medium text-sidebar-primary-foreground">
+        <span className="rounded bg-primary px-1.5 py-0.5 text-xs font-medium text-primary-foreground">
           {badge}
         </span>
       ) : null}
@@ -101,54 +69,58 @@ function UserMenu() {
   );
 }
 
-/** Sidebar layout shared by the customer and admin areas. */
+/** Glass dashboard shell shared by the customer and admin areas: a fixed sky/ocean backdrop,
+ * a floating frosted top bar, a frosted "stage" panel for the page content, and a floating
+ * dock nav that covers every breakpoint (so there is no separate mobile drawer).
+ *
+ * The shell fills the viewport and never scrolls itself — only the stage's own interior does.
+ * That keeps the blurred panel's position fixed on screen, so its backdrop blur is computed
+ * once rather than recomputed every frame as a large blurred surface moves past a busy
+ * background (which is what was causing the scroll stutter). */
 export function AppShell({ items, badge }: { items: NavItem[]; badge?: string }) {
-  const [mobileOpen, setMobileOpen] = useState(false);
+  // Radix portals (dropdowns, dialogs, sheets, selects) render straight onto <body>, outside
+  // this component's own DOM subtree, so a class on a wrapper div never reaches them. Toggling
+  // the class on <body> instead means portaled content inherits the shell's theme too.
+  useEffect(() => {
+    document.body.classList.add('gd-shell');
+    return () => document.body.classList.remove('gd-shell');
+  }, []);
 
   return (
-    <div className="flex min-h-svh bg-background">
-      <aside className="sticky top-0 hidden h-svh w-60 shrink-0 flex-col gap-4 border-r border-sidebar-border bg-sidebar p-3 text-sidebar-foreground md:flex">
+    <div className="relative flex h-svh flex-col items-center gap-4 overflow-hidden bg-transparent px-3 pt-4 pb-28 sm:px-6">
+      <GlassBackground />
+      <header
+        className="z-20 flex min-h-16 w-full max-w-6xl shrink-0 items-center gap-3 rounded-full border px-3 py-2"
+        style={{
+          borderColor: 'var(--glass-rim-hi)',
+          background: 'var(--glass-bar)',
+          backdropFilter: 'blur(20px) saturate(1.3)',
+          WebkitBackdropFilter: 'blur(20px) saturate(1.3)',
+          boxShadow:
+            'inset 0 1px 0 var(--glass-highlight), inset 0 -1px 0 var(--glass-rim-lo), 0 10px 30px -10px var(--glass-shadow)',
+        }}
+      >
         <Brand badge={badge} />
-        <NavList items={items} />
-      </aside>
+        <div className="ml-auto flex items-center gap-1">
+          <ThemeToggle />
+          <UserMenu />
+        </div>
+      </header>
 
-      <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>
-        <SheetContent side="left" className="w-64 bg-sidebar p-3 text-sidebar-foreground">
-          <SheetHeader className="p-0">
-            <SheetTitle asChild>
-              <div>
-                <Brand badge={badge} />
-              </div>
-            </SheetTitle>
-            <SheetDescription className="sr-only">Navigation</SheetDescription>
-          </SheetHeader>
-          <NavList items={items} onNavigate={() => setMobileOpen(false)} />
-        </SheetContent>
-      </Sheet>
-
-      <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-10 flex h-14 items-center gap-2 border-b bg-background/95 px-4 backdrop-blur">
-          <Button
-            variant="ghost"
-            size="icon"
-            className="md:hidden"
-            aria-label="Open navigation"
-            onClick={() => setMobileOpen(true)}
-          >
-            <MenuIcon aria-hidden />
-          </Button>
-          <div className="md:hidden">
-            <Brand badge={badge} />
-          </div>
-          <div className="ml-auto flex items-center gap-1">
-            <ThemeToggle />
-            <UserMenu />
-          </div>
-        </header>
-        <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 sm:px-6 lg:px-8">
-          <Outlet />
-        </main>
-      </div>
+      <main
+        className="min-h-0 w-full max-w-6xl flex-1 overflow-y-auto rounded-[2rem] border px-4 py-6 sm:px-8 sm:py-8"
+        style={{
+          borderColor: 'var(--glass-rim-hi)',
+          background: 'var(--glass-bar)',
+          backdropFilter: 'blur(24px) saturate(1.3)',
+          WebkitBackdropFilter: 'blur(24px) saturate(1.3)',
+          boxShadow:
+            'inset 0 1px 0 var(--glass-highlight), inset 0 -1px 0 var(--glass-rim-lo), 0 24px 60px -20px var(--glass-shadow)',
+        }}
+      >
+        <Outlet />
+      </main>
+      <Dock items={items} />
     </div>
   );
 }

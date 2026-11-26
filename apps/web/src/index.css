@@ -49,72 +49,101 @@
 }
 
 :root {
-  --background: oklch(0.98 0.012 85);
-  --foreground: oklch(0.26 0.025 50);
-  --card: oklch(0.99 0.008 85);
-  --card-foreground: oklch(0.26 0.025 50);
-  --popover: oklch(0.99 0.008 85);
-  --popover-foreground: oklch(0.26 0.025 50);
-  --primary: oklch(0.5 0.1 42);
-  --primary-foreground: oklch(0.98 0.012 85);
-  --secondary: oklch(0.92 0.025 75);
-  --secondary-foreground: oklch(0.3 0.03 45);
-  --muted: oklch(0.94 0.018 78);
-  --muted-foreground: oklch(0.52 0.025 55);
-  --accent: oklch(0.87 0.045 105);
-  --accent-foreground: oklch(0.28 0.03 60);
-  --destructive: oklch(0.52 0.16 32);
-  --border: oklch(0.88 0.02 70);
-  --input: oklch(0.88 0.02 70);
-  --ring: oklch(0.58 0.09 42);
-  --chart-1: oklch(0.58 0.11 42);
-  --chart-2: oklch(0.6 0.08 105);
-  --chart-3: oklch(0.72 0.08 75);
-  --chart-4: oklch(0.45 0.07 55);
-  --chart-5: oklch(0.35 0.04 50);
+  /* Monochrome + Ocean Teal: neutral cool grays as the base, teal as the one accent hue. */
+  --background: oklch(0.97 0.004 240);
+  --foreground: oklch(0.22 0.012 240);
+  --card: oklch(0.99 0.003 240 / 55%);
+  --card-foreground: oklch(0.22 0.012 240);
+  --popover: oklch(0.99 0.003 240 / 88%);
+  --popover-foreground: oklch(0.22 0.012 240);
+  --primary: oklch(0.52 0.1 200);
+  --primary-foreground: oklch(0.98 0.004 240);
+  --secondary: oklch(0.92 0.008 235);
+  --secondary-foreground: oklch(0.28 0.012 235);
+  --muted: oklch(0.94 0.006 235);
+  --muted-foreground: oklch(0.5 0.012 235);
+  --accent: oklch(0.86 0.05 200);
+  --accent-foreground: oklch(0.24 0.02 220);
+  --destructive: oklch(0.55 0.18 25);
+  --border: oklch(0.87 0.008 230);
+  --input: oklch(0.87 0.008 230);
+  --ring: oklch(0.58 0.1 200);
+  --chart-1: oklch(0.55 0.1 200);
+  --chart-2: oklch(0.45 0.015 235);
+  --chart-3: oklch(0.7 0.05 205);
+  --chart-4: oklch(0.35 0.012 235);
+  --chart-5: oklch(0.25 0.008 235);
   --radius: 0.625rem;
-  --sidebar: oklch(0.955 0.016 80);
-  --sidebar-foreground: oklch(0.26 0.025 50);
-  --sidebar-primary: oklch(0.5 0.1 42);
-  --sidebar-primary-foreground: oklch(0.98 0.012 85);
-  --sidebar-accent: oklch(0.89 0.03 90);
-  --sidebar-accent-foreground: oklch(0.28 0.03 60);
-  --sidebar-border: oklch(0.88 0.02 70);
-  --sidebar-ring: oklch(0.58 0.09 42);
+  --sidebar: oklch(0.955 0.005 235);
+  --sidebar-foreground: oklch(0.22 0.012 240);
+  --sidebar-primary: oklch(0.52 0.1 200);
+  --sidebar-primary-foreground: oklch(0.98 0.004 240);
+  --sidebar-accent: oklch(0.89 0.015 210);
+  --sidebar-accent-foreground: oklch(0.24 0.02 220);
+  --sidebar-border: oklch(0.87 0.008 230);
+  --sidebar-ring: oklch(0.58 0.1 200);
+
+  /* Glass dashboard shell: translucent panel rim + a day sky/ocean backdrop. Rim-hi/rim-lo
+     is the two-tone "specular edge" glassmorphism convention (a bright line catching light on
+     one side, a dim line on the other) rather than a single flat border colour. */
+  --glass-rim-hi: oklch(1 0 0 / 55%);
+  --glass-rim-lo: oklch(1 0 0 / 16%);
+  --glass-highlight: oklch(1 0 0 / 55%);
+  --glass-shadow: oklch(0.28 0.02 235 / 16%);
+  --glass-bar: oklch(0.99 0.004 240 / 42%);
+  --sky-top: oklch(0.74 0.08 220);
+  --sky-mid: oklch(0.84 0.07 205);
+  --sky-horizon: oklch(0.93 0.045 85);
+  --sea-near: oklch(0.56 0.1 196);
+  --sea-far: oklch(0.3 0.07 215);
+  --sun-glow: oklch(0.92 0.09 75);
 }
 
 .dark {
-  --background: oklch(0.17 0.016 48);
-  --foreground: oklch(0.94 0.015 80);
-  --card: oklch(0.22 0.02 48);
-  --card-foreground: oklch(0.94 0.015 80);
-  --popover: oklch(0.22 0.02 48);
-  --popover-foreground: oklch(0.94 0.015 80);
-  --primary: oklch(0.7 0.11 45);
-  --primary-foreground: oklch(0.18 0.02 48);
-  --secondary: oklch(0.29 0.022 50);
-  --secondary-foreground: oklch(0.94 0.015 80);
-  --muted: oklch(0.27 0.02 50);
-  --muted-foreground: oklch(0.68 0.025 65);
-  --accent: oklch(0.34 0.04 100);
-  --accent-foreground: oklch(0.93 0.02 85);
-  --destructive: oklch(0.66 0.17 30);
-  --border: oklch(0.92 0.02 75 / 12%);
-  --input: oklch(0.92 0.02 75 / 16%);
-  --ring: oklch(0.65 0.1 45);
-  --chart-1: oklch(0.68 0.11 45);
-  --chart-2: oklch(0.62 0.08 105);
-  --chart-3: oklch(0.75 0.08 78);
-  --chart-4: oklch(0.55 0.07 55);
-  --chart-5: oklch(0.42 0.045 50);
-  --sidebar: oklch(0.2 0.018 48);
-  --sidebar-foreground: oklch(0.94 0.015 80);
-  --sidebar-primary: oklch(0.7 0.11 45);
-  --sidebar-primary-foreground: oklch(0.18 0.02 48);
-  --sidebar-accent: oklch(0.34 0.04 100);
-  --sidebar-accent-foreground: oklch(0.93 0.02 85);
-  --sidebar-border: oklch(0.92 0.02 75 / 12%);
-  --sidebar-ring: oklch(0.65 0.1 45);
+  --background: oklch(0.16 0.006 240);
+  --foreground: oklch(0.95 0.004 235);
+  --card: oklch(0.22 0.01 235 / 50%);
+  --card-foreground: oklch(0.95 0.004 235);
+  --popover: oklch(0.19 0.01 235 / 90%);
+  --popover-foreground: oklch(0.95 0.004 235);
+  --primary: oklch(0.68 0.11 200);
+  --primary-foreground: oklch(0.14 0.012 230);
+  --secondary: oklch(0.28 0.012 235);
+  --secondary-foreground: oklch(0.95 0.004 235);
+  --muted: oklch(0.26 0.012 235);
+  --muted-foreground: oklch(0.68 0.012 230);
+  --accent: oklch(0.32 0.035 205);
+  --accent-foreground: oklch(0.93 0.015 210);
+  --destructive: oklch(0.68 0.17 25);
+  --border: oklch(0.92 0.01 230 / 12%);
+  --input: oklch(0.92 0.01 230 / 16%);
+  --ring: oklch(0.64 0.1 200);
+  --chart-1: oklch(0.66 0.11 200);
+  --chart-2: oklch(0.6 0.012 235);
+  --chart-3: oklch(0.75 0.06 205);
+  --chart-4: oklch(0.5 0.015 235);
+  --chart-5: oklch(0.38 0.01 235);
+  --sidebar: oklch(0.19 0.01 235);
+  --sidebar-foreground: oklch(0.95 0.004 235);
+  --sidebar-primary: oklch(0.68 0.11 200);
+  --sidebar-primary-foreground: oklch(0.14 0.012 230);
+  --sidebar-accent: oklch(0.32 0.035 205);
+  --sidebar-accent-foreground: oklch(0.93 0.015 210);
+  --sidebar-border: oklch(0.92 0.01 230 / 12%);
+  --sidebar-ring: oklch(0.64 0.1 200);
+
+  /* Glass dashboard shell: dusk sky/ocean backdrop, dimmer rim/highlight for a dark panel. */
+  --glass-rim-hi: oklch(1 0 0 / 22%);
+  --glass-rim-lo: oklch(1 0 0 / 5%);
+  --glass-highlight: oklch(1 0 0 / 10%);
+  --glass-shadow: oklch(0 0 0 / 35%);
+  --glass-bar: oklch(0.24 0.012 235 / 55%);
+  --sky-top: oklch(0.2 0.05 250);
+  --sky-mid: oklch(0.28 0.06 230);
+  --sky-horizon: oklch(0.42 0.08 55);
+  --sea-near: oklch(0.2 0.05 210);
+  --sea-far: oklch(0.1 0.035 225);
+  --sun-glow: oklch(0.76 0.13 55);
 }
 
 @layer base {
@@ -127,4 +156,41 @@
   html {
     @apply font-sans;
   }
+}
+
+/*
+ * Glass dashboard shell (AppShell only — never applied to the public login/signup pages).
+ * Dark, fairly opaque "smoked glass" panels with light text read far better over a bright
+ * sky/ocean backdrop than light translucent glass does, so this is intentionally the same
+ * in both light and dark mode: the sky/sea colours still shift with the toggle, the panel
+ * chrome stays legible either way. Brand accent colours (primary, chart-1..5) are untouched,
+ * so they still read as colourful pops against this more neutral, darker surface.
+ *
+ * Panel edges use the rim-hi/rim-lo convention from production glassmorphism component
+ * libraries (a bright line where the glass "catches light", a dim line on the opposite edge)
+ * rather than one flat border colour — it's what actually reads as glass instead of a plain
+ * translucent box. Secondary text is white at reduced opacity, not a different (duller) colour:
+ * keeps it unambiguously "white, not brown" while still restoring a hierarchy cue through
+ * weight/opacity, per the Refactoring-UI style guidance that hierarchy should come from
+ * weight/spacing/opacity rather than hue.
+ */
+.gd-shell {
+  --foreground: oklch(1 0 0);
+  --card: oklch(0.22 0.012 235 / 70%);
+  --card-foreground: oklch(1 0 0);
+  --popover: oklch(0.18 0.012 235 / 95%);
+  --popover-foreground: oklch(1 0 0);
+  --border: oklch(1 0 0 / 14%);
+  --input: oklch(1 0 0 / 16%);
+  --secondary: oklch(0.3 0.012 235 / 65%);
+  --secondary-foreground: oklch(1 0 0);
+  --muted: oklch(0.28 0.012 235 / 55%);
+  --muted-foreground: oklch(1 0 0 / 72%);
+  --accent: oklch(0.34 0.05 200 / 55%);
+  --accent-foreground: oklch(1 0 0);
+  --glass-rim-hi: oklch(1 0 0 / 46%);
+  --glass-rim-lo: oklch(1 0 0 / 9%);
+  --glass-highlight: oklch(1 0 0 / 20%);
+  --glass-bar: oklch(0.2 0.012 235 / 64%);
+  --glass-shadow: oklch(0 0 0 / 42%);
 }

@@ -1,9 +1,11 @@
 import { useState } from 'react';
 import { zodResolver } from '@hookform/resolvers/zod';
+import { Building2Icon } from 'lucide-react';
 import { useForm } from 'react-hook-form';
 import { toast } from 'sonner';
 import type { Organization } from '@adnest/shared';
 import { FormError, FormField } from '@/components/FormField';
+import { Metric } from '@/components/glass/Metric';
 import { PageHeader } from '@/components/PageHeader';
 import { PAGE_SIZE, Pagination } from '@/components/Pagination';
 import { DataState } from '@/components/states';
@@ -113,6 +115,14 @@ export function OrganizationsPage() {
         title="Organizations"
         description="Every customer organization on the platform."
       />
+      <div className="mb-6 max-w-xs">
+        <Metric
+          title="Total organizations"
+          icon={<Building2Icon className="size-4" />}
+          value={organizations.data?.total ?? 0}
+          display={organizations.data ? undefined : '—'}
+        />
+      </div>
       <CreateOrganizationCard />
       <DataState
         query={organizations}

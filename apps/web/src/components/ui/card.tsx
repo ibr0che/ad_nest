@@ -11,7 +11,11 @@ function Card({
       data-slot="card"
       data-size={size}
       className={cn(
-        'group/card flex flex-col gap-(--card-spacing) overflow-hidden rounded-xl bg-card py-(--card-spacing) text-sm text-card-foreground ring-1 ring-foreground/10 [--card-spacing:--spacing(4)] has-data-[slot=card-footer]:pb-0 has-[>img:first-child]:pt-0 data-[size=sm]:[--card-spacing:--spacing(3)] data-[size=sm]:has-data-[slot=card-footer]:pb-0 *:[img:first-child]:rounded-t-xl *:[img:last-child]:rounded-b-xl',
+        // No backdrop-blur here: cards sit on top of a stage/dialog surface that already blurs
+        // once. Blurring again per-card was the main cost behind the scroll stutter.
+        // The border/shadow combo is the two-tone "glass edge" (bright rim-hi top, dim rim-lo
+        // bottom) rather than a flat ring + border, which read as redundant clutter.
+        'group/card flex flex-col gap-(--card-spacing) overflow-hidden rounded-xl bg-card py-(--card-spacing) text-sm text-card-foreground [--card-spacing:--spacing(4)] has-data-[slot=card-footer]:pb-0 has-[>img:first-child]:pt-0 data-[size=sm]:[--card-spacing:--spacing(3)] data-[size=sm]:has-data-[slot=card-footer]:pb-0 *:[img:first-child]:rounded-t-xl *:[img:last-child]:rounded-b-xl border-[color:var(--glass-rim-hi)] shadow-[inset_0_1px_0_var(--glass-highlight),inset_0_-1px_0_var(--glass-rim-lo),0_8px_30px_-8px_var(--glass-shadow)]',
         className,
       )}
       {...props}

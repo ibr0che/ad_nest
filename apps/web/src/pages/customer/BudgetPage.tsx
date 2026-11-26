@@ -6,6 +6,7 @@ import { BUDGET_CURRENCIES, type BudgetSettings } from '@adnest/shared';
 import { useCurrentUser } from '@/auth/AuthContext';
 import { Detail } from '@/components/Detail';
 import { FormError, FormField } from '@/components/FormField';
+import { GrowBar } from '@/components/glass/GrowBar';
 import { PageHeader } from '@/components/PageHeader';
 import { DataState } from '@/components/states';
 import { Button } from '@/components/ui/button';
@@ -18,7 +19,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import { useBudget, useUpdateBudget } from '@/hooks/queries';
+import { useBudget, useCampaigns, useUpdateBudget } from '@/hooks/queries';
 import { budgetFormSchema, type BudgetFormValues } from '@/lib/formSchemas';
 import { errorMessage, formatDateTime } from '@/lib/format';
 import { formatMoney, inputToMicros, microsToInput } from '@/lib/money';
@@ -183,6 +184,35 @@ function BudgetSummary({ settings }: { settings: BudgetSettings }) {
   );
 }
 
+function MonthToDateMeter({ settings }: { settings: BudgetSettings }) {
+  const campaigns = useCampaigns({ limit: 200, offset: 0 });
+  if (!campaigns.data || settings.monthly_budget_micros === null) return null;
+  const spend = campaigns.data.data
+    .filter((c) => c.status !== 'removed')
+    .reduce((sum, c) => sum + c.spend_month_micros, 0);
+  const ratio = Math.min(1, spend / settings.monthly_budget_micros);
+  return (
+    <Card className="mb-4 max-w-2xl p-5">
+      <CardHeader className="px-0 pt-0">
+        <CardTitle>Month to date</CardTitle>
+      </CardHeader>
+      <CardContent className="px-0">
+        <GrowBar
+          percent={ratio * 100}
+          className={ratio >= 0.9 ? 'bg-destructive' : 'bg-chart-2'}
+          trackClassName="h-2.5"
+        />
+        <p className="mt-2 text-xs text-muted-foreground">
+          <strong className="font-medium text-foreground">
+            {formatMoney(spend, settings.currency)}
+          </strong>{' '}
+          of {formatMoney(settings.monthly_budget_micros, settings.currency)} spent
+        </p>
+      </CardContent>
+    </Card>
+  );
+}
+
 export function BudgetPage() {
   const { user } = useCurrentUser();
   const budget = useBudget();
@@ -190,6 +220,7 @@ export function BudgetPage() {
   return (
     <>
       <PageHeader title="Budget" description="How much your organization is willing to spend." />
+      {budget.data ? <MonthToDateMeter settings={budget.data} /> : null}
       <Card className="max-w-2xl">
         <CardHeader>
           <CardTitle>Spending limits</CardTitle>
