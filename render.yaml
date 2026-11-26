@@ -9,10 +9,11 @@ services:
     runtime: docker
     dockerfilePath: ./Dockerfile
     dockerContext: .
-    # The smallest plan that never sleeps ($7 a month when checked). The `free` plan stops
-    # the API after 15 idle minutes: the next visitor waits about a minute and the automatic
-    # Shopify sync never runs.
-    plan: 0.5c-512mb
+    # Free (the owner's choice, 2026-11-26). Render stops a free service after 15 idle
+    # minutes: the next visitor waits about a minute while it starts, and the automatic
+    # Shopify sync only runs while the API happens to be awake (the Sync button always works).
+    # `0.5c-512mb` is the smallest plan that never sleeps ($7 a month when checked).
+    plan: free
     # Cannot be changed later. Pick the one nearest the Supabase project:
     # oregon | ohio | virginia | frankfurt | singapore
     region: oregon

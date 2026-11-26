@@ -269,8 +269,9 @@ claim changes were "done"; `ai/outcome.ts` now writes that reply instead.
 - Background worker: a second entry point in `apps/api` with a `jobs` table in Postgres. No
   Redis / BullMQ. Stripe billing is out of the first milestone.
 - Hosting (2026-11-26): **both on Render**, described in `render.yaml`. The API is an
-  always-on Docker web service (root `Dockerfile`), not Vercel functions or Cloudflare
-  Workers; the web app is a static site. The current Supabase project is used for the first
+  Docker web service (root `Dockerfile`), not Vercel functions or Cloudflare Workers, on
+  Render's **free plan** (the owner's choice: it sleeps after 15 idle minutes, so the
+  automatic Shopify sync only runs while it is awake); the web app is a static site. The current Supabase project is used for the first
   hosted copy. `docs/DEPLOYMENT.md` is the checklist. Nothing is deployed: the image builds
   in Docker and the web build command works in a clean copy, but Render has never run either.
 - AI proposals go into the existing `approval_requests`, never a second queue.
