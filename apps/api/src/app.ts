@@ -3,6 +3,7 @@ import express, { type Express } from 'express';
 import helmet from 'helmet';
 import type { Logger } from 'pino';
 import type { Env } from './config/env';
+import type { AiClient } from './lib/ai';
 import type { GoogleAdsConnectDeps } from './services/googleAdsConnectService';
 import { createShopifyService, type ShopifyDeps } from './services/shopifyService';
 import { createRequestLogger } from './lib/logger';
@@ -23,6 +24,8 @@ export type AppDeps = {
   googleAds?: Omit<GoogleAdsConnectDeps, 'logger'>;
   /** Present only when the server is configured to link Shopify stores. */
   shopify?: Omit<ShopifyDeps, 'logger'>;
+  /** Present only when the server has an AI model configured. */
+  ai?: { ai: AiClient; now?: () => Date };
 };
 
 /** How often the background job looks for stores that are due a sync. */
@@ -75,6 +78,7 @@ export function createApp({
   rateLimit,
   googleAds,
   shopify,
+  ai,
 }: AppDeps): Express {
   const app = express();
 
@@ -98,6 +102,7 @@ export function createApp({
       authenticate,
       googleAds: googleAds ? { ...googleAds, logger } : undefined,
       shopify: shopify ? { ...shopify, logger } : undefined,
+      ai: { ai: ai?.ai ?? null, now: ai?.now, logger },
       // Invitation links point at the web app, which is the first allowed origin.
       webOrigin: env.CORS_ORIGIN[0] ?? 'http://localhost:5173',
     }),

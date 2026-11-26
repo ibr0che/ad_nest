@@ -11,6 +11,21 @@ export const APPROVAL_KINDS = ['campaign.set_daily_budget', 'campaign.set_status
 export const approvalKindSchema = z.enum(APPROVAL_KINDS);
 export type ApprovalKind = z.infer<typeof approvalKindSchema>;
 
+/** Who wrote the proposal: a member of the organization, or the AI on an owner's request. */
+export const APPROVAL_SOURCES = ['person', 'ai'] as const;
+export const approvalSourceSchema = z.enum(APPROVAL_SOURCES);
+export type ApprovalSource = z.infer<typeof approvalSourceSchema>;
+
+export const MAX_APPROVAL_REASON_LENGTH = 600;
+export const MAX_APPROVAL_EVIDENCE_ITEMS = 6;
+
+/** One number behind an AI suggestion, e.g. { label: "Spend this month", value: "$412.00" }. */
+export const approvalEvidenceItemSchema = z.object({
+  label: z.string().trim().min(1).max(80),
+  value: z.string().trim().min(1).max(120),
+});
+export type ApprovalEvidenceItem = z.infer<typeof approvalEvidenceItemSchema>;
+
 /** The statuses a change may ask for. Removing a campaign is not something to propose. */
 const proposableStatusSchema = z.enum(['enabled', 'paused']);
 
@@ -35,8 +50,15 @@ export const approvalRequestSchema = z.object({
     status: campaignStatusSchema,
     currency: currencyCodeSchema,
   }),
+  /** The proposer's note. For an AI suggestion: the request the owner typed, if any. */
   note: z.string().nullable(),
+  source: approvalSourceSchema,
+  /** Why the AI suggests this, in plain language. Null for a person's proposal. */
+  reason: z.string().nullable(),
+  /** The numbers behind `reason`. Null for a person's proposal. */
+  evidence: z.array(approvalEvidenceItemSchema).nullable(),
   status: approvalStatusSchema,
+  /** Null for an AI suggestion: the organization asked, nobody proposed it. */
   requested_by: uuidSchema.nullable(),
   decided_by: uuidSchema.nullable(),
   decided_at: timestampSchema.nullable(),
@@ -79,3 +101,80 @@ export const approvalListQuerySchema = paginationQuerySchema.extend({
 export type ApprovalListQuery = z.infer<typeof approvalListQuerySchema>;
 
 export const approvalIdParamsSchema = z.object({ id: uuidSchema });
+
+/** A suggestion AdNest's checks refused, and why. */
+export const aiSkippedSuggestionSchema = z.object({
+  campaign_name: z.string().nullable(),
+  why: z.string(),
+});
+export type AiSkippedSuggestion = z.infer<typeof aiSkippedSuggestionSchema>;
+
+/**
+ * POST /org/approvals/suggest. Owners only. The AI reviews the organization's campaigns;
+ * what it proposes is checked by code and added to the approval queue. Nothing is applied.
+ */
+export const aiSuggestionsResponseSchema = z.object({
+  /** The AI's one-paragraph view of the account. */
+  summary: z.string(),
+  /** Suggestions that passed the checks and now wait for a decision. */
+  created: z.array(approvalRequestSchema),
+  /** Suggestions the checks refused, with the reason each was left out. */
+  skipped: z.array(aiSkippedSuggestionSchema),
+});
+export type AiSuggestionsResponse = z.infer<typeof aiSuggestionsResponseSchema>;
+
+export const MAX_AI_REQUEST_LENGTH = 500;
+
+/** POST /org/approvals/ask. Owners only: a request or question typed for the AI. */
+export const askAiSchema = z
+  .object({ message: z.string().trim().min(1).max(MAX_AI_REQUEST_LENGTH) })
+  .strict();
+export type AskAiInput = z.infer<typeof askAiSchema>;
+
+/** The AI's reply to a typed request. Changes it proposed wait in the approval queue. */
+export const aiAnswerResponseSchema = z.object({
+  answer: z.string(),
+  created: z.array(approvalRequestSchema),
+  skipped: z.array(aiSkippedSuggestionSchema),
+});
+export type AiAnswerResponse = z.infer<typeof aiAnswerResponseSchema>;
+
+/** One typed request and what the AI answered. */
+export const aiExchangeSchema = z.object({
+  created_at: timestampSchema,
+  model: z.string(),
+  request: z.string(),
+  answer: z.string().nullable(),
+  skipped: z.array(aiSkippedSuggestionSchema),
+  /** How many changes this request added to the queue. */
+  proposals_created: z.number().int(),
+});
+export type AiExchange = z.infer<typeof aiExchangeSchema>;
+
+/** GET /org/approvals/ask. Owners only: the most recent typed requests, newest first. */
+export const aiConversationSchema = z.object({ data: z.array(aiExchangeSchema) });
+export type AiConversation = z.infer<typeof aiConversationSchema>;
+
+/** What an organization's most recent AI review said. */
+export const aiReviewSchema = z.object({
+  created_at: timestampSchema,
+  model: z.string(),
+  summary: z.string().nullable(),
+  skipped: z.array(aiSkippedSuggestionSchema),
+  /** How many suggestions that review added to the queue. */
+  proposals_created: z.number().int(),
+});
+export type AiReview = z.infer<typeof aiReviewSchema>;
+
+/** GET /org/approvals/suggest. Any member. */
+export const aiSuggestionStatusSchema = z.object({
+  /** False when the server has no model configured. */
+  enabled: z.boolean(),
+  /** The server's name for where the model comes from, e.g. `ollama`. Display only. */
+  provider: z.string().nullable(),
+  /** True when the model runs on the server's own machine: answers take longer. */
+  local: z.boolean(),
+  model: z.string().nullable(),
+  last_review: aiReviewSchema.nullable(),
+});
+export type AiSuggestionStatus = z.infer<typeof aiSuggestionStatusSchema>;

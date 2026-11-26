@@ -1,5 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type {
+  AiExchange,
+  AiReview,
   ApprovalRequest,
   AuditLogEntry,
   BudgetSettings,
@@ -28,7 +30,7 @@ const BUDGET_COLUMNS =
 const CAMPAIGN_COLUMNS =
   'id, organization_id, source, external_id, name, status, currency, daily_budget_micros, spend_month_micros, clicks_month, conversions_month, synced_at, created_at';
 const APPROVAL_COLUMNS =
-  'id, organization_id, campaign_id, campaign_name, kind, proposed, previous, note, status, requested_by, decided_by, decided_at, decision_note, created_at';
+  'id, organization_id, campaign_id, campaign_name, kind, proposed, previous, note, source, reason, evidence, status, requested_by, decided_by, decided_at, decision_note, created_at';
 /** Deliberately without credentials_encrypted. */
 const CONNECTION_COLUMNS =
   'id, organization_id, provider, status, external_account_id, account_name, pending_account_ids, account_options, login_account_id, connected_by, last_synced_at, connected_at, updated_at';
@@ -381,6 +383,38 @@ export function createSupabaseRepositories(db: SupabaseClient): Repositories {
           .eq('organization_id', organizationId)
           .eq('source', source);
         if (error) fail('products.deleteBySource', error);
+      },
+    },
+    aiRuns: {
+      async insert(run) {
+        const { error } = await db.from('ai_runs').insert(run);
+        if (error) fail('ai_runs.insert', error);
+      },
+      async findLatestReview(organizationId, purpose) {
+        const { data, error } = await db
+          .from('ai_runs')
+          .select('created_at, model, summary, skipped, proposals_created')
+          .eq('organization_id', organizationId)
+          .eq('purpose', purpose)
+          .eq('status', 'succeeded')
+          .order('created_at', { ascending: false })
+          .limit(1)
+          .maybeSingle();
+        if (error) fail('ai_runs.findLatestReview', error);
+        return (data as AiReview | null) ?? null;
+      },
+      async listRequests(organizationId, purpose, limit) {
+        const { data, error } = await db
+          .from('ai_runs')
+          .select('created_at, model, request, answer:summary, skipped, proposals_created')
+          .eq('organization_id', organizationId)
+          .eq('purpose', purpose)
+          .eq('status', 'succeeded')
+          .not('request', 'is', null)
+          .order('created_at', { ascending: false })
+          .limit(limit);
+        if (error) fail('ai_runs.listRequests', error);
+        return (data ?? []) as AiExchange[];
       },
     },
     budgets: {

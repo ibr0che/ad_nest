@@ -33,6 +33,8 @@ const ACTION_LABELS: Record<string, string> = {
   'connection.account_selected': 'Connected account chosen',
   'connection.disconnected': 'Account disconnected',
   'connection.synced': 'Data synced',
+  'ai.suggestions_requested': 'AI suggestions requested',
+  'ai.request_sent': 'Request sent to the AI',
 };
 
 const PROVIDER_NAMES: Record<string, string> = { google_ads: 'Google Ads', shopify: 'Shopify' };
@@ -87,6 +89,9 @@ function describeEntry(entry: AuditLogEntry, members: Profile[]): string {
   }
   if (entry.action === 'organization.renamed') {
     return `${String(entry.metadata.from)} → ${String(entry.metadata.to)}`;
+  }
+  if (entry.action === 'ai.suggestions_requested' || entry.action === 'ai.request_sent') {
+    return `${String(entry.metadata.created)} added, ${String(entry.metadata.skipped)} left out`;
   }
   if (entry.action === 'campaigns.sample_loaded') {
     return `${String(entry.metadata.count)} campaigns`;

@@ -264,6 +264,11 @@ rather than starting fresh.
 
 ### Phase 6 — AI agent (Claude)
 
+> A slim version was built ahead of Phases 0–5 at the owner's request: an owner presses "Get AI
+> suggestions", the model answers one prompt with JSON (no tools), and `ai/suggestionPolicy.ts`
+> decides what reaches `approval_requests`. It proposes daily budgets (±20%) and pause/resume
+> from month-to-date totals. Everything below that it does not do is still to build.
+
 - `apps/api/src/ai`, using tool use, run by the worker. Tools are narrow, read from OUR
   database, or create approval requests — they never execute changes:
   - Read: `get_campaign_performance`, `get_product_performance`, `get_stock_levels`,

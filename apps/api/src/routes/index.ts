@@ -5,6 +5,7 @@ import { createMeController } from '../controllers/meController';
 import { requireRole } from '../middleware/requireRole';
 import type { Repositories } from '../repositories/types';
 import { createAdminService } from '../services/adminService';
+import { createAiSuggestionService, type AiSuggestionDeps } from '../services/aiSuggestionService';
 import { createApprovalService } from '../services/approvalService';
 import { createBudgetService } from '../services/budgetService';
 import { createCampaignService } from '../services/campaignService';
@@ -30,6 +31,7 @@ type Deps = {
   webOrigin: string;
   googleAds?: GoogleAdsConnectDeps;
   shopify?: ShopifyDeps;
+  ai: AiSuggestionDeps;
 };
 
 /** All `/api/v1` routes. Routes only wire middleware to controllers. */
@@ -39,6 +41,7 @@ export function createV1Router({
   webOrigin,
   googleAds,
   shopify,
+  ai,
 }: Deps): Router {
   const shopifyService = shopify ? createShopifyService(repos, shopify) : null;
   const googleAdsConnect = googleAds ? createGoogleAdsConnectService(repos, googleAds) : null;
@@ -55,6 +58,7 @@ export function createV1Router({
       repos,
       googleAdsSync ? { google_ads: googleAdsSync.pushCampaignChange } : {},
     ),
+    aiSuggestions: createAiSuggestionService(repos, ai),
     googleAdsSync,
     connections: createConnectionService(repos, [
       ...(googleAdsConnect ? (['google_ads'] as const) : []),
@@ -115,6 +119,10 @@ export function createV1Router({
   router.get('/org/campaigns/:id', me.getCampaign);
   router.get('/org/approvals', me.listApprovals);
   router.post('/org/approvals', me.createApproval);
+  router.get('/org/approvals/suggest', me.getSuggestionStatus);
+  router.post('/org/approvals/suggest', me.suggestApprovals);
+  router.get('/org/approvals/ask', me.listAiRequests);
+  router.post('/org/approvals/ask', me.askAi);
   router.post('/org/approvals/:id/decision', me.decideApproval);
   router.get('/org/connections', me.listConnections);
   router.post('/org/connections/google_ads/start', me.startGoogleAds);

@@ -2,6 +2,7 @@ import type { RequestHandler } from 'express';
 import {
   approvalIdParamsSchema,
   approvalListQuerySchema,
+  askAiSchema,
   campaignIdParamsSchema,
   createApprovalSchema,
   decideApprovalSchema,
@@ -17,6 +18,7 @@ import {
 } from '@adnest/shared';
 import { conflict } from '../lib/errors';
 import { requireOrganizationId } from '../lib/orgScope';
+import type { AiSuggestionService } from '../services/aiSuggestionService';
 import type { ApprovalService } from '../services/approvalService';
 import type { BudgetService } from '../services/budgetService';
 import type { CampaignService } from '../services/campaignService';
@@ -46,6 +48,10 @@ type MeController = Record<
   | 'listApprovals'
   | 'createApproval'
   | 'decideApproval'
+  | 'suggestApprovals'
+  | 'getSuggestionStatus'
+  | 'askAi'
+  | 'listAiRequests'
   | 'listConnections'
   | 'startGoogleAds'
   | 'selectGoogleAdsAccount'
@@ -66,6 +72,7 @@ export function createMeController(services: {
   budgets: BudgetService;
   campaigns: CampaignService;
   approvals: ApprovalService;
+  aiSuggestions: AiSuggestionService;
   connections: ConnectionService;
   /** Null when this server is not configured to link Google Ads. */
   googleAds: GoogleAdsConnectService | null;
@@ -152,6 +159,19 @@ export function createMeController(services: {
       const { id } = approvalIdParamsSchema.parse(req.params);
       const input = decideApprovalSchema.parse(req.body);
       res.json(await services.approvals.decideApproval(currentUser(req), id, input));
+    },
+    async suggestApprovals(req, res) {
+      res.json(await services.aiSuggestions.suggest(currentUser(req)));
+    },
+    async getSuggestionStatus(req, res) {
+      res.json(await services.aiSuggestions.status(currentUser(req)));
+    },
+    async askAi(req, res) {
+      const { message } = askAiSchema.parse(req.body);
+      res.json(await services.aiSuggestions.ask(currentUser(req), message));
+    },
+    async listAiRequests(req, res) {
+      res.json(await services.aiSuggestions.conversation(currentUser(req)));
     },
     async listConnections(req, res) {
       res.json(await services.connections.listConnections(currentUser(req)));

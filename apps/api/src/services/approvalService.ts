@@ -59,6 +59,9 @@ export function createApprovalService(
           currency: campaign.currency,
         },
         note: input.note ?? null,
+        source: 'person',
+        reason: null,
+        evidence: null,
         requested_by: actor.id,
       });
       await repos.auditLog.insert({

@@ -21,6 +21,8 @@ export const AUDIT_ACTIONS = [
   'connection.account_selected',
   'connection.disconnected',
   'connection.synced',
+  'ai.suggestions_requested',
+  'ai.request_sent',
 ] as const;
 export const auditActionSchema = z.enum(AUDIT_ACTIONS);
 export type AuditAction = z.infer<typeof auditActionSchema>;

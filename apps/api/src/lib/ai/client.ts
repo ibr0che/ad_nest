@@ -1,0 +1,71 @@
+import type { z } from 'zod';
+
+/**
+ * The contract every model provider implements. The rest of the app knows only this file:
+ * it never imports a provider, and nothing here names one.
+ *
+ * A client is given no tools. It sends one prompt and returns JSON in a fixed shape, so
+ * everything the model "does" is whatever the caller chooses to do with its answer.
+ */
+
+export type AiFailure =
+  'not_authorized' | 'rate_limited' | 'refused' | 'cut_off' | 'invalid_output' | 'unavailable';
+
+/** Why a call produced nothing usable. `message` is safe to log; it never holds a key. */
+export class AiError extends Error {
+  constructor(
+    public readonly failure: AiFailure,
+    message: string,
+  ) {
+    super(message);
+    this.name = 'AiError';
+  }
+}
+
+export type AiUsage = { input_tokens: number; output_tokens: number };
+
+export type AiResult<T> = {
+  output: T;
+  /** The model that actually answered, as the provider reports it. */
+  model: string;
+  usage: AiUsage;
+};
+
+export type AiClient = {
+  /** The provider's id from the list in `lib/ai/index.ts`, e.g. `ollama`. For display and logs. */
+  provider: string;
+  /** True when the model runs on the server's own machine: slower, and nothing leaves it. */
+  local: boolean;
+  /** The configured model, for records of calls that failed before any answer. */
+  model: string;
+  /** One request, one answer shaped like `schema`. Throws AiError otherwise. */
+  generate<T>(input: { system: string; user: string; schema: z.ZodType<T> }): Promise<AiResult<T>>;
+};
+
+/** Whether a server address points at this machine. */
+export function isLocalUrl(url: string): boolean {
+  const { hostname } = new URL(url);
+  return ['localhost', '127.0.0.1', '[::1]'].includes(hostname) || hostname.endsWith('.localhost');
+}
+
+/**
+ * Reads a model's text answer as JSON in the requested shape. For providers that return
+ * text: tolerates a Markdown code fence around the JSON, which small models often add.
+ */
+export function parseJsonAnswer<T>(text: string, schema: z.ZodType<T>): T {
+  const unfenced = text
+    .trim()
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/, '');
+  let json: unknown;
+  try {
+    json = JSON.parse(unfenced);
+  } catch {
+    throw new AiError('invalid_output', 'The answer was not valid JSON');
+  }
+  const output = schema.safeParse(json);
+  if (!output.success) {
+    throw new AiError('invalid_output', 'The answer was not in the requested shape');
+  }
+  return output.data;
+}

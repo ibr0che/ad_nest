@@ -21,6 +21,8 @@ export const queryKeys = {
   orgBudget: ['org', 'budget'] as const,
   orgCampaigns: (page: PageParams) => ['org', 'campaigns', page] as const,
   orgApprovals: (params: ApprovalListParams) => ['org', 'approvals', params] as const,
+  orgAiSuggestions: ['org', 'ai-suggestions'] as const,
+  orgAiConversation: ['org', 'ai-conversation'] as const,
   orgConnections: ['org', 'connections'] as const,
   orgProducts: (page: PageParams) => ['org', 'products', page] as const,
   adminOrganizations: (page: PageParams) => ['admin', 'organizations', page] as const,
@@ -140,6 +142,41 @@ export function useCreateApproval() {
   const client = useQueryClient();
   return useMutation({
     mutationFn: (input: CreateApprovalInput) => api.org.createApproval(input),
+    onSuccess: () => client.invalidateQueries({ queryKey: ['org'] }),
+  });
+}
+
+/** Whether AI suggestions are available, which model answers, and the last review. */
+export function useAiSuggestionStatus() {
+  return useQuery({
+    queryKey: queryKeys.orgAiSuggestions,
+    queryFn: api.org.getSuggestionStatus,
+  });
+}
+
+/** Asks the AI to review the campaigns; what it suggests joins the waiting requests. */
+export function useSuggestApprovals() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: () => api.org.suggestApprovals(),
+    onSuccess: () => client.invalidateQueries({ queryKey: ['org'] }),
+  });
+}
+
+/** The owner's recent typed requests to the AI and its answers. Owners only. */
+export function useAiConversation(enabled: boolean) {
+  return useQuery({
+    queryKey: queryKeys.orgAiConversation,
+    queryFn: api.org.listAiRequests,
+    enabled,
+  });
+}
+
+/** Sends a typed request to the AI; changes it proposes join the waiting requests. */
+export function useAskAi() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (message: string) => api.org.askAi(message),
     onSuccess: () => client.invalidateQueries({ queryKey: ['org'] }),
   });
 }

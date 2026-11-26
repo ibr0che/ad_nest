@@ -1,4 +1,7 @@
 import type {
+  AiExchange,
+  AiReview,
+  AiSkippedSuggestion,
   ApprovalListQuery,
   ApprovalRequest,
   AuditLogEntry,
@@ -119,6 +122,9 @@ export type NewApprovalRequest = Pick<
   | 'proposed'
   | 'previous'
   | 'note'
+  | 'source'
+  | 'reason'
+  | 'evidence'
   | 'requested_by'
 >;
 
@@ -207,6 +213,36 @@ export interface BudgetRepository {
   ): Promise<BudgetSettings>;
 }
 
+/**
+ * One call to the AI model: counts, token usage, and what the page shows again later (the
+ * owner's typed request and the AI's summary or answer). Never the account data sent.
+ */
+export type NewAiRun = {
+  organization_id: string;
+  requested_by: string | null;
+  purpose: string;
+  /** What the owner typed, for a typed request. Left out for a review. */
+  request?: string;
+  model: string;
+  status: 'succeeded' | 'failed';
+  input_tokens: number;
+  output_tokens: number;
+  proposals_created: number;
+  proposals_skipped: number;
+  /** What a successful review said; null for a failed run. */
+  summary: string | null;
+  skipped: AiSkippedSuggestion[];
+  error: string | null;
+};
+
+export interface AiRunRepository {
+  insert(run: NewAiRun): Promise<void>;
+  /** The organization's most recent successful run for this purpose, if any. */
+  findLatestReview(organizationId: string, purpose: string): Promise<AiReview | null>;
+  /** The organization's successful typed requests for this purpose, newest first. */
+  listRequests(organizationId: string, purpose: string, limit: number): Promise<AiExchange[]>;
+}
+
 /** Supabase Auth admin operations the API needs. */
 export interface AuthAdmin {
   /** Blocks or restores sign-in and token refresh for a user. */
@@ -229,5 +265,6 @@ export type Repositories = {
   approvals: ApprovalRepository;
   connections: ConnectionRepository;
   products: ProductRepository;
+  aiRuns: AiRunRepository;
   authAdmin: AuthAdmin;
 };

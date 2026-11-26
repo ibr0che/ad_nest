@@ -17,6 +17,7 @@ import {
   EmailAlreadyRegisteredError,
   InviteEmailRateLimitedError,
   InviteEmailRejectedError,
+  type NewAiRun,
   type Repositories,
 } from '../repositories/types';
 
@@ -96,6 +97,7 @@ export function createFakeRepos() {
   /** Stored (encrypted) credentials by connection id. */
   const connectionCredentials = new Map<string, string>();
   const products = new Map<string, Product>();
+  const aiRuns: NewAiRun[] = [];
   const inviteCalls: Array<{ email: string; fullName?: string; redirectTo: string }> = [];
   /** Set to make the next invite fail the way the email provider would. */
   const inviteBehaviour: { rateLimited: boolean; rejected: 'invalid' | 'not_authorized' | null } = {
@@ -363,6 +365,49 @@ export function createFakeRepos() {
         }
       },
     },
+    aiRuns: {
+      insert: async (run) => {
+        aiRuns.push(run);
+      },
+      listRequests: async (organizationId, purpose, limit) =>
+        [...aiRuns]
+          .reverse()
+          .filter(
+            (candidate) =>
+              candidate.organization_id === organizationId &&
+              candidate.purpose === purpose &&
+              candidate.status === 'succeeded' &&
+              candidate.request !== undefined,
+          )
+          .slice(0, limit)
+          .map((run) => ({
+            created_at: '2026-06-20T12:00:00.000Z',
+            model: run.model,
+            request: run.request!,
+            answer: run.summary,
+            skipped: run.skipped,
+            proposals_created: run.proposals_created,
+          })),
+      findLatestReview: async (organizationId, purpose) => {
+        const run = [...aiRuns]
+          .reverse()
+          .find(
+            (candidate) =>
+              candidate.organization_id === organizationId &&
+              candidate.purpose === purpose &&
+              candidate.status === 'succeeded',
+          );
+        return run
+          ? {
+              created_at: '2026-06-20T12:00:00.000Z',
+              model: run.model,
+              summary: run.summary,
+              skipped: run.skipped,
+              proposals_created: run.proposals_created,
+            }
+          : null;
+      },
+    },
     budgets: {
       findByOrganization: async (organizationId) => budgets.get(organizationId) ?? null,
       upsert: async (organizationId, settings, updatedBy) => {
@@ -410,6 +455,7 @@ export function createFakeRepos() {
     connections,
     connectionCredentials,
     products,
+    aiRuns,
     banCalls,
     inviteCalls,
     inviteBehaviour,
@@ -434,6 +480,7 @@ export async function createTestContext(
     rateLimit?: { limit: number };
     googleAds?: AppDeps['googleAds'];
     shopify?: AppDeps['shopify'];
+    ai?: AppDeps['ai'];
   } = {},
 ) {
   const trusted = await generateKeyPair('ES256');
@@ -449,6 +496,7 @@ export async function createTestContext(
     rateLimit: options.rateLimit,
     googleAds: options.googleAds,
     shopify: options.shopify,
+    ai: options.ai,
   });
 
   async function tokenFor(userId: string, token: TokenOptions = {}): Promise<string> {

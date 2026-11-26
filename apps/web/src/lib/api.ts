@@ -1,6 +1,10 @@
 import type { z } from 'zod';
 import {
   apiErrorSchema,
+  aiAnswerResponseSchema,
+  aiConversationSchema,
+  aiSuggestionStatusSchema,
+  aiSuggestionsResponseSchema,
   approvalRequestSchema,
   campaignSchema,
   connectionSchema,
@@ -144,6 +148,15 @@ export function createApiClient(options: {
         request('/org/approvals', listResponseSchema(approvalRequestSchema), { query: params }),
       createApproval: (input: CreateApprovalInput) =>
         request('/org/approvals', approvalRequestSchema, { method: 'POST', body: input }),
+      getSuggestionStatus: () => request('/org/approvals/suggest', aiSuggestionStatusSchema),
+      suggestApprovals: () =>
+        request('/org/approvals/suggest', aiSuggestionsResponseSchema, { method: 'POST' }),
+      listAiRequests: () => request('/org/approvals/ask', aiConversationSchema),
+      askAi: (message: string) =>
+        request('/org/approvals/ask', aiAnswerResponseSchema, {
+          method: 'POST',
+          body: { message },
+        }),
       decideApproval: (id: string, input: DecideApprovalInput) =>
         request(`/org/approvals/${encodeURIComponent(id)}/decision`, approvalRequestSchema, {
           method: 'POST',

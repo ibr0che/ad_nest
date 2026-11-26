@@ -70,6 +70,35 @@ insert into public.products (organization_id, source, external_id, title, status
   ('11111111-1111-4111-8111-111111111111', 'shopify', 'gid://shopify/Product/1', 'Product A', 'active'),
   ('22222222-2222-4222-8222-222222222222', 'shopify', 'gid://shopify/Product/1', 'Product B', 'active');
 
+insert into public.ai_runs (organization_id, purpose, model, status) values
+  ('11111111-1111-4111-8111-111111111111', 'suggest_changes', 'model-a', 'succeeded'),
+  ('22222222-2222-4222-8222-222222222222', 'suggest_changes', 'model-b', 'succeeded');
+
+select throws_ok(
+  $$ insert into public.approval_requests
+      (organization_id, campaign_name, kind, proposed, previous, source)
+      values ('11111111-1111-4111-8111-111111111111', 'Campaign A', 'campaign.set_status',
+              '{"status": "paused"}',
+              '{"status": "enabled", "currency": "USD", "daily_budget_micros": null}', 'ai') $$,
+  '23514',
+  null,
+  'an AI suggestion cannot be stored without its reason'
+);
+
+select throws_ok(
+  $$ update public.ai_runs set request = '' $$,
+  '23514',
+  null,
+  'a typed request to the AI cannot be empty'
+);
+
+select throws_ok(
+  $$ update public.ai_runs set skipped = '{}' $$,
+  '23514',
+  null,
+  'the left-out list of an AI review must be a list'
+);
+
 select throws_ok(
   $$ insert into public.products (organization_id, source, external_id, title, status)
       values ('11111111-1111-4111-8111-111111111111', 'shopify', 'gid://shopify/Product/1', 'Duplicate', 'active') $$,
@@ -389,6 +418,20 @@ select results_eq(
   'customer A sees only their own organization''s products'
 );
 
+select results_eq(
+  $$ select model from public.ai_runs $$,
+  $$ values ('model-a') $$,
+  'customer A sees only their own organization''s AI runs'
+);
+
+select throws_ok(
+  $$ insert into public.ai_runs (organization_id, purpose, model, status)
+      values ('11111111-1111-4111-8111-111111111111', 'suggest_changes', 'forged', 'succeeded') $$,
+  '42501',
+  null,
+  'customers cannot record AI runs directly'
+);
+
 select lives_ok(
   $$ select last_synced_at, pending_account_ids from public.connections $$,
   'customers can read when their connection last synced'
@@ -611,6 +654,13 @@ select throws_ok(
   '42501',
   null,
   'anonymous visitors cannot read products'
+);
+
+select throws_ok(
+  $$ select 1 from public.ai_runs $$,
+  '42501',
+  null,
+  'anonymous visitors cannot read AI runs'
 );
 
 reset role;

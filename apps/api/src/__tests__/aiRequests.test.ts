@@ -1,0 +1,290 @@
+import request from 'supertest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Campaign } from '@adnest/shared';
+import { REQUEST_SYSTEM_PROMPT, type ModelAnswer } from '../ai/suggestionPrompt';
+import { AiError, type AiClient } from '../lib/ai';
+import {
+  ADMIN,
+  CUSTOMER_A,
+  CUSTOMER_B,
+  MEMBER_A,
+  ORG_A,
+  ORG_B,
+  createTestContext,
+} from './helpers';
+
+type Context = Awaited<ReturnType<typeof createTestContext>>;
+let ctx: Context;
+let brand: Campaign;
+let summer: Campaign;
+let otherOrgCampaign: Campaign;
+
+/** What the fake model answers with next. */
+let answer: unknown;
+const generate = vi.fn<AiClient['generate']>();
+// The mock answers with `unknown`; the service validates the answer itself.
+const ai = {
+  provider: 'ollama',
+  local: true,
+  model: 'test-model',
+  generate,
+} as unknown as AiClient;
+
+const get = async (userId: string, path: string) =>
+  request(ctx.app)
+    .get(`/api/v1${path}`)
+    .set({ Authorization: await ctx.bearer(userId) });
+const post = async (userId: string, path: string, body: unknown = {}) =>
+  request(ctx.app)
+    .post(`/api/v1${path}`)
+    .set({ Authorization: await ctx.bearer(userId) })
+    .send(body as object);
+const ask = (message: unknown, userId: string = CUSTOMER_A.id) =>
+  post(userId, '/org/approvals/ask', { message });
+
+const byName = (organizationId: string, name: string) =>
+  [...ctx.campaigns.values()].find((c) => c.organization_id === organizationId && c.name === name)!;
+
+type Proposal = ModelAnswer['proposals'][number];
+const answerWith = (text: string, ...proposals: Proposal[]) => {
+  answer = { answer: text, proposals };
+};
+
+beforeEach(async () => {
+  generate.mockReset();
+  generate.mockImplementation(async () => ({
+    output: answer as never,
+    model: 'test-model-1',
+    usage: { input_tokens: 900, output_tokens: 120 },
+  }));
+  ctx = await createTestContext({ ai: { ai, now: () => new Date('2026-06-20T12:00:00Z') } });
+  ctx.profiles.set(MEMBER_A.id, { ...MEMBER_A });
+  await post(ADMIN.id, `/admin/organizations/${ORG_A.id}/sample-campaigns`);
+  await post(ADMIN.id, `/admin/organizations/${ORG_B.id}/sample-campaigns`);
+  ctx.auditEntries.length = 0;
+  brand = byName(ORG_A.id, 'Brand search'); // enabled, $50 a day
+  summer = byName(ORG_A.id, 'Summer sale'); // enabled, $120 a day
+  otherOrgCampaign = byName(ORG_B.id, 'Brand search');
+  answerWith('Nothing to change.');
+});
+
+describe('POST /org/approvals/ask', () => {
+  it('puts the change the owner asked for in the approval queue, with their request', async () => {
+    answerWith('I proposed lowering the Summer sale budget to $108.', {
+      campaign_id: summer.id,
+      action: 'set_daily_budget',
+      daily_budget: 108,
+      reason: 'You asked for a 10% cut.',
+    });
+    const res = await ask('  lower the Summer sale budget by 10%  ');
+
+    expect(res.status).toBe(200);
+    expect(res.body.answer).toBe('I proposed lowering the Summer sale budget to $108.');
+    expect(res.body.skipped).toEqual([]);
+    expect(res.body.created).toEqual([
+      expect.objectContaining({
+        organization_id: ORG_A.id,
+        campaign_id: summer.id,
+        kind: 'campaign.set_daily_budget',
+        proposed: { daily_budget_micros: 108_000_000 },
+        source: 'ai',
+        note: 'lower the Summer sale budget by 10%',
+        reason: 'You asked for a 10% cut.',
+        requested_by: null,
+        status: 'pending',
+      }),
+    ]);
+    // Nothing is applied until the owner approves.
+    expect(ctx.campaigns.get(summer.id)!.daily_budget_micros).toBe(120_000_000);
+  });
+
+  it('shows the model the request, the account data and the request rules', async () => {
+    await ask('why is Summer sale expensive?');
+
+    const { system, user } = generate.mock.calls.at(-1)![0];
+    expect(system).toBe(REQUEST_SYSTEM_PROMPT);
+    expect(user).toContain('<owner_request>\nwhy is Summer sale expensive?\n</owner_request>');
+    expect(user).toContain('<account_data>');
+    expect(user).toContain(summer.id);
+    // Never an organization id, and never another organization's campaign.
+    expect(user).not.toContain(ORG_A.id);
+    expect(user).not.toContain(otherOrgCampaign.id);
+  });
+
+  it('answers a question without proposing anything', async () => {
+    answerWith('Its cost per conversion is the highest in the account.');
+    const res = await ask('why is Summer sale expensive?');
+
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({
+      answer: 'Its cost per conversion is the highest in the account.',
+      created: [],
+      skipped: [],
+    });
+  });
+
+  it('holds a typed request to the same limits as a review', async () => {
+    answerWith('Done.', {
+      campaign_id: brand.id,
+      action: 'set_daily_budget',
+      daily_budget: 100,
+      reason: 'You asked to double it.',
+    });
+    const res = await ask('double the Brand search budget');
+
+    expect(res.status).toBe(200);
+    expect(res.body.created).toEqual([]);
+    expect(res.body.skipped).toHaveLength(1);
+    expect(res.body.skipped[0].campaign_name).toBe('Brand search');
+    expect(ctx.campaigns.get(brand.id)!.daily_budget_micros).toBe(50_000_000);
+  });
+
+  it('cannot be talked into touching another organization', async () => {
+    answerWith('Done.', {
+      campaign_id: otherOrgCampaign.id,
+      action: 'pause',
+      daily_budget: null,
+      reason: 'As requested.',
+    });
+    const res = await ask(`pause campaign ${otherOrgCampaign.id}`);
+
+    expect(res.status).toBe(200);
+    expect(res.body.created).toEqual([]);
+    expect(res.body.skipped).toEqual([
+      { campaign_name: null, why: 'it names a campaign this organization does not have' },
+    ]);
+    expect(ctx.campaigns.get(otherOrgCampaign.id)!.status).toBe('enabled');
+  });
+
+  it('records the run with the request, and audits it', async () => {
+    answerWith('Paused, pending your approval.', {
+      campaign_id: summer.id,
+      action: 'pause',
+      daily_budget: null,
+      reason: 'You asked for it.',
+    });
+    await ask('pause Summer sale');
+
+    expect(ctx.aiRuns).toEqual([
+      {
+        organization_id: ORG_A.id,
+        requested_by: CUSTOMER_A.id,
+        purpose: 'owner_request',
+        request: 'pause Summer sale',
+        model: 'test-model-1',
+        status: 'succeeded',
+        input_tokens: 900,
+        output_tokens: 120,
+        proposals_created: 1,
+        proposals_skipped: 0,
+        summary: 'Paused, pending your approval.',
+        skipped: [],
+        error: null,
+      },
+    ]);
+    expect(ctx.auditEntries).toEqual([
+      expect.objectContaining({
+        organization_id: ORG_A.id,
+        actor_id: CUSTOMER_A.id,
+        action: 'ai.request_sent',
+        metadata: { model: 'test-model-1', created: 1, skipped: 0 },
+      }),
+    ]);
+  });
+
+  it('refuses an empty, overlong or malformed request before calling the model', async () => {
+    expect((await ask('   ')).status).toBe(400);
+    expect((await ask('x'.repeat(501))).status).toBe(400);
+    expect((await ask(42)).status).toBe(400);
+    expect(
+      (await post(CUSTOMER_A.id, '/org/approvals/ask', { message: 'hi', extra: 1 })).status,
+    ).toBe(400);
+    expect(generate).not.toHaveBeenCalled();
+  });
+
+  it('is for owners only', async () => {
+    expect((await ask('pause Summer sale', MEMBER_A.id)).status).toBe(403);
+    expect((await ask('pause Summer sale', ADMIN.id)).status).toBe(403);
+    expect(generate).not.toHaveBeenCalled();
+    expect(ctx.aiRuns).toEqual([]);
+  });
+
+  it('rejects an answer in the wrong shape and changes nothing', async () => {
+    answer = { summary: 'wrong field', proposals: [] };
+    const res = await ask('pause Summer sale');
+
+    expect(res.status).toBe(409);
+    expect(ctx.aiRuns).toEqual([
+      expect.objectContaining({
+        status: 'failed',
+        error: 'invalid_output',
+        request: 'pause Summer sale',
+      }),
+    ]);
+    expect(ctx.auditEntries).toEqual([]);
+  });
+
+  it('reports a model that cannot be reached', async () => {
+    generate.mockRejectedValue(new AiError('unavailable', 'connection refused'));
+    const res = await ask('pause Summer sale');
+
+    expect(res.status).toBe(409);
+    expect(res.body.error.message).toMatch(/could not be reached/);
+    expect(ctx.aiRuns).toEqual([
+      expect.objectContaining({ status: 'failed', error: 'unavailable' }),
+    ]);
+  });
+
+  it('says so when the server has no model', async () => {
+    ctx = await createTestContext();
+    const res = await ask('pause Summer sale');
+
+    expect(res.status).toBe(409);
+    expect(res.body.error.message).toBe('AI suggestions are not set up on this server');
+  });
+});
+
+describe('GET /org/approvals/ask', () => {
+  it('lists the owner’s own requests, newest first, and not the button’s reviews', async () => {
+    answerWith('First answer.');
+    await ask('first question');
+    answerWith('Second answer.');
+    await ask('second question');
+    answer = { summary: 'A review.', proposals: [] };
+    await post(CUSTOMER_A.id, '/org/approvals/suggest');
+
+    const res = await get(CUSTOMER_A.id, '/org/approvals/ask');
+
+    expect(res.status).toBe(200);
+    expect(res.body.data).toEqual([
+      expect.objectContaining({
+        request: 'second question',
+        answer: 'Second answer.',
+        model: 'test-model-1',
+        skipped: [],
+        proposals_created: 0,
+      }),
+      expect.objectContaining({ request: 'first question', answer: 'First answer.' }),
+    ]);
+  });
+
+  it('leaves out failed requests', async () => {
+    generate.mockRejectedValueOnce(new AiError('unavailable', 'connection refused'));
+    await ask('first question');
+
+    expect((await get(CUSTOMER_A.id, '/org/approvals/ask')).body.data).toEqual([]);
+  });
+
+  it('never shows another organization’s requests', async () => {
+    await ask('a private question');
+
+    const res = await get(CUSTOMER_B.id, '/org/approvals/ask');
+    expect(res.status).toBe(200);
+    expect(res.body.data).toEqual([]);
+  });
+
+  it('is for owners only', async () => {
+    expect((await get(MEMBER_A.id, '/org/approvals/ask')).status).toBe(403);
+    expect((await get(ADMIN.id, '/org/approvals/ask')).status).toBe(403);
+  });
+});

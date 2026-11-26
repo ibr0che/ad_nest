@@ -2,7 +2,8 @@
 
 An AI-assisted Google Ads management platform for small businesses. Customers connect their
 Google Ads account and Shopify store; changes to campaigns are proposed, approved by an owner,
-and then applied. The AI that will write those proposals is **not built yet**.
+and then applied. A first, deliberately narrow AI writes proposals on an owner's request; it
+can never apply one.
 
 `README.md` is the detailed reference (setup, every endpoint, each feature). This file is the
 working context: rules, how things are done here, and where the project stands.
@@ -57,7 +58,16 @@ API layering is **routes → controllers → services → repositories**.
 - `apps/api/src/repositories/types.ts` — repository interfaces; `supabase.ts` implements them.
 - `apps/api/src/__tests__/helpers.ts` — in-memory fake repositories and `createTestContext()`.
   **Every repository method added must also be added to the fakes.**
-- `apps/api/src/lib/` — `googleAds.ts`, `shopify.ts` (vendor HTTP clients, `fetch` injectable),
+- `apps/api/src/ai/` — `suggestionPrompt.ts` (what the model is told and shown, and the shape
+  it must answer in) `suggestionPolicy.ts` (pure: the limits every AI suggestion must pass) and
+  `suggestionMetrics.ts` (pure: every ratio and projection the model is given, and the
+  evidence shown with a suggestion; the model is never asked to calculate).
+- `apps/api/src/lib/ai/` — the model providers. `client.ts` is the contract (`AiClient`,
+  `AiError`); `ollama.ts`, `anthropic.ts` and `openaiCompatible.ts` implement it;
+  `index.ts` holds the provider list and `createAiClientFromEnv`. **Nothing outside this
+  folder may import a provider** (a test enforces it). A new model provider is one file here,
+  one entry in the list, and its env variables.
+- `apps/api/src/lib/` — `googleAds.ts`, `shopify.ts` (vendor clients, `fetch` injectable),
   `secretBox.ts` (AES-256-GCM), `orgScope.ts`, `logger.ts`, `errors.ts`.
 - Errors are always `{ "error": { "code", "message" } }`. Throw the helpers in `lib/errors.ts`.
 - Web: `lib/api.ts` (typed client, zod-validated responses), `hooks/queries.ts` (all TanStack
@@ -84,6 +94,10 @@ API layering is **routes → controllers → services → repositories**.
 - **Connection credentials** are encrypted by the API before storage. Signed-in users have no
   column permission on `connections.credentials_encrypted`; new columns on `connections` need
   their own `grant select (column)`.
+- **The AI proposes; code decides.** The model gets one prompt and returns JSON. It has no
+  tools, never sees an organization id or a secret, and the organization is taken from the
+  owner who pressed the button. Every limit is enforced in `ai/suggestionPolicy.ts`, not in
+  the prompt. Campaign names and product titles are untrusted text.
 - OAuth callbacks are public routes trusted only through an encrypted, expiring `state`
   (plus Shopify's HMAC signature). Query strings are never logged.
 
@@ -94,17 +108,18 @@ Amounts are integers in **micros** (1,000,000 = one unit of currency), the unit 
 
 ## What exists
 
-| Area       | State                                                                                                           |
-| ---------- | --------------------------------------------------------------------------------------------------------------- |
-| Auth       | Supabase email/password + magic link, open sign-up creates an organization and its owner                        |
-| Team       | Invite, owner/member roles, remove, re-add someone who already has an account                                   |
-| Budget     | Per-organization settings; saved and audited, **not enforced** against spend                                    |
-| Campaigns  | Own table. Sources: `sample` (admin loads four examples) and `google_ads` (synced)                              |
-| Approvals  | Any member proposes a budget change or pause/resume; an owner approves or rejects                               |
-| Shopify    | Connect (OAuth), sync products (button + automatic every 6 h), Products page                                    |
-| Google Ads | Connect (OAuth), manager → client account discovery, sync campaigns (button), approved changes pushed to Google |
-| Admin      | Organizations, users, audit log, settings, "Load samples"                                                       |
-| Logging    | Quiet by default: nothing for successful requests. `LOG_LEVEL=debug` shows them                                 |
+| Area       | State                                                                                                                                                                                                                                              |
+| ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Auth       | Supabase email/password + magic link, open sign-up creates an organization and its owner                                                                                                                                                           |
+| Team       | Invite, owner/member roles, remove, re-add someone who already has an account                                                                                                                                                                      |
+| Budget     | Per-organization settings; saved and audited, **not enforced** against spend                                                                                                                                                                       |
+| Campaigns  | Own table. Sources: `sample` (admin loads four examples) and `google_ads` (synced)                                                                                                                                                                 |
+| Approvals  | Any member proposes a budget change or pause/resume; an owner approves or rejects                                                                                                                                                                  |
+| AI         | Owner presses "Get AI suggestions" on Approvals: budget (±20%) or pause/resume proposals; code computes the figures and evidence; last review saved in `ai_runs`. "Ask the AI" box: the owner types a request or question, same checks, same queue |
+| Shopify    | Connect (OAuth), sync products (button + automatic every 6 h), Products page                                                                                                                                                                       |
+| Google Ads | Connect (OAuth), manager → client account discovery, sync campaigns (button), approved changes pushed to Google                                                                                                                                    |
+| Admin      | Organizations, users, audit log, settings, "Load samples"                                                                                                                                                                                          |
+| Logging    | Quiet by default: nothing for successful requests. `LOG_LEVEL=debug` shows them                                                                                                                                                                    |
 
 ## External APIs: facts that differ from older knowledge
 
@@ -128,6 +143,13 @@ Amounts are integers in **micros** (1,000,000 = one unit of currency), the unit 
 
 ## Not verified yet
 
+- **AI suggestions have never called a real model**: not Ollama (not installed on this
+  machine when the client was written), not the Anthropic API, not an OpenAI-compatible
+  server. For the last, the request and reply fields were checked against OpenAI's reference
+  on 2026-11-26; its error body and status codes were not found there and are from memory. The tests use a fake model and
+  fake HTTP responses. Ollama's error replies and the `done_reason` value `length` are not in
+  its API reference and were written from memory. The first live press of the button is the real test; a failure is
+  logged with its kind and recorded in `ai_runs`.
 - **Google Ads sync and push have never run against a real account.** The GAQL queries and the
   mutate request bodies in `googleAdsSyncService.ts` / `googleAds.ts` were written from memory
   because Google's reference pages would not load. The tests use a fake Google built on the same
@@ -140,7 +162,12 @@ Amounts are integers in **micros** (1,000,000 = one unit of currency), the unit 
 
 ## Pending for the owner
 
-- Apply migration `20261124000001_google_ads_accounts.sql` (`pnpm db:migrate`).
+- Apply migrations `20261125000001_ai_suggestions.sql`, `20261126000001_ai_reviews.sql` and
+  `20261127000001_ai_requests.sql` (`pnpm db:migrate`) **before running this code**. Without
+  the third, "Ask the AI" still answers and proposes, but the conversation is not saved. Without the second, suggestions still
+  work but the last review is not saved or shown after a reload. Without the first: the API now reads `source`, `reason` and `evidence` from `approval_requests`, so
+  the Approvals page fails until they exist. Then set `OLLAMA_MODEL` (local, the owner's choice), `ANTHROPIC_API_KEY` or `OPENAI_MODEL` in `apps/api/.env` (see `.env.example`; `AI_PROVIDER` picks one when several are set).
+- Apply migration `20261124000001_google_ads_accounts.sql` if it is not applied yet.
 - Disconnect and reconnect Google Ads once (the old connection predates manager-account handling),
   then try **Sync now**.
 - Uncommitted work at the time of writing: re-adding members, automatic Shopify sync, Google
@@ -151,6 +178,11 @@ Amounts are integers in **micros** (1,000,000 = one unit of currency), the unit 
 `docs/AGENT_BUILD_PLAN.md` is the phased plan (Phase 0 to 9) for everything up to the AI agent
 and automatic actions. Read it before starting a phase and implement only the phase asked for.
 **Current phase: 0** (make what exists real; build the worker). Not started.
+
+Built ahead of the plan, at the owner's request: a slim version of Phase 6 (AI suggestions from
+a button). It works from month-to-date totals only. Still to come from the plan: daily
+metrics, orders and profit, the policy engine as `packages/rules`, the executor rework
+(dry run, read-back, rollback), scheduled runs, ad copy, promotions.
 
 Decided with the owner: the background worker is a second entry point in `apps/api` using a
 `jobs` table in Postgres (no Redis / BullMQ); Stripe billing is out of the first milestone;

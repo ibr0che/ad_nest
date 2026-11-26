@@ -1,5 +1,6 @@
 import { createApp, startBackgroundJobs } from './app';
 import { loadEnv } from './config/env';
+import { createAiClientFromEnv } from './lib/ai';
 import { createGoogleAdsClient } from './lib/googleAds';
 import { createLogger } from './lib/logger';
 import { createSecretBox } from './lib/secretBox';
@@ -44,6 +45,16 @@ const shopify =
     : undefined;
 logger.info(`Shopify connections are ${shopify ? 'enabled' : 'not configured'}`);
 
+// The AI only writes proposals into the approval queue; it needs nothing but its own key.
+// Which model answers is decided in lib/ai from the environment; nothing else knows.
+const aiClient = createAiClientFromEnv(env);
+const ai = aiClient ? { ai: aiClient } : undefined;
+logger.info(
+  `AI suggestions are ${
+    aiClient ? `enabled (${aiClient.provider}: ${aiClient.model})` : 'not configured'
+  }`,
+);
+
 const repos = createSupabaseRepositories(createSupabaseAdmin(env));
 
 const app = createApp({
@@ -53,6 +64,7 @@ const app = createApp({
   verifyToken: createSupabaseTokenVerifier(env.SUPABASE_URL),
   googleAds,
   shopify,
+  ai,
 });
 
 const server = app.listen(env.PORT, () => {

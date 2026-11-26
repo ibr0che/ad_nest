@@ -154,44 +154,48 @@ Sign in as the seeded admin to reach `/admin`, or create an account at `/signup`
 All routes are under `/api/v1`. Errors always look like
 `{ "error": { "code": "...", "message": "..." } }`.
 
-| Method   | Path                                        | Access    | Notes                                                                                   |
-| -------- | ------------------------------------------- | --------- | --------------------------------------------------------------------------------------- |
-| `GET`    | `/health`                                   | Public    |                                                                                         |
-| `GET`    | `/me`                                       | Signed in | Current user, role and organization                                                     |
-| `GET`    | `/org`                                      | Signed in | The caller's own organization                                                           |
-| `GET`    | `/org/members`                              | Signed in | Everyone in the caller's organization. `?limit=&offset=`                                |
-| `POST`   | `/org/members/invite`                       | Owner     | Body: `{ "email": string, "full_name"?: string }`                                       |
-| `PATCH`  | `/org/members/:id`                          | Owner     | Body: `{ "org_role": "owner" \| "member" }`                                             |
-| `GET`    | `/org/activity`                             | Signed in | The caller's organization's audit history. `?limit=&offset=`                            |
-| `GET`    | `/org/budget`                               | Signed in | The caller's organization's budget settings                                             |
-| `PUT`    | `/org/budget`                               | Owner     | Body: `{ "currency", "monthly_budget_micros", "daily_cap_micros", "alert_thresholds" }` |
-| `PATCH`  | `/me`                                       | Signed in | Body: `{ "full_name": string }`                                                         |
-| `PATCH`  | `/org`                                      | Owner     | Body: `{ "name": string }`                                                              |
-| `DELETE` | `/org/members/:id`                          | Owner     | Takes someone out of the organization (not yourself)                                    |
-| `GET`    | `/org/campaigns`                            | Signed in | The caller's organization's campaigns. `?limit=&offset=`                                |
-| `GET`    | `/org/campaigns/:id`                        | Signed in | One campaign                                                                            |
-| `GET`    | `/org/approvals`                            | Signed in | `?state=pending\|decided&limit=&offset=`                                                |
-| `POST`   | `/org/approvals`                            | Signed in | Proposes a campaign change (see below)                                                  |
-| `POST`   | `/org/approvals/:id/decision`               | Owner     | Body: `{ "decision": "approve" \| "reject", "note"?: string }`                          |
-| `GET`    | `/org/connections`                          | Signed in | Linked accounts, never their credentials                                                |
-| `POST`   | `/org/connections/google_ads/start`         | Owner     | Returns `{ "url" }`: the Google page to send the browser to                             |
-| `PUT`    | `/org/connections/google_ads/account`       | Owner     | Body: `{ "customer_id": string }`, one of the reachable accounts                        |
-| `DELETE` | `/org/connections/google_ads`               | Owner     | Revokes the grant at Google and deletes the stored sign-in                              |
-| `POST`   | `/org/connections/google_ads/sync`          | Owner     | Copies the account's campaigns. Returns `{ "count" }`                                   |
-| `GET`    | `/connections/google-ads/callback`          | Public    | Where Google redirects back to; trusts only its encrypted `state`                       |
-| `POST`   | `/org/connections/shopify/start`            | Owner     | Body: `{ "shop": string }`. Returns `{ "url" }`: the store page to send the browser to  |
-| `POST`   | `/org/connections/shopify/sync`             | Owner     | Copies the store's products. Returns `{ "count" }`                                      |
-| `DELETE` | `/org/connections/shopify`                  | Owner     | Deletes the stored tokens and the copied products                                       |
-| `GET`    | `/connections/shopify/callback`             | Public    | Where Shopify redirects back to; needs Shopify's signature and our encrypted `state`    |
-| `GET`    | `/org/products`                             | Signed in | The caller's organization's products. `?limit=&offset=`                                 |
-| `POST`   | `/admin/organizations/:id/sample-campaigns` | Admin     | Loads or resets the sample campaigns                                                    |
-| `GET`    | `/admin/organizations`                      | Admin     | `?limit=&offset=`                                                                       |
-| `POST`   | `/admin/organizations`                      | Admin     | Body: `{ "name": string }`                                                              |
-| `DELETE` | `/admin/organizations/:id`                  | Admin     | Only when the organization has no users (otherwise `409`)                               |
-| `GET`    | `/admin/users`                              | Admin     | `?limit=&offset=`                                                                       |
-| `POST`   | `/admin/users/invite`                       | Admin     | Body: `{ "email", "full_name"?, "organization_id" }`                                    |
-| `PATCH`  | `/admin/users/:id`                          | Admin     | Body: `{ "role"?, "disabled"?, "org_role"? }`                                           |
-| `GET`    | `/admin/audit-log`                          | Admin     | `?limit=&offset=`                                                                       |
+| Method   | Path                                        | Access    | Notes                                                                                              |
+| -------- | ------------------------------------------- | --------- | -------------------------------------------------------------------------------------------------- |
+| `GET`    | `/health`                                   | Public    |                                                                                                    |
+| `GET`    | `/me`                                       | Signed in | Current user, role and organization                                                                |
+| `GET`    | `/org`                                      | Signed in | The caller's own organization                                                                      |
+| `GET`    | `/org/members`                              | Signed in | Everyone in the caller's organization. `?limit=&offset=`                                           |
+| `POST`   | `/org/members/invite`                       | Owner     | Body: `{ "email": string, "full_name"?: string }`                                                  |
+| `PATCH`  | `/org/members/:id`                          | Owner     | Body: `{ "org_role": "owner" \| "member" }`                                                        |
+| `GET`    | `/org/activity`                             | Signed in | The caller's organization's audit history. `?limit=&offset=`                                       |
+| `GET`    | `/org/budget`                               | Signed in | The caller's organization's budget settings                                                        |
+| `PUT`    | `/org/budget`                               | Owner     | Body: `{ "currency", "monthly_budget_micros", "daily_cap_micros", "alert_thresholds" }`            |
+| `PATCH`  | `/me`                                       | Signed in | Body: `{ "full_name": string }`                                                                    |
+| `PATCH`  | `/org`                                      | Owner     | Body: `{ "name": string }`                                                                         |
+| `DELETE` | `/org/members/:id`                          | Owner     | Takes someone out of the organization (not yourself)                                               |
+| `GET`    | `/org/campaigns`                            | Signed in | The caller's organization's campaigns. `?limit=&offset=`                                           |
+| `GET`    | `/org/campaigns/:id`                        | Signed in | One campaign                                                                                       |
+| `GET`    | `/org/approvals`                            | Signed in | `?state=pending\|decided&limit=&offset=`                                                           |
+| `POST`   | `/org/approvals`                            | Signed in | Proposes a campaign change (see below)                                                             |
+| `GET`    | `/org/approvals/suggest`                    | Signed in | Whether AI is set up, which model, and the organization's last review                              |
+| `POST`   | `/org/approvals/suggest`                    | Owner     | Asks the AI to review the campaigns. Returns `{ "summary", "created", "skipped" }`                 |
+| `GET`    | `/org/approvals/ask`                        | Owner     | The last ten typed requests to the AI and its answers                                              |
+| `POST`   | `/org/approvals/ask`                        | Owner     | Body: `{ "message": string }` (up to 500 characters). Returns `{ "answer", "created", "skipped" }` |
+| `POST`   | `/org/approvals/:id/decision`               | Owner     | Body: `{ "decision": "approve" \| "reject", "note"?: string }`                                     |
+| `GET`    | `/org/connections`                          | Signed in | Linked accounts, never their credentials                                                           |
+| `POST`   | `/org/connections/google_ads/start`         | Owner     | Returns `{ "url" }`: the Google page to send the browser to                                        |
+| `PUT`    | `/org/connections/google_ads/account`       | Owner     | Body: `{ "customer_id": string }`, one of the reachable accounts                                   |
+| `DELETE` | `/org/connections/google_ads`               | Owner     | Revokes the grant at Google and deletes the stored sign-in                                         |
+| `POST`   | `/org/connections/google_ads/sync`          | Owner     | Copies the account's campaigns. Returns `{ "count" }`                                              |
+| `GET`    | `/connections/google-ads/callback`          | Public    | Where Google redirects back to; trusts only its encrypted `state`                                  |
+| `POST`   | `/org/connections/shopify/start`            | Owner     | Body: `{ "shop": string }`. Returns `{ "url" }`: the store page to send the browser to             |
+| `POST`   | `/org/connections/shopify/sync`             | Owner     | Copies the store's products. Returns `{ "count" }`                                                 |
+| `DELETE` | `/org/connections/shopify`                  | Owner     | Deletes the stored tokens and the copied products                                                  |
+| `GET`    | `/connections/shopify/callback`             | Public    | Where Shopify redirects back to; needs Shopify's signature and our encrypted `state`               |
+| `GET`    | `/org/products`                             | Signed in | The caller's organization's products. `?limit=&offset=`                                            |
+| `POST`   | `/admin/organizations/:id/sample-campaigns` | Admin     | Loads or resets the sample campaigns                                                               |
+| `GET`    | `/admin/organizations`                      | Admin     | `?limit=&offset=`                                                                                  |
+| `POST`   | `/admin/organizations`                      | Admin     | Body: `{ "name": string }`                                                                         |
+| `DELETE` | `/admin/organizations/:id`                  | Admin     | Only when the organization has no users (otherwise `409`)                                          |
+| `GET`    | `/admin/users`                              | Admin     | `?limit=&offset=`                                                                                  |
+| `POST`   | `/admin/users/invite`                       | Admin     | Body: `{ "email", "full_name"?, "organization_id" }`                                               |
+| `PATCH`  | `/admin/users/:id`                          | Admin     | Body: `{ "role"?, "disabled"?, "org_role"? }`                                                      |
+| `GET`    | `/admin/audit-log`                          | Admin     | `?limit=&offset=`                                                                                  |
 
 `PATCH /admin/users/:id` writes one `audit_log` entry per actual change. Disabling a user bans
 them in Supabase Auth and flags their profile, so tokens already issued stop working on the
@@ -210,6 +214,87 @@ optional `note`. Nothing changes until an owner approves it on the Approvals pag
 applies the change to the campaign row, rejecting leaves it alone. A request can be decided
 once, and proposing, approving and rejecting are all written to the audit log. Today "applying"
 only changes AdNest's own record; pushing the change to an ad platform comes with the connection.
+
+**AI suggestions.** On the Approvals page an owner can press **Get AI suggestions**. The API
+sends the organization's campaigns (name, status, daily budget, this month's spend, clicks and
+conversions), its budget settings and up to 40 products to an AI model and asks for suggested
+changes. The AI cannot change anything: it has no access to Google Ads or the database, and
+what it returns is checked by code (`apps/api/src/ai/suggestionPolicy.ts`) before it is added
+to the approval queue, marked "AI suggestion", with a reason and the numbers behind it. An
+owner then approves or rejects each one like any other request.
+
+The model explains; code calculates. Before the model is asked anything,
+`apps/api/src/ai/suggestionMetrics.ts` works out each campaign's cost per conversion, cost per
+click, conversion rate, share of spend, average daily spend and the lowest and highest daily
+budget it may propose, plus the account's month-end projection against the monthly budget. The
+model is told to use those figures and not to do arithmetic. The numbers shown beside a
+suggestion are written by the same code from the stored figures, never taken from the model.
+The model is also shown the owner's last ten decisions on its earlier suggestions, with any
+note the owner left, so it can adapt.
+
+The checks:
+
+- only a new daily budget, pause or resume, on a campaign of the caller's own organization;
+- a new daily budget within 20% of the current one;
+- at most ten suggestions per press, one per campaign, none for a campaign that already has a
+  request waiting;
+- increases and resumed campaigns must keep the total of enabled campaigns' daily budgets inside
+  the daily cap, and that total × 30.4 inside the monthly budget, when those are set (requests
+  already waiting are counted).
+
+This is the first place the budget settings are enforced. Suggestions that fail a check are
+listed under "left out" with the reason. Each press is one request to the model and is
+recorded in table `ai_runs` (model, tokens, how many suggestions were added or left out, never
+the account data sent to the model) and in the audit log. The review's summary and its "left out" list are
+kept there too, so the Approvals page shows the last review again after a reload, with when it
+ran and which model answered. The AI sees month-to-date totals only: no daily trend, revenue
+or profit.
+
+The button shows which model it uses, counts the seconds while the model works, and is
+disabled with an explanation when the server has no model configured.
+
+### Ask the AI
+
+Above the waiting list, an owner can also type a request or a question ("lower the Summer sale
+budget by 10%", "why is Summer sale expensive?"). The model gets the same account data plus the
+owner's words, and returns an answer and, if a change was asked for, proposals. Those pass
+exactly the same checks as a review: typing a request does not widen any limit, so "double the
+budget" is left out with the reason. What passes joins the approval queue as an AI suggestion
+with the owner's request shown beside it (stored in the request's `note`), and still needs
+approving. The AI cannot create campaigns, ads or keywords, and cannot change anything in
+Shopify; it is told to say so.
+
+Each request is read on its own: the model does not see earlier messages, only the owner's past
+decisions. The request and the answer are saved in `ai_runs` (purpose `owner_request`), so the
+page shows the last ten again after a reload. The account data sent to the model is never
+stored. Audit action: `ai.request_sent`.
+
+The model is chosen in `apps/api/.env`, and the feature is off until one is set:
+
+- **Local, free: Ollama.** Install [Ollama](https://ollama.com), download a model
+  (`ollama pull llama3.1:8b`) and set `OLLAMA_MODEL` to its name. `OLLAMA_BASE_URL` is only
+  needed when Ollama is not on `http://localhost:11434`. Nothing leaves the machine. A 7–9B
+  model is slower and less careful with numbers than Claude; the checks above apply either way.
+  A hosted AdNest needs a server that runs Ollama.
+- **Anthropic.** Set `ANTHROPIC_API_KEY`; `ANTHROPIC_MODEL` is optional (default
+  `claude-opus-5-5`). Each press is one paid request.
+- **Anything else: an OpenAI-compatible server.** Set `OPENAI_MODEL`, and `OPENAI_BASE_URL`
+  and `OPENAI_API_KEY` as that server needs. This covers OpenAI, OpenRouter, Groq, Gemini's
+  compatibility endpoint, and local servers such as LM Studio or llama.cpp. The server must
+  accept `response_format` of type `json_schema`, or at least answer with JSON when shown the
+  schema in the prompt.
+
+`AI_PROVIDER` (`ollama`, `anthropic` or `openai_compatible`) names which one to use. Left
+empty, the first one that is filled in is used, in that order. If it names a provider whose
+settings are missing, the server refuses to start and says so.
+
+**Swapping the model.** Changing to another model of a provider above is an edit to
+`apps/api/.env` and a restart. A provider with its own API is one new file:
+`apps/api/src/lib/ai/client.ts` defines the contract (`AiClient`: one prompt in, JSON in a given
+shape out, six kinds of failure), each provider in `lib/ai/` implements it, and the list in
+`lib/ai/index.ts` is the only place that names them. Prompts, checks, services, the database
+and the web app know nothing about which model answers; a test fails if code outside
+`lib/ai` imports a provider.
 
 **Connections.** Table `connections` holds one linked account per organization and provider
 (`google_ads`, `shopify`). Credentials are stored in `credentials_encrypted`, encrypted by the
