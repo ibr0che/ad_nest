@@ -1,4 +1,5 @@
 import { useEffect, useState, type KeyboardEvent } from 'react';
+import { CircleCheckIcon, ClockIcon, ListChecksIcon } from 'lucide-react';
 import { toast } from 'sonner';
 import {
   MAX_AI_REQUEST_LENGTH,
@@ -8,6 +9,7 @@ import {
   type ApprovalRequest,
 } from '@adnest/shared';
 import { useCurrentUser } from '@/auth/AuthContext';
+import { Metric } from '@/components/glass/Metric';
 import { PageHeader } from '@/components/PageHeader';
 import { PAGE_SIZE, Pagination } from '@/components/Pagination';
 import { DataState } from '@/components/states';
@@ -421,16 +423,33 @@ export function ApprovalsPage() {
         description="Changes that need an owner's decision before they happen."
       />
 
+      <div className="mb-6 grid gap-3 sm:grid-cols-3">
+        <Metric
+          title="Waiting"
+          icon={<ClockIcon className="size-4" />}
+          value={pending.data?.total ?? 0}
+          display={pending.data ? undefined : '—'}
+          tone={pending.data && pending.data.total > 0 ? 'coral' : 'primary'}
+        />
+        <Metric
+          title="Decided"
+          icon={<ListChecksIcon className="size-4" />}
+          value={decided.data?.total ?? 0}
+          display={decided.data ? undefined : '—'}
+        />
+        <Metric
+          title="You can decide"
+          icon={<CircleCheckIcon className="size-4" />}
+          display={isOwner ? 'Yes' : 'No'}
+          tone="teal"
+        />
+      </div>
+
       {isOwner ? <AiPanel /> : null}
 
       <section aria-labelledby="pending-heading" className="mb-8">
         <h2 id="pending-heading" className="mb-3 text-lg font-medium">
           Waiting for a decision
-          {pending.data && pending.data.total > 0 ? (
-            <span className="ml-2 text-sm font-normal text-muted-foreground">
-              {pending.data.total}
-            </span>
-          ) : null}
         </h2>
         <DataState
           query={pending}

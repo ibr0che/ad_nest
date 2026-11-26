@@ -1,11 +1,12 @@
 import { useState } from 'react';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { MegaphoneIcon } from 'lucide-react';
+import { MegaphoneIcon, MousePointerClick, TrendingUp, Zap } from 'lucide-react';
 import { useForm, useWatch } from 'react-hook-form';
 import { Link } from 'react-router';
 import { toast } from 'sonner';
 import { SAMPLE_CAMPAIGN_SOURCE, type Campaign, type CreateApprovalInput } from '@adnest/shared';
 import { FormError, FormField } from '@/components/FormField';
+import { Metric } from '@/components/glass/Metric';
 import { PageHeader } from '@/components/PageHeader';
 import { PAGE_SIZE, Pagination } from '@/components/Pagination';
 import { DataState, EmptyState } from '@/components/states';
@@ -132,10 +133,43 @@ export function CampaignsPage() {
   const [offset, setOffset] = useState(0);
   const [proposing, setProposing] = useState<Campaign | null>(null);
   const campaigns = useCampaigns({ limit: PAGE_SIZE, offset });
+  // A wider, unpaginated pull just for the summary tiles, so they reflect every campaign
+  // rather than only whichever page the table happens to be showing.
+  const summary = useCampaigns({ limit: 200, offset: 0 });
+  const summaryCampaigns = summary.data?.data.filter((c) => c.status !== 'removed') ?? [];
+  const totalSpend = summaryCampaigns.reduce((sum, c) => sum + c.spend_month_micros, 0);
+  const totalClicks = summaryCampaigns.reduce((sum, c) => sum + c.clicks_month, 0);
+  const currency = summaryCampaigns[0]?.currency ?? 'USD';
 
   return (
     <>
       <PageHeader title="Campaigns" description="Your advertising campaigns in one place." />
+      {summary.data ? (
+        <div className="mb-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          <Metric
+            title="Total campaigns"
+            icon={<MegaphoneIcon className="size-4" />}
+            value={summaryCampaigns.length}
+          />
+          <Metric
+            title="Running"
+            icon={<Zap className="size-4" />}
+            value={summaryCampaigns.filter((c) => c.status === 'enabled').length}
+            tone="teal"
+          />
+          <Metric
+            title="Spend this month"
+            icon={<TrendingUp className="size-4" />}
+            value={totalSpend}
+            format={(n) => formatMoney(Math.round(n), currency)}
+          />
+          <Metric
+            title="Clicks this month"
+            icon={<MousePointerClick className="size-4" />}
+            value={totalClicks}
+          />
+        </div>
+      ) : null}
       <DataState query={campaigns}>
         {(page) =>
           page.data.length === 0 ? (

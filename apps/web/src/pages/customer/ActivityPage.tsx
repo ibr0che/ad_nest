@@ -1,5 +1,7 @@
 import { useState } from 'react';
+import { ActivityIcon } from 'lucide-react';
 import type { AuditLogEntry, Profile } from '@adnest/shared';
+import { Metric } from '@/components/glass/Metric';
 import { PageHeader } from '@/components/PageHeader';
 import { PAGE_SIZE, Pagination } from '@/components/Pagination';
 import { DataState } from '@/components/states';
@@ -111,6 +113,14 @@ export function ActivityPage() {
         title="Activity"
         description="A permanent record of changes to your organization, team, budget and campaigns."
       />
+      <div className="mb-6 max-w-xs">
+        <Metric
+          title="Recorded events"
+          icon={<ActivityIcon className="size-4" />}
+          value={activity.data?.total ?? 0}
+          display={activity.data ? undefined : '—'}
+        />
+      </div>
       <DataState
         query={activity}
         isEmpty={(page) => page.data.length === 0}

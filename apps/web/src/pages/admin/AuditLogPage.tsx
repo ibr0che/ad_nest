@@ -1,4 +1,6 @@
 import { useState } from 'react';
+import { ScrollTextIcon } from 'lucide-react';
+import { Metric } from '@/components/glass/Metric';
 import { PageHeader } from '@/components/PageHeader';
 import { PAGE_SIZE, Pagination } from '@/components/Pagination';
 import { DataState } from '@/components/states';
@@ -38,6 +40,14 @@ export function AuditLogPage() {
         title="Audit log"
         description="A permanent record of every change made through the platform."
       />
+      <div className="mb-6 max-w-xs">
+        <Metric
+          title="Logged events"
+          icon={<ScrollTextIcon className="size-4" />}
+          value={auditLog.data?.total ?? 0}
+          display={auditLog.data ? undefined : '—'}
+        />
+      </div>
       <DataState
         query={auditLog}
         isEmpty={(page) => page.data.length === 0}

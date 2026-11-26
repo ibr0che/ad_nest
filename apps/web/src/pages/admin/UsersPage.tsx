@@ -1,8 +1,10 @@
 import { useState } from 'react';
+import { ShieldCheckIcon, UsersIcon } from 'lucide-react';
 import { toast } from 'sonner';
 import { ORG_ROLES, ROLES, type OrgRole, type Profile, type Role } from '@adnest/shared';
 import { useCurrentUser } from '@/auth/AuthContext';
 import { InviteUserForm } from '@/components/InviteUserForm';
+import { Metric } from '@/components/glass/Metric';
 import { PageHeader } from '@/components/PageHeader';
 import { PAGE_SIZE, Pagination } from '@/components/Pagination';
 import { DataState } from '@/components/states';
@@ -92,6 +94,9 @@ export function UsersPage() {
   const [pending, setPending] = useState<PendingChange | null>(null);
 
   const users = useAdminUsers({ limit: PAGE_SIZE, offset });
+  // A wider, unpaginated pull just for the summary tiles, so "Admins" reflects every user
+  // rather than only whichever page the table happens to be showing.
+  const userStats = useAdminUsers({ limit: 500, offset: 0 });
   // Used only to show organization names; the table still works if this fails.
   const organizations = useAdminOrganizations({ limit: 100, offset: 0 });
   const updateUser = useUpdateUser();
@@ -126,6 +131,21 @@ export function UsersPage() {
         title="Users"
         description="Invite people, change roles and turn access on or off."
       />
+      <div className="mb-6 grid gap-3 sm:grid-cols-2 sm:max-w-md">
+        <Metric
+          title="Total users"
+          icon={<UsersIcon className="size-4" />}
+          value={users.data?.total ?? 0}
+          display={users.data ? undefined : '—'}
+        />
+        <Metric
+          title="Admins"
+          icon={<ShieldCheckIcon className="size-4" />}
+          value={userStats.data?.data.filter((u) => u.role === 'admin').length ?? 0}
+          display={userStats.data ? undefined : '—'}
+          tone="teal"
+        />
+      </div>
       <Card className="mb-6">
         <CardHeader>
           <CardTitle>Invite a user</CardTitle>

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { ShoppingBagIcon } from 'lucide-react';
 import { Link } from 'react-router';
+import { Metric } from '@/components/glass/Metric';
 import { PageHeader } from '@/components/PageHeader';
 import { PAGE_SIZE, Pagination } from '@/components/Pagination';
 import { DataState, EmptyState } from '@/components/states';
@@ -32,6 +33,15 @@ export function ProductsPage() {
         title="Products"
         description="The products in your connected store, as of the last sync."
       />
+      <div className="mb-6 max-w-xs">
+        <Metric
+          title="Total products"
+          icon={<ShoppingBagIcon className="size-4" />}
+          value={products.data?.total ?? 0}
+          display={products.data ? undefined : '—'}
+          tone="teal"
+        />
+      </div>
       <DataState query={products}>
         {(page) =>
           page.data.length === 0 ? (
