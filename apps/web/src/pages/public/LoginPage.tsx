@@ -87,6 +87,10 @@ function MagicLinkForm() {
       setFormError('Too many attempts. Wait a minute and try again.');
       return;
     }
+    if (error && (error.status === undefined || error.status === 0 || error.status >= 500)) {
+      setFormError('The email could not be sent. Check your connection and try again.');
+      return;
+    }
     // Same message whether or not the account exists, so emails cannot be probed.
     setSentTo(email);
   });
@@ -119,7 +123,9 @@ export function LoginPage() {
   return (
     <Card>
       <CardHeader>
-        <CardTitle className="text-xl">Sign in</CardTitle>
+        <CardTitle as="h1" className="text-xl">
+          Sign in
+        </CardTitle>
         <CardDescription>Use your password or get a one-time link by email.</CardDescription>
       </CardHeader>
       <CardContent>

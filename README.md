@@ -170,6 +170,7 @@ All routes are under `/api/v1`. Errors always look like
 | `DELETE` | `/org/members/:id`                          | Owner     | Takes someone out of the organization (not yourself)                                               |
 | `GET`    | `/org/campaigns`                            | Signed in | The caller's organization's campaigns. `?limit=&offset=`                                           |
 | `GET`    | `/org/campaigns/:id`                        | Signed in | One campaign                                                                                       |
+| `GET`    | `/org/campaigns/:id/details`                | Signed in | The campaign plus what Google Ads reports right now (see "Campaign details")                       |
 | `GET`    | `/org/approvals`                            | Signed in | `?state=pending\|decided&limit=&offset=`                                                           |
 | `POST`   | `/org/approvals`                            | Signed in | Proposes a campaign change (see below)                                                             |
 | `GET`    | `/org/approvals/suggest`                    | Signed in | Whether AI is set up, which model, and the organization's last review                              |
@@ -215,7 +216,8 @@ applies the change to the campaign row, rejecting leaves it alone. A request can
 once, and proposing, approving and rejecting are all written to the audit log. Today "applying"
 only changes AdNest's own record; pushing the change to an ad platform comes with the connection.
 
-**AI suggestions.** On the Approvals page an owner can press **Get AI suggestions**. The API
+**AI suggestions.** The AI is a chat panel ("AdNest AI") on the Approvals page, shown to
+owners beside the waiting list. In it an owner can press **Get AI suggestions**. The API
 sends the organization's campaigns (name, status, daily budget, this month's spend, clicks and
 conversions), its budget settings and up to 40 products to an AI model and asks for suggested
 changes. The AI cannot change anything: it has no access to Google Ads or the database, and
@@ -246,7 +248,7 @@ This is the first place the budget settings are enforced. Suggestions that fail 
 listed under "left out" with the reason. Each press is one request to the model and is
 recorded in table `ai_runs` (model, tokens, how many suggestions were added or left out, never
 the account data sent to the model) and in the audit log. The review's summary and its "left out" list are
-kept there too, so the Approvals page shows the last review again after a reload, with when it
+kept there too, so the chat shows the last review again after a reload, with when it
 ran and which model answered. The AI sees month-to-date totals only: no daily trend, revenue
 or profit.
 
@@ -255,7 +257,7 @@ disabled with an explanation when the server has no model configured.
 
 ### Ask the AI
 
-Above the waiting list, an owner can also type a request or a question ("lower the Summer sale
+In the same chat, an owner can also type a request or a question ("lower the Summer sale
 budget by 10%", "why is Summer sale expensive?"). The model gets the same account data plus the
 owner's words, and returns an answer and, if a change was asked for, proposals. Those pass
 exactly the same checks as a review: typing a request does not widen any limit, so "double the
@@ -264,6 +266,12 @@ with the owner's request shown beside it (stored in the request's `note`), and s
 approving. The AI cannot create campaigns, ads or keywords, and cannot change anything in
 Shopify; it is told to say so.
 
+When a typed request leads to proposals, the reply the owner sees is written by code
+(`ai/outcome.ts`) from the requests that were really queued: "Nothing has changed yet. Waiting
+for your approval: …". A model asked to change something tends to answer "done" even when the
+change was refused or only waits for approval, so its own sentence is shown only for
+questions and for full reviews.
+
 Each request is read on its own: the model does not see earlier messages, only the owner's past
 decisions. The request and the answer are saved in `ai_runs` (purpose `owner_request`), so the
 page shows the last ten again after a reload. The account data sent to the model is never
@@ -271,6 +279,9 @@ stored. Audit action: `ai.request_sent`.
 
 The model is chosen in `apps/api/.env`, and the feature is off until one is set:
 
+- **OpenRouter.** Set `OPENROUTER_API_KEY`. `OPENROUTER_MODEL` is optional and defaults to
+  `openai/gpt-oss-120b`; any model name from openrouter.ai works. Paid per request. AdNest
+  asks OpenRouter to use only hosts that honour the JSON shape and do not store the data.
 - **Local, free: Ollama.** Install [Ollama](https://ollama.com), download a model
   (`ollama pull llama3.1:8b`) and set `OLLAMA_MODEL` to its name. `OLLAMA_BASE_URL` is only
   needed when Ollama is not on `http://localhost:11434`. Nothing leaves the machine. A 7–9B
@@ -279,12 +290,13 @@ The model is chosen in `apps/api/.env`, and the feature is off until one is set:
 - **Anthropic.** Set `ANTHROPIC_API_KEY`; `ANTHROPIC_MODEL` is optional (default
   `claude-opus-5-5`). Each press is one paid request.
 - **Anything else: an OpenAI-compatible server.** Set `OPENAI_MODEL`, and `OPENAI_BASE_URL`
-  and `OPENAI_API_KEY` as that server needs. This covers OpenAI, OpenRouter, Groq, Gemini's
+  and `OPENAI_API_KEY` as that server needs. This covers OpenAI, Groq, Gemini's
   compatibility endpoint, and local servers such as LM Studio or llama.cpp. The server must
   accept `response_format` of type `json_schema`, or at least answer with JSON when shown the
   schema in the prompt.
 
-`AI_PROVIDER` (`ollama`, `anthropic` or `openai_compatible`) names which one to use. Left
+`AI_PROVIDER` (`openrouter`, `ollama`, `anthropic` or `openai_compatible`) names which one
+to use. Left
 empty, the first one that is filled in is used, in that order. If it names a provider whose
 settings are missing, the server refuses to start and says so.
 
@@ -295,6 +307,58 @@ shape out, six kinds of failure), each provider in `lib/ai/` implements it, and 
 `lib/ai/index.ts` is the only place that names them. Prompts, checks, services, the database
 and the web app know nothing about which model answers; a test fails if code outside
 `lib/ai` imports a provider.
+
+**Keyword changes.** Besides a campaign's budget and status, the AI can propose four changes
+to keywords, on campaigns synced from Google Ads: pause or resume a keyword, change a
+keyword's bid, add a keyword to an ad group, and add a negative keyword to a campaign. They
+go through the same queue and the same rule: nothing reaches Google until an owner approves.
+
+When a suggestion is asked for, the API reads the account's keywords, ad groups, negative
+keywords and the last 30 days of search terms from Google (five read-only queries; nothing is
+stored) and shows them to the model. `ai/suggestionPolicy.ts` then checks every keyword
+proposal against that same data:
+
+- the keyword or ad group must be one Google reports for the organization's own campaign (the
+  campaign is worked out from the keyword, never taken from the model);
+- pause only a running keyword, resume only a paused one;
+- a bid only where the campaign bids by hand (`MANUAL_CPC`), within 20% of the current bid, in
+  whole cents;
+- a new keyword must be exact or phrase match (never broad), at most 80 characters and 10
+  words, only letters, digits, spaces and `. ' & / + # -`, not already in the ad group, and
+  not blocked by one of the campaign's negative keywords; at most 5 per request;
+- a negative keyword must not block one of the campaign's own keywords and must not already
+  exist; at most 5 per request;
+- the same keyword change is never queued twice.
+
+On approval `pushKeywordChange` sends one call to `adGroupCriteria:mutate` or
+`campaignCriteria:mutate`; a refusal by Google leaves the request waiting. A keyword request
+keeps the keyword inside `proposed.keyword`, so the table has no new column; migration
+`20261128000001_keyword_changes.sql` only widens the checks on `kind` and `proposed`.
+Only the AI proposes keyword changes for now: there is no form for a person to.
+
+**Campaign details.** "Details" on a row of the Campaigns page opens a side panel. It shows
+what AdNest has stored and, for a campaign synced from Google Ads, what Google reports at that
+moment: its type, bidding strategy, delivery status and dates; the last 30 days in total and
+day by day (spend, impressions, clicks, conversions, conversion value); and its ad groups with
+their last 30 days. Any member of the organization may open it. Nothing is stored and nothing
+is changed in Google: each open is four read-only queries, and the web app keeps the answer
+for five minutes. The ratios (click rate, cost per click, cost per conversion) are worked out
+on the page from the totals. If Google refuses one of the four queries, that part says so and
+the rest still shows; if access has expired, the panel says so and shows only the stored
+figures. Sample campaigns show the stored figures only. Test accounts report no activity, so
+their figures are all zero.
+
+**The site around the app.** `/` is a landing page for visitors (what AdNest does, how it
+works, the limits on the AI, common questions); someone already signed in is sent to their
+app instead. Pages outside the app share a header (About, Contact, Sign in,
+Get started) and a footer (About, Privacy, Terms, Contact): `/about`, `/privacy`, `/terms`,
+`/contact`, the sign-in pages and "page not found". The same footer sits under every page
+inside the app. The Privacy Policy and Terms describe what the product actually does
+(what is collected, the AI, the other companies involved, Google's Limited Use commitment);
+they are a draft and need a lawyer's review before launch. Set `VITE_SUPPORT_EMAIL` in
+`apps/web/.env` to publish a contact address; until then the pages say none is available.
+`public/robots.txt` keeps `/app` and `/admin` out of search engines. Settings is reached
+from the account button at the bottom of the navigation rail, next to Sign out.
 
 **Connections.** Table `connections` holds one linked account per organization and provider
 (`google_ads`, `shopify`). Credentials are stored in `credentials_encrypted`, encrypted by the
@@ -367,7 +431,10 @@ straight away, with no email; someone in another organization is never moved.
 Nobody can remove themselves, so an organization always keeps an owner. Admins have their own
 Settings page.
 
-**Budget.** Each organization has one set of budget settings (table `budget_settings`): a
+**Budget (no page).** The Budget page was removed from the web app on 2026-11-27: the owner
+asks the AI for budget changes instead. The API endpoints and the table remain, and the AI's
+checks still honour a daily cap or monthly budget that was saved earlier; there is currently
+no screen to change them. Each organization has one set of budget settings (table `budget_settings`): a
 currency, an optional monthly budget, an optional daily cap, and up to five alert levels
 (percentages of the monthly budget). Amounts are integers in micros (1,000,000 = one unit of
 the currency) and `null` means no limit. Every member can read them; only an owner can change

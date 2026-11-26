@@ -1,11 +1,14 @@
-import { CircleDollarSign, ListChecks, Plug, ShieldCheck, Zap } from 'lucide-react';
+import { ArrowRightIcon, ListChecks, Plug, TrendingUp, Zap } from 'lucide-react';
 import { Link } from 'react-router';
 import { useCurrentUser } from '@/auth/AuthContext';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { GrowBar } from '@/components/glass/GrowBar';
 import { Metric } from '@/components/glass/Metric';
-import { LoadingState, ErrorState } from '@/components/states';
-import { useApprovals, useBudget, useCampaigns, useConnections, useOrg } from '@/hooks/queries';
+import { ErrorState, LoadingState } from '@/components/states';
+import { Badge } from '@/components/ui/badge';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { useApprovals, useCampaigns, useConnections } from '@/hooks/queries';
+import { usePageTitle } from '@/hooks/usePageTitle';
+import { describeApproval } from '@/lib/approvals';
 import { formatMoney } from '@/lib/money';
 
 const SPEND_BAR_TONES = ['bg-primary', 'bg-chart-2', 'bg-chart-3', 'bg-chart-4', 'bg-chart-5'];
@@ -13,13 +16,11 @@ const SPEND_BAR_TONES = ['bg-primary', 'bg-chart-2', 'bg-chart-3', 'bg-chart-4',
 export function OverviewPage() {
   const { user } = useCurrentUser();
   const firstName = user.full_name?.trim().split(/\s+/)[0];
-  const org = useOrg();
-  const budget = useBudget();
   const campaigns = useCampaigns({ limit: 100, offset: 0 });
   const approvals = useApprovals({ state: 'pending', limit: 5, offset: 0 });
   const connections = useConnections();
 
-  const queries = [org, budget, campaigns, approvals, connections];
+  const queries = [campaigns, approvals, connections];
   const isPending = queries.some((q) => q.isPending);
   const failed = queries.find((q) => q.isError);
 
@@ -31,14 +32,7 @@ export function OverviewPage() {
       </>
     );
   }
-  if (
-    failed ||
-    !org.data ||
-    !budget.data ||
-    !campaigns.data ||
-    !approvals.data ||
-    !connections.data
-  ) {
+  if (failed || !campaigns.data || !approvals.data || !connections.data) {
     return (
       <>
         <Heading firstName={firstName} />
@@ -53,9 +47,8 @@ export function OverviewPage() {
   const activeCampaigns = campaigns.data.data.filter((c) => c.status !== 'removed');
   const enabledCount = activeCampaigns.filter((c) => c.status === 'enabled').length;
   const totalSpend = activeCampaigns.reduce((sum, c) => sum + c.spend_month_micros, 0);
-  const currency = budget.data.currency;
-  const monthlyBudget = budget.data.monthly_budget_micros;
-  const budgetRatio = monthlyBudget ? Math.min(1, totalSpend / monthlyBudget) : null;
+  const currency = activeCampaigns[0]?.currency ?? 'USD';
+  const waiting = approvals.data.total;
 
   const connectedCount = connections.data.data.filter((c) => c.status === 'connected').length;
   const connectableCount = connections.data.connectable.length;
@@ -71,12 +64,11 @@ export function OverviewPage() {
 
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <Metric
-          title="Monthly budget"
-          icon={<CircleDollarSign className="size-4" />}
-          value={monthlyBudget ?? undefined}
+          title="Spend this month"
+          icon={<TrendingUp className="size-4" />}
+          value={totalSpend}
           format={(n) => formatMoney(Math.round(n), currency)}
-          display={monthlyBudget ? undefined : 'Not set'}
-          caption={`${formatMoney(totalSpend, currency)} spent this month`}
+          caption="across all campaigns"
           tone="teal"
         />
         <Metric
@@ -88,9 +80,9 @@ export function OverviewPage() {
         <Metric
           title="Needs approval"
           icon={<ListChecks className="size-4" />}
-          value={approvals.data.data.length}
+          value={waiting}
           caption="waiting for an owner"
-          tone={approvals.data.data.length > 0 ? 'coral' : 'primary'}
+          tone={waiting > 0 ? 'coral' : 'primary'}
         />
         <Metric
           title="Connected systems"
@@ -101,7 +93,7 @@ export function OverviewPage() {
         />
       </div>
 
-      <div className="mt-4 grid gap-3 lg:grid-cols-[1.4fr_1fr]">
+      <div className="mt-4 grid gap-3 lg:grid-cols-[1.3fr_1fr]">
         <Card className="p-5">
           <CardHeader className="px-0 pt-0">
             <CardTitle>Spend by campaign</CardTitle>
@@ -110,7 +102,11 @@ export function OverviewPage() {
           <CardContent className="px-0">
             {topSpenders.length === 0 ? (
               <p className="py-6 text-center text-sm text-muted-foreground">
-                No campaign spend yet this month.
+                No campaigns yet.{' '}
+                <Link to="/app/connections" className="font-medium text-foreground underline">
+                  Connect Google Ads
+                </Link>{' '}
+                to see them here.
               </p>
             ) : (
               <ul className="space-y-3">
@@ -133,84 +129,40 @@ export function OverviewPage() {
           </CardContent>
         </Card>
 
-        <div className="flex flex-col gap-3">
-          <Card className="p-5">
-            <CardHeader className="px-0 pt-0">
-              <CardTitle>Budget used</CardTitle>
-            </CardHeader>
-            <CardContent className="px-0">
-              {budgetRatio === null ? (
-                <p className="text-sm text-muted-foreground">No monthly budget set yet.</p>
-              ) : (
-                <>
-                  <GrowBar
-                    percent={budgetRatio * 100}
-                    className="bg-chart-2"
-                    trackClassName="h-2.5"
-                  />
-                  <p className="mt-2 text-xs text-muted-foreground">
-                    <strong className="font-medium text-foreground">
-                      {formatMoney(totalSpend, currency)}
-                    </strong>{' '}
-                    of {formatMoney(monthlyBudget!, currency)} monthly budget
-                  </p>
-                </>
-              )}
-            </CardContent>
-          </Card>
-
-          <Card className="p-5">
-            <CardHeader className="px-0 pt-0">
-              <CardTitle>Approvals</CardTitle>
-              <CardDescription>Decisions that need an owner.</CardDescription>
-            </CardHeader>
-            <CardContent className="px-0">
-              <div className="flex items-center gap-3">
-                <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-chart-2/20 text-chart-2">
-                  <ShieldCheck className="size-5" />
-                </span>
-                <div className="min-w-0 flex-1">
-                  <p className="font-medium">
-                    {approvals.data.data.length === 0
-                      ? 'All caught up'
-                      : `${approvals.data.data.length} waiting for review`}
-                  </p>
-                  <p className="truncate text-xs text-muted-foreground">
-                    Budget changes and pause/resume requests
-                  </p>
-                </div>
-                <Link
-                  to="/app/approvals"
-                  className="shrink-0 rounded-full border border-border px-3 py-1.5 text-xs font-medium hover:bg-foreground/5"
-                >
-                  Review
-                </Link>
-              </div>
-            </CardContent>
-          </Card>
-        </div>
-      </div>
-
-      <div className="mt-4 grid gap-3 md:grid-cols-2">
         <Card className="p-5">
           <CardHeader className="px-0 pt-0">
-            <CardTitle>Workspace</CardTitle>
-            <CardDescription>The organization your account belongs to.</CardDescription>
+            <CardTitle>Waiting on you</CardTitle>
+            <CardDescription>Changes that happen only once an owner approves.</CardDescription>
           </CardHeader>
-          <CardContent className="px-0 text-sm">
-            <p className="font-medium">{org.data.name}</p>
-            <p className="mt-1 text-muted-foreground">
-              Created {new Date(org.data.created_at).toLocaleDateString()}
-            </p>
-          </CardContent>
-        </Card>
-        <Card className="p-5">
-          <CardHeader className="px-0 pt-0">
-            <CardTitle>Signed in as</CardTitle>
-          </CardHeader>
-          <CardContent className="px-0 text-sm">
-            <p className="font-medium">{user.full_name ?? user.email}</p>
-            <p className="mt-1 text-muted-foreground">{user.email}</p>
+          <CardContent className="px-0">
+            {approvals.data.data.length === 0 ? (
+              <p className="py-6 text-center text-sm text-muted-foreground">All caught up.</p>
+            ) : (
+              <ul className="divide-y">
+                {approvals.data.data.map((request) => (
+                  <li key={request.id} className="py-2.5 first:pt-0 last:pb-0">
+                    <p className="text-sm font-medium">
+                      {describeApproval(request)}
+                      {request.source === 'ai' ? (
+                        <Badge variant="secondary" className="ml-2 align-middle">
+                          AI
+                        </Badge>
+                      ) : null}
+                    </p>
+                    <p className="truncate text-xs text-muted-foreground">
+                      {request.campaign_name}
+                    </p>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <Link
+              to="/app/approvals"
+              className="mt-4 inline-flex items-center gap-1.5 rounded-full border border-border px-3 py-1.5 text-xs font-medium hover:bg-foreground/5"
+            >
+              {waiting > approvals.data.data.length ? `See all ${waiting}` : 'Open approvals'}
+              <ArrowRightIcon className="size-3.5" aria-hidden />
+            </Link>
           </CardContent>
         </Card>
       </div>
@@ -219,13 +171,14 @@ export function OverviewPage() {
 }
 
 function Heading({ firstName }: { firstName?: string }) {
+  usePageTitle('Overview');
   return (
-    <div className="mb-6">
-      <h1 className="text-3xl font-semibold tracking-tight text-balance">
-        {firstName ? `Welcome back, ${firstName}` : 'Command Center'}
+    <div className="mb-8">
+      <h1 className="text-3xl font-semibold tracking-tight text-balance sm:text-4xl">
+        {firstName ? `Welcome back, ${firstName}` : 'Overview'}
       </h1>
-      <p className="mt-1 text-sm text-muted-foreground">
-        Revenue, approvals, and what needs your attention.
+      <p className="mt-2 text-sm text-muted-foreground">
+        Your spend, your campaigns, and what needs your decision.
       </p>
     </div>
   );

@@ -4,6 +4,21 @@ import { formatMoney } from './money';
 /** The proposed change in plain language, e.g. "Change daily budget from $50.00 to $80.00". */
 export function describeApproval(request: ApprovalRequest): string {
   const { proposed, previous } = request;
+  if (proposed.keyword) {
+    const keyword = `“${proposed.keyword.text}”`;
+    const match = `${proposed.keyword.match_type} match`;
+    if (request.kind === 'keyword.add') return `Add keyword ${keyword} (${match})`;
+    if (request.kind === 'keyword.add_negative') {
+      return `Add negative keyword ${keyword} (${match})`;
+    }
+    if (request.kind === 'keyword.set_bid' && proposed.cpc_bid_micros !== undefined) {
+      const to = formatMoney(proposed.cpc_bid_micros, previous.currency);
+      return previous.cpc_bid_micros
+        ? `Change bid on keyword ${keyword} from ${formatMoney(previous.cpc_bid_micros, previous.currency)} to ${to}`
+        : `Set bid on keyword ${keyword} to ${to}`;
+    }
+    return `${proposed.status === 'paused' ? 'Pause' : 'Resume'} keyword ${keyword}`;
+  }
   if (proposed.daily_budget_micros !== undefined) {
     const to = formatMoney(proposed.daily_budget_micros, previous.currency);
     return previous.daily_budget_micros === null

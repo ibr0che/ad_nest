@@ -29,6 +29,7 @@ const mocks = vi.hoisted(() => ({
     updateMember: vi.fn(),
     removeMember: vi.fn(),
     listCampaigns: vi.fn(),
+    getCampaignDetails: vi.fn(),
     listApprovals: vi.fn(),
     createApproval: vi.fn(),
     decideApproval: vi.fn(),
@@ -142,6 +143,7 @@ function renderAs(as: MeResponse, ui: React.ReactNode, path = '/') {
 }
 
 const page = <T,>(data: T[]) => ({ data, total: data.length });
+
 const connectionsPage = (data: Connection[], connectable: string[] = []) => ({
   ...page(data),
   connectable,
@@ -167,6 +169,16 @@ describe('CampaignsPage', () => {
     );
   });
 
+  it('asks for the campaign list once for both the tiles and the table', async () => {
+    org.listCampaigns.mockResolvedValue(page([campaign()]));
+    renderAs(owner, <CampaignsPage />);
+
+    await screen.findByText('Brand search');
+    expect(await screen.findByText('Total campaigns')).toBeInTheDocument();
+    expect(org.listCampaigns).toHaveBeenCalledTimes(1);
+    expect(org.listCampaigns).toHaveBeenCalledWith({ limit: 100, offset: 0 });
+  });
+
   it('lists campaigns with money and marks sample data', async () => {
     org.listCampaigns.mockResolvedValue(
       page([
@@ -189,6 +201,126 @@ describe('CampaignsPage', () => {
     expect(screen.getByText('Paused')).toBeInTheDocument();
     expect(screen.getAllByText('Sample')).toHaveLength(2);
     expect(screen.getByText(/made-up examples/)).toBeInTheDocument();
+  });
+
+  it('opens a campaign’s details with what Google Ads reports', async () => {
+    const synced = campaign({ source: 'google_ads', external_id: '11', name: 'Shoes – Search' });
+    org.listCampaigns.mockResolvedValue(page([synced]));
+    org.getCampaignDetails.mockResolvedValue({
+      campaign: synced,
+      unavailable: null,
+      google: {
+        settings: {
+          channel_type: 'Search',
+          bidding_strategy: 'Maximize conversions',
+          serving_status: 'Serving',
+          primary_status: 'Eligible',
+          start_date: '2026-03-01',
+          end_date: null,
+        },
+        last_30_days: {
+          totals: {
+            impressions: 4000,
+            clicks: 200,
+            cost_micros: 100_000_000,
+            conversions: 8,
+            conversions_value_micros: 640_000_000,
+          },
+          days: [
+            {
+              date: '2026-06-18',
+              impressions: 1500,
+              clicks: 80,
+              cost_micros: 40_000_000,
+              conversions: 3,
+            },
+            {
+              date: '2026-06-19',
+              impressions: 2500,
+              clicks: 120,
+              cost_micros: 60_000_000,
+              conversions: 5,
+            },
+          ],
+        },
+        ad_groups: [
+          {
+            id: '501',
+            name: 'Running shoes',
+            status: 'paused',
+            type: 'Search standard',
+            impressions: 4000,
+            clicks: 200,
+            cost_micros: 100_000_000,
+            conversions: 8,
+          },
+        ],
+        fetched_at: '2026-06-20T12:00:00.000Z',
+      },
+    });
+    renderAs(member, <CampaignsPage />);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'View details of Shoes – Search' }));
+
+    const panel = await screen.findByRole('dialog');
+    expect(await within(panel).findByText('Maximize conversions')).toBeInTheDocument();
+    expect(org.getCampaignDetails).toHaveBeenCalledWith(synced.id);
+    expect(within(panel).getByText('Eligible')).toBeInTheDocument();
+    expect(within(panel).getByText('No end date')).toBeInTheDocument();
+    // Ratios are worked out on the page from the totals: 200 / 4000, $100 / 200, $100 / 8.
+    expect(within(panel).getByText('5%')).toBeInTheDocument();
+    expect(within(panel).getByText('$0.50')).toBeInTheDocument();
+    expect(within(panel).getByText('$12.50')).toBeInTheDocument();
+    expect(within(panel).getByText('$640.00')).toBeInTheDocument();
+    // Newest day first.
+    const dayRows = within(panel).getAllByRole('row');
+    expect(dayRows[1]).toHaveTextContent('$60.00');
+    expect(dayRows[2]).toHaveTextContent('$40.00');
+    const group = within(panel).getByText('Running shoes').closest('tr')!;
+    expect(within(group).getByText('Paused')).toBeInTheDocument();
+    expect(within(group).getByText('Search standard')).toBeInTheDocument();
+  });
+
+  it('says why there is nothing more for a sample campaign, and shows what is stored', async () => {
+    org.listCampaigns.mockResolvedValue(page([campaign()]));
+    org.getCampaignDetails.mockResolvedValue({
+      campaign: campaign(),
+      google: null,
+      unavailable: 'More details are only available for campaigns synced from Google Ads.',
+    });
+    renderAs(owner, <CampaignsPage />);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'View details of Brand search' }));
+
+    const panel = await screen.findByRole('dialog');
+    expect(await within(panel).findByText(/made-up sample campaign/)).toBeInTheDocument();
+    expect(within(panel).getByText('Spend this month')).toBeInTheDocument();
+    expect(within(panel).getByText('$612.40')).toBeInTheDocument();
+  });
+
+  it('shows Google’s reason when details cannot be read, and the parts that are missing', async () => {
+    const synced = campaign({ source: 'google_ads', external_id: '11' });
+    org.listCampaigns.mockResolvedValue(page([synced]));
+    org.getCampaignDetails.mockResolvedValue({
+      campaign: synced,
+      google: null,
+      unavailable: 'Google Ads access has expired or was removed. Connect it again.',
+    });
+    renderAs(owner, <CampaignsPage />);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'View details of Brand search' }));
+
+    expect(
+      await screen.findByText('Google Ads access has expired or was removed. Connect it again.'),
+    ).toBeInTheDocument();
+  });
+
+  it('does not ask Google for details until a campaign is opened', async () => {
+    org.listCampaigns.mockResolvedValue(page([campaign()]));
+    renderAs(owner, <CampaignsPage />);
+
+    await screen.findByText('Brand search');
+    expect(org.getCampaignDetails).not.toHaveBeenCalled();
   });
 
   it('lets a member propose a new daily budget, in micros', async () => {
@@ -276,6 +408,48 @@ describe('describeApproval', () => {
     expect(describeApproval(approval({ proposed: { status: 'enabled' } }))).toBe(
       'Resume the campaign',
     );
+  });
+
+  it('describes keyword changes by the keyword, never as a campaign change', () => {
+    const keyword = {
+      ad_group_id: '501',
+      ad_group_name: 'Running shoes',
+      criterion_id: '1',
+      text: 'running shoes',
+      match_type: 'phrase' as const,
+    };
+    const change = (kind: ApprovalRequest['kind'], proposed: ApprovalRequest['proposed']) =>
+      describeApproval(
+        approval({
+          kind,
+          proposed,
+          previous: {
+            daily_budget_micros: 50_000_000,
+            status: 'enabled',
+            currency: 'USD',
+            keyword_status: 'enabled',
+            cpc_bid_micros: 1_000_000,
+          },
+        }),
+      );
+
+    expect(change('keyword.set_status', { status: 'paused', keyword })).toBe(
+      'Pause keyword “running shoes”',
+    );
+    expect(change('keyword.set_status', { status: 'enabled', keyword })).toBe(
+      'Resume keyword “running shoes”',
+    );
+    expect(change('keyword.set_bid', { cpc_bid_micros: 850_000, keyword })).toBe(
+      'Change bid on keyword “running shoes” from $1.00 to $0.85',
+    );
+    expect(change('keyword.add', { keyword: { ...keyword, criterion_id: null } })).toBe(
+      'Add keyword “running shoes” (phrase match)',
+    );
+    expect(
+      change('keyword.add_negative', {
+        keyword: { ...keyword, ad_group_id: null, ad_group_name: null, criterion_id: null },
+      }),
+    ).toBe('Add negative keyword “running shoes” (phrase match)');
   });
 });
 
@@ -369,6 +543,58 @@ describe('ApprovalsPage', () => {
 
     expect(await screen.findByText('“not before the sale ends”')).toBeInTheDocument();
     expect(screen.getByText('AdNest AI', { selector: 'td' })).toBeInTheDocument();
+  });
+
+  it('shows a keyword change with its ad group and lets an owner approve it', async () => {
+    const request = approval({
+      kind: 'keyword.set_status',
+      source: 'ai',
+      requested_by: null,
+      note: null,
+      reason: 'It spent $180.00 this month with no conversions.',
+      evidence: [{ label: 'Spend this month', value: '$180.00' }],
+      campaign_name: 'Shoes – Search',
+      proposed: {
+        status: 'paused',
+        keyword: {
+          ad_group_id: '501',
+          ad_group_name: 'Running shoes',
+          criterion_id: '1',
+          text: 'running shoes',
+          match_type: 'phrase',
+        },
+      },
+    });
+    org.listApprovals.mockImplementation(async ({ state }: { state?: string }) =>
+      page(state === 'pending' ? [request] : []),
+    );
+    org.decideApproval.mockResolvedValue({ ...request, status: 'approved' });
+    renderAs(owner, <ApprovalsPage />);
+
+    expect(await screen.findByText('Pause keyword “running shoes”')).toBeInTheDocument();
+    expect(screen.getByText(/Shoes – Search · ad group Running shoes/)).toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: 'Approve: Pause keyword “running shoes” (Shoes – Search)',
+      }),
+    );
+    await waitFor(() =>
+      expect(org.decideApproval).toHaveBeenCalledWith(request.id, { decision: 'approve' }),
+    );
+  });
+
+  it('refreshes the lists after a decision without asking the AI chat again', async () => {
+    withRequests();
+    org.decideApproval.mockResolvedValue(approval({ status: 'approved' }));
+    renderAs(owner, <ApprovalsPage />);
+
+    fireEvent.click(await screen.findByRole('button', { name: /^Approve:/ }));
+
+    // The waiting list and the history are fetched again...
+    await waitFor(() => expect(org.listApprovals.mock.calls.length).toBeGreaterThan(2));
+    // ...the chat's status and conversation are not: the decision did not change them.
+    expect(org.getSuggestionStatus).toHaveBeenCalledTimes(1);
+    expect(org.listAiRequests).toHaveBeenCalledTimes(1);
   });
 
   it('gives a member no way to decide', async () => {
@@ -510,9 +736,7 @@ describe('ApprovalsPage', () => {
       await screen.findByText('I proposed lowering the Summer sale budget to $108.'),
     ).toBeInTheDocument();
     expect(org.askAi.mock.calls[0]![0]).toBe('lower the Summer sale budget by 10%');
-    expect(
-      screen.getByText(/You asked: “lower the Summer sale budget by 10%”/),
-    ).toBeInTheDocument();
+    expect(screen.getByText('lower the Summer sale budget by 10%')).toBeInTheDocument();
     expect(screen.getByText(/1 change added for approval/)).toBeInTheDocument();
     expect(
       screen.getByText('Left out: Brand search, the change is larger than 20%'),
@@ -558,6 +782,32 @@ describe('ApprovalsPage', () => {
     expect(await screen.findByText(/You asked: “pause Summer sale”/)).toBeInTheDocument();
   });
 
+  it('still shows a new answer when it could not be saved beside older ones', async () => {
+    // The saved list never gains the new exchange, as when recording the run fails.
+    org.listAiRequests.mockResolvedValue({
+      data: [
+        {
+          created_at: '2026-06-19T12:00:00.000Z',
+          model: 'llama3.1:8b',
+          request: 'an older question',
+          answer: 'An older answer.',
+          skipped: [],
+          proposals_created: 0,
+        },
+      ],
+    });
+    org.askAi.mockResolvedValue({ answer: 'The new answer.', created: [], skipped: [] });
+    renderAs(owner, <ApprovalsPage />);
+
+    fireEvent.change(await screen.findByLabelText('Your request'), {
+      target: { value: 'a new question' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+
+    expect(await screen.findByText('The new answer.')).toBeInTheDocument();
+    expect(screen.getByText('An older answer.')).toBeInTheDocument();
+  });
+
   it('sends on Enter, and starts a new line on Shift+Enter', async () => {
     org.askAi.mockResolvedValue({ answer: 'Done.', created: [], skipped: [] });
     renderAs(owner, <ApprovalsPage />);
@@ -572,7 +822,7 @@ describe('ApprovalsPage', () => {
     expect(await screen.findByText('Done.')).toBeInTheDocument();
   });
 
-  it('shows the newest answer first and keeps earlier ones folded away', async () => {
+  it('shows requests and reviews as one conversation, oldest first', async () => {
     org.getSuggestionStatus.mockResolvedValue(
       aiStatus({
         last_review: {
@@ -598,11 +848,13 @@ describe('ApprovalsPage', () => {
     });
     renderAs(owner, <ApprovalsPage />);
 
-    expect(await screen.findByText('Newest answer.')).toBeInTheDocument();
-    const earlier = (await screen.findByText('Earlier answers (1)')).closest('details')!;
-    expect(earlier).not.toHaveAttribute('open');
-    expect(earlier).toHaveTextContent('An older review.');
-    expect(earlier).not.toHaveTextContent('Newest answer.');
+    const log = await screen.findByRole('log');
+    expect(await within(log).findByText('Newest answer.')).toBeInTheDocument();
+    const bubbles = within(log).getAllByRole('listitem');
+    expect(bubbles[0]).toHaveTextContent('Review all my campaigns');
+    expect(bubbles[0]).toHaveTextContent('An older review.');
+    expect(bubbles[1]).toHaveTextContent('newest question');
+    expect(bubbles[1]).toHaveTextContent('Newest answer.');
   });
 
   it('hides the Ask box from members and never loads the conversation for them', async () => {
@@ -636,7 +888,7 @@ describe('ApprovalsPage', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Get AI suggestions' }));
 
     await waitFor(() => expect(org.suggestApprovals).toHaveBeenCalledTimes(1));
-    expect(screen.queryByText('Review of all campaigns')).not.toBeInTheDocument();
+    expect(screen.queryByRole('log')).not.toBeInTheDocument();
     expect(await screen.findByRole('button', { name: 'Get AI suggestions' })).not.toBeDisabled();
   });
 

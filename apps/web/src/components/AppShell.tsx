@@ -1,6 +1,6 @@
-import { useEffect, type ComponentType } from 'react';
-import { LogOutIcon } from 'lucide-react';
-import { Outlet } from 'react-router';
+import type { ComponentType } from 'react';
+import { LogOutIcon, SettingsIcon } from 'lucide-react';
+import { Link, Outlet, useMatch } from 'react-router';
 import { useAuth, useCurrentUser } from '@/auth/AuthContext';
 import { Button } from '@/components/ui/button';
 import {
@@ -11,8 +11,10 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { Dock } from './glass/Dock';
-import { GlassBackground } from './glass/GlassBackground';
+import { SITE_NAME } from '@/lib/site';
+import { cn } from '@/lib/utils';
+import { Rail } from './glass/Rail';
+import { SiteFooter } from './SiteFooter';
 import { ThemeToggle } from './ThemeToggle';
 
 export type NavItem = {
@@ -23,43 +25,42 @@ export type NavItem = {
   end?: boolean;
 };
 
-function Brand({ badge }: { badge?: string }) {
-  return (
-    <div className="flex items-center gap-2 px-1">
-      <span className="text-lg font-semibold tracking-tight">AdNest</span>
-      {badge ? (
-        <span className="rounded bg-primary px-1.5 py-0.5 text-xs font-medium text-primary-foreground">
-          {badge}
-        </span>
-      ) : null}
-    </div>
-  );
-}
-
-function UserMenu() {
+/** The account button: who is signed in, their settings, and the way out. */
+function AccountMenu({ settingsTo }: { settingsTo: string }) {
   const { signOut } = useAuth();
   const { user } = useCurrentUser();
   const name = user.full_name ?? user.email;
+  const onSettings = useMatch(settingsTo) !== null;
 
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button variant="ghost" className="max-w-48 gap-2 px-2" aria-label="Account menu">
+        <Button
+          variant="ghost"
+          size="icon"
+          className={cn('rounded-full', onSettings && 'ring-2 ring-primary')}
+          aria-label="Account and settings"
+        >
           <span
             aria-hidden
             className="flex size-7 shrink-0 items-center justify-center rounded-full bg-primary text-xs font-semibold text-primary-foreground uppercase"
           >
             {name.charAt(0)}
           </span>
-          <span className="hidden truncate text-sm sm:inline">{name}</span>
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-60">
+      <DropdownMenuContent align="end" side="right" className="w-60">
         <DropdownMenuLabel className="flex flex-col gap-0.5">
           <span className="truncate font-medium">{name}</span>
           <span className="truncate text-xs font-normal text-muted-foreground">{user.email}</span>
         </DropdownMenuLabel>
         <DropdownMenuSeparator />
+        <DropdownMenuItem asChild>
+          <Link to={settingsTo}>
+            <SettingsIcon aria-hidden />
+            Settings
+          </Link>
+        </DropdownMenuItem>
         <DropdownMenuItem onSelect={() => void signOut()}>
           <LogOutIcon aria-hidden />
           Sign out
@@ -69,58 +70,58 @@ function UserMenu() {
   );
 }
 
-/** Glass dashboard shell shared by the customer and admin areas: a fixed sky/ocean backdrop,
- * a floating frosted top bar, a frosted "stage" panel for the page content, and a floating
- * dock nav that covers every breakpoint (so there is no separate mobile drawer).
+/**
+ * The frame shared by the customer and admin areas, on a solid background: a navigation
+ * rail, and the page with its own header and footer. On phones the rail lies along the
+ * bottom.
  *
- * The shell fills the viewport and never scrolls itself — only the stage's own interior does.
- * That keeps the blurred panel's position fixed on screen, so its backdrop blur is computed
- * once rather than recomputed every frame as a large blurred surface moves past a busy
- * background (which is what was causing the scroll stutter). */
-export function AppShell({ items, badge }: { items: NavItem[]; badge?: string }) {
-  // Radix portals (dropdowns, dialogs, sheets, selects) render straight onto <body>, outside
-  // this component's own DOM subtree, so a class on a wrapper div never reaches them. Toggling
-  // the class on <body> instead means portaled content inherits the shell's theme too.
-  useEffect(() => {
-    document.body.classList.add('gd-shell');
-    return () => document.body.classList.remove('gd-shell');
-  }, []);
-
+ * The shell fills the viewport and never scrolls itself; only the page does.
+ */
+export function AppShell({
+  items,
+  title,
+  badge,
+  settingsTo,
+}: {
+  items: NavItem[];
+  /** Shown in the header: the workspace the person is in. */
+  title: string;
+  badge?: string;
+  /** Where the account button's "Settings" goes. */
+  settingsTo: string;
+}) {
   return (
-    <div className="relative flex h-svh flex-col items-center gap-4 overflow-hidden bg-transparent px-3 pt-4 pb-28 sm:px-6">
-      <GlassBackground />
-      <header
-        className="z-20 flex min-h-16 w-full max-w-6xl shrink-0 items-center gap-3 rounded-full border px-3 py-2"
-        style={{
-          borderColor: 'var(--glass-rim-hi)',
-          background: 'var(--glass-bar)',
-          backdropFilter: 'blur(20px) saturate(1.3)',
-          WebkitBackdropFilter: 'blur(20px) saturate(1.3)',
-          boxShadow:
-            'inset 0 1px 0 var(--glass-highlight), inset 0 -1px 0 var(--glass-rim-lo), 0 10px 30px -10px var(--glass-shadow)',
-        }}
-      >
-        <Brand badge={badge} />
-        <div className="ml-auto flex items-center gap-1">
+    <div className="flex h-svh flex-col-reverse gap-3 overflow-hidden bg-background p-3 md:flex-row">
+      <aside className="flex shrink-0 items-center gap-2 rounded-3xl border bg-card px-2 py-2 shadow-xs md:w-24 md:flex-col md:py-4">
+        <Link to="/home" className="hidden text-sm font-semibold tracking-tight md:block">
+          {SITE_NAME}
+        </Link>
+        <Rail items={items} />
+        <div className="flex shrink-0 items-center gap-1 md:flex-col">
           <ThemeToggle />
-          <UserMenu />
+          <AccountMenu settingsTo={settingsTo} />
         </div>
-      </header>
+      </aside>
 
-      <main
-        className="min-h-0 w-full max-w-6xl flex-1 overflow-y-auto rounded-[2rem] border px-4 py-6 sm:px-8 sm:py-8"
-        style={{
-          borderColor: 'var(--glass-rim-hi)',
-          background: 'var(--glass-bar)',
-          backdropFilter: 'blur(24px) saturate(1.3)',
-          WebkitBackdropFilter: 'blur(24px) saturate(1.3)',
-          boxShadow:
-            'inset 0 1px 0 var(--glass-highlight), inset 0 -1px 0 var(--glass-rim-lo), 0 24px 60px -20px var(--glass-shadow)',
-        }}
-      >
-        <Outlet />
-      </main>
-      <Dock items={items} />
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <header className="flex h-12 shrink-0 items-center gap-3 px-2 sm:px-6">
+          <Link to="/home" className="text-sm font-semibold tracking-tight md:hidden">
+            {SITE_NAME}
+          </Link>
+          <p className="min-w-0 truncate text-sm font-medium text-muted-foreground">{title}</p>
+          {badge ? (
+            <span className="rounded bg-primary px-1.5 py-0.5 text-[10px] font-medium text-primary-foreground">
+              {badge}
+            </span>
+          ) : null}
+        </header>
+        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+          <main className="mx-auto w-full max-w-5xl flex-1 px-2 py-4 sm:px-6 sm:py-6">
+            <Outlet />
+          </main>
+          <SiteFooter className="sm:px-6" />
+        </div>
+      </div>
     </div>
   );
 }

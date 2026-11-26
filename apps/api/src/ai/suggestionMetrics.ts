@@ -4,6 +4,7 @@ import type {
   BudgetSettings,
   Campaign,
 } from '@adnest/shared';
+import { normalizeKeywordText, type AdKeyword, type SearchTerm } from './keywords';
 
 /**
  * The arithmetic behind a review, done in code so the model never has to calculate:
@@ -117,6 +118,70 @@ export function accountFigures(
       : null,
     daily_cap: limits?.daily_cap_micros ? units(limits.daily_cap_micros) : null,
   };
+}
+
+/**
+ * The numbers shown beside a keyword suggestion, from what Google Ads reports: the keyword's
+ * own month for an existing keyword, or the matching search over the last 30 days for a new
+ * or negative one.
+ */
+export function buildKeywordEvidence(input: {
+  kind: ApprovalRequest['kind'];
+  proposed: ApprovalRequest['proposed'];
+  /** The existing keyword, or null when the proposal adds one. */
+  keyword: AdKeyword | null;
+  currency: string;
+  searchTerms: SearchTerm[];
+  campaignExternalId: string;
+}): ApprovalEvidenceItem[] {
+  const { proposed, keyword, currency } = input;
+  const money = (micros: number) => formatAmount(micros, currency);
+  const count = (value: number) => value.toLocaleString('en-US');
+  const target = proposed.keyword;
+  if (!target) return [];
+  const evidence: ApprovalEvidenceItem[] = [
+    { label: 'Keyword', value: `${target.text} (${target.match_type} match)` },
+  ];
+  if (target.ad_group_name) evidence.push({ label: 'Ad group', value: target.ad_group_name });
+
+  if (keyword) {
+    if (proposed.cpc_bid_micros !== undefined && keyword.cpc_bid_micros) {
+      const change =
+        ((proposed.cpc_bid_micros - keyword.cpc_bid_micros) / keyword.cpc_bid_micros) * 100;
+      evidence.push({
+        label: 'Bid',
+        value: `${money(keyword.cpc_bid_micros)} → ${money(proposed.cpc_bid_micros)} (${change > 0 ? '+' : ''}${oneDecimal(change)}%)`,
+      });
+    }
+    evidence.push(
+      { label: 'Spend this month', value: money(keyword.cost_micros) },
+      { label: 'Clicks', value: count(keyword.clicks) },
+      {
+        label: 'Conversions',
+        value: count(Math.round(keyword.conversions * 100) / 100),
+      },
+    );
+    return evidence;
+  }
+
+  // A new or negative keyword: show the search it answers, if people searched exactly that.
+  const wanted = normalizeKeywordText(target.text);
+  const term = input.searchTerms.find(
+    (search) =>
+      search.campaign_external_id === input.campaignExternalId &&
+      normalizeKeywordText(search.term) === wanted,
+  );
+  if (term) {
+    evidence.push(
+      { label: 'Searches cost (30 days)', value: money(term.cost_micros) },
+      { label: 'Clicks (30 days)', value: count(term.clicks) },
+      {
+        label: 'Conversions (30 days)',
+        value: count(Math.round(term.conversions * 100) / 100),
+      },
+    );
+  }
+  return evidence;
 }
 
 /**

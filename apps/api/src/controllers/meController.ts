@@ -45,6 +45,7 @@ type MeController = Record<
   | 'updateBudget'
   | 'listCampaigns'
   | 'getCampaign'
+  | 'getCampaignDetails'
   | 'listApprovals'
   | 'createApproval'
   | 'decideApproval'
@@ -146,6 +147,20 @@ export function createMeController(services: {
     async getCampaign(req, res) {
       const { id } = campaignIdParamsSchema.parse(req.params);
       res.json(await services.campaigns.getCampaign(currentUser(req), id));
+    },
+    async getCampaignDetails(req, res) {
+      const { id } = campaignIdParamsSchema.parse(req.params);
+      // Scoped to the caller's organization: someone else's campaign is a 404 here.
+      const campaign = await services.campaigns.getCampaign(currentUser(req), id);
+      if (!services.googleAdsSync) {
+        const unavailable =
+          campaign.source === 'google_ads'
+            ? 'Connecting Google Ads is not set up on this server.'
+            : 'More details are only available for campaigns synced from Google Ads.';
+        res.json({ campaign, google: null, unavailable });
+        return;
+      }
+      res.json({ campaign, ...(await services.googleAdsSync.campaignDetails(campaign)) });
     },
     async listApprovals(req, res) {
       const query = approvalListQuerySchema.parse(req.query);

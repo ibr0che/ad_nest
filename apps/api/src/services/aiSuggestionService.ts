@@ -7,6 +7,8 @@ import type {
   AiSuggestionsResponse,
   ApprovalRequest,
 } from '@adnest/shared';
+import type { KeywordContext } from '../ai/keywords';
+import { outcomeText } from '../ai/outcome';
 import { reviewProposals } from '../ai/suggestionPolicy';
 import {
   REQUEST_SYSTEM_PROMPT,
@@ -24,7 +26,16 @@ import type { NewAiRun, Repositories } from '../repositories/types';
 import type { AuthUser } from '../types/auth';
 
 /** `ai` is null when the server has no model configured: the status says so, reviews refuse. */
-export type AiSuggestionDeps = { ai: AiClient | null; logger: Logger; now?: () => Date };
+export type AiSuggestionDeps = {
+  ai: AiClient | null;
+  logger: Logger;
+  now?: () => Date;
+  /**
+   * Reads an organization's keywords from Google Ads, or null when they cannot be read.
+   * Absent on a server without Google Ads: keyword changes are then never proposed.
+   */
+  keywords?: (organizationId: string) => Promise<KeywordContext | null>;
+};
 
 /** The most rows read per list; also the API's own page limit. */
 const PAGE = { limit: 100, offset: 0 };
@@ -51,7 +62,7 @@ export function createAiSuggestionService(
     Repositories,
     'campaigns' | 'budgets' | 'products' | 'approvals' | 'auditLog' | 'aiRuns'
   >,
-  { ai, logger, now = () => new Date() }: AiSuggestionDeps,
+  { ai, logger, now = () => new Date(), keywords: loadKeywords }: AiSuggestionDeps,
 ) {
   /** A failed record must never hide the real outcome from the caller. */
   async function record(run: NewAiRun): Promise<void> {
@@ -90,8 +101,16 @@ export function createAiSuggestionService(
       throw conflict('Too many changes are already waiting. Decide some of them first.');
     }
 
+    // Keywords come straight from Google, so a keyword change is judged on what is true
+    // now. Sample campaigns have none.
+    const keywords =
+      loadKeywords && campaigns.some((campaign) => campaign.source === 'google_ads')
+        ? await loadKeywords(organizationId)
+        : null;
+
     const context = {
       campaigns,
+      keywords,
       budget,
       products: productPage.data,
       productTotal: productPage.total,
@@ -175,33 +194,50 @@ export function createAiSuggestionService(
       campaigns,
       budget,
       pending: pendingPage.data,
+      keywords,
     });
 
     const created: ApprovalRequest[] = [];
     for (const proposal of accepted) {
-      created.push(
-        await repos.approvals.create({
-          organization_id: organizationId,
-          campaign_id: proposal.campaign.id,
-          campaign_name: proposal.campaign.name,
-          kind: proposal.kind,
-          proposed: proposal.proposed,
-          previous: {
-            daily_budget_micros: proposal.campaign.daily_budget_micros,
-            status: proposal.campaign.status,
-            currency: proposal.campaign.currency,
-          },
-          // What the owner typed, when this came from a typed request.
-          note: request,
-          source: 'ai',
-          reason: proposal.reason,
-          evidence: proposal.evidence,
-          requested_by: null,
-        }),
-      );
+      // One proposal that cannot be saved (for example a kind the database does not accept
+      // yet, before its migration is applied) must not lose the answer and the others.
+      try {
+        created.push(
+          await repos.approvals.create({
+            organization_id: organizationId,
+            campaign_id: proposal.campaign.id,
+            campaign_name: proposal.campaign.name,
+            kind: proposal.kind,
+            proposed: proposal.proposed,
+            previous: {
+              daily_budget_micros: proposal.campaign.daily_budget_micros,
+              status: proposal.campaign.status,
+              currency: proposal.campaign.currency,
+              ...proposal.previousKeyword,
+            },
+            // What the owner typed, when this came from a typed request.
+            note: request,
+            source: 'ai',
+            reason: proposal.reason,
+            evidence: proposal.evidence,
+            requested_by: null,
+          }),
+        );
+      } catch (error) {
+        logger.error({ err: error, kind: proposal.kind }, 'Could not save an AI proposal');
+        skipped.push({ campaign_name: proposal.campaign.name, why: 'it could not be saved' });
+      }
     }
 
-    const text = answer.text.trim().slice(0, MAX_SUMMARY_LENGTH);
+    // An owner who asked for changes is told what really happened, in words written here:
+    // a model that was asked to change something tends to answer "done" even when the change
+    // was refused or only waits for approval. Its own sentence is kept for a question, and
+    // for a review, where it describes the account.
+    const text = (
+      request !== null && answer.proposals.length > 0
+        ? outcomeText(created, skipped.length)
+        : answer.text.trim()
+    ).slice(0, MAX_SUMMARY_LENGTH);
     await record({
       ...base,
       model: result.model,

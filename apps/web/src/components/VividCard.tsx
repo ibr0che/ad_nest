@@ -18,7 +18,7 @@ export function VividCard({
   return (
     <Card
       className={cn(
-        'group relative overflow-hidden border-0 ring-1 ring-border transition-all duration-300 hover:-translate-y-1 hover:shadow-xl hover:ring-primary/40',
+        'group relative overflow-hidden border-0 ring-1 ring-border transition-all duration-300 hover:-translate-y-1 hover:shadow-xl hover:ring-primary/40 motion-reduce:transform-none motion-reduce:transition-none',
         className,
       )}
     >
@@ -33,7 +33,7 @@ export function VividIcon({ icon, className }: { icon: ReactNode; className: str
   return (
     <div
       className={cn(
-        'flex size-10 shrink-0 items-center justify-center rounded-full transition-transform duration-300 group-hover:scale-110',
+        'flex size-10 shrink-0 items-center justify-center rounded-full transition-transform duration-300 group-hover:scale-110 motion-reduce:transform-none motion-reduce:transition-none',
         className,
       )}
     >

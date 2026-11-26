@@ -16,20 +16,41 @@ export const DEFAULT_OPENAI_URL = 'https://api.openai.com/v1';
 /** A local model can take minutes; after this the request is abandoned. */
 const TIMEOUT_MS = 5 * 60 * 1000;
 
+/** An error some gateways (OpenRouter) put inside a reply, even one sent with status 200. */
+const embeddedErrorSchema = z.object({ message: z.string().optional() }).nullish();
+
 const responseSchema = z.object({
   model: z.string().optional(),
+  error: embeddedErrorSchema,
   choices: z
     .array(
       z.object({
         finish_reason: z.string().nullish(),
-        message: z.object({ content: z.string().nullish(), refusal: z.string().nullish() }),
+        error: embeddedErrorSchema,
+        message: z
+          .object({ content: z.string().nullish(), refusal: z.string().nullish() })
+          .nullish(),
       }),
     )
-    .min(1),
+    .optional(),
   usage: z
     .object({ prompt_tokens: z.number().optional(), completion_tokens: z.number().optional() })
     .nullish(),
 });
+
+/**
+ * Strict structured output accepts only a subset of JSON Schema, and `default` is not in it.
+ * A field with a default is still listed as required, so nothing is lost by removing it.
+ */
+function withoutDefaults(schema: unknown): unknown {
+  if (Array.isArray(schema)) return schema.map(withoutDefaults);
+  if (typeof schema !== 'object' || schema === null) return schema;
+  return Object.fromEntries(
+    Object.entries(schema)
+      .filter(([key]) => key !== 'default')
+      .map(([key, value]) => [key, withoutDefaults(value)]),
+  );
+}
 
 export function createOpenAiCompatibleClient(options: {
   model: string;
@@ -38,6 +59,10 @@ export function createOpenAiCompatibleClient(options: {
   apiKey?: string;
   fetch?: typeof fetch;
   timeoutMs?: number;
+  /** The id shown for this client. A named service built on this client sets its own. */
+  provider?: string;
+  /** Extra fields for the request body, for services with options of their own. */
+  extraBody?: Record<string, unknown>;
 }): AiClient {
   const doFetch = options.fetch ?? fetch;
   const baseUrl = (options.baseUrl ?? DEFAULT_OPENAI_URL).replace(/\/+$/, '');
@@ -45,11 +70,11 @@ export function createOpenAiCompatibleClient(options: {
   const timeoutMs = options.timeoutMs ?? TIMEOUT_MS;
 
   return {
-    provider: 'openai_compatible',
+    provider: options.provider ?? 'openai_compatible',
     local: isLocalUrl(baseUrl),
     model: options.model,
     async generate({ system, user, schema }) {
-      const jsonSchema = z.toJSONSchema(schema);
+      const jsonSchema = withoutDefaults(z.toJSONSchema(schema));
       let response: Response;
       try {
         response = await doFetch(url, {
@@ -60,6 +85,7 @@ export function createOpenAiCompatibleClient(options: {
           },
           signal: AbortSignal.timeout(timeoutMs),
           body: JSON.stringify({
+            ...options.extraBody,
             model: options.model,
             response_format: {
               type: 'json_schema',
@@ -113,7 +139,20 @@ export function createOpenAiCompatibleClient(options: {
           'The model server’s reply was not in the expected format',
         );
       }
-      const choice = body.data.choices[0]!;
+      const choice = body.data.choices?.[0];
+      const embedded = body.data.error ?? choice?.error;
+      if (embedded || choice?.finish_reason === 'error') {
+        throw new AiError(
+          'unavailable',
+          `Model server error: ${(embedded?.message ?? 'the model failed while answering').slice(0, 200)}`,
+        );
+      }
+      if (!choice?.message) {
+        throw new AiError(
+          'invalid_output',
+          'The model server’s reply was not in the expected format',
+        );
+      }
       if (choice.message.refusal || choice.finish_reason === 'content_filter') {
         throw new AiError('refused', 'The model declined the request');
       }

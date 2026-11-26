@@ -20,7 +20,7 @@ import { useDisconnectShopify, useStartShopify, useSyncShopify } from '@/hooks/q
 import { shopifyStoreSchema, type ShopifyStoreValues } from '@/lib/formSchemas';
 import { errorMessage, formatDate, formatDateTime } from '@/lib/format';
 
-const STORE_PATTERN = /^[a-z0-9][a-z0-9-]*.myshopify.com$/i;
+const STORE_PATTERN = /^[a-z0-9][a-z0-9-]*\.myshopify\.com$/i;
 
 /** Asks an owner which store to connect, then sends them to that store to approve it. */
 export function ShopifyConnect() {

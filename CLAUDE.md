@@ -62,14 +62,39 @@ API layering is **routes → controllers → services → repositories**.
   it must answer in) `suggestionPolicy.ts` (pure: the limits every AI suggestion must pass) and
   `suggestionMetrics.ts` (pure: every ratio and projection the model is given, and the
   evidence shown with a suggestion; the model is never asked to calculate).
+- `apps/api/src/ai/keywords.ts` — keyword types and text rules. Keywords are read from Google
+  when a suggestion is asked for (`googleAdsSync.keywordContext`) and never stored; the policy
+  checks every keyword proposal against that reading.
 - `apps/api/src/lib/ai/` — the model providers. `client.ts` is the contract (`AiClient`,
-  `AiError`); `ollama.ts`, `anthropic.ts` and `openaiCompatible.ts` implement it;
+  `AiError`); `ollama.ts`, `anthropic.ts`, `openaiCompatible.ts` and `openrouter.ts` (a thin wrapper
+  around the previous one, default model `openai/gpt-oss-120b`) implement it;
   `index.ts` holds the provider list and `createAiClientFromEnv`. **Nothing outside this
   folder may import a provider** (a test enforces it). A new model provider is one file here,
   one entry in the list, and its env variables.
 - `apps/api/src/lib/` — `googleAds.ts`, `shopify.ts` (vendor clients, `fetch` injectable),
   `secretBox.ts` (AES-256-GCM), `orgScope.ts`, `logger.ts`, `errors.ts`.
 - Errors are always `{ "error": { "code", "message" } }`. Throw the helpers in `lib/errors.ts`.
+- Web shell: `components/AppShell.tsx` on a **solid background** (the owner removed the
+  sky backdrop and the glass on 2026-11-27; do not bring them back). A navigation rail
+  (`glass/Rail.tsx`) with the theme switch and the account button, whose menu holds
+  **Settings** and Sign out (Settings is not in the rail); and the page, with a header naming the workspace and `SiteFooter`. The page is one shade darker
+  than the cards on it (`--background` vs `--card` in `index.css`), in both themes. The
+  teal palette and the count-up / grow animations (`glass/Metric`, `glass/GrowBar`) stay.
+- The AI chat (`components/AiAssistant.tsx`, owners only) is **on the Approvals page only**,
+  beside the lists (the owner moved it there from the shell on 2026-11-27).
+- `/` is the landing page (`pages/public/LandingPage.tsx`) for visitors; `VisitorsOnly` sends
+  anyone signed in to `/home`, which redirects to `/app` or `/admin` by role. Its sample
+  suggestion uses made-up figures and is labelled "Example".
+- Public site: `layouts/PublicLayout.tsx` frames the landing page, the sign-in pages (inside `CenteredCard`),
+  About, Privacy, Terms, Contact and "page not found" with a header and `SiteFooter`. Their
+  text is in `pages/public`; shared facts (name, support address, the policies' date) are in
+  `lib/site.ts`. **The policies were drafted by Claude and have not had legal review.**
+  `VITE_SUPPORT_EMAIL` is optional; until it is set the pages say no address is published.
+- Page titles are set with `hooks/usePageTitle.ts` (`PageHeader` and `ContentPage` call it).
+  Card titles are headings: `<CardTitle>` is an h2, `as="h1"` where the card is the page.
+- After a change, mutations call `refreshOrg` in `hooks/queries.ts`, which leaves the AI chat
+  and an open campaign's live Google figures alone unless the mutation names them.
+- Admin pages and the four content pages are loaded on demand (`page()` in `routes.tsx`).
 - Web: `lib/api.ts` (typed client, zod-validated responses), `hooks/queries.ts` (all TanStack
   hooks), `pages/customer`, `pages/admin`, `components/`. Use `DataState` from
   `components/states.tsx` for loading / error / empty states.
@@ -108,18 +133,18 @@ Amounts are integers in **micros** (1,000,000 = one unit of currency), the unit 
 
 ## What exists
 
-| Area       | State                                                                                                                                                                                                                                              |
-| ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Auth       | Supabase email/password + magic link, open sign-up creates an organization and its owner                                                                                                                                                           |
-| Team       | Invite, owner/member roles, remove, re-add someone who already has an account                                                                                                                                                                      |
-| Budget     | Per-organization settings; saved and audited, **not enforced** against spend                                                                                                                                                                       |
-| Campaigns  | Own table. Sources: `sample` (admin loads four examples) and `google_ads` (synced)                                                                                                                                                                 |
-| Approvals  | Any member proposes a budget change or pause/resume; an owner approves or rejects                                                                                                                                                                  |
-| AI         | Owner presses "Get AI suggestions" on Approvals: budget (±20%) or pause/resume proposals; code computes the figures and evidence; last review saved in `ai_runs`. "Ask the AI" box: the owner types a request or question, same checks, same queue |
-| Shopify    | Connect (OAuth), sync products (button + automatic every 6 h), Products page                                                                                                                                                                       |
-| Google Ads | Connect (OAuth), manager → client account discovery, sync campaigns (button), approved changes pushed to Google                                                                                                                                    |
-| Admin      | Organizations, users, audit log, settings, "Load samples"                                                                                                                                                                                          |
-| Logging    | Quiet by default: nothing for successful requests. `LOG_LEVEL=debug` shows them                                                                                                                                                                    |
+| Area       | State                                                                                                                                                                                                                                                                                                           |
+| ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Auth       | Supabase email/password + magic link, open sign-up creates an organization and its owner                                                                                                                                                                                                                        |
+| Team       | Invite, owner/member roles, remove, re-add someone who already has an account                                                                                                                                                                                                                                   |
+| Budget     | **No page in the web app** (removed 2026-11-27 at the owner's request). API and table remain; saved caps still limit AI suggestions                                                                                                                                                                             |
+| Campaigns  | Own table. Sources: `sample` (admin loads four examples) and `google_ads` (synced)                                                                                                                                                                                                                              |
+| Approvals  | Any member proposes a budget change or pause/resume; the AI also proposes keyword changes (pause/resume, bid ±20%, add exact/phrase, add negative); an owner approves or rejects                                                                                                                                |
+| AI         | A chat on the Approvals page (`components/AiAssistant.tsx`, owners only). Owner presses "Get AI suggestions": budget (±20%) or pause/resume proposals; code computes the figures and evidence; last review saved in `ai_runs`. "Ask the AI" box: the owner types a request or question, same checks, same queue |
+| Shopify    | Connect (OAuth), sync products (button + automatic every 6 h), Products page                                                                                                                                                                                                                                    |
+| Google Ads | Connect (OAuth), manager → client account discovery, sync campaigns (button), approved changes pushed to Google, campaign details read live (settings, last 30 days, ad groups)                                                                                                                                 |
+| Admin      | Organizations, users, audit log, settings, "Load samples"                                                                                                                                                                                                                                                       |
+| Logging    | Quiet by default: nothing for successful requests. `LOG_LEVEL=debug` shows them                                                                                                                                                                                                                                 |
 
 ## External APIs: facts that differ from older knowledge
 
@@ -143,18 +168,28 @@ Amounts are integers in **micros** (1,000,000 = one unit of currency), the unit 
 
 ## Not verified yet
 
-- **AI suggestions have never called a real model**: not Ollama (not installed on this
-  machine when the client was written), not the Anthropic API, not an OpenAI-compatible
-  server. For the last, the request and reply fields were checked against OpenAI's reference
-  on 2026-11-26; its error body and status codes were not found there and are from memory. The tests use a fake model and
-  fake HTTP responses. Ollama's error replies and the `done_reason` value `length` are not in
-  its API reference and were written from memory. The first live press of the button is the real test; a failure is
-  logged with its kind and recorded in `ai_runs`.
-- **Google Ads sync and push have never run against a real account.** The GAQL queries and the
-  mutate request bodies in `googleAdsSyncService.ts` / `googleAds.ts` were written from memory
-  because Google's reference pages would not load. The tests use a fake Google built on the same
-  assumptions. First live failures are most likely wrong field names; the API log shows
-  Google's reply.
+- **AI: seen working with Ollama only.** On 2026-11-27 the owner's app showed real answers
+  from a local `qwen2.5:7b` model: reviews, typed requests, proposals created and approved.
+  Never called for real: the Anthropic API, OpenRouter (the owner's intended provider) and
+  any other OpenAI-compatible server. OpenRouter's model name, request shape, routing options
+  and error replies were checked against its reference on 2026-11-27; OpenAI's request and
+  reply fields on 2026-11-26 (its error body and status codes are from memory). Ollama's
+  error replies and the `done_reason` value `length` are from memory. A failure is logged
+  with its kind and recorded in `ai_runs`.
+- **Google Ads: seen working against the owner's test account** on 2026-11-27: a synced
+  campaign, AI budget changes approved and shown as applied, and the campaign details panel
+  (settings, last 30 days, one ad group) reading live. Test accounts report no activity, so
+  nothing with real spend, clicks or conversions has been seen, and an account reached
+  through a manager with several clients has not been tried. Field names in every GAQL query
+  were checked against Google's v26 field reference on 2026-11-27.
+- **Keyword changes have never run against Google.** The queries' field names were checked
+  against Google's v26 field reference on 2026-11-27, but whether `keyword_view` and
+  `search_term_view` accept those metrics, and the `adGroupCriteria:mutate` /
+  `campaignCriteria:mutate` request bodies, could not be confirmed (those pages returned 404)
+  and follow the shape of the campaign mutates that did work. `MANUAL_CPC` as the only
+  strategy where a keyword bid takes effect is from memory.
+- In v26 a campaign's dates are `campaign.start_date_time` / `campaign.end_date_time`;
+  `start_date` and `end_date` no longer exist.
 - The pgTAP suite (`supabase/tests/rls.test.sql`) has been extended for every table but has
   **never been executed**. Running it on the live project needs the owner's explicit consent.
 - The GitHub Actions workflow result has not been checked.
@@ -162,11 +197,15 @@ Amounts are integers in **micros** (1,000,000 = one unit of currency), the unit 
 
 ## Pending for the owner
 
+- The live database had drifted from the migration files: it lacked
+  `approval_requests_json_shape`, found on 2026-11-27 when `20261128000001_keyword_changes.sql`
+  (now applied) tried to drop it. Other parts of `20261120000001` may be missing too; nobody
+  has compared them. Write migrations that change old constraints with `if exists`.
 - Apply migrations `20261125000001_ai_suggestions.sql`, `20261126000001_ai_reviews.sql` and
   `20261127000001_ai_requests.sql` (`pnpm db:migrate`) **before running this code**. Without
   the third, "Ask the AI" still answers and proposes, but the conversation is not saved. Without the second, suggestions still
   work but the last review is not saved or shown after a reload. Without the first: the API now reads `source`, `reason` and `evidence` from `approval_requests`, so
-  the Approvals page fails until they exist. Then set `OLLAMA_MODEL` (local, the owner's choice), `ANTHROPIC_API_KEY` or `OPENAI_MODEL` in `apps/api/.env` (see `.env.example`; `AI_PROVIDER` picks one when several are set).
+  the Approvals page fails until they exist. Then set `OPENROUTER_API_KEY` (the owner's choice since 2026-11-27: OpenRouter with `openai/gpt-oss-120b`; it is used ahead of the others once set), `OLLAMA_MODEL`, `ANTHROPIC_API_KEY` or `OPENAI_MODEL` in `apps/api/.env` (see `.env.example`; `AI_PROVIDER` picks one when several are set).
 - Apply migration `20261124000001_google_ads_accounts.sql` if it is not applied yet.
 - Disconnect and reconnect Google Ads once (the old connection predates manager-account handling),
   then try **Sync now**.

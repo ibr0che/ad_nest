@@ -168,10 +168,13 @@ export function createGoogleAdsClient(options: {
       });
     },
 
-    /** Changes campaigns or campaign budgets. Each operation names its own resource. */
+    /**
+     * Changes campaigns, their budgets, an ad group's keywords, or a campaign's negative
+     * keywords. Each operation names its own resource.
+     */
     async mutate(
       target: GoogleAdsTarget,
-      resource: 'campaigns' | 'campaignBudgets',
+      resource: 'campaigns' | 'campaignBudgets' | 'adGroupCriteria' | 'campaignCriteria',
       operations: unknown[],
     ): Promise<void> {
       const response = await doFetch(

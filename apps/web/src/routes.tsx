@@ -1,15 +1,17 @@
+import type { ComponentType } from 'react';
 import { Navigate, type RouteObject } from 'react-router';
-import { PublicOnly, RequireAuth, RequireRole, RoleHomeRedirect } from '@/auth/guards';
+import {
+  PublicOnly,
+  RequireAuth,
+  RequireRole,
+  RoleHomeRedirect,
+  VisitorsOnly,
+} from '@/auth/guards';
 import { AdminLayout } from '@/layouts/AdminLayout';
 import { CustomerLayout } from '@/layouts/CustomerLayout';
-import { PublicLayout } from '@/layouts/PublicLayout';
-import { AdminSettingsPage } from '@/pages/admin/AdminSettingsPage';
-import { AuditLogPage } from '@/pages/admin/AuditLogPage';
-import { OrganizationsPage } from '@/pages/admin/OrganizationsPage';
-import { UsersPage } from '@/pages/admin/UsersPage';
+import { CenteredCard, PublicLayout } from '@/layouts/PublicLayout';
 import { ActivityPage } from '@/pages/customer/ActivityPage';
 import { ApprovalsPage } from '@/pages/customer/ApprovalsPage';
-import { BudgetPage } from '@/pages/customer/BudgetPage';
 import { CampaignsPage } from '@/pages/customer/CampaignsPage';
 import { ConnectionsPage } from '@/pages/customer/ConnectionsPage';
 import { OverviewPage } from '@/pages/customer/OverviewPage';
@@ -22,28 +24,54 @@ import { LoginPage } from '@/pages/public/LoginPage';
 import { ResetPasswordPage } from '@/pages/public/ResetPasswordPage';
 import { SignUpPage } from '@/pages/public/SignUpPage';
 
+/** Loads a page's code the first time its route is opened. */
+function page<Name extends string>(
+  load: () => Promise<Record<Name, ComponentType>>,
+  name: Name,
+): () => Promise<{ Component: ComponentType }> {
+  return async () => ({ Component: (await load())[name] });
+}
+
 export const routes: RouteObject[] = [
   {
     element: <PublicLayout />,
     children: [
       {
-        // Signed-in users are redirected away from these.
-        element: <PublicOnly />,
+        element: <CenteredCard />,
         children: [
-          { path: '/login', element: <LoginPage /> },
-          { path: '/signup', element: <SignUpPage /> },
-          { path: '/forgot-password', element: <ForgotPasswordPage /> },
+          {
+            // Signed-in users are redirected away from these.
+            element: <PublicOnly />,
+            children: [
+              { path: '/login', element: <LoginPage /> },
+              { path: '/signup', element: <SignUpPage /> },
+              { path: '/forgot-password', element: <ForgotPasswordPage /> },
+            ],
+          },
+          // These establish or use a session, so they must work while signed in.
+          { path: '/auth/callback', element: <AuthCallbackPage /> },
+          { path: '/reset-password', element: <ResetPasswordPage /> },
         ],
       },
-      // These establish or use a session, so they must work while signed in.
-      { path: '/auth/callback', element: <AuthCallbackPage /> },
-      { path: '/reset-password', element: <ResetPasswordPage /> },
+      {
+        // The landing page. Someone signed in is sent on to /home instead.
+        element: <VisitorsOnly />,
+        children: [
+          { path: '/', lazy: page(() => import('@/pages/public/LandingPage'), 'LandingPage') },
+        ],
+      },
+      // Open to everyone, signed in or not.
+      { path: '/about', lazy: page(() => import('@/pages/public/AboutPage'), 'AboutPage') },
+      { path: '/privacy', lazy: page(() => import('@/pages/public/PrivacyPage'), 'PrivacyPage') },
+      { path: '/terms', lazy: page(() => import('@/pages/public/TermsPage'), 'TermsPage') },
+      { path: '/contact', lazy: page(() => import('@/pages/public/ContactPage'), 'ContactPage') },
+      { path: '*', element: <NotFoundPage /> },
     ],
   },
   {
     element: <RequireAuth />,
     children: [
-      { path: '/', element: <RoleHomeRedirect /> },
+      { path: '/home', element: <RoleHomeRedirect /> },
       {
         element: <RequireRole role="customer" />,
         children: [
@@ -53,7 +81,6 @@ export const routes: RouteObject[] = [
             children: [
               { index: true, element: <OverviewPage /> },
               { path: 'campaigns', element: <CampaignsPage /> },
-              { path: 'budget', element: <BudgetPage /> },
               { path: 'products', element: <ProductsPage /> },
               { path: 'connections', element: <ConnectionsPage /> },
               { path: 'approvals', element: <ApprovalsPage /> },
@@ -71,15 +98,23 @@ export const routes: RouteObject[] = [
             element: <AdminLayout />,
             children: [
               { index: true, element: <Navigate to="/admin/organizations" replace /> },
-              { path: 'organizations', element: <OrganizationsPage /> },
-              { path: 'users', element: <UsersPage /> },
-              { path: 'audit-log', element: <AuditLogPage /> },
-              { path: 'settings', element: <AdminSettingsPage /> },
+              {
+                path: 'organizations',
+                lazy: page(() => import('@/pages/admin/OrganizationsPage'), 'OrganizationsPage'),
+              },
+              { path: 'users', lazy: page(() => import('@/pages/admin/UsersPage'), 'UsersPage') },
+              {
+                path: 'audit-log',
+                lazy: page(() => import('@/pages/admin/AuditLogPage'), 'AuditLogPage'),
+              },
+              {
+                path: 'settings',
+                lazy: page(() => import('@/pages/admin/AdminSettingsPage'), 'AdminSettingsPage'),
+              },
             ],
           },
         ],
       },
     ],
   },
-  { path: '*', element: <NotFoundPage /> },
 ];

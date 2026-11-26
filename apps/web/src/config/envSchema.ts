@@ -29,6 +29,11 @@ export const webEnvSchema = z.object({
   VITE_API_URL: z
     .url({ error: 'must be a valid URL, e.g. http://localhost:4000' })
     .transform((url) => url.replace(/\/+$/, '')),
+  /** Shown on the Contact page and in the policies. Optional; empty counts as not set. */
+  VITE_SUPPORT_EMAIL: z.preprocess(
+    (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
+    z.email({ error: 'must be an email address, e.g. support@example.com' }).optional(),
+  ),
 });
 
 export type WebEnv = z.infer<typeof webEnvSchema>;

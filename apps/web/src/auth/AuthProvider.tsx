@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { queryClient } from '@/lib/queryClient';
 import { supabase } from '@/lib/supabase';
 import { AuthContext, type AuthContextValue, type AuthState } from './AuthContext';
@@ -6,6 +6,8 @@ import { AuthContext, type AuthContextValue, type AuthState } from './AuthContex
 /** Tracks the Supabase session and exposes it to the app. */
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<AuthState>({ status: 'loading', session: null });
+  /** Who the cached data belongs to; null while nobody is signed in. */
+  const cachedFor = useRef<string | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -14,8 +16,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const { data } = supabase.auth.onAuthStateChange((_event, session) => {
       if (!active) return;
       setState(session ? { status: 'signedIn', session } : { status: 'signedOut', session: null });
-      // Never show one user's cached data to the next person on this browser.
-      if (!session) queryClient.clear();
+      // Never show one user's cached data to the next person on this browser: clear it on
+      // sign-out, and when another account takes over without one (a magic link or a
+      // reset link for a different account opened in the same browser).
+      const userId = session?.user.id ?? null;
+      if (cachedFor.current !== null && cachedFor.current !== userId) queryClient.clear();
+      cachedFor.current = userId;
     });
 
     return () => {

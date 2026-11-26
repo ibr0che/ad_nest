@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { ActivityIcon } from 'lucide-react';
-import type { AuditLogEntry, Profile } from '@adnest/shared';
+import type { AuditAction, AuditLogEntry, Profile } from '@adnest/shared';
 import { Metric } from '@/components/glass/Metric';
 import { PageHeader } from '@/components/PageHeader';
 import { PAGE_SIZE, Pagination } from '@/components/Pagination';
@@ -16,13 +16,14 @@ import {
 import { useMemberNames, useOrgActivity } from '@/hooks/queries';
 import { formatDateTime } from '@/lib/format';
 
-const ACTION_LABELS: Record<string, string> = {
+const ACTION_LABELS: Record<AuditAction, string> = {
   'user.invited': 'Team member invited',
   'user.role_changed': 'Role changed',
   'user.org_role_changed': 'Team role changed',
   'user.disabled': 'Access disabled',
   'user.enabled': 'Access restored',
   'organization.created': 'Organization created',
+  'organization.deleted': 'Organization deleted',
   'budget.updated': 'Budget changed',
   'organization.renamed': 'Organization renamed',
   'user.removed_from_org': 'Team member removed',
@@ -38,6 +39,10 @@ const ACTION_LABELS: Record<string, string> = {
   'ai.suggestions_requested': 'AI suggestions requested',
   'ai.request_sent': 'Request sent to the AI',
 };
+
+/** The label for an action, or the raw name for one this version does not know yet. */
+const labelOf = (action: string): string =>
+  action in ACTION_LABELS ? ACTION_LABELS[action as AuditAction] : action;
 
 const PROVIDER_NAMES: Record<string, string> = { google_ads: 'Google Ads', shopify: 'Shopify' };
 
@@ -148,9 +153,7 @@ export function ActivityPage() {
                       <TableCell className="whitespace-nowrap tabular-nums">
                         {formatDateTime(entry.created_at)}
                       </TableCell>
-                      <TableCell className="font-medium">
-                        {ACTION_LABELS[entry.action] ?? entry.action}
-                      </TableCell>
+                      <TableCell className="font-medium">{labelOf(entry.action)}</TableCell>
                       <TableCell className="text-muted-foreground">
                         {describeEntry(entry, team)}
                       </TableCell>

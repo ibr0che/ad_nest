@@ -16,16 +16,15 @@ export function inputToMicros(text: string): number | null {
   return cents * MICROS_PER_CENT;
 }
 
-/** The value to put in an amount field: "1500.50", or "" when no limit is set. */
-export function microsToInput(micros: number | null): string {
-  if (micros === null) return '';
-  const cents = Math.round(micros / MICROS_PER_CENT);
-  return cents % 100 === 0 ? String(cents / 100) : (cents / 100).toFixed(2);
-}
+/** One formatter per currency: building one is slow, and this runs for every table cell. */
+const moneyFormats = new Map<string, Intl.NumberFormat>();
 
 /** "$1,500.00" */
 export function formatMoney(micros: number, currency: string): string {
-  return new Intl.NumberFormat(undefined, { style: 'currency', currency }).format(
-    micros / MICROS_PER_UNIT,
-  );
+  let format = moneyFormats.get(currency);
+  if (!format) {
+    format = new Intl.NumberFormat(undefined, { style: 'currency', currency });
+    moneyFormats.set(currency, format);
+  }
+  return format.format(micros / MICROS_PER_UNIT);
 }

@@ -15,6 +15,7 @@ const env = (extra: Record<string, string> = {}) =>
 const OLLAMA = { OLLAMA_MODEL: 'llama3.1:8b' };
 const ANTHROPIC = { ANTHROPIC_API_KEY: 'test-key' };
 const OPENAI = { OPENAI_MODEL: 'gpt-test', OPENAI_API_KEY: 'test-key' };
+const OPENROUTER = { OPENROUTER_API_KEY: 'or-test-key' };
 
 describe('createAiClientFromEnv', () => {
   it('switches AI off when no provider is configured', () => {
@@ -22,6 +23,7 @@ describe('createAiClientFromEnv', () => {
   });
 
   it.each([
+    ['openrouter', OPENROUTER, 'openai/gpt-oss-120b', false],
     ['ollama', OLLAMA, 'llama3.1:8b', true],
     ['anthropic', { ...ANTHROPIC, ANTHROPIC_MODEL: 'claude-test' }, 'claude-test', false],
     ['openai_compatible', OPENAI, 'gpt-test', false],
@@ -37,6 +39,24 @@ describe('createAiClientFromEnv', () => {
       'ollama',
     );
     expect(createAiClientFromEnv(env({ ...ANTHROPIC, ...OPENAI }))!.provider).toBe('anthropic');
+  });
+
+  it('uses OpenRouter ahead of a local model once its key is set', () => {
+    const client = createAiClientFromEnv(env({ ...OLLAMA, ...ANTHROPIC, ...OPENROUTER }))!;
+    expect(client.provider).toBe('openrouter');
+    expect(client.model).toBe('openai/gpt-oss-120b');
+  });
+
+  it('uses the OpenRouter model that is named', () => {
+    const client = createAiClientFromEnv(
+      env({ ...OPENROUTER, OPENROUTER_MODEL: 'openai/gpt-oss-20b' }),
+    )!;
+    expect(client.model).toBe('openai/gpt-oss-20b');
+  });
+
+  it('still uses the local model when AI_PROVIDER says so', () => {
+    const client = createAiClientFromEnv(env({ ...OLLAMA, ...OPENROUTER, AI_PROVIDER: 'ollama' }))!;
+    expect(client.provider).toBe('ollama');
   });
 
   it('uses the provider AI_PROVIDER names, whatever else is configured', () => {
@@ -74,7 +94,7 @@ describe('provider independence', () => {
       // The providers themselves, and the tests written for each one.
       .filter((file) => !file.startsWith('lib/ai/') && !file.startsWith('__tests__/'))
       .filter((file) =>
-        /from '[^']*(lib\/ai\/(?!index)|@anthropic-ai|\/ollama|\/openaiCompatible)/.test(
+        /from '[^']*(lib\/ai\/(?!index)|@anthropic-ai|\/ollama|\/openaiCompatible|\/openrouter)/.test(
           readFileSync(path.join(src, file), 'utf8'),
         ),
       );

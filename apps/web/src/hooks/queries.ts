@@ -1,4 +1,10 @@
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  keepPreviousData,
+  useMutation,
+  useQuery,
+  useQueryClient,
+  type QueryClient,
+} from '@tanstack/react-query';
 import type {
   AdminInviteUserInput,
   CreateApprovalInput,
@@ -7,7 +13,6 @@ import type {
   UpdateProfileInput,
   CreateOrganizationInput,
   InviteMemberInput,
-  UpdateBudgetSettingsInput,
   UpdateMemberInput,
   UpdateUserInput,
 } from '@adnest/shared';
@@ -15,11 +20,10 @@ import { api, type ApprovalListParams, type PageParams } from '@/lib/api';
 
 export const queryKeys = {
   me: (userId: string) => ['me', userId] as const,
-  org: ['org'] as const,
   orgMembers: (page: PageParams) => ['org', 'members', page] as const,
   orgActivity: (page: PageParams) => ['org', 'activity', page] as const,
-  orgBudget: ['org', 'budget'] as const,
   orgCampaigns: (page: PageParams) => ['org', 'campaigns', page] as const,
+  orgCampaignDetails: (id: string) => ['org', 'campaign-details', id] as const,
   orgApprovals: (params: ApprovalListParams) => ['org', 'approvals', params] as const,
   orgAiSuggestions: ['org', 'ai-suggestions'] as const,
   orgAiConversation: ['org', 'ai-conversation'] as const,
@@ -30,16 +34,30 @@ export const queryKeys = {
   adminAuditLog: (page: PageParams) => ['admin', 'audit-log', page] as const,
 };
 
+/** Queries under ['org'] that are costly or unrelated to most changes. */
+const ORG_ON_REQUEST = ['ai-suggestions', 'ai-conversation', 'campaign-details'] as const;
+
+/**
+ * Refetches the organization's lists after a change. The AI chat and an open campaign's
+ * live Google Ads figures are left alone unless the change names them in `also`.
+ */
+function refreshOrg(
+  client: QueryClient,
+  also: ReadonlyArray<(typeof ORG_ON_REQUEST)[number]> = [],
+) {
+  return client.invalidateQueries({
+    predicate: ({ queryKey }) =>
+      queryKey[0] === 'org' &&
+      !ORG_ON_REQUEST.some((key) => key === queryKey[1] && !also.includes(key)),
+  });
+}
+
 export function useMe(userId: string | undefined) {
   return useQuery({
     queryKey: queryKeys.me(userId ?? 'anonymous'),
     queryFn: api.getMe,
     enabled: Boolean(userId),
   });
-}
-
-export function useOrg() {
-  return useQuery({ queryKey: queryKeys.org, queryFn: api.getOrg });
 }
 
 export function useAdminOrganizations(page: PageParams) {
@@ -109,24 +127,25 @@ export function useOrgActivity(page: PageParams) {
   });
 }
 
-export function useBudget() {
-  return useQuery({ queryKey: queryKeys.orgBudget, queryFn: api.org.getBudget });
-}
-
-export function useUpdateBudget() {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: (input: UpdateBudgetSettingsInput) => api.org.updateBudget(input),
-    // Refreshes the budget and the activity log.
-    onSuccess: () => client.invalidateQueries({ queryKey: ['org'] }),
-  });
-}
-
-export function useCampaigns(page: PageParams) {
+export function useCampaigns(page: PageParams, { enabled = true }: { enabled?: boolean } = {}) {
   return useQuery({
     queryKey: queryKeys.orgCampaigns(page),
     queryFn: () => api.org.listCampaigns(page),
     placeholderData: keepPreviousData,
+    enabled,
+  });
+}
+
+/**
+ * One campaign with what Google Ads says about it right now. Each fetch asks Google, so
+ * the answer is kept for five minutes and only asked for while a campaign is open.
+ */
+export function useCampaignDetails(id: string | null) {
+  return useQuery({
+    queryKey: queryKeys.orgCampaignDetails(id ?? 'none'),
+    queryFn: () => api.org.getCampaignDetails(id!),
+    enabled: id !== null,
+    staleTime: 5 * 60 * 1000,
   });
 }
 
@@ -142,7 +161,7 @@ export function useCreateApproval() {
   const client = useQueryClient();
   return useMutation({
     mutationFn: (input: CreateApprovalInput) => api.org.createApproval(input),
-    onSuccess: () => client.invalidateQueries({ queryKey: ['org'] }),
+    onSuccess: () => refreshOrg(client),
   });
 }
 
@@ -159,7 +178,7 @@ export function useSuggestApprovals() {
   const client = useQueryClient();
   return useMutation({
     mutationFn: () => api.org.suggestApprovals(),
-    onSuccess: () => client.invalidateQueries({ queryKey: ['org'] }),
+    onSuccess: () => refreshOrg(client, ['ai-suggestions']),
   });
 }
 
@@ -177,7 +196,7 @@ export function useAskAi() {
   const client = useQueryClient();
   return useMutation({
     mutationFn: (message: string) => api.org.askAi(message),
-    onSuccess: () => client.invalidateQueries({ queryKey: ['org'] }),
+    onSuccess: () => refreshOrg(client, ['ai-conversation']),
   });
 }
 
@@ -187,7 +206,7 @@ export function useDecideApproval() {
     mutationFn: ({ id, input }: { id: string; input: DecideApprovalInput }) =>
       api.org.decideApproval(id, input),
     // Approving changes a campaign, so campaigns, approvals and activity all refresh.
-    onSuccess: () => client.invalidateQueries({ queryKey: ['org'] }),
+    onSuccess: () => refreshOrg(client, ['campaign-details']),
   });
 }
 
@@ -203,7 +222,7 @@ export function useSelectGoogleAdsAccount() {
   const client = useQueryClient();
   return useMutation({
     mutationFn: (customerId: string) => api.org.selectGoogleAdsAccount(customerId),
-    onSuccess: () => client.invalidateQueries({ queryKey: ['org'] }),
+    onSuccess: () => refreshOrg(client),
   });
 }
 
@@ -212,7 +231,7 @@ export function useSyncGoogleAds() {
   return useMutation({
     mutationFn: () => api.org.syncGoogleAds(),
     // Campaigns, the connection's last-synced time and the activity log all change.
-    onSuccess: () => client.invalidateQueries({ queryKey: ['org'] }),
+    onSuccess: () => refreshOrg(client, ['campaign-details']),
     // A failed sync can mark the connection as needing attention.
     onError: () => client.invalidateQueries({ queryKey: ['org', 'connections'] }),
   });
@@ -222,7 +241,7 @@ export function useDisconnectGoogleAds() {
   const client = useQueryClient();
   return useMutation({
     mutationFn: () => api.org.disconnectGoogleAds(),
-    onSuccess: () => client.invalidateQueries({ queryKey: ['org'] }),
+    onSuccess: () => refreshOrg(client),
   });
 }
 
@@ -235,7 +254,7 @@ export function useSyncShopify() {
   return useMutation({
     mutationFn: () => api.org.syncShopify(),
     // Products, the connection's last-synced time and the activity log all change.
-    onSuccess: () => client.invalidateQueries({ queryKey: ['org'] }),
+    onSuccess: () => refreshOrg(client),
     // A failed sync can mark the connection as needing attention.
     onError: () => client.invalidateQueries({ queryKey: ['org', 'connections'] }),
   });
@@ -245,7 +264,7 @@ export function useDisconnectShopify() {
   const client = useQueryClient();
   return useMutation({
     mutationFn: () => api.org.disconnectShopify(),
-    onSuccess: () => client.invalidateQueries({ queryKey: ['org'] }),
+    onSuccess: () => refreshOrg(client),
   });
 }
 
@@ -261,7 +280,7 @@ export function useRemoveMember() {
   const client = useQueryClient();
   return useMutation({
     mutationFn: (id: string) => api.org.removeMember(id),
-    onSuccess: () => client.invalidateQueries({ queryKey: ['org'] }),
+    onSuccess: () => refreshOrg(client),
   });
 }
 
@@ -282,7 +301,7 @@ export function useRenameOrganization() {
   return useMutation({
     mutationFn: (input: UpdateOrganizationInput) => api.updateOrg(input),
     onSuccess: () =>
-      Promise.all(['me', 'org'].map((key) => client.invalidateQueries({ queryKey: [key] }))),
+      Promise.all([client.invalidateQueries({ queryKey: ['me'] }), refreshOrg(client)]),
   });
 }
 
@@ -300,7 +319,7 @@ export function useInviteMember() {
   return useMutation({
     mutationFn: (input: InviteMemberInput) => api.org.inviteMember(input),
     // Refreshes the team list and the activity log; the organization itself is unchanged.
-    onSuccess: () => client.invalidateQueries({ queryKey: ['org'] }),
+    onSuccess: () => refreshOrg(client),
   });
 }
 
@@ -311,7 +330,7 @@ export function useUpdateMember() {
       api.org.updateMember(id, input),
     onSuccess: () =>
       Promise.all([
-        client.invalidateQueries({ queryKey: ['org'] }),
+        refreshOrg(client),
         // The caller's own org role may have changed, which is part of /me.
         client.invalidateQueries({ queryKey: ['me'] }),
       ]),

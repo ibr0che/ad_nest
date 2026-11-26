@@ -56,13 +56,19 @@ const envSchema = z.object({
   ),
   /**
    * Which model provider answers AI requests. Optional: when not set, the first provider
-   * below whose settings are filled in is used (Ollama, then Anthropic, then
-   * OpenAI-compatible). The list of providers lives in lib/ai/index.ts.
+   * below whose settings are filled in is used (OpenRouter, then Ollama, then Anthropic,
+   * then OpenAI-compatible). The list of providers lives in lib/ai/index.ts.
    */
   AI_PROVIDER: z.preprocess(
     (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
-    z.enum(['ollama', 'anthropic', 'openai_compatible']).optional(),
+    z.enum(['openrouter', 'ollama', 'anthropic', 'openai_compatible']).optional(),
   ),
+  /**
+   * OpenRouter API key. OPENROUTER_MODEL is optional; the default (openai/gpt-oss-120b) is
+   * set in lib/ai/openrouter.ts.
+   */
+  OPENROUTER_API_KEY: optionalString,
+  OPENROUTER_MODEL: optionalString,
   /**
    * Anthropic API key for AI suggestions. ANTHROPIC_MODEL is optional; the default is set
    * in lib/ai/anthropic.ts.

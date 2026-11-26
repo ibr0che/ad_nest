@@ -83,6 +83,16 @@ export function RoleHomeRedirect() {
   return <Navigate to={homePathFor(user.role)} replace />;
 }
 
+/** For the landing page: someone already signed in goes straight to their own home. */
+export function VisitorsOnly() {
+  const auth = useAuth();
+  // Nothing for the moment it takes to learn whether a session exists: no flash of the
+  // landing page for someone who is about to be sent into the app.
+  if (auth.status === 'loading') return null;
+  if (auth.status === 'signedIn') return <Navigate to="/home" replace />;
+  return <Outlet />;
+}
+
 /** For login-type pages: signed-in users are sent into the app instead. */
 export function PublicOnly() {
   const auth = useAuth();

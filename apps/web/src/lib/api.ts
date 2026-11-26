@@ -6,6 +6,7 @@ import {
   aiSuggestionStatusSchema,
   aiSuggestionsResponseSchema,
   approvalRequestSchema,
+  campaignDetailsSchema,
   campaignSchema,
   connectionSchema,
   connectionsResponseSchema,
@@ -14,7 +15,6 @@ import {
   syncResponseSchema,
   sampleCampaignsResponseSchema,
   auditLogEntrySchema,
-  budgetSettingsSchema,
   listResponseSchema,
   meResponseSchema,
   organizationSchema,
@@ -26,7 +26,6 @@ import {
   type UpdateProfileInput,
   type CreateOrganizationInput,
   type InviteMemberInput,
-  type UpdateBudgetSettingsInput,
   type UpdateMemberInput,
   type UpdateUserInput,
 } from '@adnest/shared';
@@ -144,6 +143,8 @@ export function createApiClient(options: {
         requestEmpty(`/org/members/${encodeURIComponent(id)}`, { method: 'DELETE' }),
       listCampaigns: (page: PageParams) =>
         request('/org/campaigns', listResponseSchema(campaignSchema), { query: page }),
+      getCampaignDetails: (id: string) =>
+        request(`/org/campaigns/${encodeURIComponent(id)}/details`, campaignDetailsSchema),
       listApprovals: (params: ApprovalListParams) =>
         request('/org/approvals', listResponseSchema(approvalRequestSchema), { query: params }),
       createApproval: (input: CreateApprovalInput) =>
@@ -185,9 +186,6 @@ export function createApiClient(options: {
       syncGoogleAds: () =>
         request('/org/connections/google_ads/sync', syncResponseSchema, { method: 'POST' }),
       disconnectGoogleAds: () => requestEmpty('/org/connections/google_ads', { method: 'DELETE' }),
-      getBudget: () => request('/org/budget', budgetSettingsSchema),
-      updateBudget: (input: UpdateBudgetSettingsInput) =>
-        request('/org/budget', budgetSettingsSchema, { method: 'PUT', body: input }),
     },
     admin: {
       listOrganizations: (page: PageParams) =>

@@ -26,6 +26,10 @@ export function ForgotPasswordPage() {
       setFormError('Too many attempts. Wait a minute and try again.');
       return;
     }
+    if (error && (error.status === undefined || error.status === 0 || error.status >= 500)) {
+      setFormError('The email could not be sent. Check your connection and try again.');
+      return;
+    }
     // Same message whether or not the account exists, so emails cannot be probed.
     setSentTo(email);
   });
@@ -33,7 +37,9 @@ export function ForgotPasswordPage() {
   return (
     <Card>
       <CardHeader>
-        <CardTitle className="text-xl">Reset your password</CardTitle>
+        <CardTitle as="h1" className="text-xl">
+          Reset your password
+        </CardTitle>
         <CardDescription>We will email you a link to choose a new password.</CardDescription>
       </CardHeader>
       <CardContent>

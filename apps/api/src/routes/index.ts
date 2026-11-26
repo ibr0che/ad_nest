@@ -57,8 +57,12 @@ export function createV1Router({
     approvals: createApprovalService(
       repos,
       googleAdsSync ? { google_ads: googleAdsSync.pushCampaignChange } : {},
+      googleAdsSync ? { google_ads: googleAdsSync.pushKeywordChange } : {},
     ),
-    aiSuggestions: createAiSuggestionService(repos, ai),
+    aiSuggestions: createAiSuggestionService(repos, {
+      ...ai,
+      keywords: googleAdsSync?.keywordContext,
+    }),
     googleAdsSync,
     connections: createConnectionService(repos, [
       ...(googleAdsConnect ? (['google_ads'] as const) : []),
@@ -117,6 +121,7 @@ export function createV1Router({
   router.put('/org/budget', me.updateBudget);
   router.get('/org/campaigns', me.listCampaigns);
   router.get('/org/campaigns/:id', me.getCampaign);
+  router.get('/org/campaigns/:id/details', me.getCampaignDetails);
   router.get('/org/approvals', me.listApprovals);
   router.post('/org/approvals', me.createApproval);
   router.get('/org/approvals/suggest', me.getSuggestionStatus);

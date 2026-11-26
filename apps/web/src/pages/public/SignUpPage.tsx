@@ -43,7 +43,9 @@ export function SignUpPage() {
     return (
       <Card>
         <CardHeader>
-          <CardTitle className="text-xl">Check your email</CardTitle>
+          <CardTitle as="h1" className="text-xl">
+            Check your email
+          </CardTitle>
           <CardDescription>One more step to finish creating your account.</CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
@@ -61,7 +63,9 @@ export function SignUpPage() {
   return (
     <Card>
       <CardHeader>
-        <CardTitle className="text-xl">Create your account</CardTitle>
+        <CardTitle as="h1" className="text-xl">
+          Create your account
+        </CardTitle>
         <CardDescription>Set up AdNest for your company.</CardDescription>
       </CardHeader>
       <CardContent>
@@ -103,6 +107,17 @@ export function SignUpPage() {
           <Button type="submit" className="w-full" disabled={form.formState.isSubmitting}>
             {form.formState.isSubmitting ? 'Creating account…' : 'Create account'}
           </Button>
+          <p className="text-center text-sm text-muted-foreground">
+            By creating an account you agree to the{' '}
+            <Link to="/terms" className="underline">
+              Terms
+            </Link>{' '}
+            and the{' '}
+            <Link to="/privacy" className="underline">
+              Privacy Policy
+            </Link>
+            .
+          </p>
           <p className="text-center text-sm text-muted-foreground">
             Already have an account?{' '}
             <Link to="/login" className="underline underline-offset-4">

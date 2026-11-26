@@ -79,7 +79,10 @@ describe('POST /org/approvals/ask', () => {
     const res = await ask('  lower the Summer sale budget by 10%  ');
 
     expect(res.status).toBe(200);
-    expect(res.body.answer).toBe('I proposed lowering the Summer sale budget to $108.');
+    // Written by code from what was really queued, not the model's own sentence.
+    expect(res.body.answer).toBe(
+      'Nothing has changed yet. Waiting for your approval:\n- Change the daily budget of Summer sale from $120.00 to $108.00',
+    );
     expect(res.body.skipped).toEqual([]);
     expect(res.body.created).toEqual([
       expect.objectContaining({
@@ -136,6 +139,10 @@ describe('POST /org/approvals/ask', () => {
     expect(res.body.created).toEqual([]);
     expect(res.body.skipped).toHaveLength(1);
     expect(res.body.skipped[0].campaign_name).toBe('Brand search');
+    // The model said 'Done.'; the owner is told what really happened.
+    expect(res.body.answer).toMatch(
+      /^Nothing was changed, and nothing was added for your approval/,
+    );
     expect(ctx.campaigns.get(brand.id)!.daily_budget_micros).toBe(50_000_000);
   });
 
@@ -177,7 +184,8 @@ describe('POST /org/approvals/ask', () => {
         output_tokens: 120,
         proposals_created: 1,
         proposals_skipped: 0,
-        summary: 'Paused, pending your approval.',
+        summary:
+          'Nothing has changed yet. Waiting for your approval:\n- Pause the campaign Summer sale',
         skipped: [],
         error: null,
       },

@@ -1,3 +1,12 @@
+import type { CampaignStatus } from '@adnest/shared';
+
+/** A campaign's status in the words the pages use. */
+export const CAMPAIGN_STATUS_LABELS: Record<CampaignStatus, string> = {
+  enabled: 'Running',
+  paused: 'Paused',
+  removed: 'Removed',
+};
+
 const dateTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 const dateOnly = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
 

@@ -126,7 +126,19 @@ describe('createOpenAiCompatibleClient', () => {
     const item = (root.properties as { proposals: { items: Record<string, unknown> } }).proposals
       .items;
     expect(item.additionalProperties).toBe(false);
-    expect(item.required).toEqual(['campaign_id', 'action', 'daily_budget', 'reason']);
+    expect(item.required).toEqual([
+      'campaign_id',
+      'action',
+      'daily_budget',
+      'keyword_id',
+      'ad_group_id',
+      'keyword_text',
+      'match_type',
+      'cpc_bid',
+      'reason',
+    ]);
+    // Strict mode does not accept the `default` keyword.
+    expect(sent).not.toContain('"default"');
   });
 
   it('reads an answer wrapped in a Markdown code fence', async () => {

@@ -42,7 +42,9 @@ export function AuthCallbackPage() {
   return (
     <Card>
       <CardHeader>
-        <CardTitle className="text-xl">This link did not work</CardTitle>
+        <CardTitle as="h1" className="text-xl">
+          This link did not work
+        </CardTitle>
         <CardDescription>
           {linkError ?? 'The sign-in link is invalid or has expired. Links can only be used once.'}
         </CardDescription>

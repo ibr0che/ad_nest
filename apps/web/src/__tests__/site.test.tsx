@@ -1,0 +1,286 @@
+import { QueryClientProvider } from '@tanstack/react-query';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import type { Session } from '@supabase/supabase-js';
+import { createMemoryRouter, RouterProvider } from 'react-router';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { AuthContext, type AuthContextValue } from '@/auth/AuthContext';
+import { AuthProvider } from '@/auth/AuthProvider';
+import { VisitorsOnly } from '@/auth/guards';
+import { ThemeProvider } from '@/components/theme-provider';
+import { CenteredCard, PublicLayout } from '@/layouts/PublicLayout';
+import { queryClient } from '@/lib/queryClient';
+import { NotFoundPage } from '@/pages/NotFoundPage';
+import { AboutPage } from '@/pages/public/AboutPage';
+import { ContactPage } from '@/pages/public/ContactPage';
+import { ForgotPasswordPage } from '@/pages/public/ForgotPasswordPage';
+import { LandingPage } from '@/pages/public/LandingPage';
+import { PrivacyPage } from '@/pages/public/PrivacyPage';
+import { TermsPage } from '@/pages/public/TermsPage';
+import { routes } from '@/routes';
+
+type AuthListener = (event: string, session: Session | null) => void;
+const supabaseAuth = vi.hoisted(() => ({
+  listener: null as AuthListener | null,
+  resetPasswordForEmail: vi.fn(),
+  signOut: vi.fn(),
+}));
+
+vi.mock('@/lib/supabase', () => ({
+  supabase: {
+    auth: {
+      onAuthStateChange: (listener: AuthListener) => {
+        supabaseAuth.listener = listener;
+        return { data: { subscription: { unsubscribe: () => {} } } };
+      },
+      resetPasswordForEmail: supabaseAuth.resetPasswordForEmail,
+      signOut: supabaseAuth.signOut,
+    },
+  },
+}));
+
+const signedOut: AuthContextValue = { status: 'signedOut', session: null, signOut: async () => {} };
+const signedIn: AuthContextValue = {
+  status: 'signedIn',
+  session: { user: { id: 'user-1' } } as Session,
+  signOut: async () => {},
+};
+
+function renderSite(path: string, auth: AuthContextValue = signedOut) {
+  const router = createMemoryRouter(
+    [
+      {
+        element: <PublicLayout />,
+        children: [
+          {
+            element: <CenteredCard />,
+            children: [{ path: '/forgot-password', element: <ForgotPasswordPage /> }],
+          },
+          { element: <VisitorsOnly />, children: [{ path: '/', element: <LandingPage /> }] },
+          { path: '/home', element: <p>app home</p> },
+          { path: '/about', element: <AboutPage /> },
+          { path: '/privacy', element: <PrivacyPage /> },
+          { path: '/terms', element: <TermsPage /> },
+          { path: '/contact', element: <ContactPage /> },
+          { path: '*', element: <NotFoundPage /> },
+        ],
+      },
+    ],
+    { initialEntries: [path] },
+  );
+  return render(
+    <ThemeProvider>
+      <AuthContext.Provider value={auth}>
+        <RouterProvider router={router} />
+      </AuthContext.Provider>
+    </ThemeProvider>,
+  );
+}
+
+beforeEach(() => {
+  // jsdom has no matchMedia; the theme provider asks it for the system colour scheme.
+  vi.stubGlobal(
+    'matchMedia',
+    vi.fn((query: string) => ({
+      matches: false,
+      media: query,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    })),
+  );
+  supabaseAuth.resetPasswordForEmail.mockReset();
+  document.title = 'AdNest';
+});
+
+describe('the public site', () => {
+  it('frames every page with a header, the page, and a footer linking the policies', () => {
+    renderSite('/about');
+
+    const header = screen.getByRole('banner');
+    expect(within(header).getByRole('link', { name: 'AdNest' })).toHaveAttribute('href', '/');
+    expect(within(header).getByRole('link', { name: 'Sign in' })).toHaveAttribute('href', '/login');
+    expect(within(header).getByRole('link', { name: 'Get started' })).toHaveAttribute(
+      'href',
+      '/signup',
+    );
+    expect(screen.getByRole('main')).toContainElement(
+      screen.getByRole('heading', { level: 1, name: 'About AdNest' }),
+    );
+    const footer = screen.getByRole('contentinfo');
+    expect(
+      within(footer)
+        .getAllByRole('link')
+        .map((link) => [link.textContent, link.getAttribute('href')]),
+    ).toEqual([
+      ['About', '/about'],
+      ['Privacy', '/privacy'],
+      ['Terms', '/terms'],
+      ['Contact', '/contact'],
+    ]);
+    expect(footer).toHaveTextContent(`© ${new Date().getFullYear()} AdNest`);
+  });
+
+  it('offers the way back into the app to someone who is signed in', () => {
+    renderSite('/privacy', signedIn);
+
+    const header = screen.getByRole('banner');
+    expect(within(header).getByRole('link', { name: 'Open the app' })).toHaveAttribute(
+      'href',
+      '/home',
+    );
+    expect(within(header).queryByRole('link', { name: 'Sign in' })).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ['/privacy', 'Privacy Policy', 'What we collect'],
+    ['/terms', 'Terms of Service', 'Your advertising and your money'],
+    ['/contact', 'Contact', 'Support'],
+  ])('%s has one h1, sections under it, and names itself in the tab', (path, title, section) => {
+    renderSite(path);
+
+    expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
+    expect(screen.getByRole('heading', { level: 1, name: title })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 2, name: section })).toBeInTheDocument();
+    expect(document.title).toBe(`${title} · AdNest`);
+  });
+
+  it('dates the policies and makes the Google data commitment', () => {
+    renderSite('/privacy');
+
+    expect(screen.getByText(/^Last updated /)).toBeInTheDocument();
+    expect(
+      screen.getByRole('link', { name: 'Google API Services User Data Policy' }),
+    ).toHaveAttribute('href', 'https://developers.google.com/terms/api-services-user-data-policy');
+    expect(screen.getByText(/Limited Use requirements/)).toBeInTheDocument();
+  });
+
+  it('says plainly that no contact address is published yet, and invents none', () => {
+    renderSite('/contact');
+
+    expect(screen.getAllByText(/not yet available/).length).toBeGreaterThan(0);
+    expect(document.querySelector('a[href^="mailto:"]')).toBeNull();
+  });
+
+  it('shows "page not found" inside the same frame', () => {
+    renderSite('/no-such-page');
+
+    expect(screen.getByRole('heading', { level: 1, name: 'Page not found' })).toBeInTheDocument();
+    expect(screen.getByRole('contentinfo')).toBeInTheDocument();
+    expect(document.title).toBe('Page not found · AdNest');
+  });
+
+  it('has a route for every page the footer links to', () => {
+    const paths = JSON.stringify(routes);
+    for (const path of ['/about', '/privacy', '/terms', '/contact']) {
+      expect(paths).toContain(`"${path}"`);
+    }
+  });
+});
+
+describe('the landing page', () => {
+  const loading: AuthContextValue = { status: 'loading', session: null, signOut: async () => {} };
+
+  it('tells a visitor what AdNest is and offers the two ways in', () => {
+    renderSite('/');
+
+    expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/asks before it acts/);
+    const main = screen.getByRole('main');
+    expect(
+      within(main)
+        .getAllByRole('link', { name: 'Get started' })
+        .map((link) => link.getAttribute('href')),
+    ).toEqual(['/signup', '/signup']);
+    expect(within(main).getByRole('link', { name: 'Sign in' })).toHaveAttribute('href', '/login');
+    for (const section of ['How it works', 'You stay in control', 'Common questions']) {
+      expect(screen.getByRole('heading', { level: 2, name: section })).toBeInTheDocument();
+    }
+    expect(document.title).toBe('AI-assisted Google Ads for small businesses · AdNest');
+  });
+
+  it('labels its sample suggestion as an example, with nothing to press', () => {
+    renderSite('/');
+
+    const example = screen.getByLabelText('Example of a suggestion');
+    expect(within(example).getByText('Example')).toBeInTheDocument();
+    expect(within(example).queryByRole('button')).not.toBeInTheDocument();
+  });
+
+  it('sends someone who is signed in straight to their app', async () => {
+    renderSite('/', signedIn);
+
+    expect(await screen.findByText('app home')).toBeInTheDocument();
+    expect(screen.queryByText(/asks before it acts/)).not.toBeInTheDocument();
+  });
+
+  it('shows neither page while it is still finding out who is there', () => {
+    renderSite('/', loading);
+
+    expect(screen.queryByText(/asks before it acts/)).not.toBeInTheDocument();
+    expect(screen.queryByText('app home')).not.toBeInTheDocument();
+  });
+
+  it('is the route at /, with the app home behind sign-in at /home', () => {
+    const paths = JSON.stringify(routes);
+    expect(paths).toContain('"/"');
+    expect(paths).toContain('"/home"');
+  });
+});
+
+describe('asking for a password reset', () => {
+  const submit = async () => {
+    renderSite('/forgot-password');
+    expect(screen.getByRole('heading', { level: 1, name: 'Reset your password' })).toBeVisible();
+    fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'me@example.com' } });
+    fireEvent.click(screen.getByRole('button', { name: /send/i }));
+    await waitFor(() => expect(supabaseAuth.resetPasswordForEmail).toHaveBeenCalledTimes(1));
+  };
+
+  it('does not claim an email is on its way when the request never arrived', async () => {
+    supabaseAuth.resetPasswordForEmail.mockResolvedValue({
+      error: { status: 0, message: 'Failed to fetch' },
+    });
+    await submit();
+
+    expect(await screen.findByText(/could not be sent/)).toBeInTheDocument();
+    expect(screen.queryByText(/me@example.com/)).not.toBeInTheDocument();
+  });
+
+  it('gives the same neutral answer whether or not the account exists', async () => {
+    supabaseAuth.resetPasswordForEmail.mockResolvedValue({
+      error: { status: 400, message: 'User not found' },
+    });
+    await submit();
+
+    expect(await screen.findByText(/me@example.com/)).toBeInTheDocument();
+    expect(screen.queryByText(/could not be sent/)).not.toBeInTheDocument();
+  });
+});
+
+describe('AuthProvider', () => {
+  const session = (userId: string) => ({ user: { id: userId } }) as Session;
+  const emit = (event: string, next: Session | null) =>
+    act(() => supabaseAuth.listener!(event, next));
+
+  it('drops cached data when the account changes, and keeps it when it does not', () => {
+    const clear = vi.spyOn(queryClient, 'clear');
+    render(
+      <QueryClientProvider client={queryClient}>
+        <AuthProvider>
+          <p>app</p>
+        </AuthProvider>
+      </QueryClientProvider>,
+    );
+
+    emit('INITIAL_SESSION', session('user-1'));
+    emit('TOKEN_REFRESHED', session('user-1'));
+    expect(clear).not.toHaveBeenCalled();
+
+    // Another account's magic link opened in the same browser: no sign-out in between.
+    emit('SIGNED_IN', session('user-2'));
+    expect(clear).toHaveBeenCalledTimes(1);
+
+    emit('SIGNED_OUT', null);
+    expect(clear).toHaveBeenCalledTimes(2);
+    clear.mockRestore();
+  });
+});

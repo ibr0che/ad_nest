@@ -20,7 +20,9 @@ export function ResetPasswordPage() {
     return (
       <Card>
         <CardHeader>
-          <CardTitle className="text-xl">This link did not work</CardTitle>
+          <CardTitle as="h1" className="text-xl">
+            This link did not work
+          </CardTitle>
           <CardDescription>
             The reset link is invalid or has expired. Request a new one to continue.
           </CardDescription>
@@ -37,7 +39,9 @@ export function ResetPasswordPage() {
   return (
     <Card>
       <CardHeader>
-        <CardTitle className="text-xl">Choose a new password</CardTitle>
+        <CardTitle as="h1" className="text-xl">
+          Choose a new password
+        </CardTitle>
         <CardDescription>Signed in as {auth.session.user.email}.</CardDescription>
       </CardHeader>
       <CardContent>

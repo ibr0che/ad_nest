@@ -7,7 +7,14 @@ export const APPROVAL_STATUSES = ['pending', 'approved', 'rejected'] as const;
 export const approvalStatusSchema = z.enum(APPROVAL_STATUSES);
 export type ApprovalStatus = z.infer<typeof approvalStatusSchema>;
 
-export const APPROVAL_KINDS = ['campaign.set_daily_budget', 'campaign.set_status'] as const;
+export const APPROVAL_KINDS = [
+  'campaign.set_daily_budget',
+  'campaign.set_status',
+  'keyword.set_status',
+  'keyword.set_bid',
+  'keyword.add',
+  'keyword.add_negative',
+] as const;
 export const approvalKindSchema = z.enum(APPROVAL_KINDS);
 export type ApprovalKind = z.infer<typeof approvalKindSchema>;
 
@@ -26,6 +33,24 @@ export const approvalEvidenceItemSchema = z.object({
 });
 export type ApprovalEvidenceItem = z.infer<typeof approvalEvidenceItemSchema>;
 
+export const KEYWORD_MATCH_TYPES = ['exact', 'phrase', 'broad'] as const;
+export const keywordMatchTypeSchema = z.enum(KEYWORD_MATCH_TYPES);
+export type KeywordMatchType = z.infer<typeof keywordMatchTypeSchema>;
+
+/**
+ * The keyword a keyword change is about. An existing keyword has all three ids; a keyword
+ * to be added has no criterion id yet; a negative keyword belongs to the campaign, so it
+ * has no ad group either.
+ */
+export const approvalKeywordSchema = z.object({
+  ad_group_id: z.string().nullable(),
+  ad_group_name: z.string().nullable(),
+  criterion_id: z.string().nullable(),
+  text: z.string(),
+  match_type: keywordMatchTypeSchema,
+});
+export type ApprovalKeyword = z.infer<typeof approvalKeywordSchema>;
+
 /** The statuses a change may ask for. Removing a campaign is not something to propose. */
 const proposableStatusSchema = z.enum(['enabled', 'paused']);
 
@@ -39,16 +64,25 @@ export const approvalRequestSchema = z.object({
   campaign_id: uuidSchema.nullable(),
   campaign_name: z.string(),
   kind: approvalKindSchema,
-  /** The change itself: one of the two fields, matching `kind`. */
+  /**
+   * The change itself, matching `kind`. A campaign change has `daily_budget_micros` or
+   * `status`. A keyword change always has `keyword`, plus `status` (pause / resume) or
+   * `cpc_bid_micros` (bid); adding a keyword or a negative keyword has `keyword` alone.
+   */
   proposed: z.object({
     daily_budget_micros: z.number().int().optional(),
     status: proposableStatusSchema.optional(),
+    cpc_bid_micros: z.number().int().optional(),
+    keyword: approvalKeywordSchema.optional(),
   }),
   /** The campaign's values when the change was proposed. */
   previous: z.object({
     daily_budget_micros: z.number().int().nullable(),
     status: campaignStatusSchema,
     currency: currencyCodeSchema,
+    /** For a change to an existing keyword: the keyword's own values at the time. */
+    keyword_status: proposableStatusSchema.optional(),
+    cpc_bid_micros: z.number().int().nullable().optional(),
   }),
   /** The proposer's note. For an AI suggestion: the request the owner typed, if any. */
   note: z.string().nullable(),

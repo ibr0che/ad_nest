@@ -3,6 +3,7 @@ import { createAnthropicClient } from './anthropic';
 import type { AiClient } from './client';
 import { createOllamaClient } from './ollama';
 import { createOpenAiCompatibleClient } from './openaiCompatible';
+import { createOpenRouterClient } from './openrouter';
 
 export * from './client';
 
@@ -20,6 +21,13 @@ export * from './client';
  * is not set, the first configured provider in this order is used.
  */
 const PROVIDERS: Array<{ id: Env['AI_PROVIDER'] & string; create(env: Env): AiClient | null }> = [
+  {
+    id: 'openrouter',
+    create: (env) =>
+      env.OPENROUTER_API_KEY
+        ? createOpenRouterClient({ apiKey: env.OPENROUTER_API_KEY, model: env.OPENROUTER_MODEL })
+        : null,
+  },
   {
     id: 'ollama',
     create: (env) =>

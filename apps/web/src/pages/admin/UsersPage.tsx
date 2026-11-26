@@ -96,7 +96,7 @@ export function UsersPage() {
   const users = useAdminUsers({ limit: PAGE_SIZE, offset });
   // A wider, unpaginated pull just for the summary tiles, so "Admins" reflects every user
   // rather than only whichever page the table happens to be showing.
-  const userStats = useAdminUsers({ limit: 500, offset: 0 });
+  const userStats = useAdminUsers({ limit: 100, offset: 0 });
   // Used only to show organization names; the table still works if this fails.
   const organizations = useAdminOrganizations({ limit: 100, offset: 0 });
   const updateUser = useUpdateUser();

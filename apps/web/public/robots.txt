@@ -1,0 +1,7 @@
+# The app and admin areas are private; the public pages may be indexed.
+User-agent: *
+Disallow: /app
+Disallow: /admin
+Disallow: /auth/
+Disallow: /reset-password
+Allow: /

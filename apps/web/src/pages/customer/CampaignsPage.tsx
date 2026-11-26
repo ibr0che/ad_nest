@@ -5,6 +5,7 @@ import { useForm, useWatch } from 'react-hook-form';
 import { Link } from 'react-router';
 import { toast } from 'sonner';
 import { SAMPLE_CAMPAIGN_SOURCE, type Campaign, type CreateApprovalInput } from '@adnest/shared';
+import { CampaignDetailsSheet } from '@/components/CampaignDetailsSheet';
 import { FormError, FormField } from '@/components/FormField';
 import { Metric } from '@/components/glass/Metric';
 import { PageHeader } from '@/components/PageHeader';
@@ -23,16 +24,15 @@ import {
 } from '@/components/ui/table';
 import { useCampaigns, useCreateApproval } from '@/hooks/queries';
 import { proposeChangeSchema, type ProposeChangeValues } from '@/lib/formSchemas';
-import { errorMessage } from '@/lib/format';
+import { CAMPAIGN_STATUS_LABELS, errorMessage } from '@/lib/format';
 import { formatMoney, inputToMicros } from '@/lib/money';
 
-const STATUS_LABELS: Record<Campaign['status'], string> = {
-  enabled: 'Running',
-  paused: 'Paused',
-  removed: 'Removed',
-};
-
 const number = new Intl.NumberFormat();
+/** The most rows the API returns at once. */
+const ALL_LIMIT = 100;
+
+/** Brings a form that opens below a long table into view. */
+const reveal = (node: HTMLElement | null) => node?.scrollIntoView?.({ block: 'nearest' });
 
 /** Any member can propose a change; nothing happens to the campaign until an owner approves. */
 function ProposeChangeCard({ campaign, onDone }: { campaign: Campaign; onDone: () => void }) {
@@ -67,7 +67,7 @@ function ProposeChangeCard({ campaign, onDone }: { campaign: Campaign; onDone: (
   });
 
   return (
-    <Card className="mt-6 max-w-2xl">
+    <Card ref={reveal} className="mt-6 max-w-2xl">
       <CardHeader>
         <CardTitle>Propose a change to {campaign.name}</CardTitle>
         <CardDescription>
@@ -82,6 +82,7 @@ function ProposeChangeCard({ campaign, onDone }: { campaign: Campaign; onDone: (
               <input
                 type="radio"
                 value="budget"
+                autoFocus
                 className="size-4 accent-primary"
                 {...form.register('change')}
               />
@@ -131,11 +132,15 @@ function ProposeChangeCard({ campaign, onDone }: { campaign: Campaign; onDone: (
 
 export function CampaignsPage() {
   const [offset, setOffset] = useState(0);
-  const [proposing, setProposing] = useState<Campaign | null>(null);
-  const campaigns = useCampaigns({ limit: PAGE_SIZE, offset });
-  // A wider, unpaginated pull just for the summary tiles, so they reflect every campaign
-  // rather than only whichever page the table happens to be showing.
-  const summary = useCampaigns({ limit: 200, offset: 0 });
+  const [proposingId, setProposingId] = useState<string | null>(null);
+  const [viewing, setViewing] = useState<Campaign | null>(null);
+  // One request feeds both the tiles and the table while every campaign fits in it. Only an
+  // organization with more than that pages through the API, and its tiles then cover the
+  // first hundred.
+  const summary = useCampaigns({ limit: ALL_LIMIT, offset: 0 });
+  const fitsInOne = !summary.data || summary.data.total <= ALL_LIMIT;
+  const paged = useCampaigns({ limit: PAGE_SIZE, offset }, { enabled: !fitsInOne });
+  const campaigns = fitsInOne ? summary : paged;
   const summaryCampaigns = summary.data?.data.filter((c) => c.status !== 'removed') ?? [];
   const totalSpend = summaryCampaigns.reduce((sum, c) => sum + c.spend_month_micros, 0);
   const totalClicks = summaryCampaigns.reduce((sum, c) => sum + c.clicks_month, 0);
@@ -171,8 +176,11 @@ export function CampaignsPage() {
         </div>
       ) : null}
       <DataState query={campaigns}>
-        {(page) =>
-          page.data.length === 0 ? (
+        {(page) => {
+          const rows = fitsInOne ? page.data.slice(offset, offset + PAGE_SIZE) : page.data;
+          // Looked up on every render, so the form always sees the campaign's current status.
+          const proposing = page.data.find((campaign) => campaign.id === proposingId);
+          return page.data.length === 0 ? (
             <EmptyState
               icon={<MegaphoneIcon className="size-8 text-muted-foreground" aria-hidden />}
               title="No campaigns yet"
@@ -195,11 +203,11 @@ export function CampaignsPage() {
                       <TableHead className="text-right">Spend this month</TableHead>
                       <TableHead className="text-right">Clicks</TableHead>
                       <TableHead className="text-right">Conversions</TableHead>
-                      <TableHead className="text-right">Change</TableHead>
+                      <TableHead className="text-right">Actions</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {page.data.map((campaign) => (
+                    {rows.map((campaign) => (
                       <TableRow key={campaign.id}>
                         <TableCell className="font-medium">
                           {campaign.name}
@@ -211,7 +219,7 @@ export function CampaignsPage() {
                         </TableCell>
                         <TableCell>
                           <Badge variant={campaign.status === 'enabled' ? 'default' : 'secondary'}>
-                            {STATUS_LABELS[campaign.status]}
+                            {CAMPAIGN_STATUS_LABELS[campaign.status]}
                           </Badge>
                         </TableCell>
                         <TableCell className="text-right tabular-nums">
@@ -228,13 +236,21 @@ export function CampaignsPage() {
                         <TableCell className="text-right tabular-nums">
                           {number.format(campaign.conversions_month)}
                         </TableCell>
-                        <TableCell className="text-right">
+                        <TableCell className="space-x-2 text-right whitespace-nowrap">
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            aria-label={`View details of ${campaign.name}`}
+                            onClick={() => setViewing(campaign)}
+                          >
+                            Details
+                          </Button>
                           <Button
                             variant="outline"
                             size="sm"
                             disabled={campaign.status === 'removed'}
                             aria-label={`Propose a change to ${campaign.name}`}
-                            onClick={() => setProposing(campaign)}
+                            onClick={() => setProposingId(campaign.id)}
                           >
                             Propose change
                           </Button>
@@ -255,13 +271,14 @@ export function CampaignsPage() {
                 <ProposeChangeCard
                   key={proposing.id}
                   campaign={proposing}
-                  onDone={() => setProposing(null)}
+                  onDone={() => setProposingId(null)}
                 />
               ) : null}
             </>
-          )
-        }
+          );
+        }}
       </DataState>
+      <CampaignDetailsSheet campaign={viewing} onClose={() => setViewing(null)} />
     </>
   );
 }

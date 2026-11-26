@@ -13,11 +13,15 @@ import type { AuthUser } from '../types/auth';
 
 /** Applies a change where the campaign really lives (e.g. Google Ads). */
 export type CampaignChangePusher = (campaign: Campaign, patch: CampaignPatch) => Promise<void>;
+/** Applies an approved keyword change where the campaign lives. */
+export type KeywordChangePusher = (campaign: Campaign, request: ApprovalRequest) => Promise<void>;
 
 export function createApprovalService(
   repos: Pick<Repositories, 'approvals' | 'campaigns' | 'auditLog'>,
   /** One per campaign source. Sample campaigns have none: they exist only in AdNest. */
   pushers: Partial<Record<string, CampaignChangePusher>> = {},
+  /** One per campaign source that has keywords. Keywords exist only in the ad platform. */
+  keywordPushers: Partial<Record<string, KeywordChangePusher>> = {},
 ) {
   return {
     /** The caller's own organization's requests, newest first. */
@@ -94,11 +98,16 @@ export function createApprovalService(
       }
 
       const approving = input.decision === 'approve';
+      // A keyword change touches nothing AdNest stores: the campaign's own record is only
+      // patched for a campaign change. (A keyword's `status` is not the campaign's.)
+      const isKeywordChange = request.kind.startsWith('keyword.');
       const patch: CampaignPatch = {};
-      if (request.proposed.daily_budget_micros !== undefined) {
-        patch.daily_budget_micros = request.proposed.daily_budget_micros;
+      if (!isKeywordChange) {
+        if (request.proposed.daily_budget_micros !== undefined) {
+          patch.daily_budget_micros = request.proposed.daily_budget_micros;
+        }
+        if (request.proposed.status !== undefined) patch.status = request.proposed.status;
       }
-      if (request.proposed.status !== undefined) patch.status = request.proposed.status;
 
       if (approving) {
         const campaign = request.campaign_id
@@ -109,7 +118,13 @@ export function createApprovalService(
         }
         // A campaign that lives in an ad platform is changed there first. If the platform
         // refuses, this throws and the request stays pending, with nothing changed.
-        if (campaign.source !== SAMPLE_CAMPAIGN_SOURCE) {
+        if (isKeywordChange) {
+          const pushKeyword = keywordPushers[campaign.source];
+          if (!pushKeyword) {
+            throw conflict('Keywords cannot be changed from AdNest for this campaign');
+          }
+          await pushKeyword(campaign, request);
+        } else if (campaign.source !== SAMPLE_CAMPAIGN_SOURCE) {
           const push = pushers[campaign.source];
           if (!push) {
             throw conflict('This campaign cannot be changed from AdNest on this server');
@@ -127,7 +142,7 @@ export function createApprovalService(
       });
       if (!decided) throw conflict('This request has already been decided');
 
-      if (approving && request.campaign_id) {
+      if (approving && request.campaign_id && !isKeywordChange) {
         await repos.campaigns.update(request.campaign_id, patch);
       }
 

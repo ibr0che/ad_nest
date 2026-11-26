@@ -86,6 +86,27 @@ select throws_ok(
 );
 
 select throws_ok(
+  $$ update public.approval_requests set kind = 'keyword.set_status' $$,
+  '23514',
+  null,
+  'a keyword request must say which keyword it is about'
+);
+
+select throws_ok(
+  $$ update public.approval_requests set proposed = proposed || '{"keyword": {"text": "x"}}' $$,
+  '23514',
+  null,
+  'a campaign request cannot carry a keyword'
+);
+
+select throws_ok(
+  $$ update public.approval_requests set kind = 'campaign.delete' $$,
+  '23514',
+  null,
+  'a request must be one of the kinds the API knows'
+);
+
+select throws_ok(
   $$ update public.ai_runs set request = '' $$,
   '23514',
   null,
