@@ -268,6 +268,11 @@ claim changes were "done"; `ai/outcome.ts` now writes that reply instead.
 
 - Background worker: a second entry point in `apps/api` with a `jobs` table in Postgres. No
   Redis / BullMQ. Stripe billing is out of the first milestone.
+- Hosting (2026-11-26): **both on Render**, described in `render.yaml`. The API is an
+  always-on Docker web service (root `Dockerfile`), not Vercel functions or Cloudflare
+  Workers; the web app is a static site. The current Supabase project is used for the first
+  hosted copy. `docs/DEPLOYMENT.md` is the checklist. Nothing is deployed: the image builds
+  in Docker and the web build command works in a clean copy, but Render has never run either.
 - AI proposals go into the existing `approval_requests`, never a second queue.
 - The AI model must be easy to swap; the intended hosted model is OpenRouter's
   `openai/gpt-oss-120b`. The owner's PC has an RTX 3060 Ti (8 GB) and runs Ollama locally.

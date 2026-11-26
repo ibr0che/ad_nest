@@ -55,6 +55,16 @@ const envSchema = z.object({
     z.coerce.number().int().min(0).max(10080).default(360),
   ),
   /**
+   * How many proxies sit between visitors and this API (a host's load balancer is one).
+   * Default 0: the API is reached directly, as in development. When it is right, rate
+   * limiting counts each visitor's own address; when it is too low, every visitor shares the
+   * proxy's address and one limit; when it is too high, a visitor can fake their address.
+   */
+  TRUST_PROXY: z.preprocess(
+    (value) => (value === '' ? undefined : value),
+    z.coerce.number().int().min(0).max(10).default(0),
+  ),
+  /**
    * Which model provider answers AI requests. Optional: when not set, the first provider
    * below whose settings are filled in is used (OpenRouter, then Ollama, then Anthropic,
    * then OpenAI-compatible). The list of providers lives in lib/ai/index.ts.

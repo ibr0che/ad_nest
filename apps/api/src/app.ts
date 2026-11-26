@@ -15,7 +15,7 @@ import type { Repositories } from './repositories/types';
 import { createV1Router } from './routes';
 
 export type AppDeps = {
-  env: Pick<Env, 'NODE_ENV' | 'CORS_ORIGIN'>;
+  env: Pick<Env, 'NODE_ENV' | 'CORS_ORIGIN'> & Partial<Pick<Env, 'TRUST_PROXY'>>;
   logger: Logger;
   repos: Repositories;
   verifyToken: TokenVerifier;
@@ -81,6 +81,10 @@ export function createApp({
   ai,
 }: AppDeps): Express {
   const app = express();
+
+  // Behind a host's proxy every request arrives from the proxy's address. Trusting exactly
+  // the number of proxies in front gives the visitor's own address to the rate limiter.
+  if (env.TRUST_PROXY) app.set('trust proxy', env.TRUST_PROXY);
 
   app.use(helmet());
   app.use(

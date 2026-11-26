@@ -64,6 +64,38 @@ describe('error handling', () => {
     expect(res.body.error.code).toBe('rate_limited');
   });
 
+  describe('behind a proxy', () => {
+    function appWith(trustProxy: number | undefined) {
+      return createApp({
+        env: {
+          NODE_ENV: 'production',
+          CORS_ORIGIN: ['http://localhost:5173'],
+          TRUST_PROXY: trustProxy,
+        },
+        logger: pino({ level: 'silent' }),
+        repos: createFakeRepos().repos,
+        verifyToken: async () => ({ userId: CUSTOMER_A.id }),
+        rateLimit: { limit: 1 },
+      });
+    }
+    const from = (app: ReturnType<typeof appWith>, address: string) =>
+      request(app).get('/api/v1/health').set('X-Forwarded-For', address);
+
+    it('counts each visitor separately when the proxy is trusted', async () => {
+      const app = appWith(1);
+      expect((await from(app, '203.0.113.1')).status).toBe(200);
+      expect((await from(app, '203.0.113.2')).status).toBe(200);
+      expect((await from(app, '203.0.113.1')).status).toBe(429);
+    });
+
+    it('ignores the forwarded address when no proxy is trusted', async () => {
+      const app = appWith(undefined);
+      expect((await from(app, '203.0.113.1')).status).toBe(200);
+      // A different claimed address does not get a fresh limit.
+      expect((await from(app, '203.0.113.2')).status).toBe(429);
+    });
+  });
+
   it('only allows configured CORS origins', async () => {
     const ctx = await createTestContext();
     const allowed = await request(ctx.app)

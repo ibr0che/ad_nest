@@ -33,6 +33,13 @@ describe('parseEnv', () => {
     expect(env.NODE_ENV).toBe('development');
   });
 
+  it('trusts no proxy unless told how many there are', () => {
+    expect(parseEnv(valid).TRUST_PROXY).toBe(0);
+    expect(parseEnv({ ...valid, TRUST_PROXY: '' }).TRUST_PROXY).toBe(0);
+    expect(parseEnv({ ...valid, TRUST_PROXY: '1' }).TRUST_PROXY).toBe(1);
+    expect(problemsOf({ ...valid, TRUST_PROXY: 'true' })).toHaveLength(1);
+  });
+
   it.each(['SUPABASE_URL', 'SUPABASE_SERVICE_ROLE_KEY', 'CORS_ORIGIN'])(
     'names %s when it is missing',
     (name) => {

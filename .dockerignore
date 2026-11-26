@@ -1,0 +1,26 @@
+# Kept out of everything Docker is given when building the API image.
+
+# Secrets: no env file may ever reach an image.
+.env
+.env.*
+**/.env
+**/.env.*
+
+# Rebuilt inside the image.
+node_modules
+**/node_modules
+**/dist
+**/coverage
+**/*.tsbuildinfo
+**/*.log
+
+# Not part of the API.
+.git
+.github
+.vscode
+.idea
+apps/web
+docs
+supabase
+scripts
+*.md

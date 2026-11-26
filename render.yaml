@@ -1,0 +1,100 @@
+# Render Blueprint: the AdNest API as one always-on web service, built from ./Dockerfile,
+# and the web app as a static site.
+# In Render: New > Blueprint, pick this repository. Render reads this file, asks for the
+# values marked "sync: false", and creates both. docs/DEPLOYMENT.md says where each value
+# comes from. Field names checked against render.com/docs/blueprint-spec on 2026-11-26.
+services:
+  - type: web
+    name: adnest-api
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    # The smallest plan that never sleeps ($7 a month when checked). The `free` plan stops
+    # the API after 15 idle minutes: the next visitor waits about a minute and the automatic
+    # Shopify sync never runs.
+    plan: 0.5c-512mb
+    # Cannot be changed later. Pick the one nearest the Supabase project:
+    # oregon | ohio | virginia | frankfurt | singapore
+    region: oregon
+    # One copy only: the rate limit and the Shopify sync timer live inside the process.
+    numInstances: 1
+    healthCheckPath: /api/v1/health
+    # Every push to the branch deploys. `checksPass` would wait for CI; `off` is by hand.
+    autoDeployTrigger: commit
+    envVars:
+      - key: NODE_ENV
+        value: production
+      # Render sends traffic to this port.
+      - key: PORT
+        value: 10000
+      # Proxies in front of the API. 1 is a first guess: Render's docs do not give the number.
+      # Check the logs after the first deploy (docs/DEPLOYMENT.md, "After the first deploy").
+      - key: TRUST_PROXY
+        value: 1
+
+      # Typed into Render when the Blueprint is created; never written in this file.
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      # The web app's address, e.g. https://app.example.com (no trailing slash).
+      - key: CORS_ORIGIN
+        sync: false
+      # This service's own public address, e.g. https://adnest-api.onrender.com
+      - key: API_PUBLIC_URL
+        sync: false
+      # Must be the key the database's connections were stored with.
+      - key: CONNECTIONS_ENCRYPTION_KEY
+        sync: false
+      - key: GOOGLE_ADS_CLIENT_ID
+        sync: false
+      - key: GOOGLE_ADS_CLIENT_SECRET
+        sync: false
+      - key: SHOPIFY_CLIENT_ID
+        sync: false
+      - key: SHOPIFY_CLIENT_SECRET
+        sync: false
+      - key: OPENROUTER_API_KEY
+        sync: false
+
+  # The web app: static files, free on Render. Built from the repository root because it
+  # uses packages/shared and the root lockfile.
+  - type: web
+    name: adnest-web
+    runtime: static
+    # pnpm 12 is asked for by name: the lockfile was written by it, and Render's docs do not
+    # say which pnpm version it has. This is the command that was rehearsed in a clean copy.
+    buildCommand: npx --yes pnpm@12 install --frozen-lockfile --filter "@adnest/web..." && npx --yes pnpm@12 --filter @adnest/web build
+    staticPublishPath: apps/web/dist
+    autoDeployTrigger: commit
+    # The app does its own routing: any address that is not a real file gets index.html.
+    routes:
+      - type: rewrite
+        source: /*
+        destination: /index.html
+    headers:
+      # No other site may show AdNest inside a frame (protects the sign-in and approve buttons).
+      - path: /*
+        name: X-Frame-Options
+        value: DENY
+      - path: /*
+        name: X-Content-Type-Options
+        value: nosniff
+      - path: /*
+        name: Referrer-Policy
+        value: strict-origin-when-cross-origin
+    envVars:
+      # The version the app is developed and tested on.
+      - key: NODE_VERSION
+        value: 22.22.0
+      # The build command above installs; Render must not also try.
+      - key: SKIP_INSTALL_DEPS
+        value: 'true'
+      # Read when the site is built and visible in the browser: public values only.
+      - key: VITE_SUPABASE_URL
+        sync: false
+      - key: VITE_SUPABASE_ANON_KEY
+        sync: false
+      # The API's public address, without /api/v1, e.g. https://adnest-api.onrender.com
+      - key: VITE_API_URL
+        sync: false

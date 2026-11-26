@@ -1,0 +1,123 @@
+# Deployment checklist
+
+What each host needs before AdNest can run online. Both the API and the web app go on Render
+(decided 2026-11-26). Nothing here has been tried on Render itself yet. The comments in `apps/api/.env.example` and
+`apps/web/.env.example` say more about each value.
+
+Two things are deployed:
+
+- **The API** (`apps/api`): a Node 22 process on Render, which keeps it running all the
+  time. `render.yaml` at the repository root describes the service and the `Dockerfile`
+  beside it builds it; see "Render" below. Health check: `GET /api/v1/health`. The image
+  was built with Docker on 2026-11-26 and, started with no settings, refused to start and
+  named the missing ones, as it should. It has never run with real settings.
+- **The web app** (`apps/web`): static files, as a free static site on Render, also described
+  in `render.yaml`. Any address that is not a real file is answered with `index.html`. The
+  build command in `render.yaml` was run in a clean copy on 2026-11-26 and produced the site.
+
+Below, `https://app.example.com` stands for the web app's address and
+`https://api.example.com` for the API's.
+
+## API variables
+
+Set these in the API host's settings. All of them are secrets or server settings; none belongs
+in the web app.
+
+| Variable                                  | Needed         | Value for production                                                                                                                                                                    |
+| ----------------------------------------- | -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `NODE_ENV`                                | Yes            | `production`                                                                                                                                                                            |
+| `PORT`                                    | Set            | `10000`, already in `render.yaml`.                                                                                                                                                      |
+| `SUPABASE_URL`                            | Yes            | Supabase dashboard, Project Settings, Data API, Project URL                                                                                                                             |
+| `SUPABASE_SERVICE_ROLE_KEY`               | Yes            | Supabase dashboard, Project Settings, API Keys, the `service_role` key. Secret.                                                                                                         |
+| `CORS_ORIGIN`                             | Yes            | `https://app.example.com`. No trailing slash. The first address in the list is also used for invitation links.                                                                          |
+| `API_PUBLIC_URL`                          | Yes            | `https://api.example.com`. Google and Shopify send people back to this address.                                                                                                         |
+| `TRUST_PROXY`                             | Set            | `1`, already in `render.yaml`. A first guess: see "After the first deploy".                                                                                                             |
+| `CONNECTIONS_ENCRYPTION_KEY`              | Yes            | **The same key your own machine uses**, because the hosted API reads the same database: a different key cannot read the connections already stored. Never change it afterwards. Secret. |
+| `GOOGLE_ADS_CLIENT_ID`, `..._SECRET`      | For Google Ads | Google Cloud, Credentials, the OAuth client. Secret.                                                                                                                                    |
+| `SHOPIFY_CLIENT_ID`, `..._SECRET`         | For Shopify    | Shopify Dev Dashboard, the app's Settings. Secret.                                                                                                                                      |
+| `OPENROUTER_API_KEY`                      | For the AI     | openrouter.ai, Keys. Secret. `OPENROUTER_MODEL` is optional (default `openai/gpt-oss-120b`).                                                                                            |
+| `AI_PROVIDER`                             | No             | Leave empty: OpenRouter is used when its key is set.                                                                                                                                    |
+| `LOG_LEVEL`                               | No             | Leave empty (`info`).                                                                                                                                                                   |
+| `SHOPIFY_SYNC_INTERVAL_MINUTES`           | No             | Leave empty (every 6 hours). The sync is a timer inside the API, so the API must stay running; see below.                                                                               |
+| `OLLAMA_*`, `ANTHROPIC_*`, `OPENAI_*`     | No             | Leave empty unless you choose that provider instead of OpenRouter.                                                                                                                      |
+| `SEED_ADMIN_PASSWORD`, `SEED_ADMIN_EMAIL` | No             | Not read by the running API. Only `pnpm db:seed`, run from your own machine, uses them.                                                                                                 |
+
+## Render (the API and the web app)
+
+Facts below were read on render.com/docs on 2026-11-26.
+
+1. Push the repository to GitHub. Render builds from there, not from your machine.
+2. In Render: New, Blueprint, choose the repository. Render reads `render.yaml` and creates
+   two services: `adnest-api` and `adnest-web`.
+3. Before creating, check two lines in `render.yaml`:
+   - `region`: it cannot be changed later. Choose the one nearest your Supabase project.
+   - `plan`: `0.5c-512mb` never sleeps and cost $7 a month when checked. `free` costs
+     nothing but stops the API after 15 idle minutes; the next visitor then waits about a
+     minute and the automatic Shopify sync does not run.
+4. Render asks for each value marked `sync: false`. Use the tables above and below. Two of
+   them are each other's addresses, which Render forms from the service names:
+   `https://adnest-api.onrender.com` (for `API_PUBLIC_URL` and `VITE_API_URL`) and
+   `https://adnest-web.onrender.com` (for `CORS_ORIGIN`). If a name is taken Render adds
+   letters to it; then correct the values under each service's Environment tab. The API
+   restarts by itself; the web app must be deployed again, because its values are read
+   when it is built.
+5. Render builds the image and starts it. A deploy only goes live once
+   `/api/v1/health` answers; if it does not within 15 minutes the deploy is cancelled and the
+   logs say why (a missing variable is named on the first lines).
+
+After that, every push to the branch deploys again (`autoDeployTrigger` in `render.yaml`).
+
+While your own machine and Render both run the API against the same Supabase project, both
+run the automatic Shopify sync. That is harmless but is one more reason for a separate
+development project before real customers arrive.
+
+Not found in Render's docs, so the first deploy is the test: a maximum length for one request
+(AI requests take the longest); the number of proxies in front of a service; which pnpm
+version a static site's build has (the build command asks for pnpm 12 by name); and whether
+a static site is asked for its `sync: false` values the same way a service is.
+
+## Web app variables
+
+Render asks for these when the Blueprint is created: they are read when the site is built, and they
+end up in the browser, so all of them are public.
+
+| Variable                 | Needed | Value for production                                                            |
+| ------------------------ | ------ | ------------------------------------------------------------------------------- |
+| `VITE_SUPABASE_URL`      | Yes    | The same Project URL as the API's `SUPABASE_URL`                                |
+| `VITE_SUPABASE_ANON_KEY` | Yes    | Supabase dashboard, Project Settings, API Keys, the anon / publishable key      |
+| `VITE_API_URL`           | Yes    | `https://api.example.com`, without `/api/v1`                                    |
+| `VITE_SUPPORT_EMAIL`     | Soon   | The address customers can write to. Until set, the pages say none is published. |
+
+The build fails on purpose if the service-role key is found in the web app's output.
+
+## Settings outside the two hosts
+
+| Where                                                    | What to set                                                                                                           |
+| -------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| Supabase, Authentication, URL Configuration              | Site URL `https://app.example.com`, and the same address under Redirect URLs (magic links and password resets use it) |
+| Supabase, Authentication, email (SMTP) settings          | A real email sender. The built-in one sends only a few emails an hour.                                                |
+| Google Cloud, the OAuth client, Authorized redirect URIs | `https://api.example.com/api/v1/connections/google-ads/callback`                                                      |
+| Shopify Dev Dashboard, the app, redirect URLs            | `https://api.example.com/api/v1/connections/shopify/callback`                                                         |
+| Shopify Dev Dashboard, the app, App URL                  | The web app's Connections page                                                                                        |
+
+## What the API host must be able to do
+
+- **Stay running.** The automatic Shopify sync is a timer inside the API process. On a host
+  that stops the process between requests the timer never fires; the "Sync" button still works.
+- **Run one copy.** The rate limit is counted in memory, per copy. Several copies each run the
+  sync too (harmless, wasteful).
+- **Allow slow requests.** An AI request waits for the model: about 30 seconds with the local
+  model on 2026-11-27; a hosted model has not been timed.
+
+## After the first deploy
+
+- Open `https://api.example.com/api/v1/health`.
+- Sign up, sign in, and open the landing page signed out.
+- Check `TRUST_PROXY`. Render's docs do not say how many proxies are in front of a service,
+  so `1` is a guess. Too low is the safe mistake: visitors who arrive through the same proxy
+  share one limit, and nobody can fake an address. To find the real number, look at the
+  `X-Forwarded-For` header of one request: it lists one address per proxy passed. If the
+  logs show an `express-rate-limit` warning naming `trust proxy`, the setting was not applied.
+- Open Connections on the hosted copy. Google Ads and Shopify should already show as
+  connected (same database, same encryption key). Run a sync of each, then disconnect and
+  connect one again to prove the new redirect addresses work.
