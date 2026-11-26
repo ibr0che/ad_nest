@@ -329,6 +329,48 @@ describe('ApprovalsPage', () => {
     );
   });
 
+  it('sends an owner’s note with the decision when one was typed', async () => {
+    withRequests();
+    org.decideApproval.mockResolvedValue(approval({ status: 'rejected' }));
+    renderAs(owner, <ApprovalsPage />);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Add a note to your decision' }));
+    fireEvent.change(screen.getByLabelText(/Note, saved with your decision/), {
+      target: { value: '  not before the sale ends  ' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /^Reject:/ }));
+
+    await waitFor(() =>
+      expect(org.decideApproval).toHaveBeenCalledWith(approval().id, {
+        decision: 'reject',
+        note: 'not before the sale ends',
+      }),
+    );
+  });
+
+  it('shows in the history who proposed a change and the note left with the decision', async () => {
+    org.listApprovals.mockImplementation(async ({ state }: { state?: string }) =>
+      state === 'pending'
+        ? page([])
+        : page([
+            approval({
+              source: 'ai',
+              requested_by: null,
+              note: null,
+              reason: 'Because.',
+              status: 'rejected',
+              decided_by: ME.id,
+              decided_at: '2026-06-04T00:00:00.000Z',
+              decision_note: 'not before the sale ends',
+            }),
+          ]),
+    );
+    renderAs(owner, <ApprovalsPage />);
+
+    expect(await screen.findByText('“not before the sale ends”')).toBeInTheDocument();
+    expect(screen.getByText('AdNest AI', { selector: 'td' })).toBeInTheDocument();
+  });
+
   it('gives a member no way to decide', async () => {
     withRequests();
     renderAs(member, <ApprovalsPage />);
@@ -337,6 +379,9 @@ describe('ApprovalsPage', () => {
     expect(screen.getByText(/Only an owner of your organization can approve/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^(Approve|Reject):/ })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Get AI suggestions' })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: 'Add a note to your decision' }),
+    ).not.toBeInTheDocument();
   });
 
   it('shows an AI suggestion with its reason and the numbers behind it', async () => {
@@ -375,7 +420,9 @@ describe('ApprovalsPage', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Get AI suggestions' }));
 
     expect(await screen.findByText('Brand search is the strongest campaign.')).toBeInTheDocument();
-    expect(screen.getByText('Summer sale: the change is larger than 20%')).toBeInTheDocument();
+    expect(
+      screen.getByText('Left out: Summer sale, the change is larger than 20%'),
+    ).toBeInTheDocument();
     expect(screen.getByText(/Nothing changes until you approve/)).toBeInTheDocument();
     expect(org.suggestApprovals).toHaveBeenCalledTimes(1);
     // The waiting list is fetched again so the new suggestions appear.
@@ -397,8 +444,10 @@ describe('ApprovalsPage', () => {
     renderAs(owner, <ApprovalsPage />);
 
     expect(await screen.findByText('Spending is on pace for the month.')).toBeInTheDocument();
-    expect(screen.getByText(/2 suggestions added/)).toBeInTheDocument();
-    expect(screen.getByText('Summer sale: the change is larger than 20%')).toBeInTheDocument();
+    expect(screen.getByText(/2 changes added for approval/)).toBeInTheDocument();
+    expect(
+      screen.getByText('Left out: Summer sale, the change is larger than 20%'),
+    ).toBeInTheDocument();
     expect(screen.getByText(/Uses llama3.1:8b, running locally/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Review again with AI' })).toBeEnabled();
   });
@@ -464,7 +513,7 @@ describe('ApprovalsPage', () => {
     expect(
       screen.getByText(/You asked: “lower the Summer sale budget by 10%”/),
     ).toBeInTheDocument();
-    expect(screen.getByText('1 change added for approval.')).toBeInTheDocument();
+    expect(screen.getByText(/1 change added for approval/)).toBeInTheDocument();
     expect(
       screen.getByText('Left out: Brand search, the change is larger than 20%'),
     ).toBeInTheDocument();
@@ -505,15 +554,62 @@ describe('ApprovalsPage', () => {
     expect(
       await screen.findByText('Its cost per conversion is the highest in the account.'),
     ).toBeInTheDocument();
-    expect(screen.getByText('No changes proposed.')).toBeInTheDocument();
+    expect(screen.getByText(/No changes proposed/)).toBeInTheDocument();
     expect(await screen.findByText(/You asked: “pause Summer sale”/)).toBeInTheDocument();
+  });
+
+  it('sends on Enter, and starts a new line on Shift+Enter', async () => {
+    org.askAi.mockResolvedValue({ answer: 'Done.', created: [], skipped: [] });
+    renderAs(owner, <ApprovalsPage />);
+
+    const box = await screen.findByLabelText('Your request');
+    fireEvent.change(box, { target: { value: 'pause Summer sale' } });
+    fireEvent.keyDown(box, { key: 'Enter', shiftKey: true });
+    expect(org.askAi).not.toHaveBeenCalled();
+    fireEvent.keyDown(box, { key: 'Enter' });
+
+    await waitFor(() => expect(org.askAi).toHaveBeenCalledWith('pause Summer sale'));
+    expect(await screen.findByText('Done.')).toBeInTheDocument();
+  });
+
+  it('shows the newest answer first and keeps earlier ones folded away', async () => {
+    org.getSuggestionStatus.mockResolvedValue(
+      aiStatus({
+        last_review: {
+          created_at: '2026-06-19T12:00:00.000Z',
+          model: 'llama3.1:8b',
+          summary: 'An older review.',
+          skipped: [],
+          proposals_created: 0,
+        },
+      }),
+    );
+    org.listAiRequests.mockResolvedValue({
+      data: [
+        {
+          created_at: '2026-06-20T12:00:00.000Z',
+          model: 'llama3.1:8b',
+          request: 'newest question',
+          answer: 'Newest answer.',
+          skipped: [],
+          proposals_created: 0,
+        },
+      ],
+    });
+    renderAs(owner, <ApprovalsPage />);
+
+    expect(await screen.findByText('Newest answer.')).toBeInTheDocument();
+    const earlier = (await screen.findByText('Earlier answers (1)')).closest('details')!;
+    expect(earlier).not.toHaveAttribute('open');
+    expect(earlier).toHaveTextContent('An older review.');
+    expect(earlier).not.toHaveTextContent('Newest answer.');
   });
 
   it('hides the Ask box from members and never loads the conversation for them', async () => {
     renderAs(member, <ApprovalsPage />);
 
     expect(await screen.findByText('Waiting for a decision')).toBeInTheDocument();
-    expect(screen.queryByText('Ask the AI')).not.toBeInTheDocument();
+    expect(screen.queryByText('AdNest AI')).not.toBeInTheDocument();
     expect(org.listAiRequests).not.toHaveBeenCalled();
   });
 
@@ -540,7 +636,7 @@ describe('ApprovalsPage', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Get AI suggestions' }));
 
     await waitFor(() => expect(org.suggestApprovals).toHaveBeenCalledTimes(1));
-    expect(screen.queryByText('Last AI review')).not.toBeInTheDocument();
+    expect(screen.queryByText('Review of all campaigns')).not.toBeInTheDocument();
     expect(await screen.findByRole('button', { name: 'Get AI suggestions' })).not.toBeDisabled();
   });
 

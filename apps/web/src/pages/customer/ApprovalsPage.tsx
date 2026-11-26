@@ -1,9 +1,10 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useState, type KeyboardEvent } from 'react';
 import { toast } from 'sonner';
 import {
   MAX_AI_REQUEST_LENGTH,
   type AiExchange,
   type AiReview,
+  type AiSkippedSuggestion,
   type ApprovalRequest,
 } from '@adnest/shared';
 import { useCurrentUser } from '@/auth/AuthContext';
@@ -12,6 +13,7 @@ import { PAGE_SIZE, Pagination } from '@/components/Pagination';
 import { DataState } from '@/components/states';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import {
   Table,
   TableBody,
@@ -34,6 +36,8 @@ import { errorMessage, formatDateTime } from '@/lib/format';
 
 /** The most waiting requests shown at once; deciding some brings the next ones in. */
 const PENDING_LIMIT = 100;
+/** The longest note the API accepts with a decision. */
+const MAX_NOTE_LENGTH = 500;
 
 /** Whole seconds since `running` became true; 0 while it is false. */
 function useElapsedSeconds(running: boolean): number {
@@ -50,36 +54,90 @@ function useElapsedSeconds(running: boolean): number {
   return seconds;
 }
 
-export function ApprovalsPage() {
-  const { user } = useCurrentUser();
-  const isOwner = user.org_role === 'owner';
-  const [offset, setOffset] = useState(0);
-  const pending = useApprovals({ state: 'pending', limit: PENDING_LIMIT, offset: 0 });
-  const decided = useApprovals({ state: 'decided', limit: PAGE_SIZE, offset });
-  const { nameOf } = useMemberNames();
-  const decide = useDecideApproval();
-  const suggest = useSuggestApprovals();
+/** One thing the AI said: its answer to a typed request, or a review of every campaign. */
+type AiEntry = {
+  created_at: string;
+  model: string;
+  /** What the owner typed; null for a review of every campaign. */
+  request: string | null;
+  text: string | null;
+  skipped: AiSkippedSuggestion[];
+  created: number;
+};
+
+function AiEntryView({ entry }: { entry: AiEntry }) {
+  return (
+    <div className="space-y-1.5 text-sm">
+      <p className="font-medium">
+        {entry.request === null ? 'Review of all campaigns' : `You asked: “${entry.request}”`}
+      </p>
+      {entry.text ? <p className="whitespace-pre-line">{entry.text}</p> : null}
+      {entry.skipped.length > 0 ? (
+        <ul className="list-disc space-y-1 pl-5 text-muted-foreground">
+          {entry.skipped.map((item, index) => (
+            <li key={index}>
+              Left out: {item.campaign_name ?? 'Unknown campaign'}, {item.why}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      <p className="text-xs text-muted-foreground">
+        {entry.created === 0
+          ? 'No changes proposed.'
+          : `${entry.created} ${entry.created === 1 ? 'change' : 'changes'} added for approval.`}{' '}
+        {formatDateTime(entry.created_at)} · {entry.model}
+      </p>
+    </div>
+  );
+}
+
+/** Owners only: type a request, or have every campaign reviewed, and read what the AI said. */
+function AiPanel() {
   const ai = useAiSuggestionStatus();
-  // Only a definite "no" disables the button; while unknown, pressing it gives the real reason.
-  const aiOff = ai.data?.enabled === false;
-  /** The review just received, until the saved copy of it has been fetched. */
-  const [fresh, setFresh] = useState<AiReview | null>(null);
-  const review = ai.data?.last_review ?? fresh;
+  const suggest = useSuggestApprovals();
   const ask = useAskAi();
-  const conversation = useAiConversation(isOwner);
+  const conversation = useAiConversation(true);
   const [message, setMessage] = useState('');
-  /** The exchange just received, shown until the saved conversation has been fetched. */
+  /** What was just received, shown until the saved copy of it has been fetched. */
+  const [freshReview, setFreshReview] = useState<AiReview | null>(null);
   const [freshExchange, setFreshExchange] = useState<AiExchange | null>(null);
+
+  // Only a definite "no" disables the controls; while unknown, pressing gives the real reason.
+  const aiOff = ai.data?.enabled === false;
+  // One call to the model at a time: a local model cannot do two at once.
+  const busy = suggest.isPending || ask.isPending;
+  const elapsed = useElapsedSeconds(busy);
+
+  const review = ai.data?.last_review ?? freshReview;
   const saved = conversation.data?.data ?? [];
   const exchanges = saved.length > 0 ? saved : freshExchange ? [freshExchange] : [];
-  // One call to the model at a time: a local model cannot do two at once.
-  const aiBusy = suggest.isPending || ask.isPending;
-  const elapsed = useElapsedSeconds(aiBusy);
+  const entries: AiEntry[] = [
+    ...exchanges.map((exchange) => ({
+      created_at: exchange.created_at,
+      model: exchange.model,
+      request: exchange.request,
+      text: exchange.answer,
+      skipped: exchange.skipped,
+      created: exchange.proposals_created,
+    })),
+    ...(review
+      ? [
+          {
+            created_at: review.created_at,
+            model: review.model,
+            request: null,
+            text: review.summary,
+            skipped: review.skipped,
+            created: review.proposals_created,
+          },
+        ]
+      : []),
+  ].sort((a, b) => b.created_at.localeCompare(a.created_at));
+  const [latest, ...earlier] = entries;
 
-  function sendRequest(event: FormEvent) {
-    event.preventDefault();
+  function send() {
     const text = message.trim();
-    if (!text || aiBusy) return;
+    if (!text || busy || aiOff) return;
     ask.mutate(text, {
       onSuccess: (result) => {
         setFreshExchange({
@@ -102,10 +160,10 @@ export function ApprovalsPage() {
     });
   }
 
-  function requestSuggestions() {
+  function reviewAll() {
     suggest.mutate(undefined, {
       onSuccess: (result) => {
-        setFresh({
+        setFreshReview({
           created_at: new Date().toISOString(),
           model: ai.data?.model ?? 'AI',
           summary: result.summary,
@@ -123,9 +181,231 @@ export function ApprovalsPage() {
     });
   }
 
-  function decideRequest(request: ApprovalRequest, decision: 'approve' | 'reject') {
+  // Enter sends, as in a chat; Shift+Enter starts a new line.
+  function onKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
+    if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+      event.preventDefault();
+      send();
+    }
+  }
+
+  return (
+    <section aria-labelledby="ai-heading" className="mb-8 rounded-lg border p-4">
+      <h2 id="ai-heading" className="text-lg font-medium">
+        AdNest AI
+      </h2>
+      <p className="mb-3 text-sm text-muted-foreground">
+        Ask a question, ask for a change, or have every campaign reviewed. The AI can suggest a
+        daily budget (up to 20% either way), a pause or a resume.
+      </p>
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          send();
+        }}
+        className="space-y-2"
+      >
+        <label htmlFor="ai-request" className="sr-only">
+          Your request
+        </label>
+        <textarea
+          id="ai-request"
+          rows={2}
+          maxLength={MAX_AI_REQUEST_LENGTH}
+          value={message}
+          onChange={(event) => setMessage(event.target.value)}
+          onKeyDown={onKeyDown}
+          disabled={aiOff}
+          placeholder="For example: lower the Summer sale budget by 10%"
+          className="w-full rounded-lg border border-input bg-transparent px-2.5 py-1.5 text-sm outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50"
+        />
+        <div className="flex flex-wrap items-center gap-2">
+          <Button type="submit" size="sm" disabled={busy || aiOff || !message.trim()}>
+            {ask.isPending ? `Thinking… ${elapsed}s` : 'Send'}
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={busy || aiOff}
+            onClick={reviewAll}
+          >
+            {suggest.isPending
+              ? `Reviewing your campaigns… ${elapsed}s`
+              : review
+                ? 'Review again with AI'
+                : 'Get AI suggestions'}
+          </Button>
+          <p className="text-xs text-muted-foreground" aria-live="polite">
+            {aiOff
+              ? 'AI suggestions are not set up on this server.'
+              : busy
+                ? ai.data?.local
+                  ? 'A local model can take a minute or two. You can leave this page.'
+                  : 'This usually takes under a minute.'
+                : ai.data?.model
+                  ? `Uses ${ai.data.model}${ai.data.local ? ', running locally' : ''}. Nothing changes until you approve.`
+                  : 'Nothing changes until you approve.'}
+          </p>
+        </div>
+      </form>
+
+      {latest ? (
+        <div className="mt-4 space-y-3 border-t pt-4" role="status">
+          <AiEntryView entry={latest} />
+          {earlier.length > 0 ? (
+            <details className="text-sm">
+              <summary className="cursor-pointer text-muted-foreground">
+                Earlier answers ({earlier.length})
+              </summary>
+              <ul className="mt-3 space-y-4">
+                {earlier.map((entry, index) => (
+                  <li key={index} className="border-l-2 pl-3">
+                    <AiEntryView entry={entry} />
+                  </li>
+                ))}
+              </ul>
+            </details>
+          ) : null}
+          <p className="text-xs text-muted-foreground">
+            The AI works from this month’s totals only, not profit or day-by-day trends, and each
+            request is read on its own. The figures shown with a suggestion are calculated by
+            AdNest, not by the AI.
+          </p>
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
+/** A change waiting for a decision, with the controls to decide it when `onDecide` is given. */
+function PendingRequest({
+  request,
+  proposer,
+  deciding,
+  disabled,
+  onDecide,
+}: {
+  request: ApprovalRequest;
+  proposer: string;
+  /** The decision being sent for this request right now, if any. */
+  deciding: 'approve' | 'reject' | null;
+  disabled: boolean;
+  /** Absent for members, who cannot decide. */
+  onDecide?: (decision: 'approve' | 'reject', note: string | undefined) => void;
+}) {
+  const [noteOpen, setNoteOpen] = useState(false);
+  const [note, setNote] = useState('');
+  const isAi = request.source === 'ai';
+  const title = describeApproval(request);
+  const decide = (decision: 'approve' | 'reject') => onDecide?.(decision, note.trim() || undefined);
+
+  return (
+    <li className="space-y-3 rounded-lg border p-4">
+      <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-3">
+        <div className="min-w-0 flex-1 basis-64 space-y-1">
+          <p className="font-medium">
+            {title}
+            {isAi ? (
+              <Badge variant="secondary" className="ml-2 align-middle">
+                AI suggestion
+              </Badge>
+            ) : null}
+          </p>
+          <p className="text-sm text-muted-foreground">
+            {request.campaign_name} · {isAi ? 'suggested by AdNest AI' : `proposed by ${proposer}`}{' '}
+            · {formatDateTime(request.created_at)}
+          </p>
+        </div>
+        {onDecide ? (
+          <div className="flex shrink-0 gap-2">
+            <Button
+              size="sm"
+              disabled={disabled}
+              aria-label={`Approve: ${title} (${request.campaign_name})`}
+              onClick={() => decide('approve')}
+            >
+              {deciding === 'approve' ? 'Approving…' : 'Approve'}
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={disabled}
+              aria-label={`Reject: ${title} (${request.campaign_name})`}
+              onClick={() => decide('reject')}
+            >
+              {deciding === 'reject' ? 'Rejecting…' : 'Reject'}
+            </Button>
+          </div>
+        ) : (
+          <Badge variant="secondary" className="shrink-0">
+            Waiting for an owner
+          </Badge>
+        )}
+      </div>
+
+      {request.note ? (
+        <p className="text-sm">
+          {isAi ? 'You asked: ' : ''}“{request.note}”
+        </p>
+      ) : null}
+      {request.reason ? <p className="text-sm">{request.reason}</p> : null}
+      {request.evidence && request.evidence.length > 0 ? (
+        <dl className="flex flex-wrap gap-2 text-sm">
+          {request.evidence.map((item, index) => (
+            <div key={index} className="flex gap-1.5 rounded-md bg-muted px-2 py-1">
+              <dt className="text-muted-foreground">{item.label}:</dt>
+              <dd className="tabular-nums">{item.value}</dd>
+            </div>
+          ))}
+        </dl>
+      ) : null}
+
+      {onDecide ? (
+        noteOpen ? (
+          <div className="space-y-1">
+            <label htmlFor={`note-${request.id}`} className="text-sm text-muted-foreground">
+              Note, saved with your decision
+              {isAi ? '. The AI reads it before its next suggestions.' : ''}
+            </label>
+            <Input
+              id={`note-${request.id}`}
+              value={note}
+              maxLength={MAX_NOTE_LENGTH}
+              onChange={(event) => setNote(event.target.value)}
+              placeholder="For example: not before the holiday sale ends"
+            />
+          </div>
+        ) : (
+          <button
+            type="button"
+            className="text-sm text-muted-foreground underline underline-offset-4 hover:text-foreground"
+            onClick={() => setNoteOpen(true)}
+          >
+            Add a note to your decision
+          </button>
+        )
+      ) : null}
+    </li>
+  );
+}
+
+export function ApprovalsPage() {
+  const { user } = useCurrentUser();
+  const isOwner = user.org_role === 'owner';
+  const [offset, setOffset] = useState(0);
+  const pending = useApprovals({ state: 'pending', limit: PENDING_LIMIT, offset: 0 });
+  const decided = useApprovals({ state: 'decided', limit: PAGE_SIZE, offset });
+  const { nameOf } = useMemberNames();
+  const decide = useDecideApproval();
+
+  function decideRequest(
+    request: ApprovalRequest,
+    decision: 'approve' | 'reject',
+    note: string | undefined,
+  ) {
     decide.mutate(
-      { id: request.id, input: { decision } },
+      { id: request.id, input: note ? { decision, note } : { decision } },
       {
         onSuccess: () =>
           toast.success(decision === 'approve' ? 'Approved and applied' : 'Rejected'),
@@ -141,140 +421,17 @@ export function ApprovalsPage() {
         description="Changes that need an owner's decision before they happen."
       />
 
-      {isOwner ? (
-        <section aria-labelledby="ask-heading" className="mb-8 rounded-lg border p-4">
-          <h2 id="ask-heading" className="text-lg font-medium">
-            Ask the AI
-          </h2>
-          <p className="mb-3 text-sm text-muted-foreground">
-            Ask a question about your campaigns, or ask for a change: a daily budget (up to 20%
-            either way), a pause or a resume. Changes are added below and nothing happens until you
-            approve.
-          </p>
-          <form onSubmit={sendRequest} className="space-y-2">
-            <label htmlFor="ai-request" className="sr-only">
-              Your request
-            </label>
-            <textarea
-              id="ai-request"
-              rows={2}
-              maxLength={MAX_AI_REQUEST_LENGTH}
-              value={message}
-              onChange={(event) => setMessage(event.target.value)}
-              disabled={aiOff}
-              placeholder="For example: lower the Summer sale budget by 10%"
-              className="w-full rounded-lg border border-input bg-transparent px-2.5 py-1.5 text-sm outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50"
-            />
-            <div className="flex flex-wrap items-center gap-3">
-              <Button type="submit" size="sm" disabled={aiBusy || aiOff || !message.trim()}>
-                {ask.isPending ? `Thinking… ${elapsed}s` : 'Send'}
-              </Button>
-              <p className="text-xs text-muted-foreground">
-                {aiOff
-                  ? 'Not available: this server has no AI model.'
-                  : ask.isPending && ai.data?.local
-                    ? 'A local model can take a minute or two.'
-                    : 'Each request is read on its own; the AI does not see earlier messages.'}
-              </p>
-            </div>
-          </form>
-          {exchanges.length > 0 ? (
-            <ul className="mt-4 space-y-3" aria-label="Recent requests to the AI">
-              {exchanges.map((exchange, index) => (
-                <li key={index} className="space-y-1 rounded-lg bg-muted/40 p-3 text-sm">
-                  <p className="font-medium">
-                    You asked: “{exchange.request}”
-                    <span className="ml-2 font-normal text-muted-foreground">
-                      {formatDateTime(exchange.created_at)} · {exchange.model}
-                    </span>
-                  </p>
-                  {exchange.answer ? <p>{exchange.answer}</p> : null}
-                  <p className="text-muted-foreground">
-                    {exchange.proposals_created === 0
-                      ? 'No changes proposed.'
-                      : `${exchange.proposals_created} ${exchange.proposals_created === 1 ? 'change' : 'changes'} added for approval.`}
-                  </p>
-                  {exchange.skipped.length > 0 ? (
-                    <ul className="list-disc space-y-1 pl-5 text-muted-foreground">
-                      {exchange.skipped.map((item, skippedIndex) => (
-                        <li key={skippedIndex}>
-                          Left out: {item.campaign_name ?? 'Unknown campaign'}, {item.why}
-                        </li>
-                      ))}
-                    </ul>
-                  ) : null}
-                </li>
-              ))}
-            </ul>
-          ) : null}
-        </section>
-      ) : null}
+      {isOwner ? <AiPanel /> : null}
 
       <section aria-labelledby="pending-heading" className="mb-8">
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
-          <h2 id="pending-heading" className="text-lg font-medium">
-            Waiting for a decision
-          </h2>
-          {isOwner ? (
-            <div className="flex flex-col items-end gap-1">
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={aiBusy || aiOff}
-                onClick={requestSuggestions}
-              >
-                {suggest.isPending
-                  ? `Reviewing your campaigns… ${elapsed}s`
-                  : review
-                    ? 'Review again with AI'
-                    : 'Get AI suggestions'}
-              </Button>
-              <p className="text-xs text-muted-foreground">
-                {aiOff
-                  ? 'AI suggestions are not set up on this server.'
-                  : suggest.isPending
-                    ? ai.data?.local
-                      ? 'A local model can take a minute or two. You can leave this page.'
-                      : 'This usually takes under a minute.'
-                    : ai.data?.model
-                      ? `Uses ${ai.data.model}${ai.data.local ? ', running locally' : ''}. Nothing changes until you approve.`
-                      : 'Nothing changes until you approve.'}
-              </p>
-            </div>
+        <h2 id="pending-heading" className="mb-3 text-lg font-medium">
+          Waiting for a decision
+          {pending.data && pending.data.total > 0 ? (
+            <span className="ml-2 text-sm font-normal text-muted-foreground">
+              {pending.data.total}
+            </span>
           ) : null}
-        </div>
-        {review ? (
-          <div className="mb-4 space-y-2 rounded-lg border bg-muted/40 p-4 text-sm" role="status">
-            <p className="font-medium">
-              Last AI review
-              <span className="ml-2 font-normal text-muted-foreground">
-                {formatDateTime(review.created_at)} · {review.model} ·{' '}
-                {review.proposals_created === 0
-                  ? 'no changes suggested'
-                  : `${review.proposals_created} ${review.proposals_created === 1 ? 'suggestion' : 'suggestions'} added`}
-              </span>
-            </p>
-            {review.summary ? <p>{review.summary}</p> : null}
-            {review.skipped.length > 0 ? (
-              <>
-                <p className="text-muted-foreground">
-                  Left out because they did not pass AdNest’s checks:
-                </p>
-                <ul className="list-disc space-y-1 pl-5 text-muted-foreground">
-                  {review.skipped.map((item, index) => (
-                    <li key={index}>
-                      {item.campaign_name ?? 'Unknown campaign'}: {item.why}
-                    </li>
-                  ))}
-                </ul>
-              </>
-            ) : null}
-            <p className="text-muted-foreground">
-              The AI works from this month’s totals only, not profit or day-by-day trends. The
-              figures shown with each suggestion are calculated by AdNest, not by the AI.
-            </p>
-          </div>
-        ) : null}
+        </h2>
         <DataState
           query={pending}
           loadingRows={2}
@@ -295,67 +452,22 @@ export function ApprovalsPage() {
               ) : null}
               <ul className="space-y-3">
                 {page.data.map((request) => (
-                  <li
+                  <PendingRequest
                     key={request.id}
-                    className="flex flex-wrap items-center justify-between gap-4 rounded-lg border p-4"
-                  >
-                    <div className="min-w-0 space-y-1">
-                      <p className="font-medium">
-                        {describeApproval(request)}
-                        {request.source === 'ai' ? (
-                          <Badge variant="secondary" className="ml-2 align-middle">
-                            AI suggestion
-                          </Badge>
-                        ) : null}
-                      </p>
-                      <p className="text-sm text-muted-foreground">
-                        {request.campaign_name} ·{' '}
-                        {request.source === 'ai'
-                          ? 'suggested by AdNest AI'
-                          : `proposed by ${nameOf(request.requested_by)}`}{' '}
-                        · {formatDateTime(request.created_at)}
-                      </p>
-                      {request.note ? (
-                        <p className="text-sm">
-                          {request.source === 'ai' ? 'You asked: ' : ''}“{request.note}”
-                        </p>
-                      ) : null}
-                      {request.reason ? <p className="text-sm">{request.reason}</p> : null}
-                      {request.evidence && request.evidence.length > 0 ? (
-                        <dl className="flex flex-wrap gap-x-6 gap-y-1 text-sm">
-                          {request.evidence.map((item, index) => (
-                            <div key={index} className="flex gap-1.5">
-                              <dt className="text-muted-foreground">{item.label}:</dt>
-                              <dd className="tabular-nums">{item.value}</dd>
-                            </div>
-                          ))}
-                        </dl>
-                      ) : null}
-                    </div>
-                    {isOwner ? (
-                      <div className="flex gap-2">
-                        <Button
-                          size="sm"
-                          disabled={decide.isPending}
-                          aria-label={`Approve: ${describeApproval(request)} (${request.campaign_name})`}
-                          onClick={() => decideRequest(request, 'approve')}
-                        >
-                          Approve
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          disabled={decide.isPending}
-                          aria-label={`Reject: ${describeApproval(request)} (${request.campaign_name})`}
-                          onClick={() => decideRequest(request, 'reject')}
-                        >
-                          Reject
-                        </Button>
-                      </div>
-                    ) : (
-                      <Badge variant="secondary">Waiting for an owner</Badge>
-                    )}
-                  </li>
+                    request={request}
+                    proposer={nameOf(request.requested_by)}
+                    disabled={decide.isPending}
+                    deciding={
+                      decide.isPending && decide.variables?.id === request.id
+                        ? decide.variables.input.decision
+                        : null
+                    }
+                    onDecide={
+                      isOwner
+                        ? (decision, note) => decideRequest(request, decision, note)
+                        : undefined
+                    }
+                  />
                 ))}
               </ul>
             </>
@@ -387,8 +499,9 @@ export function ApprovalsPage() {
                       <TableHead>Decided</TableHead>
                       <TableHead>Campaign</TableHead>
                       <TableHead>Change</TableHead>
+                      <TableHead>Proposed by</TableHead>
                       <TableHead>Decision</TableHead>
-                      <TableHead>By</TableHead>
+                      <TableHead>Decided by</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
@@ -402,9 +515,17 @@ export function ApprovalsPage() {
                           {describeApproval(request)}
                         </TableCell>
                         <TableCell>
+                          {request.source === 'ai' ? 'AdNest AI' : nameOf(request.requested_by)}
+                        </TableCell>
+                        <TableCell>
                           <Badge variant={request.status === 'approved' ? 'default' : 'secondary'}>
                             {request.status === 'approved' ? 'Approved' : 'Rejected'}
                           </Badge>
+                          {request.decision_note ? (
+                            <p className="mt-1 max-w-xs text-sm whitespace-normal text-muted-foreground">
+                              “{request.decision_note}”
+                            </p>
+                          ) : null}
                         </TableCell>
                         <TableCell>{nameOf(request.decided_by)}</TableCell>
                       </TableRow>
