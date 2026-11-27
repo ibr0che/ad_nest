@@ -5,6 +5,7 @@ import {
   useQueryClient,
   type QueryClient,
 } from '@tanstack/react-query';
+import { useEffect } from 'react';
 import { MAX_WAITING_LISTED } from '@adnest/shared';
 import type {
   AdminInviteUserInput,
@@ -17,6 +18,7 @@ import type {
   UpdateMemberInput,
   UpdateUserInput,
 } from '@adnest/shared';
+import { PAGE_SIZE } from '@/components/Pagination';
 import { api, type ApprovalListParams, type PageParams } from '@/lib/api';
 
 export const queryKeys = {
@@ -51,6 +53,73 @@ function refreshOrg(
       queryKey[0] === 'org' &&
       !ORG_ON_REQUEST.some((key) => key === queryKey[1] && !also.includes(key)),
   });
+}
+
+/** How long after the workspace opens the other pages are fetched: the open page goes first. */
+const PREFETCH_DELAY_MS = 300;
+/** Data newer than this is not fetched again in the background: a page has just loaded it. */
+const PREFETCH_FRESH_MS = 30_000;
+
+/**
+ * Fetches, in the background, what each workspace page opens with, so that clicking from
+ * page to page shows the page at once instead of a loading state while the API answers.
+ * Each entry must ask for exactly what its page asks for first (same key, same numbers),
+ * otherwise the page fetches again and nothing is gained. The AI chat is left out on
+ * purpose: it is only loaded on the Approvals page.
+ */
+export function usePrefetchWorkspace() {
+  const client = useQueryClient();
+  useEffect(() => {
+    const firstPage = { limit: PAGE_SIZE, offset: 0 };
+    const everything = { limit: 100, offset: 0 };
+    const waiting = { state: 'pending' as const, limit: MAX_WAITING_LISTED, offset: 0 };
+    const fewWaiting = { state: 'pending' as const, limit: 5, offset: 0 };
+    const decided = { state: 'decided' as const, ...firstPage };
+    const timer = setTimeout(() => {
+      // prefetchQuery skips anything already loaded and fresh, and never throws.
+      void client.prefetchQuery({
+        queryKey: queryKeys.orgCampaigns(everything),
+        queryFn: () => api.org.listCampaigns(everything),
+        staleTime: PREFETCH_FRESH_MS,
+      });
+      void client.prefetchQuery({
+        queryKey: queryKeys.orgApprovals(fewWaiting),
+        queryFn: () => api.org.listApprovals(fewWaiting),
+        staleTime: PREFETCH_FRESH_MS,
+      });
+      void client.prefetchQuery({
+        queryKey: queryKeys.orgApprovals(waiting),
+        queryFn: () => api.org.listApprovals(waiting),
+        staleTime: PREFETCH_FRESH_MS,
+      });
+      void client.prefetchQuery({
+        queryKey: queryKeys.orgApprovals(decided),
+        queryFn: () => api.org.listApprovals(decided),
+        staleTime: PREFETCH_FRESH_MS,
+      });
+      void client.prefetchQuery({
+        queryKey: queryKeys.orgConnections,
+        queryFn: api.org.listConnections,
+        staleTime: PREFETCH_FRESH_MS,
+      });
+      void client.prefetchQuery({
+        queryKey: queryKeys.orgProducts(firstPage),
+        queryFn: () => api.org.listProducts(firstPage),
+        staleTime: PREFETCH_FRESH_MS,
+      });
+      void client.prefetchQuery({
+        queryKey: queryKeys.orgActivity(firstPage),
+        queryFn: () => api.org.listActivity(firstPage),
+        staleTime: PREFETCH_FRESH_MS,
+      });
+      void client.prefetchQuery({
+        queryKey: queryKeys.orgMembers(everything),
+        queryFn: () => api.org.listMembers(everything),
+        staleTime: PREFETCH_FRESH_MS,
+      });
+    }, PREFETCH_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [client]);
 }
 
 export function useMe(userId: string | undefined) {

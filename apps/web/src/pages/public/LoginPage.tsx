@@ -4,7 +4,7 @@ import { useForm } from 'react-hook-form';
 import { Link } from 'react-router';
 import { FormError, FormField, FormSuccess } from '@/components/FormField';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import {
   emailOnlySchema,
@@ -126,7 +126,6 @@ export function LoginPage() {
         <CardTitle as="h1" className="text-xl">
           Sign in
         </CardTitle>
-        <CardDescription>Use your password or get a one-time link by email.</CardDescription>
       </CardHeader>
       <CardContent>
         <Tabs defaultValue="password">

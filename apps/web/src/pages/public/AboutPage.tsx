@@ -29,10 +29,11 @@ const SECTIONS: ContentSection[] = [
     body: (
       <>
         <p>
-          The assistant proposes; it never acts. It has no access to your accounts. It is shown your
-          campaign figures and answers with suggestions, and {SITE_NAME}’s own code checks every
-          suggestion against fixed limits before you ever see it. A budget change larger than 20% is
-          refused, for example, however the request is worded.
+          The assistant proposes; it never applies a change. It has no access to your accounts. It
+          is shown your campaign figures, keywords and products, and answers with suggestions, and{' '}
+          {SITE_NAME}’s own code checks every suggestion against fixed limits before you ever see
+          it. A budget change larger than 20% is refused, for example, however the request is
+          worded.
         </p>
         <p>
           The figures shown beside each suggestion are calculated by {SITE_NAME} from your account

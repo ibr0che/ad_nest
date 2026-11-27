@@ -4,7 +4,7 @@ import { PageHeader } from '@/components/PageHeader';
 export function AdminSettingsPage() {
   return (
     <>
-      <PageHeader title="Settings" description="Your profile, appearance and sign-in." />
+      <PageHeader title="Settings" />
       <div className="grid max-w-2xl gap-4">
         <ProfileCard />
         <AppearanceCard />

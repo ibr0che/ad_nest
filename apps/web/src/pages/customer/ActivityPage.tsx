@@ -114,10 +114,7 @@ export function ActivityPage() {
 
   return (
     <>
-      <PageHeader
-        title="Activity"
-        description="A permanent record of changes to your organization, team, budget and campaigns."
-      />
+      <PageHeader title="Activity" />
       <div className="mb-6 max-w-xs">
         <Metric
           title="Recorded events"

@@ -84,6 +84,12 @@ services:
       - path: /*
         name: Referrer-Policy
         value: strict-origin-when-cross-origin
+      # The built script and style files have a fingerprint in their name that changes
+      # whenever their content does, so a browser may keep them for a year instead of
+      # asking again on every visit. index.html itself is still checked each time.
+      - path: /assets/*
+        name: Cache-Control
+        value: public, max-age=31536000, immutable
     envVars:
       # The version the app is developed and tested on.
       - key: NODE_VERSION

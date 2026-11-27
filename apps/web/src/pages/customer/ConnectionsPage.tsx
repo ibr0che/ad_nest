@@ -1,10 +1,13 @@
 import { useEffect, useState } from 'react';
-import { MegaphoneIcon, ShoppingBagIcon, type LucideIcon } from 'lucide-react';
-import { Link, useSearchParams } from 'react-router';
+import { MegaphoneIcon, PlugIcon, ShoppingBagIcon } from 'lucide-react';
+import { useSearchParams } from 'react-router';
 import { toast } from 'sonner';
 import type { Connection, ConnectionProvider } from '@adnest/shared';
 import { useCurrentUser } from '@/auth/AuthContext';
+import { GoogleSignInButton, ProviderLogo } from '@/components/BrandLogos';
+import { Benefits, SyncButton, SyncedPageLink } from '@/components/ConnectionParts';
 import { FormError, FormSuccess } from '@/components/FormField';
+import { Metric } from '@/components/glass/Metric';
 import { PageHeader } from '@/components/PageHeader';
 import { ShopifyConnect, ShopifyDetails } from '@/components/ShopifyConnection';
 import { DataState } from '@/components/states';
@@ -20,8 +23,8 @@ import {
 } from '@/components/ui/alert-dialog';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { VividCard, VividIcon } from '@/components/VividCard';
+import { CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { VividCard } from '@/components/VividCard';
 import {
   useConnections,
   useDisconnectGoogleAds,
@@ -30,12 +33,15 @@ import {
   useStartGoogleAds,
 } from '@/hooks/queries';
 import { errorMessage, formatDate, formatDateTime } from '@/lib/format';
+import { cn } from '@/lib/utils';
 
 type ConnectionOption = {
   provider: ConnectionProvider;
   name: string;
-  description: string;
-  icon: LucideIcon;
+  /** What connecting brings, listed on the card until it is connected. */
+  benefits: string[];
+  /** What the button that starts connecting is called, for screen readers and tests. */
+  connectLabel: string;
 };
 
 /** The accounts an organization can link. Which ones this server can link comes from the API. */
@@ -43,28 +49,39 @@ export const CONNECTION_OPTIONS: ConnectionOption[] = [
   {
     provider: 'google_ads',
     name: 'Google Ads',
-    description: 'Link your ad account so campaigns, spend and results can be managed here.',
-    icon: MegaphoneIcon,
+    benefits: [
+      'Your campaigns, spend, clicks and conversions in one place',
+      'AI suggestions for budgets and keywords, each waiting for your approval',
+      'Changes you approve are applied in Google Ads for you',
+    ],
+    // Starts with the words on Google's button, so the name matches what is on screen.
+    connectLabel: 'Sign in with Google to connect Google Ads',
   },
   {
     provider: 'shopify',
     name: 'Shopify',
-    description: 'Link your store so products and orders can inform your advertising.',
-    icon: ShoppingBagIcon,
+    benefits: [
+      'Your products, prices and stock on the Products page',
+      'The AI assistant is shown your products when it answers',
+      'Read-only: AdNest never changes anything in your store',
+    ],
+    connectLabel: 'Connect Shopify',
   },
 ];
 
-/** A distinct, earth-toned accent per provider so the connection cards read as colorful, not uniform. */
-const PROVIDER_ACCENT: Record<ConnectionProvider, { gradient: string; icon: string }> = {
-  google_ads: {
-    gradient: 'bg-gradient-to-r from-primary via-chart-1 to-chart-4',
-    icon: 'bg-primary/15 text-primary group-hover:bg-primary/25',
-  },
-  shopify: {
-    gradient: 'bg-gradient-to-r from-chart-2 via-accent to-chart-3',
-    icon: 'bg-chart-2/20 text-chart-2 group-hover:bg-chart-2/30',
-  },
+/** The coloured bar along the top of each card, a different one per provider. */
+const PROVIDER_ACCENT: Record<ConnectionProvider, string> = {
+  google_ads: 'bg-gradient-to-r from-primary via-chart-1 to-chart-4',
+  shopify: 'bg-gradient-to-r from-chart-2 via-accent to-chart-3',
 };
+
+/** When a connection last brought its data in, for the tiles at the top of the page. */
+const lastSynced = (connection: Connection | undefined) =>
+  !connection
+    ? 'Not linked'
+    : connection.last_synced_at
+      ? formatDateTime(connection.last_synced_at)
+      : 'Not yet';
 
 /** What the API reports after the round trip to the provider, as `?<provider>=<outcome>`. */
 const OUTCOME_MESSAGES: Record<string, Record<string, { ok: boolean; text: string }>> = {
@@ -145,56 +162,64 @@ function GoogleAdsDetails({ connection, isOwner }: { connection: Connection; isO
   }
 
   return (
-    <div className="w-full space-y-3">
-      <p className="text-sm text-muted-foreground">
-        {connection.external_account_id
-          ? `Account ${label(connection.external_account_id)}`
-          : 'No account chosen yet'}{' '}
-        · linked {formatDate(connection.connected_at)}
-      </p>
+    <div className="flex w-full flex-1 flex-col gap-4">
+      <div className="space-y-1">
+        <p className="text-sm font-medium">
+          {connection.external_account_id
+            ? `Account ${label(connection.external_account_id)}`
+            : 'No account chosen yet'}{' '}
+          · linked {formatDate(connection.connected_at)}
+        </p>
+        <p className="text-sm text-muted-foreground">
+          {connection.last_synced_at
+            ? `Campaigns last synced ${formatDateTime(connection.last_synced_at)}.`
+            : 'Campaigns have not been synced yet.'}
+        </p>
+      </div>
       {choices.length > 1 ? (
         <fieldset disabled={!isOwner || selectAccount.isPending} className="space-y-2">
-          <legend className="text-sm font-medium">
+          <legend className="mb-2 text-sm font-medium">
             {isOwner
               ? 'This sign-in can reach several accounts. Choose the one to use:'
               : 'An owner chooses which account is used:'}
           </legend>
-          {choices.map((id) => (
-            <label key={id} className="flex items-center gap-2 text-sm">
-              <input
-                type="radio"
-                name="google-ads-account"
-                className="size-4 accent-primary"
-                checked={connection.external_account_id === id}
-                onChange={() => choose(id)}
-              />
-              {label(id)}
-            </label>
-          ))}
+          {choices.map((id) => {
+            const chosen = connection.external_account_id === id;
+            return (
+              <label
+                key={id}
+                className={cn(
+                  'flex items-center gap-3 rounded-xl border px-3 py-2 text-sm transition-colors',
+                  chosen ? 'border-primary/60 bg-primary/5' : 'bg-background',
+                  isOwner ? 'cursor-pointer hover:border-primary/50' : 'opacity-80',
+                )}
+              >
+                <input
+                  type="radio"
+                  name="google-ads-account"
+                  className="size-4 accent-primary"
+                  checked={chosen}
+                  onChange={() => choose(id)}
+                />
+                {label(id)}
+              </label>
+            );
+          })}
         </fieldset>
       ) : null}
-      <p className="text-sm text-muted-foreground">
-        {connection.last_synced_at
-          ? `Campaigns last synced ${formatDateTime(connection.last_synced_at)}.`
-          : 'Campaigns have not been synced yet.'}{' '}
-        <Link to="/app/campaigns" className="font-medium text-foreground underline">
-          View campaigns
-        </Link>
-      </p>
+      <SyncedPageLink to="/app/campaigns">View campaigns</SyncedPageLink>
       {connection.status === 'error' ? (
         <FormError message="Google Ads access has expired or was removed. Disconnect, then connect again." />
       ) : null}
       {isOwner ? (
-        <div className="flex flex-wrap gap-2">
-          <Button
-            size="sm"
+        <div className="mt-auto flex flex-wrap gap-2">
+          <SyncButton
+            syncing={sync.isPending}
             disabled={
               sync.isPending || connection.status === 'error' || !connection.external_account_id
             }
             onClick={syncNow}
-          >
-            {sync.isPending ? 'Syncing…' : 'Sync now'}
-          </Button>
+          />
           <Button variant="outline" size="sm" onClick={() => setConfirming(true)}>
             Disconnect
           </Button>
@@ -246,11 +271,8 @@ export function ConnectionsPage() {
 
   return (
     <>
-      <PageHeader
-        title="Connections"
-        description="The accounts your organization links to AdNest."
-      />
-      <div className="grid max-w-2xl gap-4">
+      <PageHeader title="Connections" />
+      <div className="space-y-6">
         {outcome ? (
           outcome.ok ? (
             <FormSuccess message={outcome.text} />
@@ -259,65 +281,110 @@ export function ConnectionsPage() {
           )
         ) : null}
         <DataState query={connections} loadingRows={3}>
-          {(page) =>
-            CONNECTION_OPTIONS.map(({ provider, name, description, icon: Icon }) => {
-              const connection = page.data.find((candidate) => candidate.provider === provider);
-              const canConnect = isOwner && page.connectable.includes(provider);
-              const accent = PROVIDER_ACCENT[provider];
-              return (
-                <VividCard key={provider} gradientClassName={accent.gradient}>
-                  <CardHeader>
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <CardTitle className="flex items-center gap-2">
-                        <VividIcon
-                          icon={<Icon className="size-5" aria-hidden />}
-                          className={accent.icon}
-                        />
-                        {name}
-                      </CardTitle>
-                      {connection ? (
-                        <Badge
-                          variant={connection.status === 'connected' ? 'default' : 'destructive'}
-                        >
-                          {connection.status === 'connected' ? 'Connected' : 'Needs attention'}
-                        </Badge>
-                      ) : (
-                        <Badge variant="secondary">Not connected</Badge>
-                      )}
-                    </div>
-                    <CardDescription>{description}</CardDescription>
-                  </CardHeader>
-                  <CardContent className="flex flex-wrap items-center gap-3">
-                    {connection && provider === 'google_ads' ? (
-                      <GoogleAdsDetails connection={connection} isOwner={isOwner} />
-                    ) : connection ? (
-                      <ShopifyDetails connection={connection} isOwner={isOwner} />
-                    ) : provider === 'shopify' && canConnect ? (
-                      <ShopifyConnect />
-                    ) : (
-                      <>
-                        <Button
-                          variant="outline"
-                          disabled={!canConnect || startGoogleAds.isPending}
-                          aria-label={`Connect ${name}`}
-                          onClick={provider === 'google_ads' ? connectGoogleAds : undefined}
-                        >
-                          Connect
-                        </Button>
-                        <p className="text-sm text-muted-foreground">
-                          {!page.connectable.includes(provider)
-                            ? 'Coming soon'
-                            : isOwner
-                              ? 'You will be sent to Google to grant access.'
-                              : 'Only an owner of your organization can connect it.'}
-                        </p>
-                      </>
-                    )}
-                  </CardContent>
-                </VividCard>
-              );
-            })
-          }
+          {(page) => {
+            const find = (provider: ConnectionProvider) =>
+              page.data.find((candidate) => candidate.provider === provider);
+            return (
+              <>
+                <div className="grid gap-3 sm:grid-cols-3">
+                  <Metric
+                    title="Linked accounts"
+                    icon={<PlugIcon className="size-4" />}
+                    value={page.data.length}
+                    format={(n) => `${Math.round(n)}/${CONNECTION_OPTIONS.length}`}
+                    caption="Google Ads and Shopify"
+                  />
+                  <Metric
+                    title="Campaigns synced"
+                    icon={<MegaphoneIcon className="size-4" />}
+                    display={<span className="text-lg">{lastSynced(find('google_ads'))}</span>}
+                    caption="from Google Ads"
+                    tone="teal"
+                  />
+                  <Metric
+                    title="Products synced"
+                    icon={<ShoppingBagIcon className="size-4" />}
+                    display={<span className="text-lg">{lastSynced(find('shopify'))}</span>}
+                    caption="from Shopify"
+                    tone="ochre"
+                  />
+                </div>
+
+                <div className="grid gap-4 lg:grid-cols-2">
+                  {CONNECTION_OPTIONS.map(({ provider, name, benefits, connectLabel }) => {
+                    const connection = find(provider);
+                    const canConnect = isOwner && page.connectable.includes(provider);
+                    return (
+                      <VividCard
+                        key={provider}
+                        gradientClassName={PROVIDER_ACCENT[provider]}
+                        className="flex h-full flex-col"
+                      >
+                        <CardHeader>
+                          <div className="flex flex-wrap items-center justify-between gap-3">
+                            <CardTitle className="flex items-center gap-3 text-lg">
+                              <ProviderLogo provider={provider} />
+                              {name}
+                            </CardTitle>
+                            {connection ? (
+                              <Badge
+                                variant={
+                                  connection.status === 'connected' ? 'default' : 'destructive'
+                                }
+                              >
+                                {connection.status === 'connected'
+                                  ? 'Connected'
+                                  : 'Needs attention'}
+                              </Badge>
+                            ) : (
+                              <Badge variant="secondary">Not connected</Badge>
+                            )}
+                          </div>
+                        </CardHeader>
+                        <CardContent className="flex flex-1 flex-col gap-4">
+                          {connection && provider === 'google_ads' ? (
+                            <GoogleAdsDetails connection={connection} isOwner={isOwner} />
+                          ) : connection ? (
+                            <ShopifyDetails connection={connection} isOwner={isOwner} />
+                          ) : (
+                            <>
+                              <Benefits items={benefits} />
+                              {provider === 'shopify' && canConnect ? (
+                                <div className="mt-auto">
+                                  <ShopifyConnect />
+                                </div>
+                              ) : (
+                                <div className="mt-auto flex flex-wrap items-center gap-3">
+                                  {provider === 'google_ads' ? (
+                                    <GoogleSignInButton
+                                      label={connectLabel}
+                                      disabled={!canConnect || startGoogleAds.isPending}
+                                      onClick={connectGoogleAds}
+                                    />
+                                  ) : (
+                                    <Button disabled aria-label={connectLabel}>
+                                      Connect
+                                    </Button>
+                                  )}
+                                  <p className="text-sm text-muted-foreground">
+                                    {!page.connectable.includes(provider)
+                                      ? 'Coming soon'
+                                      : isOwner
+                                        ? 'You will be sent to Google to grant access.'
+                                        : 'Only an owner of your organization can connect it.'}
+                                  </p>
+                                </div>
+                              )}
+                            </>
+                          )}
+                        </CardContent>
+                      </VividCard>
+                    );
+                  })}
+                </div>
+              </>
+            );
+          }}
         </DataState>
         <p className="text-sm text-muted-foreground">
           Only owners can connect, change or disconnect accounts. Stored sign-ins are encrypted.

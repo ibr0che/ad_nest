@@ -4,7 +4,7 @@ import { useForm } from 'react-hook-form';
 import { Link } from 'react-router';
 import { FormError, FormField, FormSuccess } from '@/components/FormField';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { signUpSchema, type SignUpValues } from '@/lib/formSchemas';
 import { supabase } from '@/lib/supabase';
 
@@ -46,7 +46,6 @@ export function SignUpPage() {
           <CardTitle as="h1" className="text-xl">
             Check your email
           </CardTitle>
-          <CardDescription>One more step to finish creating your account.</CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
           <FormSuccess
@@ -66,7 +65,6 @@ export function SignUpPage() {
         <CardTitle as="h1" className="text-xl">
           Create your account
         </CardTitle>
-        <CardDescription>Set up AdNest for your company.</CardDescription>
       </CardHeader>
       <CardContent>
         <form onSubmit={onSubmit} noValidate className="space-y-4">

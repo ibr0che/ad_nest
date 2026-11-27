@@ -29,10 +29,7 @@ export function ProductsPage() {
 
   return (
     <>
-      <PageHeader
-        title="Products"
-        description="The products in your connected store, as of the last sync."
-      />
+      <PageHeader title="Products" />
       <div className="mb-6 max-w-xs">
         <Metric
           title="Total products"
@@ -40,6 +37,7 @@ export function ProductsPage() {
           value={products.data?.total ?? 0}
           display={products.data ? undefined : '—'}
           tone="teal"
+          animate={false}
         />
       </div>
       <DataState query={products}>

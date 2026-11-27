@@ -16,7 +16,7 @@ import {
 } from '@/components/ui/alert-dialog';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Separator } from '@/components/ui/separator';
 import { useInviteMember, useOrgMembers, useRemoveMember, useUpdateMember } from '@/hooks/queries';
 import { errorMessage } from '@/lib/format';
@@ -61,10 +61,6 @@ export function TeamCard() {
     <Card>
       <CardHeader>
         <CardTitle>Team</CardTitle>
-        <CardDescription>
-          Everyone here can use this organization&apos;s account. Owners can invite people, choose
-          other owners and remove people.
-        </CardDescription>
       </CardHeader>
       <CardContent className="space-y-6">
         <DataState

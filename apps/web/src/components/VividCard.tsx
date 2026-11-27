@@ -27,17 +27,3 @@ export function VividCard({
     </Card>
   );
 }
-
-/** The round, tinted icon chip used inside a VividCard header. */
-export function VividIcon({ icon, className }: { icon: ReactNode; className: string }) {
-  return (
-    <div
-      className={cn(
-        'flex size-10 shrink-0 items-center justify-center rounded-full transition-transform duration-300 group-hover:scale-110 motion-reduce:transform-none motion-reduce:transition-none',
-        className,
-      )}
-    >
-      {icon}
-    </div>
-  );
-}

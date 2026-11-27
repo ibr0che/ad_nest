@@ -13,7 +13,7 @@ import { PAGE_SIZE, Pagination } from '@/components/Pagination';
 import { DataState, EmptyState } from '@/components/states';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import {
   Table,
   TableBody,
@@ -70,9 +70,6 @@ function ProposeChangeCard({ campaign, onDone }: { campaign: Campaign; onDone: (
     <Card ref={reveal} className="mt-6 max-w-2xl">
       <CardHeader>
         <CardTitle>Propose a change to {campaign.name}</CardTitle>
-        <CardDescription>
-          Nothing changes until an owner of your organization approves it on the Approvals page.
-        </CardDescription>
       </CardHeader>
       <CardContent>
         <form onSubmit={onSubmit} noValidate className="space-y-4">
@@ -148,7 +145,7 @@ export function CampaignsPage() {
 
   return (
     <>
-      <PageHeader title="Campaigns" description="Your advertising campaigns in one place." />
+      <PageHeader title="Campaigns" />
       {summary.data ? (
         <div className="mb-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
           <Metric

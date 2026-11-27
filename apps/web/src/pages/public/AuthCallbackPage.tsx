@@ -3,7 +3,7 @@ import { Link, Navigate } from 'react-router';
 import { useAuth } from '@/auth/AuthContext';
 import { FullPageLoader } from '@/components/states';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 
 const WAIT_MS = 10_000;
 
@@ -45,11 +45,12 @@ export function AuthCallbackPage() {
         <CardTitle as="h1" className="text-xl">
           This link did not work
         </CardTitle>
-        <CardDescription>
-          {linkError ?? 'The sign-in link is invalid or has expired. Links can only be used once.'}
-        </CardDescription>
       </CardHeader>
-      <CardContent>
+      <CardContent className="space-y-4">
+        {/* Why it failed: the one thing this page has to say. */}
+        <p className="text-sm text-muted-foreground">
+          {linkError ?? 'The sign-in link is invalid or has expired. Links can only be used once.'}
+        </p>
         <Button asChild className="w-full">
           <Link to="/login">Back to sign in</Link>
         </Button>

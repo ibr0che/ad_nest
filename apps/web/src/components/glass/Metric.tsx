@@ -21,6 +21,11 @@ type MetricProps = {
   display?: ReactNode;
   caption?: ReactNode;
   tone?: keyof typeof TONES;
+  /**
+   * False shows the number as it is, with no count-up. For a tile on a page people open
+   * often, where counting from zero on every visit gets in the way.
+   */
+  animate?: boolean;
 };
 
 /** A single stat tile: title, tinted icon chip, a value that counts up on every visit, caption. */
@@ -32,8 +37,9 @@ export function Metric({
   display,
   caption,
   tone = 'primary',
+  animate = true,
 }: MetricProps) {
-  const animated = useCountUp(value ?? 0);
+  const animated = useCountUp(value ?? 0, undefined, animate);
   const shown =
     display ?? (value !== undefined ? (format ?? ((n) => String(Math.round(n))))(animated) : null);
 

@@ -6,6 +6,9 @@ export function createQueryClient(): QueryClient {
     defaultOptions: {
       queries: {
         staleTime: 30_000,
+        // Keep a page's data for half an hour after leaving it (the default is five
+        // minutes), so coming back shows it at once while a fresh copy is fetched.
+        gcTime: 30 * 60_000,
         refetchOnWindowFocus: false,
         // Retrying a 4xx never helps; retry network and server errors a couple of times.
         retry: (failureCount, error) => {

@@ -9,7 +9,7 @@ import {
 import { Detail } from '@/components/Detail';
 import { PageHeader } from '@/components/PageHeader';
 import { TeamCard } from '@/components/TeamCard';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { useRenameOrganization } from '@/hooks/queries';
 
 /** The organization's name: owners can change it, members only see it. */
@@ -23,11 +23,6 @@ export function OrganizationCard() {
     <Card>
       <CardHeader>
         <CardTitle>Organization</CardTitle>
-        <CardDescription>
-          {isOwner
-            ? 'The name of your workspace.'
-            : 'Only an owner of your organization can change its name.'}
-        </CardDescription>
       </CardHeader>
       <CardContent>
         {isOwner ? (
@@ -41,9 +36,14 @@ export function OrganizationCard() {
             onSave={(name) => rename.mutateAsync({ name })}
           />
         ) : (
-          <dl className="divide-y">
-            <Detail label="Name">{organization.name}</Detail>
-          </dl>
+          <>
+            <dl className="divide-y">
+              <Detail label="Name">{organization.name}</Detail>
+            </dl>
+            <p className="mt-3 text-sm text-muted-foreground">
+              Only an owner of your organization can change its name.
+            </p>
+          </>
         )}
       </CardContent>
     </Card>
@@ -55,10 +55,7 @@ export function SettingsPage() {
 
   return (
     <>
-      <PageHeader
-        title="Settings"
-        description="Your profile, organization, team, appearance and sign-in."
-      />
+      <PageHeader title="Settings" />
       <div className="grid max-w-2xl gap-4">
         <ProfileCard />
         <OrganizationCard />

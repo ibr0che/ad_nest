@@ -65,12 +65,11 @@ const QUESTIONS = [
   {
     question: 'What does it see?',
     answer:
-      'Your campaigns’ names, budgets, spend, clicks and conversions, and your products’ titles, prices and stock. It never sees passwords or access tokens.',
+      'Your campaigns’ names, budgets, spend, clicks and conversions, your keywords and the searches that triggered your ads, and your products’ titles, prices and stock. It never sees passwords or access tokens.',
   },
   {
     question: 'Can I disconnect?',
-    answer:
-      'Yes, at any time, on the Connections page. Disconnecting deletes the stored access and withdraws it at Google or Shopify.',
+    answer: `Yes, at any time, on the Connections page. Disconnecting deletes the stored access and ${SITE_NAME}’s copy of your campaigns or products. For Google Ads the access is also withdrawn at Google. For Shopify, uninstall the app in your Shopify admin to remove it from the store.`,
   },
 ];
 
@@ -136,8 +135,8 @@ export function LandingPage() {
             Run your Google Ads with an assistant that asks before it acts
           </h1>
           <p className="mt-5 max-w-xl text-lg text-pretty text-muted-foreground">
-            {SITE_NAME} watches your campaigns, explains what it sees, and suggests changes. You
-            approve each one, and only then does it reach Google Ads.
+            {SITE_NAME} shows you your campaigns, answers your questions about them, and suggests
+            changes when you ask. You approve each one, and only then does it reach Google Ads.
           </p>
           <div className="mt-8 flex flex-wrap gap-3">
             <Button asChild size="lg">

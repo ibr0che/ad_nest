@@ -18,6 +18,7 @@ import type * as ApiModule from '@/lib/api';
 import { describeApproval } from '@/lib/approvals';
 import { ApprovalsPage } from '@/pages/customer/ApprovalsPage';
 import { CampaignsPage } from '@/pages/customer/CampaignsPage';
+import { usePrefetchWorkspace } from '@/hooks/queries';
 import { ProductsPage } from '@/pages/customer/ProductsPage';
 import { CONNECTION_OPTIONS, ConnectionsPage } from '@/pages/customer/ConnectionsPage';
 import { OrganizationCard } from '@/pages/customer/SettingsPage';
@@ -935,8 +936,8 @@ describe('ConnectionsPage', () => {
     renderAs(owner, <ConnectionsPage />);
 
     expect(CONNECTION_OPTIONS.map((option) => option.provider)).toEqual(['google_ads', 'shopify']);
-    for (const { name } of CONNECTION_OPTIONS) {
-      expect(await screen.findByRole('button', { name: `Connect ${name}` })).toBeDisabled();
+    for (const { connectLabel } of CONNECTION_OPTIONS) {
+      expect(await screen.findByRole('button', { name: connectLabel })).toBeDisabled();
     }
     expect(screen.getAllByText('Not connected')).toHaveLength(2);
     expect(screen.getAllByText('Coming soon')).toHaveLength(2);
@@ -963,7 +964,9 @@ describe('ConnectionsPage', () => {
 
     expect(await screen.findByText('Connected')).toBeInTheDocument();
     expect(screen.getByText(/Account 123-456-7890/)).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Connect Google Ads' })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: 'Sign in with Google to connect Google Ads' }),
+    ).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Connect Shopify' })).toBeDisabled();
   });
 
@@ -992,7 +995,9 @@ describe('ConnectionsPage', () => {
     });
     renderAs(owner, <ConnectionsPage />);
 
-    const connect = await screen.findByRole('button', { name: 'Connect Google Ads' });
+    const connect = await screen.findByRole('button', {
+      name: 'Sign in with Google to connect Google Ads',
+    });
     expect(connect).toBeEnabled();
     expect(screen.getByRole('button', { name: 'Connect Shopify' })).toBeDisabled();
     fireEvent.click(connect);
@@ -1007,7 +1012,9 @@ describe('ConnectionsPage', () => {
     org.listConnections.mockResolvedValue(connectionsPage([], ['google_ads']));
     renderAs(member, <ConnectionsPage />);
 
-    expect(await screen.findByRole('button', { name: 'Connect Google Ads' })).toBeDisabled();
+    expect(
+      await screen.findByRole('button', { name: 'Sign in with Google to connect Google Ads' }),
+    ).toBeDisabled();
     expect(
       screen.getByText('Only an owner of your organization can connect it.'),
     ).toBeInTheDocument();
@@ -1351,5 +1358,44 @@ describe('removing a team member', () => {
     renderAs(member, <TeamCard />);
     expect(await screen.findByText('colleague@example.com')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^Remove:/ })).not.toBeInTheDocument();
+  });
+});
+
+describe('loading the other pages ahead of the click', () => {
+  function Prefetch() {
+    usePrefetchWorkspace();
+    return null;
+  }
+
+  it('fetches what each page opens with, in the background', async () => {
+    org.listProducts.mockResolvedValue(page([]));
+    renderAs(owner, <Prefetch />);
+
+    await waitFor(() => expect(org.listCampaigns).toHaveBeenCalledWith({ limit: 100, offset: 0 }));
+    expect(org.listProducts).toHaveBeenCalledWith({ limit: 25, offset: 0 });
+    expect(org.listConnections).toHaveBeenCalledTimes(1);
+    expect(org.listMembers).toHaveBeenCalledWith({ limit: 100, offset: 0 });
+    expect(org.listApprovals).toHaveBeenCalledWith({ state: 'pending', limit: 5, offset: 0 });
+    expect(org.listApprovals).toHaveBeenCalledWith({ state: 'pending', limit: 100, offset: 0 });
+    expect(org.listApprovals).toHaveBeenCalledWith({ state: 'decided', limit: 25, offset: 0 });
+    // The AI chat is only ever loaded on the Approvals page.
+    expect(org.getSuggestionStatus).not.toHaveBeenCalled();
+    expect(org.listAiRequests).not.toHaveBeenCalled();
+  });
+
+  it('asks for exactly what the page asks for, so the page does not fetch a second time', async () => {
+    org.listProducts.mockResolvedValue(page([]));
+    renderAs(
+      owner,
+      <>
+        <Prefetch />
+        <ProductsPage />
+      </>,
+    );
+
+    // Wait until the background loading has run, then check the products were asked for once.
+    await waitFor(() => expect(org.listCampaigns).toHaveBeenCalled());
+    expect(await screen.findByText('No products yet')).toBeInTheDocument();
+    expect(org.listProducts).toHaveBeenCalledTimes(1);
   });
 });

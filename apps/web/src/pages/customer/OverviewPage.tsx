@@ -5,7 +5,7 @@ import { GrowBar } from '@/components/glass/GrowBar';
 import { Metric } from '@/components/glass/Metric';
 import { ErrorState, LoadingState } from '@/components/states';
 import { Badge } from '@/components/ui/badge';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { useApprovals, useCampaigns, useConnections } from '@/hooks/queries';
 import { usePageTitle } from '@/hooks/usePageTitle';
 import { describeApproval } from '@/lib/approvals';
@@ -97,7 +97,6 @@ export function OverviewPage() {
         <Card className="p-5">
           <CardHeader className="px-0 pt-0">
             <CardTitle>Spend by campaign</CardTitle>
-            <CardDescription>Top campaigns this month, by spend.</CardDescription>
           </CardHeader>
           <CardContent className="px-0">
             {topSpenders.length === 0 ? (
@@ -132,7 +131,6 @@ export function OverviewPage() {
         <Card className="p-5">
           <CardHeader className="px-0 pt-0">
             <CardTitle>Waiting on you</CardTitle>
-            <CardDescription>Changes that happen only once an owner approves.</CardDescription>
           </CardHeader>
           <CardContent className="px-0">
             {approvals.data.data.length === 0 ? (
@@ -177,9 +175,6 @@ function Heading({ firstName }: { firstName?: string }) {
       <h1 className="text-3xl font-semibold tracking-tight text-balance sm:text-4xl">
         {firstName ? `Welcome back, ${firstName}` : 'Overview'}
       </h1>
-      <p className="mt-2 text-sm text-muted-foreground">
-        Your spend, your campaigns, and what needs your decision.
-      </p>
     </div>
   );
 }

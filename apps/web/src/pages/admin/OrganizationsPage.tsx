@@ -20,7 +20,7 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import {
   Table,
   TableBody,
@@ -61,9 +61,6 @@ function CreateOrganizationCard() {
     <Card className="mb-6">
       <CardHeader>
         <CardTitle>New organization</CardTitle>
-        <CardDescription>
-          Create an empty organization, then invite people into it from Users.
-        </CardDescription>
       </CardHeader>
       <CardContent>
         <form onSubmit={onSubmit} noValidate className="space-y-4">
@@ -111,10 +108,7 @@ export function OrganizationsPage() {
 
   return (
     <>
-      <PageHeader
-        title="Organizations"
-        description="Every customer organization on the platform."
-      />
+      <PageHeader title="Organizations" />
       <div className="mb-6 max-w-xs">
         <Metric
           title="Total organizations"

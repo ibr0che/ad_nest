@@ -4,7 +4,7 @@ import { useAuth } from '@/auth/AuthContext';
 import { NewPasswordForm } from '@/components/NewPasswordForm';
 import { FullPageLoader } from '@/components/states';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 
 /**
  * Landing page for password-reset emails. The link signs the user in with a
@@ -23,11 +23,11 @@ export function ResetPasswordPage() {
           <CardTitle as="h1" className="text-xl">
             This link did not work
           </CardTitle>
-          <CardDescription>
-            The reset link is invalid or has expired. Request a new one to continue.
-          </CardDescription>
         </CardHeader>
-        <CardContent>
+        <CardContent className="space-y-4">
+          <p className="text-sm text-muted-foreground">
+            The reset link is invalid or has expired. Request a new one to continue.
+          </p>
           <Button asChild className="w-full">
             <Link to="/forgot-password">Request a new link</Link>
           </Button>
@@ -42,9 +42,10 @@ export function ResetPasswordPage() {
         <CardTitle as="h1" className="text-xl">
           Choose a new password
         </CardTitle>
-        <CardDescription>Signed in as {auth.session.user.email}.</CardDescription>
       </CardHeader>
-      <CardContent>
+      <CardContent className="space-y-4">
+        {/* Which account the new password is for. */}
+        <p className="text-sm text-muted-foreground">Signed in as {auth.session.user.email}.</p>
         <NewPasswordForm
           submitLabel="Save password"
           onDone={() => {

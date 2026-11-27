@@ -20,7 +20,7 @@ import {
 } from '@/components/ui/alert-dialog';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import {
   Select,
   SelectContent,
@@ -127,10 +127,7 @@ export function UsersPage() {
 
   return (
     <>
-      <PageHeader
-        title="Users"
-        description="Invite people, change roles and turn access on or off."
-      />
+      <PageHeader title="Users" />
       <div className="mb-6 grid gap-3 sm:grid-cols-2 sm:max-w-md">
         <Metric
           title="Total users"
@@ -149,9 +146,6 @@ export function UsersPage() {
       <Card className="mb-6">
         <CardHeader>
           <CardTitle>Invite a user</CardTitle>
-          <CardDescription>
-            They join the organization you choose and get an email with a link to choose a password.
-          </CardDescription>
         </CardHeader>
         <CardContent>
           <InviteUserForm

@@ -4,7 +4,7 @@ import { useForm } from 'react-hook-form';
 import { Link } from 'react-router';
 import { FormError, FormField, FormSuccess } from '@/components/FormField';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { emailOnlySchema, type EmailOnlyValues } from '@/lib/formSchemas';
 import { supabase } from '@/lib/supabase';
 
@@ -40,7 +40,6 @@ export function ForgotPasswordPage() {
         <CardTitle as="h1" className="text-xl">
           Reset your password
         </CardTitle>
-        <CardDescription>We will email you a link to choose a new password.</CardDescription>
       </CardHeader>
       <CardContent>
         <form onSubmit={onSubmit} noValidate className="space-y-4">

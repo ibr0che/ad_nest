@@ -96,6 +96,12 @@ API layering is **routes → controllers → services → repositories**.
   text is in `pages/public`; shared facts (name, support address, the policies' date) are in
   `lib/site.ts`. **The policies were drafted by Claude and have not had legal review.**
   `VITE_SUPPORT_EMAIL` is optional; until it is set the pages say no address is published.
+- Brand artwork (`components/BrandLogos.tsx`, files in `src/assets`): only official files,
+  unchanged. Shopify's Shopping Bag (from shopify.com/brand-assets) linked to shopify.com;
+  Google's "Sign in with Google" button image as the Connect button on the Google Ads card
+  (the only place Google allows its "G" without written consent). **There is no Google Ads
+  logo**: Google keeps it behind its Partner Marketing Hub, so that card has a plain icon.
+  Never draw a look-alike logo; an earlier drawn pair was removed on 2026-11-27.
 - Page titles are set with `hooks/usePageTitle.ts` (`PageHeader` and `ContentPage` call it).
   Card titles are headings: `<CardTitle>` is an h2, `as="h1"` where the card is the page.
 - After a change, mutations call `refreshOrg` in `hooks/queries.ts`, which leaves the AI chat
@@ -291,6 +297,10 @@ claim changes were "done"; `ai/outcome.ts` now writes that reply instead.
   stay; Settings lives under the account button; the AI chat is on the Approvals page only;
   the "You can decide" tile on Approvals is removed.
 - The AI may propose all four keyword changes (pause/resume, bid, add, add negative).
+- No descriptive line under a page title or a card title (2026-11-27). `PageHeader` takes no
+  description and `CardDescription` no longer exists. Text a person needs in order to act
+  (why a link failed, which account a new password is for, what an empty list needs) stays,
+  as ordinary text in the card.
 
 ## How close to shipping (assessed 2026-11-27)
 

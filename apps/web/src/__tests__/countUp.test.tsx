@@ -75,4 +75,16 @@ describe('useCountUp', () => {
     expect(Math.min(...seen)).toBeGreaterThanOrEqual(Math.min(midway, 50));
     expect(seen.at(-1)).toBe(50);
   });
+
+  it('shows the number at once, with no counting, when it is switched off', () => {
+    const { result, rerender } = renderHook(({ target }) => useCountUp(target, 700, false), {
+      initialProps: { target: 16 },
+    });
+    // No frame has run yet, and it is already the real number rather than 0.
+    expect(result.current).toBe(16);
+
+    rerender({ target: 15 });
+    expect(result.current).toBe(15);
+    expect(play(result, 800).every((value) => value === 15)).toBe(true);
+  });
 });

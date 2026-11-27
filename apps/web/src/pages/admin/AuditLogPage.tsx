@@ -36,10 +36,7 @@ export function AuditLogPage() {
 
   return (
     <>
-      <PageHeader
-        title="Audit log"
-        description="A permanent record of every change made through the platform."
-      />
+      <PageHeader title="Audit log" />
       <div className="mb-6 max-w-xs">
         <Metric
           title="Logged events"

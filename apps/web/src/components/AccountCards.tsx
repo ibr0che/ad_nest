@@ -9,7 +9,7 @@ import { NewPasswordForm } from '@/components/NewPasswordForm';
 import { useTheme } from '@/components/theme-provider';
 import { THEME_OPTIONS } from '@/components/ThemeToggle';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import {
   Select,
   SelectContent,
@@ -79,7 +79,6 @@ export function ProfileCard() {
     <Card>
       <CardHeader>
         <CardTitle>Profile</CardTitle>
-        <CardDescription>Your name as other people see it.</CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
         <NameForm
@@ -103,7 +102,6 @@ export function AppearanceCard() {
     <Card>
       <CardHeader>
         <CardTitle>Appearance</CardTitle>
-        <CardDescription>Choose light or dark, or follow your device.</CardDescription>
       </CardHeader>
       <CardContent>
         <Select value={theme} onValueChange={setTheme}>
@@ -128,7 +126,6 @@ export function PasswordCard() {
     <Card>
       <CardHeader>
         <CardTitle>Password</CardTitle>
-        <CardDescription>Set a new password for signing in.</CardDescription>
       </CardHeader>
       <CardContent>
         <NewPasswordForm
@@ -146,7 +143,6 @@ export function SessionCard() {
     <Card>
       <CardHeader>
         <CardTitle>Session</CardTitle>
-        <CardDescription>Sign out of AdNest on this browser.</CardDescription>
       </CardHeader>
       <CardContent>
         <Button variant="outline" onClick={() => void signOut()}>

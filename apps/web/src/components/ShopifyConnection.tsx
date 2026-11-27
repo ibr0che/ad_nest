@@ -1,9 +1,10 @@
 import { useState } from 'react';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useForm } from 'react-hook-form';
-import { Link, useSearchParams } from 'react-router';
+import { useSearchParams } from 'react-router';
 import { toast } from 'sonner';
 import type { Connection } from '@adnest/shared';
+import { SyncButton, SyncedPageLink } from '@/components/ConnectionParts';
 import { FormError, FormField } from '@/components/FormField';
 import {
   AlertDialog,
@@ -49,7 +50,7 @@ export function ShopifyConnect() {
 
   return (
     <form onSubmit={onSubmit} noValidate className="w-full space-y-3">
-      <div className="max-w-sm">
+      <div>
         <FormField
           label="Store address"
           placeholder="my-store.myshopify.com"
@@ -110,30 +111,28 @@ export function ShopifyDetails({
   }
 
   return (
-    <div className="w-full space-y-3">
-      <p className="text-sm text-muted-foreground">
-        {connection.external_account_id ?? 'Store'} · linked {formatDate(connection.connected_at)}
-      </p>
-      <p className="text-sm text-muted-foreground">
-        {connection.last_synced_at
-          ? `Products last synced ${formatDateTime(connection.last_synced_at)}.`
-          : 'Products have not been synced yet.'}{' '}
-        <Link to="/app/products" className="font-medium text-foreground underline">
-          View products
-        </Link>
-      </p>
+    <div className="flex w-full flex-1 flex-col gap-4">
+      <div className="space-y-1">
+        <p className="text-sm font-medium">
+          {connection.external_account_id ?? 'Store'} · linked {formatDate(connection.connected_at)}
+        </p>
+        <p className="text-sm text-muted-foreground">
+          {connection.last_synced_at
+            ? `Products last synced ${formatDateTime(connection.last_synced_at)}.`
+            : 'Products have not been synced yet.'}
+        </p>
+      </div>
+      <SyncedPageLink to="/app/products">View products</SyncedPageLink>
       {connection.status === 'error' ? (
         <FormError message="Shopify access has expired or was removed. Disconnect, then connect the store again." />
       ) : null}
       {isOwner ? (
-        <div className="flex flex-wrap gap-2">
-          <Button
-            size="sm"
+        <div className="mt-auto flex flex-wrap gap-2">
+          <SyncButton
+            syncing={sync.isPending}
             disabled={sync.isPending || connection.status === 'error'}
             onClick={syncNow}
-          >
-            {sync.isPending ? 'Syncing…' : 'Sync now'}
-          </Button>
+          />
           <Button variant="outline" size="sm" onClick={() => setConfirming(true)}>
             Disconnect
           </Button>

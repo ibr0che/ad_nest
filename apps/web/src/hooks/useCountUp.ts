@@ -9,15 +9,15 @@ function easeOutCubic(t: number) {
  * on every navigation, like our routed pages, replays the count each time). When `target`
  * changes afterwards it moves from the number currently shown, up or down, and never goes
  * back through 0. Returns `target` directly, with no animation, when the visitor prefers
- * reduced motion. */
-export function useCountUp(target: number, durationMs = 700) {
+ * reduced motion or when `enabled` is false (a tile that should simply show its number). */
+export function useCountUp(target: number, durationMs = 700, enabled = true) {
   const reduced = usePrefersReducedMotion();
   const [value, setValue] = useState(0);
   // The number on screen right now: where the next animation starts from.
   const shown = useRef(0);
 
   useEffect(() => {
-    if (reduced) return;
+    if (reduced || !enabled) return;
     const from = shown.current;
     if (from === target) return;
     const start = performance.now();
@@ -31,7 +31,7 @@ export function useCountUp(target: number, durationMs = 700) {
     }
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
-  }, [target, reduced, durationMs]);
+  }, [target, reduced, durationMs, enabled]);
 
-  return reduced ? target : value;
+  return reduced || !enabled ? target : value;
 }

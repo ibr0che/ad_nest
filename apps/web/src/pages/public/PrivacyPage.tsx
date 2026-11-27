@@ -16,7 +16,9 @@ const SECTIONS: ContentSection[] = [
         <li>
           <strong>Google Ads data,</strong> once you connect an account: your campaigns’ names,
           status, budgets, and their spend, impressions, clicks and conversions, and the names of
-          their ad groups.
+          their ad groups. Your keywords and the search terms that triggered your ads are read from
+          Google when you use the AI assistant. We do not keep a copy of them, except the ones named
+          in a change you are asked to approve or in one of the assistant’s answers.
         </li>
         <li>
           <strong>Shopify data,</strong> once you connect a store: your products’ titles, prices,
@@ -63,11 +65,12 @@ const SECTIONS: ContentSection[] = [
     body: (
       <p>
         When you ask the assistant something, or ask it to review your campaigns, your campaign
-        figures and product titles are sent to an AI model so it can answer. The model receives no
-        passwords, no access tokens and no organization identifiers. Where the model is run by
-        another company, we ask that it only be processed by providers that do not store it or train
-        on it. The assistant cannot change anything: its suggestions are checked by our own code and
-        wait for your approval.
+        figures, your keywords and search terms, the changes waiting for your decision, and your
+        products’ titles, prices and stock are sent to an AI model so it can answer. The model
+        receives no passwords, no access tokens and no organization identifiers. Where the model is
+        run by another company, we ask that it only be processed by providers that do not store it
+        or train on it. The assistant cannot change anything: its suggestions are checked by our own
+        code and wait for your approval.
       </p>
     ),
   },
@@ -101,8 +104,10 @@ const SECTIONS: ContentSection[] = [
     body: (
       <p>
         For as long as your account is open. Disconnecting Google Ads or Shopify deletes the stored
-        access tokens straight away and withdraws our access. When you close your account we delete
-        your data, except the records we are required to keep by law.
+        access tokens and our copy of your campaigns or products straight away. Disconnecting Google
+        Ads also withdraws our access at Google; to remove the app from a Shopify store, uninstall
+        it in your Shopify admin. When you close your account we delete your data, except the
+        records we are required to keep by law.
       </p>
     ),
   },

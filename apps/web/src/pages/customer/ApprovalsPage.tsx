@@ -182,10 +182,7 @@ export function ApprovalsPage() {
 
   return (
     <>
-      <PageHeader
-        title="Approvals"
-        description="Changes that need an owner's decision before they happen."
-      />
+      <PageHeader title="Approvals" />
 
       <div className="mb-6 grid gap-3 sm:grid-cols-2">
         <Metric
@@ -194,12 +191,14 @@ export function ApprovalsPage() {
           value={pending.data?.total ?? 0}
           display={pending.data ? undefined : '—'}
           tone={pending.data && pending.data.total > 0 ? 'coral' : 'primary'}
+          animate={false}
         />
         <Metric
           title="Decided"
           icon={<ListChecksIcon className="size-4" />}
           value={decided.data?.total ?? 0}
           display={decided.data ? undefined : '—'}
+          animate={false}
         />
       </div>
 
