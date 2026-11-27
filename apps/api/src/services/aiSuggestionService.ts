@@ -8,7 +8,7 @@ import type {
   ApprovalRequest,
 } from '@adnest/shared';
 import type { KeywordContext } from '../ai/keywords';
-import { outcomeText } from '../ai/outcome';
+import { outcomeText, type LeftOut } from '../ai/outcome';
 import { reviewProposals } from '../ai/suggestionPolicy';
 import {
   REQUEST_SYSTEM_PROMPT,
@@ -51,9 +51,12 @@ const FAILURE_MESSAGES: Record<AiFailure, string> = {
   refused: 'The AI declined to review this account. Nothing was changed.',
   cut_off: 'The AI’s answer was cut off. Nothing was changed; try again.',
   invalid_output: 'The AI’s answer could not be read. Nothing was changed; try again.',
-  unavailable:
-    'The AI could not be reached. Nothing was changed. With a local model, check that Ollama is running and the model is downloaded.',
+  // Says nothing about which model or where it runs: the reason is in the API's log.
+  unavailable: 'The AI could not be reached. Nothing was changed. Try again in a little while.',
 };
+
+/** A model's answer once our own schema has accepted it. */
+type Answer = { text: string; proposals: ModelProposal[]; leftOut?: LeftOut[] };
 
 type Outcome = { text: string; created: ApprovalRequest[]; skipped: AiSkippedSuggestion[] };
 
@@ -125,7 +128,7 @@ export function createAiSuggestionService(
             system: SUGGESTION_SYSTEM_PROMPT,
             user: buildSuggestionRequest(context),
             schema: modelSuggestionsSchema,
-            read(output: unknown): { text: string; proposals: ModelProposal[] } | null {
+            read(output: unknown): Answer | null {
               const parsed = modelSuggestionsSchema.safeParse(output);
               return parsed.success
                 ? { text: parsed.data.summary, proposals: parsed.data.proposals }
@@ -136,10 +139,14 @@ export function createAiSuggestionService(
             system: REQUEST_SYSTEM_PROMPT,
             user: buildOwnerRequest(context, request),
             schema: modelAnswerSchema,
-            read(output: unknown): { text: string; proposals: ModelProposal[] } | null {
+            read(output: unknown): Answer | null {
               const parsed = modelAnswerSchema.safeParse(output);
               return parsed.success
-                ? { text: parsed.data.answer, proposals: parsed.data.proposals }
+                ? {
+                    text: parsed.data.answer,
+                    proposals: parsed.data.proposals,
+                    leftOut: parsed.data.left_out,
+                  }
                 : null;
             },
           };
@@ -235,7 +242,7 @@ export function createAiSuggestionService(
     // for a review, where it describes the account.
     const text = (
       request !== null && answer.proposals.length > 0
-        ? outcomeText(created, skipped.length)
+        ? outcomeText(created, skipped.length, answer.leftOut)
         : answer.text.trim()
     ).slice(0, MAX_SUMMARY_LENGTH);
     await record({

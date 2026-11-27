@@ -101,6 +101,35 @@ describe('POST /org/approvals/ask', () => {
     expect(ctx.campaigns.get(summer.id)!.daily_budget_micros).toBe(120_000_000);
   });
 
+  it('says which parts of a request the model did not take up', async () => {
+    answer = {
+      answer: 'Done, both changes are made.',
+      proposals: [
+        {
+          campaign_id: summer.id,
+          action: 'set_daily_budget',
+          daily_budget: 108,
+          reason: 'You asked for a 10% cut.',
+        },
+      ],
+      left_out: [{ what: 'create a winter campaign', why: 'AdNest cannot create campaigns' }],
+    };
+    const res = await ask('lower Summer sale by 10% and create a winter campaign');
+
+    expect(res.status).toBe(200);
+    expect(res.body.answer).toBe(
+      'Nothing has changed yet. Waiting for your approval:\n' +
+        '- Change the daily budget of Summer sale from $120.00 to $108.00\n' +
+        'Not proposed:\n- create a winter campaign: AdNest cannot create campaigns',
+    );
+    expect(res.body.created).toHaveLength(1);
+  });
+
+  it('tells the model to stay on the subject and to list what it leaves out', () => {
+    expect(REQUEST_SYSTEM_PROMPT).toMatch(/anything else .* do not answer it/);
+    expect(REQUEST_SYSTEM_PROMPT).toMatch(/Never drop part of a request without listing it/);
+  });
+
   it('shows the model the request, the account data and the request rules', async () => {
     await ask('why is Summer sale expensive?');
 

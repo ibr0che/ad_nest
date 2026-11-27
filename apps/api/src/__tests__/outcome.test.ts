@@ -109,6 +109,42 @@ describe('outcomeText', () => {
     expect(outcomeText([request({})], 3)).toMatch(/\n3 other changes were refused\.$/);
   });
 
+  it('lists what the model left out of the request, under a heading that cannot read as done', () => {
+    const text = outcomeText([request({})], 0, [
+      { what: 'add the negative keyword jobs', why: 'it is already on this campaign' },
+      { what: '  pause every\nkeyword  ', why: '' },
+      { what: '', why: 'no change named' },
+    ]);
+
+    expect(text).toBe(
+      'Nothing has changed yet. Waiting for your approval:\n' +
+        '- Change the daily budget of Shoes – Search from $50.00 to $55.00\n' +
+        'Not proposed:\n' +
+        '- add the negative keyword jobs: it is already on this campaign\n' +
+        '- pause every keyword',
+    );
+  });
+
+  it('keeps the left-out list short', () => {
+    const many = Array.from({ length: 9 }, (_, i) => ({
+      what: `thing ${i}`,
+      why: 'x'.repeat(400),
+    }));
+    const lines = outcomeText([request({})], 0, many)
+      .split('\n')
+      .slice(3);
+
+    expect(lines).toHaveLength(5);
+    expect(Math.max(...lines.map((line) => line.length))).toBeLessThan(340);
+  });
+
+  it('adds what was left out when everything proposed was refused', () => {
+    expect(outcomeText([], 1, [{ what: 'a new campaign', why: 'AdNest cannot create one' }])).toBe(
+      'Nothing was changed, and nothing was added for your approval: the change you asked for was refused.\n' +
+        'Not proposed:\n- a new campaign: AdNest cannot create one',
+    );
+  });
+
   it('says plainly when everything asked for was refused', () => {
     expect(outcomeText([], 1)).toBe(
       'Nothing was changed, and nothing was added for your approval: the change you asked for was refused.',

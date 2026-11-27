@@ -238,6 +238,8 @@ describe('what the AI is shown about keywords', () => {
 
     expect(shown().keywords[0]).toMatchObject({
       bid_can_be_changed: false,
+      // The reason is given to the model, so it does not invent one for the owner.
+      why_bid_cannot_be_changed: expect.stringContaining('automatic bidding'),
       bid_lowest_allowed: null,
       bid_highest_allowed: null,
     });

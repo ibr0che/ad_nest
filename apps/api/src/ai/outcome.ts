@@ -39,15 +39,45 @@ export function describeRequest(request: ApprovalRequest): string {
   return `${proposed.status === 'paused' ? 'Pause' : 'Resume'} the campaign ${campaign}`;
 }
 
+/** A part of the request the model said it is not proposing. Its words, not ours. */
+export type LeftOut = { what: string; why: string };
+
+/** How many of the model's "not proposed" lines are shown, and how long each may be. */
+const MAX_LEFT_OUT = 5;
+const MAX_LEFT_OUT_LENGTH = 160;
+
+const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim().slice(0, MAX_LEFT_OUT_LENGTH);
+
+/**
+ * What the model said it left out of the request, under a heading of ours. The wording is
+ * the model's, so it sits under "Not proposed", where it cannot read as something done.
+ */
+function leftOutText(leftOut: LeftOut[]): string {
+  const lines = leftOut
+    .map(({ what, why }) => ({ what: oneLine(what), why: oneLine(why) }))
+    .filter(({ what }) => what !== '')
+    .slice(0, MAX_LEFT_OUT)
+    .map(({ what, why }) => (why ? `- ${what}: ${why}` : `- ${what}`));
+  return lines.length === 0 ? '' : `\nNot proposed:\n${lines.join('\n')}`;
+}
+
 /**
  * The reply to an owner who asked for changes. The refusals are not repeated here: they
- * are returned beside the answer and shown as their own list.
+ * are returned beside the answer and shown as their own list. `leftOut` is what the model
+ * itself chose not to propose, so a request that was only partly taken up says so.
  */
-export function outcomeText(created: ApprovalRequest[], refused: number): string {
+export function outcomeText(
+  created: ApprovalRequest[],
+  refused: number,
+  leftOut: LeftOut[] = [],
+): string {
   if (created.length === 0) {
-    return refused === 1
-      ? 'Nothing was changed, and nothing was added for your approval: the change you asked for was refused.'
-      : 'Nothing was changed, and nothing was added for your approval: the changes you asked for were refused.';
+    return (
+      (refused === 1
+        ? 'Nothing was changed, and nothing was added for your approval: the change you asked for was refused.'
+        : 'Nothing was changed, and nothing was added for your approval: the changes you asked for were refused.') +
+      leftOutText(leftOut)
+    );
   }
   const lines = created.map((request) => `- ${describeRequest(request)}`).join('\n');
   const also =
@@ -56,5 +86,5 @@ export function outcomeText(created: ApprovalRequest[], refused: number): string
       : refused === 1
         ? '\nOne other change was refused.'
         : `\n${refused} other changes were refused.`;
-  return `Nothing has changed yet. Waiting for your approval:\n${lines}${also}`;
+  return `Nothing has changed yet. Waiting for your approval:\n${lines}${also}${leftOutText(leftOut)}`;
 }

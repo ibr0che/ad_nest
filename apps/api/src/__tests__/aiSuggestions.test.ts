@@ -589,6 +589,15 @@ describe('POST /org/approvals/suggest', () => {
   });
 
   describe('when the model fails', () => {
+    it('says nothing about which model is used or what went wrong inside it', async () => {
+      generate.mockRejectedValue(new AiError('unavailable', 'Model server error 402'));
+      const res = await suggest();
+      expect(res.status).toBe(409);
+      expect(res.body.error.message).toBe(
+        'The AI could not be reached. Nothing was changed. Try again in a little while.',
+      );
+    });
+
     it.each([
       ['unavailable', 409, /could not be reached/],
       ['refused', 409, /declined/],
