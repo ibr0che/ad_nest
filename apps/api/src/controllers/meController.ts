@@ -182,8 +182,8 @@ export function createMeController(services: {
       res.json(await services.aiSuggestions.status(currentUser(req)));
     },
     async askAi(req, res) {
-      const { message } = askAiSchema.parse(req.body);
-      res.json(await services.aiSuggestions.ask(currentUser(req), message));
+      const { message, waiting } = askAiSchema.parse(req.body);
+      res.json(await services.aiSuggestions.ask(currentUser(req), message, waiting));
     },
     async listAiRequests(req, res) {
       res.json(await services.aiSuggestions.conversation(currentUser(req)));

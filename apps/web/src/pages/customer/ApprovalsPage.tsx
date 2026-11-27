@@ -19,23 +19,29 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import { useApprovals, useDecideApproval, useMemberNames } from '@/hooks/queries';
+import {
+  useApprovals,
+  useDecideApproval,
+  useMemberNames,
+  useWaitingApprovals,
+} from '@/hooks/queries';
 import { describeApproval } from '@/lib/approvals';
 import { errorMessage, formatDateTime } from '@/lib/format';
 
-/** The most waiting requests shown at once; deciding some brings the next ones in. */
-const PENDING_LIMIT = 100;
 /** The longest note the API accepts with a decision. */
 const MAX_NOTE_LENGTH = 500;
 
 /** A change waiting for a decision, with the controls to decide it when `onDecide` is given. */
 function PendingRequest({
+  number,
   request,
   proposer,
   deciding,
   disabled,
   onDecide,
 }: {
+  /** Its place in the waiting list, which the owner can name to the AI ("reject 2"). */
+  number: number;
   request: ApprovalRequest;
   proposer: string;
   /** The decision being sent for this request right now, if any. */
@@ -55,6 +61,12 @@ function PendingRequest({
       <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-3">
         <div className="min-w-0 flex-1 basis-64 space-y-1">
           <p className="font-medium">
+            <span
+              className="mr-2 inline-flex min-w-6 items-center justify-center rounded-full bg-muted px-1.5 py-0.5 align-middle text-xs font-semibold text-muted-foreground tabular-nums"
+              aria-label={`Number ${number}`}
+            >
+              {number}
+            </span>
             {title}
             {isAi ? (
               <Badge variant="secondary" className="ml-2 align-middle">
@@ -148,7 +160,7 @@ export function ApprovalsPage() {
   const { user } = useCurrentUser();
   const isOwner = user.org_role === 'owner';
   const [offset, setOffset] = useState(0);
-  const pending = useApprovals({ state: 'pending', limit: PENDING_LIMIT, offset: 0 });
+  const pending = useWaitingApprovals();
   const decided = useApprovals({ state: 'decided', limit: PAGE_SIZE, offset });
   const { nameOf } = useMemberNames();
   const decide = useDecideApproval();
@@ -222,9 +234,10 @@ export function ApprovalsPage() {
                     </p>
                   ) : null}
                   <ul className="space-y-3">
-                    {page.data.map((request) => (
+                    {page.data.map((request, index) => (
                       <PendingRequest
                         key={request.id}
+                        number={index + 1}
                         request={request}
                         proposer={nameOf(request.requested_by)}
                         disabled={decide.isPending}

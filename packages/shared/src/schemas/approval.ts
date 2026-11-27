@@ -158,10 +158,20 @@ export const aiSuggestionsResponseSchema = z.object({
 export type AiSuggestionsResponse = z.infer<typeof aiSuggestionsResponseSchema>;
 
 export const MAX_AI_REQUEST_LENGTH = 500;
+/** The most waiting requests one page shows, and so the most that can be named by number. */
+export const MAX_WAITING_LISTED = 100;
 
 /** POST /org/approvals/ask. Owners only: a request or question typed for the AI. */
 export const askAiSchema = z
-  .object({ message: z.string().trim().min(1).max(MAX_AI_REQUEST_LENGTH) })
+  .object({
+    message: z.string().trim().min(1).max(MAX_AI_REQUEST_LENGTH),
+    /**
+     * The waiting requests as the owner's page lists them, first to last. "Number 3" in the
+     * message then means the third one the owner is looking at, even if the list has changed
+     * since the page loaded. Optional: without it the server's own order is used.
+     */
+    waiting: z.array(uuidSchema).max(MAX_WAITING_LISTED).optional(),
+  })
   .strict();
 export type AskAiInput = z.infer<typeof askAiSchema>;
 
@@ -170,6 +180,8 @@ export const aiAnswerResponseSchema = z.object({
   answer: z.string(),
   created: z.array(approvalRequestSchema),
   skipped: z.array(aiSkippedSuggestionSchema),
+  /** Waiting requests rejected because the owner asked for it in this message. */
+  rejected: z.array(approvalRequestSchema).default([]),
 });
 export type AiAnswerResponse = z.infer<typeof aiAnswerResponseSchema>;
 

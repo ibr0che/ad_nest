@@ -48,20 +48,25 @@ export function createV1Router({
   const googleAdsSync = googleAds ? createGoogleAdsSyncService(repos, googleAds) : null;
   const invites = createInviteService(repos, { webOrigin });
   const campaigns = createCampaignService(repos);
+  const approvals = createApprovalService(
+    repos,
+    googleAdsSync ? { google_ads: googleAdsSync.pushCampaignChange } : {},
+    googleAdsSync ? { google_ads: googleAdsSync.pushKeywordChange } : {},
+  );
   const me = createMeController({
     me: createMeService(repos),
     organizations: createOrganizationService(repos),
     invites,
     budgets: createBudgetService(repos),
     campaigns,
-    approvals: createApprovalService(
-      repos,
-      googleAdsSync ? { google_ads: googleAdsSync.pushCampaignChange } : {},
-      googleAdsSync ? { google_ads: googleAdsSync.pushKeywordChange } : {},
-    ),
+    approvals,
     aiSuggestions: createAiSuggestionService(repos, {
       ...ai,
       keywords: googleAdsSync?.keywordContext,
+      // The chat rejects through the same service as the Reject button: owners only, and
+      // recorded in the activity log. It has no way to approve.
+      rejectApproval: (actor, approvalId) =>
+        approvals.decideApproval(actor, approvalId, { decision: 'reject' }),
     }),
     googleAdsSync,
     connections: createConnectionService(repos, [

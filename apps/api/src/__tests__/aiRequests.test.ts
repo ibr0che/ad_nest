@@ -152,6 +152,7 @@ describe('POST /org/approvals/ask', () => {
       answer: 'Its cost per conversion is the highest in the account.',
       created: [],
       skipped: [],
+      rejected: [],
     });
   });
 

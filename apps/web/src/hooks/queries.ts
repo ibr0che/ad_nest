@@ -5,6 +5,7 @@ import {
   useQueryClient,
   type QueryClient,
 } from '@tanstack/react-query';
+import { MAX_WAITING_LISTED } from '@adnest/shared';
 import type {
   AdminInviteUserInput,
   CreateApprovalInput,
@@ -157,6 +158,15 @@ export function useApprovals(params: ApprovalListParams) {
   });
 }
 
+/**
+ * The changes waiting for a decision, newest first. The Approvals page numbers them in this
+ * order and the AI chat sends the same order with a request, so "number 3" means the same
+ * change to both. One query, shared by the two.
+ */
+export function useWaitingApprovals() {
+  return useApprovals({ state: 'pending', limit: MAX_WAITING_LISTED, offset: 0 });
+}
+
 export function useCreateApproval() {
   const client = useQueryClient();
   return useMutation({
@@ -195,7 +205,9 @@ export function useAiConversation(enabled: boolean) {
 export function useAskAi() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (message: string) => api.org.askAi(message),
+    mutationFn: ({ message, waiting }: { message: string; waiting?: string[] }) =>
+      api.org.askAi(message, waiting),
+    // A request can reject waiting changes as well as add them, so the lists refresh too.
     onSuccess: () => refreshOrg(client, ['ai-conversation']),
   });
 }

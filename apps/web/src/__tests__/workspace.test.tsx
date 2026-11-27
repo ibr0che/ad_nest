@@ -722,6 +722,7 @@ describe('ApprovalsPage', () => {
       answer: 'I proposed lowering the Summer sale budget to $108.',
       created: [approval({ source: 'ai', requested_by: null })],
       skipped: [{ campaign_name: 'Brand search', why: 'the change is larger than 20%' }],
+      rejected: [],
     });
     renderAs(owner, <ApprovalsPage />);
 
@@ -744,6 +745,31 @@ describe('ApprovalsPage', () => {
     expect(screen.getByLabelText('Your request')).toHaveValue('');
     // The waiting list is fetched again so the new change appears.
     await waitFor(() => expect(org.listApprovals.mock.calls.length).toBeGreaterThan(2));
+  });
+
+  it('numbers the waiting changes and sends that order with a request to the AI', async () => {
+    const one = approval({ id: '66666666-6666-4666-8666-666666666661', campaign_name: 'One' });
+    const two = approval({ id: '66666666-6666-4666-8666-666666666662', campaign_name: 'Two' });
+    org.listApprovals.mockImplementation(async (params: { state?: string }) =>
+      params.state === 'pending' ? page([one, two]) : page([]),
+    );
+    org.askAi.mockResolvedValue({
+      answer: 'Rejected, as you asked:\n- 2. Change the daily budget of Two',
+      created: [],
+      skipped: [],
+      rejected: [{ ...two, status: 'rejected' }],
+    });
+    renderAs(owner, <ApprovalsPage />);
+
+    // Each waiting change shows the number the owner can name.
+    expect(await screen.findByLabelText('Number 1')).toHaveTextContent('1');
+    expect(screen.getByLabelText('Number 2')).toHaveTextContent('2');
+
+    fireEvent.change(screen.getByLabelText('Your request'), { target: { value: 'reject 2' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+
+    await waitFor(() => expect(org.askAi).toHaveBeenCalledWith('reject 2', [one.id, two.id]));
+    expect(await screen.findByText(/Rejected, as you asked/)).toBeInTheDocument();
   });
 
   it('shows saved requests after a reload, and the request beside its suggestion', async () => {
@@ -796,7 +822,12 @@ describe('ApprovalsPage', () => {
         },
       ],
     });
-    org.askAi.mockResolvedValue({ answer: 'The new answer.', created: [], skipped: [] });
+    org.askAi.mockResolvedValue({
+      answer: 'The new answer.',
+      created: [],
+      skipped: [],
+      rejected: [],
+    });
     renderAs(owner, <ApprovalsPage />);
 
     fireEvent.change(await screen.findByLabelText('Your request'), {
@@ -809,7 +840,7 @@ describe('ApprovalsPage', () => {
   });
 
   it('sends on Enter, and starts a new line on Shift+Enter', async () => {
-    org.askAi.mockResolvedValue({ answer: 'Done.', created: [], skipped: [] });
+    org.askAi.mockResolvedValue({ answer: 'Done.', created: [], skipped: [], rejected: [] });
     renderAs(owner, <ApprovalsPage />);
 
     const box = await screen.findByLabelText('Your request');
@@ -818,7 +849,7 @@ describe('ApprovalsPage', () => {
     expect(org.askAi).not.toHaveBeenCalled();
     fireEvent.keyDown(box, { key: 'Enter' });
 
-    await waitFor(() => expect(org.askAi).toHaveBeenCalledWith('pause Summer sale'));
+    await waitFor(() => expect(org.askAi).toHaveBeenCalledWith('pause Summer sale', undefined));
     expect(await screen.findByText('Done.')).toBeInTheDocument();
   });
 

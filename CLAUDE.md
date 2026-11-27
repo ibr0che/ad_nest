@@ -129,6 +129,13 @@ API layering is **routes → controllers → services → repositories**.
   tools, never sees an organization id or a secret, and the organization is taken from the
   owner who pressed the button. Every limit is enforced in `ai/suggestionPolicy.ts`, not in
   the prompt. Campaign names and product titles are untrusted text.
+- **The AI can reject, never approve** (added 2026-11-26 at the owner's request). Waiting
+  changes are numbered on the Approvals page; an owner can type "reject 2" or "reject all".
+  The model only names numbers. Code rejects them, as that owner, through
+  `approvalService.decideApproval` (so it is audit-logged), and only when the owner's own
+  words ask for a rejection (`asksToReject` in `ai/outcome.ts`). The answer shape has no
+  field for approving. The page sends the ids in the order it shows them (`waiting` on
+  `POST /org/approvals/ask`) so a number means what the owner sees.
 - OAuth callbacks are public routes trusted only through an encrypted, expiring `state`
   (plus Shopify's HMAC signature). Query strings are never logged.
 

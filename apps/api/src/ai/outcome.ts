@@ -39,6 +39,57 @@ export function describeRequest(request: ApprovalRequest): string {
   return `${proposed.status === 'paused' ? 'Pause' : 'Resume'} the campaign ${campaign}`;
 }
 
+/** A waiting request with the number the owner sees beside it. */
+export type NumberedRequest = { number: number; request: ApprovalRequest };
+
+/**
+ * What happened to the waiting requests the owner asked to have rejected. Empty when the
+ * message rejected nothing and tried to reject nothing.
+ */
+export function rejectionText(rejected: NumberedRequest[], notRejected: string[]): string {
+  const parts: string[] = [];
+  if (rejected.length > 0) {
+    const lines = rejected.map(({ number, request }) => `- ${number}. ${describeRequest(request)}`);
+    parts.push(['Rejected, as you asked:', ...lines].join('\n'));
+  }
+  if (notRejected.length > 0) {
+    parts.push(['Not rejected:', ...notRejected.map((line) => `- ${line}`)].join('\n'));
+  }
+  return parts.join('\n');
+}
+
+/** Words an owner uses to turn a waiting change down. English only, like the rest of the app. */
+const REJECT_WORDS = new RegExp(
+  '\\b(' +
+    [
+      'reject\\w*',
+      'declin\\w*',
+      'dismiss\\w*',
+      'den(y|ies|ied)',
+      'refus\\w*',
+      'remov\\w*',
+      'cancel\\w*',
+      'delet\\w*',
+      'discard\\w*',
+      'clear\\w*',
+      'get rid',
+      'throw (out|away)',
+      'turn(ed|ing)? down',
+      'say no',
+    ].join('|') +
+    ')\\b',
+  'i',
+);
+
+/**
+ * Whether the owner's own words ask for something to be turned down. The model reads the
+ * request, but it may only reject when the owner said so: a question such as "which should
+ * I approve?" or text inside a campaign name must never reject anything.
+ */
+export function asksToReject(message: string): boolean {
+  return REJECT_WORDS.test(message);
+}
+
 /** A part of the request the model said it is not proposing. Its words, not ours. */
 export type LeftOut = { what: string; why: string };
 

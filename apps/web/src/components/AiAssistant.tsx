@@ -15,6 +15,7 @@ import {
   useAiSuggestionStatus,
   useAskAi,
   useSuggestApprovals,
+  useWaitingApprovals,
 } from '@/hooks/queries';
 import { errorMessage, formatDateTime } from '@/lib/format';
 
@@ -88,6 +89,9 @@ function Assistant() {
   const suggest = useSuggestApprovals();
   const ask = useAskAi();
   const conversation = useAiConversation(true);
+  // The waiting changes in the order the page numbers them, sent with each request so that
+  // "reject 2" means the second one on screen.
+  const waiting = useWaitingApprovals();
   const [message, setMessage] = useState('');
   /** What was just received, shown until the saved copy of it has been fetched. */
   const [freshReview, setFreshReview] = useState<AiReview | null>(null);
@@ -148,26 +152,33 @@ function Assistant() {
   function send() {
     const text = message.trim();
     if (!text || busy || aiOff) return;
-    ask.mutate(text, {
-      onSuccess: (result) => {
-        setFreshExchange({
-          created_at: new Date().toISOString(),
-          model: ai.data?.model ?? 'AI',
-          request: text,
-          answer: result.answer,
-          skipped: result.skipped,
-          proposals_created: result.created.length,
-        });
-        setMessage('');
-        const count = result.created.length;
-        toast.success(
-          count === 0
-            ? 'The AI answered'
-            : `${count} ${count === 1 ? 'change' : 'changes'} added for your approval`,
-        );
+    const listed = waiting.data?.data.map((request) => request.id);
+    ask.mutate(
+      { message: text, waiting: listed && listed.length > 0 ? listed : undefined },
+      {
+        onSuccess: (result) => {
+          setFreshExchange({
+            created_at: new Date().toISOString(),
+            model: ai.data?.model ?? 'AI',
+            request: text,
+            answer: result.answer,
+            skipped: result.skipped,
+            proposals_created: result.created.length,
+          });
+          setMessage('');
+          const count = result.created.length;
+          const rejected = result.rejected.length;
+          const parts = [
+            rejected > 0 ? `${rejected} ${rejected === 1 ? 'change' : 'changes'} rejected` : '',
+            count > 0
+              ? `${count} ${count === 1 ? 'change' : 'changes'} added for your approval`
+              : '',
+          ].filter(Boolean);
+          toast.success(parts.length > 0 ? parts.join(', ') : 'The AI answered');
+        },
+        onError: (error) => toast.error(errorMessage(error)),
       },
-      onError: (error) => toast.error(errorMessage(error)),
-    });
+    );
   }
 
   function reviewAll() {
@@ -229,7 +240,8 @@ function Assistant() {
             <p className="text-muted-foreground">
               Ask a question, ask for a change, or have every campaign reviewed. The AI can suggest
               a daily budget or a keyword bid (up to 20% either way), pausing or resuming a campaign
-              or a keyword, and new or negative keywords.
+              or a keyword, and new or negative keywords. It can also reject waiting changes when
+              you tell it to; approving is always yours.
             </p>
             <ul className="space-y-2">
               {STARTERS.map((starter) => (
@@ -310,7 +322,8 @@ function Assistant() {
           </Button>
         </div>
         <p className="text-xs text-muted-foreground">
-          Works from this month’s totals. Each request is read on its own.
+          Works from this month’s totals. Each request is read on its own. Waiting changes can be
+          named by number: “reject 2”, “reject all”, “which should I approve?”
         </p>
       </form>
     </section>

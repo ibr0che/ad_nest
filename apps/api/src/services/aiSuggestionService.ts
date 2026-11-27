@@ -8,7 +8,13 @@ import type {
   ApprovalRequest,
 } from '@adnest/shared';
 import type { KeywordContext } from '../ai/keywords';
-import { outcomeText, type LeftOut } from '../ai/outcome';
+import {
+  asksToReject,
+  outcomeText,
+  rejectionText,
+  type LeftOut,
+  type NumberedRequest,
+} from '../ai/outcome';
 import { reviewProposals } from '../ai/suggestionPolicy';
 import {
   REQUEST_SYSTEM_PROMPT,
@@ -35,6 +41,11 @@ export type AiSuggestionDeps = {
    * Absent on a server without Google Ads: keyword changes are then never proposed.
    */
   keywords?: (organizationId: string) => Promise<KeywordContext | null>;
+  /**
+   * Rejects one waiting request as the owner who asked, through the same path as the Reject
+   * button (owners only, recorded in the activity log). Absent: the chat cannot reject.
+   */
+  rejectApproval?: (actor: AuthUser, approvalId: string) => Promise<ApprovalRequest>;
 };
 
 /** The most rows read per list; also the API's own page limit. */
@@ -56,16 +67,57 @@ const FAILURE_MESSAGES: Record<AiFailure, string> = {
 };
 
 /** A model's answer once our own schema has accepted it. */
-type Answer = { text: string; proposals: ModelProposal[]; leftOut?: LeftOut[] };
+type Answer = {
+  text: string;
+  proposals: ModelProposal[];
+  leftOut?: LeftOut[];
+  /** Numbers of waiting requests the model says the owner asked to reject. */
+  reject?: number[];
+};
 
-type Outcome = { text: string; created: ApprovalRequest[]; skipped: AiSkippedSuggestion[] };
+type Outcome = {
+  text: string;
+  created: ApprovalRequest[];
+  skipped: AiSkippedSuggestion[];
+  rejected: ApprovalRequest[];
+};
+
+/**
+ * The waiting requests with the numbers the owner sees. Their page sends the ids in the
+ * order it lists them, and a request keeps that position as its number even when others
+ * have been decided since. Requests the page did not list come after, and ids that are
+ * not waiting (or not this organization's) are ignored: only `pending` is ever numbered.
+ */
+function numberWaiting(
+  pending: ApprovalRequest[],
+  listed: string[] | undefined,
+): NumberedRequest[] {
+  if (!listed || listed.length === 0) {
+    return pending.map((request, index) => ({ number: index + 1, request }));
+  }
+  const byId = new Map(pending.map((request) => [request.id, request]));
+  const numbered: NumberedRequest[] = [];
+  const seen = new Set<string>();
+  listed.forEach((id, index) => {
+    const request = byId.get(id);
+    if (request && !seen.has(id)) {
+      seen.add(id);
+      numbered.push({ number: index + 1, request });
+    }
+  });
+  let next = listed.length;
+  for (const request of pending) {
+    if (!seen.has(request.id)) numbered.push({ number: (next += 1), request });
+  }
+  return numbered;
+}
 
 export function createAiSuggestionService(
   repos: Pick<
     Repositories,
     'campaigns' | 'budgets' | 'products' | 'approvals' | 'auditLog' | 'aiRuns'
   >,
-  { ai, logger, now = () => new Date(), keywords: loadKeywords }: AiSuggestionDeps,
+  { ai, logger, now = () => new Date(), keywords: loadKeywords, rejectApproval }: AiSuggestionDeps,
 ) {
   /** A failed record must never hide the real outcome from the caller. */
   async function record(run: NewAiRun): Promise<void> {
@@ -82,7 +134,7 @@ export function createAiSuggestionService(
    * only proposes; what passes `reviewProposals` joins the approval queue and nothing is
    * applied.
    */
-  async function run(actor: AuthUser, request: string | null): Promise<Outcome> {
+  async function run(actor: AuthUser, request: string | null, listed?: string[]): Promise<Outcome> {
     // The organization comes from the caller's profile. The model never names one.
     const organizationId = requireOrgOwner(actor);
     if (!ai) throw conflict('AI suggestions are not set up on this server');
@@ -111,9 +163,13 @@ export function createAiSuggestionService(
         ? await loadKeywords(organizationId)
         : null;
 
+    // Only a typed request can name waiting changes by number; a review never rejects.
+    const waiting = request === null ? undefined : numberWaiting(pendingPage.data, listed);
+
     const context = {
       campaigns,
       keywords,
+      waiting,
       budget,
       products: productPage.data,
       productTotal: productPage.total,
@@ -146,6 +202,7 @@ export function createAiSuggestionService(
                     text: parsed.data.answer,
                     proposals: parsed.data.proposals,
                     leftOut: parsed.data.left_out,
+                    reject: parsed.data.reject,
                   }
                 : null;
             },
@@ -196,11 +253,48 @@ export function createAiSuggestionService(
       throw conflict(FAILURE_MESSAGES.invalid_output);
     }
 
+    // Rejections first, so "reject number 2 and propose 5% instead" is judged against a
+    // queue that no longer holds number 2. The model only names numbers: whether to act,
+    // and on what, is decided here.
+    const rejected: NumberedRequest[] = [];
+    const notRejected: string[] = [];
+    const wanted = [...new Set((answer.reject ?? []).filter(Number.isInteger))];
+    if (request !== null && waiting && wanted.length > 0) {
+      if (!asksToReject(request)) {
+        // The model wanted to reject, but the owner's own words did not ask for it.
+        // Said in our words, so the model's own sentence cannot claim a rejection.
+        logger.warn('AI named waiting changes to reject although the request did not ask to');
+        notRejected.push(
+          'nothing was rejected, because your message did not ask for that. To reject, say so, for example “reject 2”',
+        );
+      } else if (!rejectApproval) {
+        notRejected.push('waiting changes cannot be rejected from the chat on this server');
+      } else {
+        for (const number of wanted) {
+          const found = waiting.find((item) => item.number === number);
+          if (!found) {
+            notRejected.push(`number ${number} is not in the waiting list`);
+            continue;
+          }
+          try {
+            await rejectApproval(actor, found.request.id);
+            rejected.push(found);
+          } catch (error) {
+            // Decided by someone else in the meantime, most likely.
+            logger.warn({ err: error }, 'Could not reject a waiting change from the chat');
+            notRejected.push(`number ${number} could not be rejected; it may already be decided`);
+          }
+        }
+      }
+    }
+    const rejectedIds = new Set(rejected.map((item) => item.request.id));
+    const stillPending = pendingPage.data.filter((item) => !rejectedIds.has(item.id));
+
     // A typed request passes exactly the same checks as a review: asking does not widen them.
     const { accepted, skipped } = reviewProposals(answer.proposals, {
       campaigns,
       budget,
-      pending: pendingPage.data,
+      pending: stillPending,
       keywords,
     });
 
@@ -240,9 +334,15 @@ export function createAiSuggestionService(
     // a model that was asked to change something tends to answer "done" even when the change
     // was refused or only waits for approval. Its own sentence is kept for a question, and
     // for a review, where it describes the account.
-    const text = (
+    // The same goes for rejections: what was rejected is listed from what really was.
+    const decisions = rejectionText(rejected, notRejected);
+    const proposals =
       request !== null && answer.proposals.length > 0
         ? outcomeText(created, skipped.length, answer.leftOut)
+        : '';
+    const text = (
+      decisions || proposals
+        ? [decisions, proposals].filter(Boolean).join('\n')
         : answer.text.trim()
     ).slice(0, MAX_SUMMARY_LENGTH);
     await record({
@@ -263,10 +363,15 @@ export function createAiSuggestionService(
       action: request === null ? 'ai.suggestions_requested' : 'ai.request_sent',
       target_type: 'organization',
       target_id: organizationId,
-      metadata: { model: result.model, created: created.length, skipped: skipped.length },
+      metadata: {
+        model: result.model,
+        created: created.length,
+        skipped: skipped.length,
+        ...(rejected.length > 0 ? { rejected: rejected.length } : {}),
+      },
     });
 
-    return { text, created, skipped };
+    return { text, created, skipped, rejected: rejected.map((item) => item.request) };
   }
 
   return {
@@ -293,9 +398,9 @@ export function createAiSuggestionService(
     },
 
     /** "Ask the AI": the owner typed a request or a question. Owners only. */
-    async ask(actor: AuthUser, message: string): Promise<AiAnswerResponse> {
-      const { text, created, skipped } = await run(actor, message);
-      return { answer: text, created, skipped };
+    async ask(actor: AuthUser, message: string, listed?: string[]): Promise<AiAnswerResponse> {
+      const { text, created, skipped, rejected } = await run(actor, message, listed);
+      return { answer: text, created, skipped, rejected };
     },
 
     /** The organization's most recent typed requests and their answers, newest first. */

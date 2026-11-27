@@ -153,10 +153,11 @@ export function createApiClient(options: {
       suggestApprovals: () =>
         request('/org/approvals/suggest', aiSuggestionsResponseSchema, { method: 'POST' }),
       listAiRequests: () => request('/org/approvals/ask', aiConversationSchema),
-      askAi: (message: string) =>
+      /** `waiting`: the ids of the waiting requests in the order the page numbers them. */
+      askAi: (message: string, waiting?: string[]) =>
         request('/org/approvals/ask', aiAnswerResponseSchema, {
           method: 'POST',
-          body: { message },
+          body: waiting ? { message, waiting } : { message },
         }),
       decideApproval: (id: string, input: DecideApprovalInput) =>
         request(`/org/approvals/${encodeURIComponent(id)}/decision`, approvalRequestSchema, {
