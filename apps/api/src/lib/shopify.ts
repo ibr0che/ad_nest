@@ -7,8 +7,12 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 
 /** Bump when upgrading; Shopify keeps each stable version for about a year. */
 export const SHOPIFY_API_VERSION = '2026-10';
-/** Read-only access to products is all the sync needs. */
-const SCOPES = 'read_products';
+/**
+ * Read-only. read_products covers products, variants, stock and each item's unit cost
+ * (InventoryItem allows read_products or read_inventory); read_orders covers the last 60
+ * days of orders. A store connected before read_orders was added must be connected again.
+ */
+export const SCOPES = 'read_products,read_orders';
 /** Shopify's own pattern for a store hostname; both ends are anchored on purpose. */
 const SHOP_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9-]*\.myshopify\.com$/;
 const PAGE_SIZE = 100;
@@ -29,16 +33,141 @@ const PRODUCTS_QUERY = `
   }
 `;
 
-/** Something Shopify refused or answered unexpectedly. Safe to log, not to show. */
+/*
+ * Every field below was checked against Shopify's 2026-10 GraphQL Admin reference on
+ * 2026-11-28 (ProductVariant, InventoryItem, Order, LineItem, MoneyBag, the productVariants
+ * and orders queries). Page sizes keep each query's requested cost under Shopify's limit
+ * of 1,000 points per query.
+ */
+const VARIANTS_QUERY = `
+  query Variants($first: Int!, $after: String) {
+    productVariants(first: $first, after: $after) {
+      nodes {
+        id
+        title
+        sku
+        price
+        inventoryQuantity
+        updatedAt
+        product { id }
+        inventoryItem { tracked unitCost { amount currencyCode } }
+      }
+      pageInfo { hasNextPage endCursor }
+    }
+  }
+`;
+const VARIANT_PAGE_SIZE = 100;
+
+/** Lines read per order; an order with more is stored with `linesComplete: false`. */
+const ORDER_LINES_PER_ORDER = 10;
+const ORDER_PAGE_SIZE = 12;
+
+/** No customer fields (name, email, address, phone) are asked for, ever. */
+const ORDERS_QUERY = `
+  query Orders($first: Int!, $after: String, $query: String) {
+    orders(first: $first, after: $after, query: $query, sortKey: UPDATED_AT) {
+      nodes {
+        id
+        name
+        createdAt
+        updatedAt
+        cancelledAt
+        test
+        currencyCode
+        displayFinancialStatus
+        subtotalPriceSet { shopMoney { amount } }
+        totalPriceSet { shopMoney { amount } }
+        totalRefundedSet { shopMoney { amount } }
+        lineItems(first: ${ORDER_LINES_PER_ORDER}) {
+          nodes {
+            id
+            sku
+            quantity
+            currentQuantity
+            variant { id }
+            originalUnitPriceSet { shopMoney { amount } }
+            discountedTotalSet { shopMoney { amount } }
+          }
+          pageInfo { hasNextPage }
+        }
+      }
+      pageInfo { hasNextPage endCursor }
+    }
+  }
+`;
+
+/** Retries of a throttled request before giving up. */
+const MAX_THROTTLE_RETRIES = 5;
+
+/**
+ * Something Shopify refused or answered unexpectedly. Safe to log, not to show. `code` is
+ * Shopify's GraphQL error code when it gave one: `ACCESS_DENIED` (a scope the store has
+ * not granted) or `THROTTLED` (Shopify's documented codes, response-codes page).
+ */
 export class ShopifyError extends Error {
   constructor(
     message: string,
     public readonly status?: number,
+    public readonly code: string | null = null,
   ) {
     super(message);
     this.name = 'ShopifyError';
   }
 }
+
+export type ShopifyVariant = {
+  id: string;
+  productId: string;
+  title: string;
+  sku: string | null;
+  priceMicros: number | null;
+  /** The store's "cost per item"; null when not entered. */
+  unitCostMicros: number | null;
+  costCurrency: string | null;
+  tracked: boolean | null;
+  inventoryQuantity: number | null;
+  updatedAt: string | null;
+};
+
+export type ShopifyOrderLine = {
+  id: string;
+  variantId: string | null;
+  sku: string | null;
+  quantity: number;
+  currentQuantity: number;
+  unitPriceMicros: number | null;
+  discountedTotalMicros: number | null;
+};
+
+export type ShopifyOrder = {
+  id: string;
+  name: string;
+  createdAt: string;
+  updatedAt: string;
+  cancelledAt: string | null;
+  test: boolean;
+  currency: string;
+  financialStatus: string | null;
+  subtotalMicros: number | null;
+  totalMicros: number;
+  refundedMicros: number;
+  lines: ShopifyOrderLine[];
+  linesComplete: boolean;
+};
+
+/** A decimal amount ("19.99") in micros, or null. */
+const toMicros = (value: unknown): number | null => {
+  if (value === null || value === undefined || value === '') return null;
+  const amount = Number(value);
+  return Number.isFinite(amount) ? Math.round(amount * 1_000_000) : null;
+};
+/** A MoneyBag's amount in the shop's currency, in micros. */
+const shopMoney = (bag: unknown): number | null =>
+  toMicros((bag as { shopMoney?: { amount?: unknown } } | null)?.shopMoney?.amount);
+const text = (value: unknown): string | null =>
+  typeof value === 'string' && value !== '' ? value : null;
+const whole = (value: unknown): number | null =>
+  typeof value === 'number' && Number.isInteger(value) ? value : null;
 
 /** Access tokens last about an hour; the refresh token is replaced on every refresh. */
 export type ShopifyTokens = {
@@ -81,9 +210,75 @@ export function createShopifyClient(options: {
   clientSecret: string;
   fetch?: typeof fetch;
   now?: () => number;
+  /** How the client waits before retrying a throttled request; tests replace it. */
+  sleep?: (ms: number) => Promise<void>;
 }) {
   const doFetch = options.fetch ?? ((...args: Parameters<typeof fetch>) => fetch(...args));
   const now = options.now ?? Date.now;
+  const sleep =
+    options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+
+  /**
+   * One GraphQL Admin request. Problems come back in the body with HTTP 200 (Shopify's
+   * response-codes page): a THROTTLED request is retried after waiting for the cost
+   * bucket to refill; any other error throws, carrying Shopify's code.
+   */
+  async function graphql(
+    input: { shop: string; accessToken: string },
+    query: string,
+    variables: Record<string, unknown>,
+    what: string,
+  ): Promise<Record<string, unknown>> {
+    for (let attempt = 0; ; attempt += 1) {
+      const response = await doFetch(
+        `https://${input.shop}/admin/api/${SHOPIFY_API_VERSION}/graphql.json`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Shopify-Access-Token': input.accessToken,
+          },
+          body: JSON.stringify({ query, variables }),
+        },
+      );
+      const body = await readJson(response, what);
+      const errors = Array.isArray(body.errors) ? (body.errors as unknown[]) : [];
+      if (errors.length === 0 && body.errors === undefined) {
+        const data = body.data;
+        if (typeof data !== 'object' || data === null) {
+          throw new ShopifyError(`${what} returned an unexpected response`);
+        }
+        return data as Record<string, unknown>;
+      }
+      const codes = errors.map(
+        (error) => (error as { extensions?: { code?: unknown } } | null)?.extensions?.code,
+      );
+      if (codes.includes('THROTTLED') && attempt < MAX_THROTTLE_RETRIES) {
+        // Wait until the bucket holds what this query asked for; one second if unknown.
+        const cost = (
+          body.extensions as
+            | {
+                cost?: {
+                  requestedQueryCost?: unknown;
+                  throttleStatus?: { currentlyAvailable?: unknown; restoreRate?: unknown };
+                };
+              }
+            | undefined
+        )?.cost;
+        const needed = Number(cost?.requestedQueryCost);
+        const available = Number(cost?.throttleStatus?.currentlyAvailable);
+        const rate = Number(cost?.throttleStatus?.restoreRate);
+        const seconds =
+          Number.isFinite(needed) && Number.isFinite(available) && rate > 0
+            ? Math.max(1, Math.ceil((needed - available) / rate))
+            : 1;
+        await sleep(Math.min(seconds, 30) * 1000);
+        continue;
+      }
+      const code = codes.find((value): value is string => typeof value === 'string') ?? null;
+      throw new ShopifyError(`${what} failed: ${JSON.stringify(body.errors)}`, undefined, code);
+    }
+  }
 
   async function readJson(response: Response, what: string): Promise<Record<string, unknown>> {
     const body: unknown = await response.json().catch(() => null);
@@ -206,27 +401,13 @@ export function createShopifyClient(options: {
       accessToken: string;
       cursor: string | null;
     }): Promise<{ products: ShopifyProduct[]; nextCursor: string | null }> {
-      const response = await doFetch(
-        `https://${input.shop}/admin/api/${SHOPIFY_API_VERSION}/graphql.json`,
-        {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-Shopify-Access-Token': input.accessToken,
-          },
-          body: JSON.stringify({
-            query: PRODUCTS_QUERY,
-            variables: { first: PAGE_SIZE, after: input.cursor },
-          }),
-        },
+      const data = await graphql(
+        input,
+        PRODUCTS_QUERY,
+        { first: PAGE_SIZE, after: input.cursor },
+        'Reading Shopify products',
       );
-      const body = await readJson(response, 'Reading Shopify products');
-      // GraphQL reports problems in the body, with HTTP 200.
-      if (body.errors) {
-        throw new ShopifyError(`Reading Shopify products failed: ${JSON.stringify(body.errors)}`);
-      }
-      const connection = (body.data as { products?: Record<string, unknown> } | undefined)
-        ?.products;
+      const connection = data.products as Record<string, unknown> | undefined;
       if (!connection || !Array.isArray(connection.nodes)) {
         throw new ShopifyError('Reading Shopify products returned an unexpected response');
       }
@@ -260,5 +441,128 @@ export function createShopifyClient(options: {
           : null;
       return { products, nextCursor };
     },
+
+    /** One page of every product's variants, with stock and unit cost. */
+    async listVariants(input: {
+      shop: string;
+      accessToken: string;
+      cursor: string | null;
+    }): Promise<{ variants: ShopifyVariant[]; nextCursor: string | null }> {
+      const data = await graphql(
+        input,
+        VARIANTS_QUERY,
+        { first: VARIANT_PAGE_SIZE, after: input.cursor },
+        'Reading Shopify variants',
+      );
+      const connection = data.productVariants as Record<string, unknown> | undefined;
+      if (!connection || !Array.isArray(connection.nodes)) {
+        throw new ShopifyError('Reading Shopify variants returned an unexpected response');
+      }
+      const variants = (connection.nodes as Array<Record<string, unknown>>).flatMap((node) => {
+        const productId = text((node.product as { id?: unknown } | null)?.id);
+        if (typeof node.id !== 'string' || !productId) return [];
+        const item = node.inventoryItem as {
+          tracked?: unknown;
+          unitCost?: { amount?: unknown; currencyCode?: unknown } | null;
+        } | null;
+        return [
+          {
+            id: node.id,
+            productId,
+            title: text(node.title) ?? '',
+            sku: text(node.sku),
+            priceMicros: toMicros(node.price),
+            unitCostMicros: toMicros(item?.unitCost?.amount),
+            costCurrency: text(item?.unitCost?.currencyCode),
+            tracked: typeof item?.tracked === 'boolean' ? item.tracked : null,
+            inventoryQuantity: whole(node.inventoryQuantity),
+            updatedAt: text(node.updatedAt),
+          },
+        ];
+      });
+      return { variants, nextCursor: nextCursorOf(connection) };
+    },
+
+    /**
+     * One page of orders matching `search` (Shopify's search syntax, e.g.
+     * "updated_at:>=2026-11-01"), oldest change first. No customer fields are read.
+     */
+    async listOrders(input: {
+      shop: string;
+      accessToken: string;
+      cursor: string | null;
+      search: string;
+    }): Promise<{ orders: ShopifyOrder[]; nextCursor: string | null }> {
+      const data = await graphql(
+        input,
+        ORDERS_QUERY,
+        { first: ORDER_PAGE_SIZE, after: input.cursor, query: input.search },
+        'Reading Shopify orders',
+      );
+      const connection = data.orders as Record<string, unknown> | undefined;
+      if (!connection || !Array.isArray(connection.nodes)) {
+        throw new ShopifyError('Reading Shopify orders returned an unexpected response');
+      }
+      const orders = (connection.nodes as Array<Record<string, unknown>>).flatMap((node) => {
+        const createdAt = text(node.createdAt);
+        const updatedAt = text(node.updatedAt);
+        const currency = text(node.currencyCode);
+        const total = shopMoney(node.totalPriceSet);
+        if (
+          typeof node.id !== 'string' ||
+          !createdAt ||
+          !updatedAt ||
+          !currency ||
+          total === null
+        ) {
+          return [];
+        }
+        const lineItems = node.lineItems as {
+          nodes?: Array<Record<string, unknown>>;
+          pageInfo?: { hasNextPage?: unknown };
+        } | null;
+        const lines = (lineItems?.nodes ?? []).flatMap((line): ShopifyOrderLine[] =>
+          typeof line.id === 'string'
+            ? [
+                {
+                  id: line.id,
+                  variantId: text((line.variant as { id?: unknown } | null)?.id),
+                  sku: text(line.sku),
+                  quantity: whole(line.quantity) ?? 0,
+                  currentQuantity: whole(line.currentQuantity) ?? 0,
+                  unitPriceMicros: shopMoney(line.originalUnitPriceSet),
+                  discountedTotalMicros: shopMoney(line.discountedTotalSet),
+                },
+              ]
+            : [],
+        );
+        return [
+          {
+            id: node.id,
+            name: text(node.name) ?? node.id,
+            createdAt,
+            updatedAt,
+            cancelledAt: text(node.cancelledAt),
+            test: node.test === true,
+            currency,
+            financialStatus: text(node.displayFinancialStatus)?.toLowerCase() ?? null,
+            subtotalMicros: shopMoney(node.subtotalPriceSet),
+            totalMicros: total,
+            refundedMicros: shopMoney(node.totalRefundedSet) ?? 0,
+            lines,
+            linesComplete: lineItems?.pageInfo?.hasNextPage !== true,
+          },
+        ];
+      });
+      return { orders, nextCursor: nextCursorOf(connection) };
+    },
   };
+}
+
+/** The cursor of the next page, or null when this was the last. */
+function nextCursorOf(connection: Record<string, unknown>): string | null {
+  const pageInfo = connection.pageInfo as { hasNextPage?: unknown; endCursor?: unknown };
+  return pageInfo?.hasNextPage === true && typeof pageInfo.endCursor === 'string'
+    ? pageInfo.endCursor
+    : null;
 }

@@ -121,6 +121,7 @@ export function ActivityPage() {
           icon={<ActivityIcon className="size-4" />}
           value={activity.data?.total ?? 0}
           display={activity.data ? undefined : '—'}
+          animate={false}
         />
       </div>
       <DataState

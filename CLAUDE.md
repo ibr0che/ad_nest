@@ -16,7 +16,8 @@ working context: rules, how things are done here, and where the project stands.
   pages. Never print the password. In practice Claude does not type it: the app's sign-in
   sends it to Supabase's hosted service, which Claude's own rules do not allow. The owner signs
   in themselves in the built-in browser pane, and Claude then looks at the pages there.
-- **You do not run the dev servers.** The owner runs `pnpm dev` (API on :4000, web on :5173).
+- **You do not run the dev servers.** The owner runs `pnpm dev` (API on :4000, web on :5173)
+  and, for automatic syncs, `pnpm dev:worker`.
   If they are not running, say so and ask. Never start a copy with placeholder env values: an
   earlier one held port 4000 and broke real sign-ins.
 - **The owner applies migrations** (`pnpm db:migrate`, which pushes to the live Supabase
@@ -45,7 +46,7 @@ pnpm workspaces, Node 22, TypeScript, on Windows (Git Bash and PowerShell).
 - Vitest + Supertest, ESLint, Prettier. CI in `.github/workflows/ci.yml`.
 
 Commands: `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm build`, `pnpm test:db` (needs
-Docker), `pnpm db:migrate`, `pnpm db:seed`.
+Docker), `pnpm db:migrate`, `pnpm db:seed`, `pnpm dev:worker` (the background worker).
 
 The web build needs three variables; for a local build check use placeholders:
 `VITE_SUPABASE_URL=https://example.supabase.co VITE_SUPABASE_ANON_KEY=public-anon-placeholder VITE_API_URL=http://localhost:4000 pnpm build`
@@ -77,6 +78,33 @@ API layering is **routes → controllers → services → repositories**.
   `index.ts` holds the provider list and `createAiClientFromEnv`. **Nothing outside this
   folder may import a provider** (a test enforces it). A new model provider is one file here,
   one entry in the list, and its env variables.
+- `apps/api/src/worker/` — the background worker (added 2026-11-27). `runner.ts`: claims due
+  rows of `jobs` through the `claim_jobs` database function (`for update skip locked`, so a
+  job goes to one worker only; a crashed worker's lock expires after 10 minutes), retries a
+  failure after 1, 5 and 30 minutes, and after 5 failures waits for the next regular run.
+  One recurring job per kind per organization (`google_ads.sync`, `shopify.sync`); after a run
+  `run_at` moves forward. A scheduler gives every connection its job every 5 minutes; a job
+  whose connection is gone is deleted. `jobs.ts`: the handlers. Entry points: `src/worker.ts`
+  (own process) or inside the API when `RUN_WORKER_IN_API=true` (Render's free plan, the
+  owner's choice; it then runs only while the API is awake). `src/deps.ts` builds the I/O
+  for both. The old in-process Shopify timer (`startBackgroundJobs`) is gone.
+- **Sync history and daily figures.** Every sync (button or worker) is a row in `sync_runs`
+  (`services/syncHistory.ts`), whose `error` is a sentence for the customer, shown on the
+  Connections page; writing it never stops a sync. A Google sync also copies daily figures
+  per campaign into `metrics_daily`: 90 days the first time, then the last 14 (late
+  conversions), replacing the days it reads. If only the daily figures fail, the campaigns
+  stay updated and the run is recorded as failed. `metrics/periods.ts` (pure) works out the
+  last seven complete days against the seven before; the AI is given it as `last_7_days`,
+  read from AdNest, never live from Google.
+- **The business summary** (`metrics/business.ts`, pure; `GET /org/business`, any member;
+  the Overview's "Your business, last 30 days" card). Product sales (after discounts and
+  refunded units, no tax or shipping), cost of goods (the store's cost per item, today's),
+  Google spend, "estimated contribution" before and after ads, best sellers, and variants
+  running out within 14 days. Unknown is null with `unknown_because`, never 0: a sold item
+  without a cost, mixed currencies, or a latest Google sync that did not succeed. Ads are
+  subtracted account-wide only: product mapping does not exist yet. The AI gets the same
+  summary as `business_last_30_days`, with rules: never call it profit, never claim a campaign
+  advertises a product (judging from a name must be said).
 - `apps/api/src/lib/` — `googleAds.ts`, `shopify.ts` (vendor clients, `fetch` injectable),
   `secretBox.ts` (AES-256-GCM), `orgScope.ts`, `logger.ts`, `errors.ts`.
 - Errors are always `{ "error": { "code", "message" } }`. Throw the helpers in `lib/errors.ts`.
@@ -139,8 +167,16 @@ API layering is **routes → controllers → services → repositories**.
   their own `grant select (column)`.
 - **The AI proposes; code decides.** The model gets one prompt and returns JSON. It has no
   tools, never sees an organization id or a secret, and the organization is taken from the
-  owner who pressed the button. Every limit is enforced in `ai/suggestionPolicy.ts`, not in
-  the prompt. Campaign names and product titles are untrusted text.
+  owner who pressed the button. Every limit is enforced in code, not in the prompt.
+  Campaign names and product titles are untrusted text.
+- **One policy for every change** (`policy/changePolicy.ts`, pure; 2026-11-28, the owner's
+  choice). People's proposals and the AI's pass the same rules: a daily budget or keyword
+  bid moves at most ±20% per change (`MAX_CHANGE_PCT` in `packages/shared`, also shown on
+  the proposal form), one waiting change per campaign, nothing for a removed campaign, and
+  the AI may not judge a Google Ads campaign from figures over 24 hours old. Checked when
+  proposed (`checkProposal`) and again on approval (`checkApproval`), so a stored request
+  outside the rules can only be rejected. `ai/suggestionPolicy.ts` keeps only the AI's own
+  extra rules (keywords, ten per run) and calls the shared policy for campaign changes.
 - **The AI can reject, never approve** (added 2026-11-26 at the owner's request). Waiting
   changes are numbered on the Approvals page; an owner can type "reject 2" or "reject all".
   The model only names numbers. Code rejects them, as that owner, through
@@ -148,6 +184,22 @@ API layering is **routes → controllers → services → repositories**.
   words ask for a rejection (`asksToReject` in `ai/outcome.ts`). The answer shape has no
   field for approving. The page sends the ids in the order it shows them (`waiting` on
   `POST /org/approvals/ask`) so a number means what the owner sees.
+- **An approved change is checked, dry-run and read back** (added 2026-11-27,
+  `pushCampaignChange` / `pushKeywordChange`). Before sending, the push reads the live value
+  from Google: already the proposed value → recorded, nothing sent (so a retry after a lost
+  answer never applies twice); not the value the proposal was made from → refused ("changed
+  in Google Ads after this was proposed"). Shared budgets are never changed; a keyword bid is
+  refused unless the campaign still bids `MANUAL_CPC`. Then a `validateOnly` call, the real
+  call, and a read-back; a change that does not show keeps the request waiting. The audit
+  entry carries `verified` and `already_applied`.
+- **Every attempt to apply an approved change is a row in `change_actions`** (added
+  2026-11-28, `applyRecorded` in `approvalService.ts`), written before anything is sent:
+  what Google had before, the operations sent, verified or not, and the error. A partial
+  unique index lets only one attempt per request run at a time, so a double click or two
+  owners approving together send it once; an attempt left running over 5 minutes (a crash)
+  is marked `abandoned` and the next takes over. A rejection waits while an attempt runs.
+  If the attempt cannot be recorded, nothing is sent. Rows are never deleted and a finished
+  row never changes (triggers). Not yet shown in the web app.
 - OAuth callbacks are public routes trusted only through an encrypted, expiring `state`
   (plus Shopify's HMAC signature). Query strings are never logged.
 
@@ -162,13 +214,13 @@ Amounts are integers in **micros** (1,000,000 = one unit of currency), the unit 
 | ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Auth       | Supabase email/password + magic link, open sign-up creates an organization and its owner                                                                                                                                                                              |
 | Team       | Invite, owner/member roles, remove, re-add someone who already has an account                                                                                                                                                                                         |
-| Budget     | **No page in the web app** (removed 2026-11-27 at the owner's request). API and table remain; a saved daily cap or monthly budget still limits AI budget suggestions, with no screen to change it (see "Open decisions")                                              |
+| Budget     | **No page in the web app** (removed 2026-11-27 at the owner's request). API and table remain. The saved daily cap and monthly budget are no longer used by any check or shown to the AI (owner's decision, 2026-11-28)                                                |
 | Campaigns  | Own table. Sources: `sample` (admin loads four examples) and `google_ads` (synced). "Details" opens a side panel read live from Google                                                                                                                                |
 | Approvals  | Any member proposes a budget change or pause/resume. The AI also proposes keyword changes. An owner approves or rejects, optionally with a note the AI reads next time                                                                                                |
 | AI         | A chat on the Approvals page only (`components/AiAssistant.tsx`, owners only). "Get AI suggestions" reviews every campaign; a typed request or question goes through the same checks and the same queue. Last review and the last ten requests are saved in `ai_runs` |
 | AI changes | Campaign: daily budget (±20%), pause, resume. Keyword: pause, resume, bid (±20%, manual-bidding campaigns only), add (exact or phrase, max 5), add negative (max 5, never one that blocks an own keyword). At most 10 per request                                     |
-| Shopify    | Connect (OAuth), sync products (button + automatic every 6 h), Products page. Read-only                                                                                                                                                                               |
-| Google Ads | Connect (OAuth), manager → client account discovery, sync campaigns (button), approved changes pushed to Google, campaign details and keywords read live                                                                                                              |
+| Shopify    | Connect (OAuth), sync products, variants (SKU, stock, unit cost) and 60 days of orders (button + the worker every 6 h), Products page. Read-only                                                                                                                      |
+| Google Ads | Connect (OAuth), manager → client account discovery, sync campaigns and daily figures (button + the worker every 6 h), approved changes pushed to Google, campaign details and keywords read live                                                                     |
 | Site       | Landing page at `/`, About, Privacy, Terms, Contact, header and footer, page titles, favicon, `robots.txt`                                                                                                                                                            |
 | Admin      | Organizations, users, audit log, settings, "Load samples"                                                                                                                                                                                                             |
 | Logging    | Quiet by default: nothing for successful requests. `LOG_LEVEL=debug` shows them                                                                                                                                                                                       |
@@ -197,13 +249,41 @@ Amounts are integers in **micros** (1,000,000 = one unit of currency), the unit 
   refresh returns a new refresh token that must be stored.
 - The Shopify app must be configured with `embedded = false` and
   `use_legacy_install_flow = true`, otherwise Shopify installs the app without redirecting back
-  with a code. App URL: the web Connections page. Scope: `read_products`.
+  with a code. App URL: the web Connections page. Scopes: `read_products,read_orders`
+  (`SCOPES` in `shopify.ts`; `read_orders` added 2026-11-28, so a store connected before
+  must be connected again).
+- `read_products` also covers variants, stock and each item's unit cost
+  (`InventoryItem.unitCost` takes `read_products` or `read_inventory`). `read_orders`
+  gives the last 60 days of orders only.
+- **Orders are protected customer data** (level 1) even though AdNest reads no names,
+  emails, addresses or phones: the app must declare it in the Dev Dashboard. Development
+  stores need no review; any other store needs Shopify's review.
+- GraphQL errors come back with HTTP 200: `ACCESS_DENIED` (a scope not granted) and
+  `THROTTLED` in `errors[].extensions.code`. The client waits for the cost bucket
+  (`extensions.cost.throttleStatus`) and retries up to 5 times. A query may ask for at most
+  1,000 cost points, hence the small order pages (12 orders, 10 lines each).
+- **The store sync** (`shopifyService.syncConnection`): products, then variants
+  (`productVariants`, with SKU, price, stock, unit cost), then orders. The first sync reads
+  60 days of orders; later ones read orders updated since the newest stored one, minus a day,
+  and replace each order's lines. No customer field is ever queried (a test checks the query).
+  Variants or orders failing leave the products updated and the run recorded as failed; a
+  missing `read_orders` says "connect the store again" and the worker does not retry it.
+  Not built: webhooks (they need a public URL) and a periodic full re-read of orders.
 
 **AI providers** (`apps/api/src/lib/ai/`)
 
 - Chosen by env; order when `AI_PROVIDER` is empty: OpenRouter, Ollama, Anthropic,
-  OpenAI-compatible. OpenRouter defaults to `openai/gpt-oss-120b` and is sent
-  `provider: { require_parameters: true, data_collection: "deny" }`.
+  OpenAI-compatible. OpenRouter defaults to `openai/gpt-oss-120b`.
+- **OpenRouter provider routing** (2026-11-28) comes from `OPENROUTER_PROVIDER_ORDER`,
+  `_ONLY`, `_SORT` (price | throughput | latency), `OPENROUTER_ALLOW_FALLBACKS`,
+  `OPENROUTER_DATA_COLLECTION` (default deny) and `OPENROUTER_ZDR` (default **true**, a
+  deliberate tightening: before, ZDR was not sent). Validated at start-up in `config/env.ts`
+  (exact true/false, known sort values, slug-shaped names, ORDER inside ONLY because OpenRouter
+  does not document how the two combine). `providerRouting` in `lib/ai/openrouter.ts` sends
+  only what is set; `require_parameters: true` is always sent. A 503 "no provider meets your
+  routing requirements" becomes `no_eligible_provider`, a 402 `out_of_credit`; privacy settings
+  are never loosened to make a request succeed. No retry: OpenRouter's fallbacks cover a
+  failing provider. The start-up log line describes the routing (`AiClient.settings`).
 - Strict structured output (OpenAI-style) rejects the JSON Schema keyword `default`; the
   OpenAI-compatible client strips it. A field with a zod default is still listed as required.
 - OpenRouter can report an error inside a reply with HTTP status 200; the client reads that
@@ -237,10 +317,12 @@ Not seen working yet:
 - **Anything with real spend.** Test accounts report zeros, so the AI's judgement on real
   figures, the keyword metrics query (`keyword_view`) and the search terms query have only
   ever returned nothing.
-- **Any hosted model.** OpenRouter (the owner's intended provider), the Anthropic API and
-  other OpenAI-compatible servers have never been called. Request shapes were checked against
-  OpenRouter's reference (2026-11-27) and OpenAI's (2026-11-26; its error body is from
-  memory). The owner had not added an OpenRouter key by the end of 2026-11-27.
+- **OpenRouter beyond one question.** Seen working once on 2026-11-28: one typed question
+  through the Approvals chat, answered by `openai/gpt-oss-120b` in under 10 seconds with
+  zero data retention required and data collection denied (so ZDR hosts exist for it), no
+  proposals, an accurate summary of an account with no spend and a store with no orders. Not
+  yet seen: a full review, proposals, or real figures. The Anthropic API and other
+  OpenAI-compatible servers have never been called.
 - **The landing page in a browser.** It only shows to signed-out visitors.
 - An account reached through a manager with several client accounts.
 - The pgTAP suite (`supabase/tests/rls.test.sql`): extended for every table, **never
@@ -261,6 +343,14 @@ claim changes were "done"; `ai/outcome.ts` now writes that reply instead.
   code-written replies, and this file. The owner commits.
 - All migrations up to `20261128000001_keyword_changes.sql` are applied on the live Supabase
   project (checked with `supabase migration list --remote`).
+  `20261129000001_worker_and_daily_metrics.sql` (jobs, `claim_jobs`, sync_runs, metrics_daily;
+  no change to existing tables) is applied too (checked 2026-11-28).
+  `20261130000001_change_actions.sql` is written and **not yet applied**. Until it is,
+  approving a Google Ads change is refused ("could not record this change before applying
+  it"): failing closed is deliberate, since the record is the lock. Rejecting still works.
+  `20261201000001_shopify_variants_orders.sql` (product_variants, orders, order_lines) is
+  written and **not yet applied**. Until it is, a Shopify sync updates products and records
+  the variants and orders as failed.
 - **The live database has drifted from the migration files.** It lacked
   `approval_requests_json_shape`, found when the keyword migration tried to drop it; that
   migration now uses `drop constraint if exists` and has put the check in place. Other parts
@@ -273,10 +363,6 @@ claim changes were "done"; `ai/outcome.ts` now writes that reply instead.
 
 ## Open decisions (ask the owner; do not decide for them)
 
-- **The leftover budget limits.** The Budget page is gone, but the organization's saved daily
-  cap (about $100) and monthly budget still block AI budget increases ("make it 67" was
-  refused for the monthly budget). Either drop those checks from `ai/suggestionPolicy.ts` or
-  bring back a way to edit them. The owner said the budget "is not needed" but has not chosen.
 - **A catch-up migration** for anything else the live database is missing. Offered, unanswered.
 - **`.gitattributes`** for line endings. Offered, unanswered.
 - **The eight keyword proposals waiting** on the Approvals page: approving all five pauses
@@ -308,7 +394,7 @@ claim changes were "done"; `ai/outcome.ts` now writes that reply instead.
     waiting for a decision: the count, and the newest five. It is the same request the
     Overview makes. There is no other kind of notification yet.
   - **Approvals:** "Waiting for a decision" and "History" are bars that show or hide their
-    list (`components/CollapsibleSection.tsx`); waiting starts open, history closed, and the
+    list (`components/CollapsibleSection.tsx`); both start closed (the owner asked for waiting to start hidden too), and the
     choice is not remembered between visits. The AI chat has the larger share of the page and
     all of the width when the waiting list is hidden. The owner said "for now" about the
     waiting list being collapsible.
@@ -317,6 +403,13 @@ claim changes were "done"; `ai/outcome.ts` now writes that reply instead.
     `CampaignsPanel` and `ProductsPanel`. `?view=products` opens the products tab;
     `/app/products` redirects there. The name and the tabs were Claude's choice.
   - Shopify's Connect button sits beside the store address, and below it on a phone.
+  - **Themes follow the account** (`auth/AccountTheme.tsx`). Mode and colour theme are saved
+    in the person's Supabase `user_metadata` (`theme_mode`, `color_theme`) by the web app
+    itself: no table, migration or API route, and so no audit entry. Claude chose this over
+    profile columns because a column the sign-in check reads would have broken every
+    request until the migration was applied. The account's choice is applied at sign-in and
+    asked for once per visit; the device still remembers the last one for the pages before
+    sign-in. Seen working in the browser on 2026-11-27.
 - Design: a navigation rail on the left, taking notes from amboras.com; **solid colours in
   both themes, no backdrop, no glass**; the teal palette and the count-up / grow animations
   stay; Settings lives under the account button; the AI chat is on the Approvals page only;

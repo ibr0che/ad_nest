@@ -9,3 +9,4 @@ export * from './schemas/approval';
 export * from './schemas/connection';
 export * from './schemas/product';
 export * from './schemas/health';
+export * from './schemas/business';

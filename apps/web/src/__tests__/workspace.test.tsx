@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { MemoryRouter } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
+  SyncRun,
   AiSuggestionStatus,
   ApprovalRequest,
   Campaign,
@@ -151,9 +152,14 @@ function renderAs(as: MeResponse, ui: React.ReactNode, path = '/') {
 
 const page = <T,>(data: T[]) => ({ data, total: data.length });
 
-const connectionsPage = (data: Connection[], connectable: string[] = []) => ({
+const connectionsPage = (
+  data: Connection[],
+  connectable: string[] = [],
+  latestRuns: SyncRun[] = [],
+) => ({
   ...page(data),
   connectable,
+  latest_runs: latestRuns,
 });
 
 beforeEach(() => {
@@ -339,7 +345,11 @@ describe('the campaigns list', () => {
     fireEvent.click(
       await screen.findByRole('button', { name: 'Propose a change to Brand search' }),
     );
-    fireEvent.change(screen.getByLabelText('New daily budget (USD)'), { target: { value: '80' } });
+    // The same ±20% rule the API enforces for everyone, said before anything is sent.
+    expect(
+      screen.getByText('From $40.00 to $60.00: one change may move the budget by up to 20%.'),
+    ).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('New daily budget (USD)'), { target: { value: '60' } });
     fireEvent.change(screen.getByLabelText('Note (optional)'), { target: { value: 'Q4 push' } });
     fireEvent.click(screen.getByRole('button', { name: 'Send for approval' }));
 
@@ -347,7 +357,7 @@ describe('the campaigns list', () => {
     expect(org.createApproval).toHaveBeenCalledWith({
       kind: 'campaign.set_daily_budget',
       campaign_id: campaign().id,
-      daily_budget_micros: 80_000_000,
+      daily_budget_micros: 60_000_000,
       note: 'Q4 push',
     });
     // The form closes once it is sent.
@@ -477,25 +487,37 @@ describe('ApprovalsPage', () => {
           ]),
     );
 
+  /** The waiting list starts hidden; this opens it. */
+  const showWaiting = async () =>
+    fireEvent.click(await screen.findByRole('button', { name: /^Waiting for a decision/ }));
+
   it('shows empty states when nothing is waiting and nothing was decided', async () => {
     renderAs(owner, <ApprovalsPage />);
+    await showWaiting();
     expect(await screen.findByText('Nothing to approve')).toBeInTheDocument();
     fireEvent.click(await screen.findByRole('button', { name: /^History/ }));
     expect(await screen.findByText('No decisions yet')).toBeInTheDocument();
   });
 
-  it('opens on the waiting list with the history hidden, and either can be shown or hidden', async () => {
+  it('opens with the waiting list and the history hidden, and either can be shown or hidden', async () => {
     withRequests();
     renderAs(owner, <ApprovalsPage />);
 
     const waiting = await screen.findByRole('button', { name: /^Waiting for a decision/ });
     const history = screen.getByRole('button', { name: /^History/ });
-    expect(waiting).toHaveAttribute('aria-expanded', 'true');
+    expect(waiting).toHaveAttribute('aria-expanded', 'false');
     expect(history).toHaveAttribute('aria-expanded', 'false');
-    expect(await screen.findByRole('button', { name: /^Approve:/ })).toBeInTheDocument();
-    expect(screen.queryByText('Pause the campaign')).not.toBeInTheDocument();
     // A hidden section still says how much is in it.
+    await waitFor(() => expect(waiting).toHaveTextContent('1'));
     await waitFor(() => expect(history).toHaveTextContent('1'));
+    expect(screen.queryByRole('button', { name: /^Approve:/ })).not.toBeInTheDocument();
+    expect(screen.queryByText('Pause the campaign')).not.toBeInTheDocument();
+    // The chat is there from the start, with the page to itself.
+    expect(screen.getByRole('heading', { name: 'AdNest AI' })).toBeInTheDocument();
+
+    fireEvent.click(waiting);
+    expect(waiting).toHaveAttribute('aria-expanded', 'true');
+    expect(await screen.findByRole('button', { name: /^Approve:/ })).toBeInTheDocument();
 
     fireEvent.click(history);
     expect(await screen.findByText('Pause the campaign')).toBeInTheDocument();
@@ -513,6 +535,7 @@ describe('ApprovalsPage', () => {
   it('shows an owner what is waiting, who proposed it, and the history', async () => {
     withRequests();
     renderAs(owner, <ApprovalsPage />);
+    await showWaiting();
 
     expect(
       await screen.findByText('Change daily budget from $50.00 to $80.00'),
@@ -532,6 +555,7 @@ describe('ApprovalsPage', () => {
     withRequests();
     org.decideApproval.mockResolvedValue(approval({ status: 'approved' }));
     renderAs(owner, <ApprovalsPage />);
+    await showWaiting();
 
     fireEvent.click(await screen.findByRole('button', { name: new RegExp(`^${label}:`) }));
     await waitFor(() =>
@@ -543,6 +567,7 @@ describe('ApprovalsPage', () => {
     withRequests();
     org.decideApproval.mockResolvedValue(approval({ status: 'rejected' }));
     renderAs(owner, <ApprovalsPage />);
+    await showWaiting();
 
     fireEvent.click(await screen.findByRole('button', { name: 'Add a note to your decision' }));
     fireEvent.change(screen.getByLabelText(/Note, saved with your decision/), {
@@ -607,6 +632,7 @@ describe('ApprovalsPage', () => {
     );
     org.decideApproval.mockResolvedValue({ ...request, status: 'approved' });
     renderAs(owner, <ApprovalsPage />);
+    await showWaiting();
 
     expect(await screen.findByText('Pause keyword “running shoes”')).toBeInTheDocument();
     expect(screen.getByText(/Shoes – Search · ad group Running shoes/)).toBeInTheDocument();
@@ -624,6 +650,7 @@ describe('ApprovalsPage', () => {
     withRequests();
     org.decideApproval.mockResolvedValue(approval({ status: 'approved' }));
     renderAs(owner, <ApprovalsPage />);
+    await showWaiting();
 
     fireEvent.click(await screen.findByRole('button', { name: /^Approve:/ }));
 
@@ -637,6 +664,7 @@ describe('ApprovalsPage', () => {
   it('gives a member no way to decide', async () => {
     withRequests();
     renderAs(member, <ApprovalsPage />);
+    await showWaiting();
 
     expect(await screen.findByText('Waiting for an owner')).toBeInTheDocument();
     expect(screen.getByText(/Only an owner of your organization can approve/)).toBeInTheDocument();
@@ -662,6 +690,7 @@ describe('ApprovalsPage', () => {
         : page([]),
     );
     renderAs(owner, <ApprovalsPage />);
+    await showWaiting();
 
     expect(await screen.findByText('AI suggestion')).toBeInTheDocument();
     expect(screen.getByText(/suggested by AdNest AI/)).toBeInTheDocument();
@@ -797,6 +826,7 @@ describe('ApprovalsPage', () => {
       rejected: [{ ...two, status: 'rejected' }],
     });
     renderAs(owner, <ApprovalsPage />);
+    await showWaiting();
 
     // Each waiting change shows the number the owner can name.
     expect(await screen.findByLabelText('Number 1')).toHaveTextContent('1');
@@ -837,6 +867,7 @@ describe('ApprovalsPage', () => {
       ),
     );
     renderAs(owner, <ApprovalsPage />);
+    await showWaiting();
 
     expect(
       await screen.findByText('Its cost per conversion is the highest in the account.'),
@@ -947,6 +978,31 @@ describe('ApprovalsPage', () => {
     expect(await screen.findByRole('button', { name: 'Send' })).toBeEnabled();
   });
 
+  it('shows why in the conversation when a request to unpause gets no answer', async () => {
+    org.askAi.mockRejectedValueOnce(
+      new ApiError(409, 'conflict', 'The AI could not be reached. What went wrong: Ollama is off'),
+    );
+    renderAs(owner, <ApprovalsPage />);
+
+    fireEvent.change(await screen.findByLabelText('Your request'), {
+      target: { value: 'unpause Summer sale' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+
+    const log = await screen.findByRole('log');
+    expect(within(log).getByText('unpause Summer sale')).toBeInTheDocument();
+    expect(within(log).getByText('The AI could not answer this.')).toBeInTheDocument();
+    expect(
+      within(log).getByText('The AI could not be reached. What went wrong: Ollama is off'),
+    ).toBeInTheDocument();
+
+    // Asking again replaces the failure with the answer.
+    org.askAi.mockResolvedValue({ answer: 'Proposed.', created: [], skipped: [], rejected: [] });
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    expect(await screen.findByText('Proposed.')).toBeInTheDocument();
+    expect(screen.queryByText('The AI could not answer this.')).not.toBeInTheDocument();
+  });
+
   it('shows the reason when AI suggestions cannot be fetched', async () => {
     org.suggestApprovals.mockRejectedValue(
       new ApiError(409, 'conflict', 'AI suggestions are not set up on this server'),
@@ -955,14 +1011,20 @@ describe('ApprovalsPage', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: 'Get AI suggestions' }));
 
-    await waitFor(() => expect(org.suggestApprovals).toHaveBeenCalledTimes(1));
-    expect(screen.queryByRole('log')).not.toBeInTheDocument();
+    // In the conversation, where it stays, not only as a passing notice.
+    const log = await screen.findByRole('log');
+    expect(within(log).getByText('Review all my campaigns')).toBeInTheDocument();
+    expect(
+      within(log).getByText('AI suggestions are not set up on this server'),
+    ).toBeInTheDocument();
+    expect(within(log).queryByText(/still in the box/)).not.toBeInTheDocument();
     expect(await screen.findByRole('button', { name: 'Get AI suggestions' })).not.toBeDisabled();
   });
 
   it('shows an error state when requests cannot be loaded', async () => {
     org.listApprovals.mockRejectedValue(new ApiError(403, 'forbidden', 'No access'));
     renderAs(owner, <ApprovalsPage />);
+    await showWaiting();
     fireEvent.click(await screen.findByRole('button', { name: /^History/ }));
     expect(await screen.findAllByText('No access')).toHaveLength(2);
   });
@@ -1005,6 +1067,61 @@ describe('ConnectionsPage', () => {
       screen.queryByRole('button', { name: 'Sign in with Google to connect Google Ads' }),
     ).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Connect Shopify' })).toBeDisabled();
+  });
+
+  it('says when the latest sync failed, and why', async () => {
+    const linked = linkedTo(['1234567890'], '1234567890');
+    org.listConnections.mockResolvedValue(
+      connectionsPage(
+        [linked],
+        ['google_ads'],
+        [
+          {
+            connection_id: linked.id,
+            provider: 'google_ads',
+            automatic: true,
+            status: 'failed',
+            records: null,
+            error: 'Google Ads could not be reached.',
+            started_at: '2026-11-27T06:00:00.000Z',
+            finished_at: '2026-11-27T06:00:04.000Z',
+          },
+        ],
+      ),
+    );
+    renderAs(owner, <ConnectionsPage />);
+
+    expect(
+      await screen.findByText(
+        /The automatic sync on .* did not finish. Google Ads could not be reached./,
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it('says nothing extra when the latest sync worked', async () => {
+    const linked = linkedTo(['1234567890'], '1234567890');
+    org.listConnections.mockResolvedValue(
+      connectionsPage(
+        [linked],
+        ['google_ads'],
+        [
+          {
+            connection_id: linked.id,
+            provider: 'google_ads',
+            automatic: false,
+            status: 'succeeded',
+            records: 4,
+            error: null,
+            started_at: '2026-11-27T06:00:00.000Z',
+            finished_at: '2026-11-27T06:00:04.000Z',
+          },
+        ],
+      ),
+    );
+    renderAs(owner, <ConnectionsPage />);
+
+    expect(await screen.findByText('Connected')).toBeInTheDocument();
+    expect(screen.queryByText(/did not finish/)).not.toBeInTheDocument();
   });
 
   const linkedTo = (ids: string[], chosen: string | null): Connection => ({

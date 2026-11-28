@@ -126,10 +126,18 @@ export function createOpenAiCompatibleClient(options: {
             return parsed.success ? parsed.data.error.message.slice(0, 200) : '';
           })
           .catch(() => '');
-        throw new AiError(
-          'unavailable',
-          `Model server error ${response.status}${detail && `: ${detail}`}`,
-        );
+        const said = `Model server error ${response.status}${detail && `: ${detail}`}`;
+        // OpenRouter's documented codes (its errors page, 2026-11-28): 402 no credit left;
+        // 503 "no available model provider that meets your routing requirements".
+        if (response.status === 402) throw new AiError('out_of_credit', said);
+        if (
+          (response.status === 503 &&
+            /routing requirements|no available model provider/i.test(detail)) ||
+          (response.status === 404 && /no endpoints/i.test(detail))
+        ) {
+          throw new AiError('no_eligible_provider', said);
+        }
+        throw new AiError('unavailable', said);
       }
 
       const body = responseSchema.safeParse(await response.json().catch(() => null));

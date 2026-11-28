@@ -1,6 +1,7 @@
 import { ArrowRightIcon, ListChecks, Plug, TrendingUp, Zap } from 'lucide-react';
 import { Link } from 'react-router';
 import { useCurrentUser } from '@/auth/AuthContext';
+import { BusinessSummaryCard } from '@/components/BusinessSummaryCard';
 import { GrowBar } from '@/components/glass/GrowBar';
 import { Metric } from '@/components/glass/Metric';
 import { ErrorState, LoadingState } from '@/components/states';
@@ -92,6 +93,8 @@ export function OverviewPage() {
           caption="Google Ads, Shopify"
         />
       </div>
+
+      <BusinessSummaryCard />
 
       <div className="mt-4 grid gap-3 lg:grid-cols-[1.3fr_1fr]">
         <Card className="p-5">

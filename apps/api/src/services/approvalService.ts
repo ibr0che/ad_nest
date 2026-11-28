@@ -6,23 +6,144 @@ import {
   type CreateApprovalInput,
   type DecideApprovalInput,
 } from '@adnest/shared';
-import { conflict, notFound } from '../lib/errors';
+import type { Logger } from 'pino';
+import { AppError, conflict, notFound } from '../lib/errors';
 import { requireOrganizationId, requireOrgOwner } from '../lib/orgScope';
-import type { CampaignPatch, Page, Repositories } from '../repositories/types';
+import { checkApproval, checkProposal, type CampaignChange } from '../policy/changePolicy';
+import type { CampaignPatch, ChangeActionResult, Page, Repositories } from '../repositories/types';
 import type { AuthUser } from '../types/auth';
 
-/** Applies a change where the campaign really lives (e.g. Google Ads). */
-export type CampaignChangePusher = (campaign: Campaign, patch: CampaignPatch) => Promise<void>;
+/**
+ * What applying an approved change found. A pusher only returns once the change has been
+ * read back from the ad platform and shows there; anything else throws, and the request
+ * stays waiting. `already_applied`: the platform already had the proposed value (a retry
+ * after an unanswered call, or someone made the same change there), so nothing was sent.
+ */
+export type PushOutcome = {
+  already_applied: boolean;
+  /** What the platform had just before (ids, statuses, amounts; never a secret). */
+  previous_state: Record<string, unknown> | null;
+  /** The operations sent; null when nothing was sent. */
+  request: unknown[] | null;
+};
+
+/**
+ * How long an attempt may stay unfinished before the next one may take over. Pushes take
+ * seconds; an attempt older than this was cut off (the process stopped).
+ */
+export const STALE_ATTEMPT_MS = 5 * 60_000;
+
+/** Applies an approved campaign change where the campaign really lives (e.g. Google Ads). */
+export type CampaignChangePusher = (
+  campaign: Campaign,
+  request: ApprovalRequest,
+) => Promise<PushOutcome>;
 /** Applies an approved keyword change where the campaign lives. */
-export type KeywordChangePusher = (campaign: Campaign, request: ApprovalRequest) => Promise<void>;
+export type KeywordChangePusher = (
+  campaign: Campaign,
+  request: ApprovalRequest,
+) => Promise<PushOutcome>;
 
 export function createApprovalService(
-  repos: Pick<Repositories, 'approvals' | 'campaigns' | 'auditLog'>,
+  repos: Pick<Repositories, 'approvals' | 'campaigns' | 'auditLog' | 'changeActions'>,
   /** One per campaign source. Sample campaigns have none: they exist only in AdNest. */
   pushers: Partial<Record<string, CampaignChangePusher>> = {},
   /** One per campaign source that has keywords. Keywords exist only in the ad platform. */
   keywordPushers: Partial<Record<string, KeywordChangePusher>> = {},
+  { logger, now = Date.now }: { logger?: Pick<Logger, 'error'>; now?: () => number } = {},
 ) {
+  /**
+   * Applies an approved change in the ad platform as one recorded attempt (`change_actions`).
+   * The attempt is written before anything is sent, and only one attempt per request can
+   * run at a time, so two owners approving together (or a double click) cannot send it
+   * twice. Its outcome is recorded either way; a failure throws on.
+   */
+  async function applyRecorded(
+    actor: AuthUser,
+    request: ApprovalRequest,
+    campaign: Campaign,
+    push: CampaignChangePusher,
+  ): Promise<PushOutcome> {
+    const started = now();
+    let attemptId: string | null;
+    try {
+      attemptId = await repos.changeActions.begin(
+        {
+          organization_id: request.organization_id,
+          approval_request_id: request.id,
+          campaign_id: campaign.id,
+          kind: request.kind,
+          provider: 'google_ads',
+          executed_by: actor.id,
+          started_at: new Date(started).toISOString(),
+        },
+        new Date(started - STALE_ATTEMPT_MS).toISOString(),
+      );
+    } catch (error) {
+      // Without the record there is no lock: refuse rather than risk sending it twice.
+      logger?.error(
+        { err: error, approval: request.id },
+        'Could not record a change before applying it',
+      );
+      throw conflict(
+        'AdNest could not record this change before applying it, so nothing was changed. Try again in a moment.',
+      );
+    }
+    if (attemptId === null) {
+      throw conflict('This change is being applied right now. Wait a moment and look again.');
+    }
+    const id = attemptId;
+
+    const finish = async (result: Omit<ChangeActionResult, 'finished_at'>) => {
+      try {
+        await repos.changeActions.finish(id, {
+          ...result,
+          finished_at: new Date(now()).toISOString(),
+        });
+      } catch (error) {
+        // The change itself is done or refused; the next attempt will find this one stale.
+        logger?.error({ err: error, approval: request.id }, 'Could not record how a change ended');
+      }
+    };
+    const failed = (error: string) =>
+      finish({
+        status: 'failed',
+        already_applied: null,
+        verified: false,
+        previous_state: null,
+        request: null,
+        error: error.slice(0, 600),
+      });
+
+    // Someone may have decided the request between our first read and taking the lock.
+    const current = await repos.approvals.findById(request.id);
+    if (current?.status !== 'pending') {
+      await failed('The request was decided by someone else first.');
+      throw conflict(`This request has already been ${current?.status ?? 'removed'}`);
+    }
+
+    let outcome: PushOutcome;
+    try {
+      outcome = await push(campaign, request);
+    } catch (error) {
+      await failed(
+        error instanceof AppError
+          ? error.message
+          : 'Something went wrong while applying the change. The details are in the server log.',
+      );
+      throw error;
+    }
+    await finish({
+      status: 'succeeded',
+      already_applied: outcome.already_applied,
+      verified: true,
+      previous_state: outcome.previous_state,
+      request: outcome.request,
+      error: null,
+    });
+    return outcome;
+  }
+
   return {
     /** The caller's own organization's requests, newest first. */
     listApprovals(user: AuthUser, query: ApprovalListQuery): Promise<Page<ApprovalRequest>> {
@@ -40,16 +161,22 @@ export function createApprovalService(
         throw conflict('This campaign has been removed and cannot be changed');
       }
 
-      const proposed: ApprovalRequest['proposed'] =
+      const change: CampaignChange =
         input.kind === 'campaign.set_daily_budget'
-          ? { daily_budget_micros: input.daily_budget_micros }
-          : { status: input.status };
-      if (
-        proposed.daily_budget_micros === campaign.daily_budget_micros ||
-        proposed.status === campaign.status
-      ) {
-        throw conflict('The campaign already has that value');
-      }
+          ? { kind: input.kind, daily_budget_micros: input.daily_budget_micros }
+          : { kind: input.kind, status: input.status };
+      // The one policy every proposal passes, the AI's included.
+      const pending = await repos.approvals.listByOrganization(organizationId, {
+        state: 'pending',
+        limit: 100,
+        offset: 0,
+      });
+      const problem = checkProposal(campaign, change, { pending: pending.data, source: 'person' });
+      if (problem) throw conflict(`This change cannot be proposed: ${problem}.`);
+      const proposed: ApprovalRequest['proposed'] =
+        change.kind === 'campaign.set_daily_budget'
+          ? { daily_budget_micros: change.daily_budget_micros }
+          : { status: change.status };
 
       const request = await repos.approvals.create({
         organization_id: organizationId,
@@ -98,6 +225,27 @@ export function createApprovalService(
       }
 
       const approving = input.decision === 'approve';
+      // A rejection waits while the change is being applied: it may already be made in the
+      // ad platform.
+      if (!approving) {
+        let running = false;
+        try {
+          running = await repos.changeActions.hasRunning(
+            request.id,
+            new Date(now() - STALE_ATTEMPT_MS).toISOString(),
+          );
+        } catch (error) {
+          // Rejecting sends nothing to the ad platform, so it is not blocked by a record
+          // that cannot be read.
+          logger?.error(
+            { err: error, approval: request.id },
+            'Could not check for a running change',
+          );
+        }
+        if (running) {
+          throw conflict('This change is being applied right now. Wait a moment and look again.');
+        }
+      }
       // A keyword change touches nothing AdNest stores: the campaign's own record is only
       // patched for a campaign change. (A keyword's `status` is not the campaign's.)
       const isKeywordChange = request.kind.startsWith('keyword.');
@@ -109,27 +257,37 @@ export function createApprovalService(
         if (request.proposed.status !== undefined) patch.status = request.proposed.status;
       }
 
+      let outcome: PushOutcome | null = null;
       if (approving) {
+        // The policy again, on what is about to be applied: a request written before a rule,
+        // or altered since, is never applied.
+        const problem = checkApproval(request);
+        if (problem) {
+          throw conflict(
+            `This change is outside the rules (${problem}), so it can only be rejected.`,
+          );
+        }
         const campaign = request.campaign_id
           ? await repos.campaigns.findById(request.campaign_id)
           : null;
         if (!campaign || campaign.status === 'removed') {
           throw conflict('The campaign no longer exists, so this can only be rejected');
         }
-        // A campaign that lives in an ad platform is changed there first. If the platform
-        // refuses, this throws and the request stays pending, with nothing changed.
+        // A campaign that lives in an ad platform is changed there first, checked against
+        // the values the proposal was made from and read back afterwards. If anything
+        // fails, this throws and the request stays pending.
         if (isKeywordChange) {
           const pushKeyword = keywordPushers[campaign.source];
           if (!pushKeyword) {
             throw conflict('Keywords cannot be changed from AdNest for this campaign');
           }
-          await pushKeyword(campaign, request);
+          outcome = await applyRecorded(actor, request, campaign, pushKeyword);
         } else if (campaign.source !== SAMPLE_CAMPAIGN_SOURCE) {
           const push = pushers[campaign.source];
           if (!push) {
             throw conflict('This campaign cannot be changed from AdNest on this server');
           }
-          await push(campaign, patch);
+          outcome = await applyRecorded(actor, request, campaign, push);
         }
       }
 
@@ -140,7 +298,20 @@ export function createApprovalService(
         decided_by: actor.id,
         decision_note: input.note ?? null,
       });
-      if (!decided) throw conflict('This request has already been decided');
+      if (!decided) {
+        if (outcome) {
+          // Only possible if someone decided it in the instant between our check and the
+          // change: the change is made in the ad platform, but the request says otherwise.
+          logger?.error(
+            { approval: request.id },
+            'A change was applied but the request was decided by someone else',
+          );
+          throw conflict(
+            'The change was made in Google Ads, but someone else decided this request at the same moment. Check History and the campaign in Google Ads.',
+          );
+        }
+        throw conflict('This request has already been decided');
+      }
 
       if (approving && request.campaign_id && !isKeywordChange) {
         await repos.campaigns.update(request.campaign_id, patch);
@@ -157,6 +328,9 @@ export function createApprovalService(
           campaign: request.campaign_name,
           proposed: request.proposed,
           ...(input.note ? { note: input.note } : {}),
+          // Present when the change was applied in an ad platform: it was read back and
+          // shows there. `already_applied`: nothing had to be sent.
+          ...(outcome ? { verified: true, already_applied: outcome.already_applied } : {}),
         },
       });
       return decided;

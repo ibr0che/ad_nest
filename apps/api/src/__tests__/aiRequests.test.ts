@@ -267,10 +267,103 @@ describe('POST /org/approvals/ask', () => {
     const res = await ask('pause Summer sale');
 
     expect(res.status).toBe(409);
-    expect(res.body.error.message).toMatch(/could not be reached/);
+    expect(res.body.error.message).toBe(
+      'The AI could not be reached. Nothing was changed. Try again in a little while.',
+    );
     expect(ctx.aiRuns).toEqual([
       expect.objectContaining({ status: 'failed', error: 'unavailable' }),
     ]);
+  });
+
+  describe('asked to unpause a campaign', () => {
+    let paused: Campaign;
+    const resume = (campaign: Campaign) =>
+      answerWith('Done, it is running again.', {
+        campaign_id: campaign.id,
+        action: 'resume',
+        daily_budget: null,
+        reason: 'You asked for it to be unpaused.',
+      });
+    beforeEach(() => {
+      paused = byName(ORG_A.id, 'Returning customers'); // paused, $30 a day
+    });
+
+    it('tells the model that "unpause" means resume', () => {
+      expect(REQUEST_SYSTEM_PROMPT).toMatch(/"Unpause".* mean "resume"/);
+    });
+
+    it('queues the resume and says it is waiting for approval', async () => {
+      resume(paused);
+      const res = await ask('unpause Returning customers');
+
+      expect(res.status).toBe(200);
+      expect(res.body.answer).toBe(
+        'Nothing has changed yet. Waiting for your approval:\n- Resume the campaign Returning customers',
+      );
+      expect(res.body.created).toEqual([
+        expect.objectContaining({ kind: 'campaign.set_status', proposed: { status: 'enabled' } }),
+      ]);
+      expect(ctx.campaigns.get(paused.id)!.status).toBe('paused');
+    });
+
+    it('says why when the campaign is not paused', async () => {
+      resume(brand);
+      const res = await ask('unpause Brand search');
+
+      expect(res.status).toBe(200);
+      expect(res.body.answer).toMatch(/^Nothing was changed, .* was refused\.$/);
+      expect(res.body.created).toEqual([]);
+      expect(res.body.skipped).toEqual([
+        {
+          campaign_name: 'Brand search',
+          why: 'AdNest shows the campaign as running, not paused, so there is nothing to resume. If it was paused in Google Ads itself, sync Google Ads first',
+        },
+      ]);
+    });
+
+    it('is no longer blocked by a saved daily cap (owner’s decision, 2026-11-28)', async () => {
+      ctx.budgets.set(ORG_A.id, {
+        organization_id: ORG_A.id,
+        currency: 'USD',
+        monthly_budget_micros: null,
+        daily_cap_micros: 180_000_000,
+        alert_thresholds: [],
+        updated_by: CUSTOMER_A.id,
+        updated_at: '2026-06-01T00:00:00.000Z',
+      });
+      resume(paused);
+      const res = await ask('unpause Returning customers');
+
+      expect(res.status).toBe(200);
+      expect(res.body.skipped).toEqual([]);
+      expect(res.body.created).toHaveLength(1);
+    });
+
+    it('still replies when the model sends no words and no proposals', async () => {
+      answerWith('   ');
+      const res = await ask('unpause the project');
+
+      expect(res.status).toBe(200);
+      expect(res.body.answer).toMatch(/^The AI gave no answer to that, and nothing was changed\./);
+      expect(ctx.aiRuns.at(-1)).toMatchObject({ status: 'succeeded', summary: res.body.answer });
+    });
+
+    it('says what was wrong with an answer it could not read', async () => {
+      answer = {
+        answer: 'ok',
+        proposals: [
+          { campaign_id: paused.id, action: 'unpause', daily_budget: null, reason: 'Asked.' },
+        ],
+      };
+      const res = await ask('unpause Returning customers');
+
+      expect(res.status).toBe(409);
+      // Which field was wrong is for the log, not the owner.
+      expect(res.body.error.message).toBe(
+        'The AI’s answer could not be read. Nothing was changed; try again. What went wrong: the answer was not in the expected form.',
+      );
+      expect(ctx.approvals.size).toBe(0);
+    });
   });
 
   it('says so when the server has no model', async () => {

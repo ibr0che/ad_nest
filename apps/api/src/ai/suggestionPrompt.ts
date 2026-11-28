@@ -1,5 +1,12 @@
 import { z } from 'zod';
-import type { ApprovalRequest, BudgetSettings, Campaign, Product } from '@adnest/shared';
+import type {
+  ApprovalRequest,
+  BudgetSettings,
+  BusinessSummary,
+  Campaign,
+  Product,
+} from '@adnest/shared';
+import type { PeriodComparison, PeriodFigures } from '../metrics/periods';
 import type { KeywordContext } from './keywords';
 import { describeRequest, type NumberedRequest } from './outcome';
 import { accountFigures, campaignFigures, monthProgress } from './suggestionMetrics';
@@ -79,15 +86,23 @@ export const MAX_PAST_DECISIONS = 10;
 const CHANGE_RULES = `- For a campaign you can suggest: set its daily budget ("set_daily_budget"), pause it when it is enabled ("pause"), or resume it when it is paused ("resume"). Keyword changes are described further down. Nothing else can be suggested.
 - Suggest at most ${SUGGESTION_LIMITS.maxProposals} changes in total, and at most one campaign change per campaign. Do not suggest a campaign change for a campaign whose "has_change_waiting_for_decision" is true.
 - A new daily budget must be between the campaign's "daily_budget_lowest_allowed" and "daily_budget_highest_allowed", with at most two decimal places. A campaign whose daily budget is null cannot be given one.
-- Increases and resumed campaigns must keep "enabled_daily_budgets_total" inside the account's "daily_cap", and projected monthly spend inside its "monthly_budget", when those are set.
 - Keywords: when the data has a "keywords" list you can also pause an enabled keyword ("pause_keyword"), resume a paused one ("resume_keyword"), change a keyword's bid ("set_keyword_bid"), add a keyword to an ad group ("add_keyword"), or add a negative keyword to a campaign ("add_negative_keyword"). When there is no "keywords" list, do not suggest keyword changes.
 - Name an existing keyword by its "keyword_id". A new bid goes in "cpc_bid" and must be between the keyword's "bid_lowest_allowed" and "bid_highest_allowed". A keyword whose "bid_can_be_changed" is false cannot be given a bid; its "why_bid_cannot_be_changed" says why, and that is the reason to give the owner.
 - A new keyword needs "ad_group_id", "keyword_text" and "match_type", which must be "exact" or "phrase", never broad. At most ${SUGGESTION_LIMITS.maxNewKeywords} new keywords.
 - A negative keyword stops ads showing for searches containing it. It needs "campaign_id", "keyword_text" and "match_type", and must not block one of that campaign's own keywords. "search_terms_last_30_days" shows what people searched for: searches that cost money and brought no conversions are the candidates. At most ${SUGGESTION_LIMITS.maxNewNegatives} new negative keywords.
 - Every field an action does not use must be null.`;
 
+/** How the model may use the store's figures (business_last_30_days). */
+const STORE_RULES = `- "business_last_30_days" is the store's own side, worked out by AdNest from the connected store: product sales after discounts and refunds (no tax or shipping), the cost of the goods sold (from the cost per item the owner entered in the store), Google Ads spend over the same days, and "estimated_contribution" (sales minus cost of goods) and "estimated_contribution_after_ads" (minus ad spend too). Always call these "estimated contribution", never profit: shipping, payment fees and other costs are not included. A null figure is unknown and "unknown_because" says why: say that plainly, and never fill the gap yourself.
+- "running_low" lists items that are selling and will run out within two weeks at their current pace, or have sold out. When one matters, say so: paying for ads that send people to an item that is about to sell out wastes money. You cannot restock anything or change anything in the store.
+- AdNest does not yet know which campaign advertises which product. Never state that a campaign advertises a product; if a campaign's name plainly names a product, you may say it looks related, and that this is judged only from the name.
+- When "business_last_30_days" is null, no store is connected: there are no sales, costs or stock figures.`;
+
 const NUMBER_RULES = `- Every figure you need is already calculated for you: cost per conversion, cost per click, conversion rate, share of spend, average daily spend, how much of its daily budget each campaign uses, and the month-end projection. Use these figures as given. Do not do your own arithmetic and do not state a number that is not in the data.
-- The figures are month-to-date totals. There is no day-by-day history, no revenue, no profit and no cost of goods. Do not claim or imply any of those, and do not promise that a change will increase sales or profit.`;
+- Every campaign has month-to-date totals. A campaign may also have "last_7_days" (the last seven complete days) and "previous_7_days" (the seven before), with the changes between them already worked out in "change_vs_previous_7_days_pct". Use those to say whether a campaign is getting better or worse; when "last_7_days" is null there is no day-by-day history for it.
+- A null figure means it cannot be calculated: no conversions means no cost per conversion, and no spend means no return on ad spend. Say there is not enough data; never treat a null as zero. A null change means there was nothing to compare with. The most recent days can still gain conversions that Google reports late.
+- "conversion_value" and "return_on_ad_spend" are what Google Ads reports, not sales recorded by the store; the two are measured differently and will not match. There is no profit figure anywhere. Do not claim or imply profit, and do not promise that a change will increase sales or profit.
+${STORE_RULES}`;
 
 export const SUGGESTION_SYSTEM_PROMPT = `You review a small business's Google Ads campaigns for AdNest and suggest changes for the business owner to approve or reject.
 
@@ -115,6 +130,7 @@ export const REQUEST_SYSTEM_PROMPT = `You are AdNest's assistant for a small bus
 How this works:
 - You cannot change anything. Each change you propose is checked by AdNest's code and, if it passes, put in the owner's approval list, where they approve or reject it. Proposals that break a rule below are discarded, so stay inside the rules.
 ${CHANGE_RULES}
+- The owner may use other words. "Unpause", "turn back on", "switch on", "re-enable", "restart", "start again" and "reactivate" all mean "resume" (or "resume_keyword" for a keyword); "stop", "turn off", "switch off" and "disable" mean "pause". "Project", "ad" and "ads" usually mean a campaign. If the owner asks to resume a campaign that is not paused, or to pause one that is not running, propose nothing and say in "answer" what its status is.
 - Propose only what the owner asked for. A question gets an answer and no proposals. If you cannot tell which campaign they mean, ask in "answer" and propose nothing.
 - If the owner asks for something outside these rules (a bigger budget change, a new campaign, ads or keywords, anything in their Shopify store, a change without approval), do not propose it. Say plainly in "answer" that AdNest cannot do that, and what the limit is.
 - If the owner asks for a budget beyond the allowed range, you may propose the nearest allowed amount instead, and say in "answer" that you did so and why.
@@ -174,8 +190,27 @@ export type PromptContext = {
    * where the owner can name them; a review of every campaign does not get them.
    */
   waiting?: NumberedRequest[];
+  /** Last seven complete days against the seven before, from the stored daily figures. */
+  periods?: PeriodComparison | null;
+  /** The store's sales, costs, stock and ad spend over 30 days, worked out by code. */
+  business?: BusinessSummary | null;
   today: Date;
 };
+
+/** One period's figures as the model sees them: money in units, ratios already worked out. */
+function periodData(figures: PeriodFigures) {
+  return {
+    spend: units(figures.cost_micros),
+    impressions: figures.impressions,
+    clicks: figures.clicks,
+    conversions: figures.conversions,
+    conversion_value: units(figures.conversion_value_micros),
+    click_through_rate_pct: figures.ctr === null ? null : Math.round(figures.ctr * 1000) / 10,
+    cost_per_click: units(figures.cpc_micros),
+    cost_per_conversion: units(figures.cost_per_conversion_micros),
+    return_on_ad_spend: figures.roas,
+  };
+}
 
 /** The waiting changes as the model sees them: a number and words, never an id. */
 function waitingData(context: PromptContext) {
@@ -284,6 +319,45 @@ function keywordData(context: PromptContext) {
   };
 }
 
+/** The store's side as the model sees it: money in units, every figure already worked out. */
+function businessData(business: BusinessSummary | null) {
+  if (!business?.has_store) return null;
+  const store = business.currency;
+  const inStore = (micros: number | null) => (store === null ? null : units(micros));
+  return {
+    period: `${business.period.from} to ${business.period.to}`,
+    store_currency: store,
+    orders: business.orders,
+    items_sold: business.units_sold,
+    product_sales: inStore(business.product_sales_micros),
+    refunded: inStore(business.refunded_micros),
+    cost_of_goods: inStore(business.cost_of_goods_micros),
+    estimated_contribution: inStore(business.estimated_contribution_micros),
+    ad_spend: units(business.ad_spend_micros),
+    ad_currency: business.ad_currency,
+    estimated_contribution_after_ads: inStore(business.estimated_contribution_after_ads_micros),
+    unknown_because: business.unknown_because,
+    best_sellers: business.products.map((product) => ({
+      product: product.title,
+      items_sold: product.units_sold,
+      sales: inStore(product.sales_micros),
+      cost_of_goods: inStore(product.cost_micros),
+      estimated_contribution: inStore(product.contribution_micros),
+      kept_after_cost_of_goods_pct: product.margin_pct,
+      in_stock: product.inventory,
+      days_of_stock_left: product.days_of_stock,
+    })),
+    running_low: business.stock_alerts.map((alert) => ({
+      product: alert.product_title,
+      variant: alert.variant_title,
+      sold_out: alert.level === 'out',
+      in_stock: alert.inventory,
+      sold_last_30_days: alert.units_sold,
+      days_of_stock_left: alert.days_of_stock,
+    })),
+  };
+}
+
 /** The organization's own data, as the model sees it. Built by code; no ids but campaigns'. */
 function accountData(context: PromptContext): string {
   const pendingCampaignIds = new Set(context.pending.map((request) => request.campaign_id));
@@ -295,6 +369,9 @@ function accountData(context: PromptContext): string {
     .reduce((sum, campaign) => sum + campaign.spend_month_micros, 0);
   const { daysElapsed } = monthProgress(context.today);
   const pct = SUGGESTION_LIMITS.maxBudgetChangePct;
+  const periods = new Map(
+    (context.periods?.campaigns ?? []).map((entry) => [entry.campaign_id, entry]),
+  );
 
   const data = {
     today: context.today.toISOString().slice(0, 10),
@@ -322,6 +399,22 @@ function accountData(context: PromptContext): string {
         campaign.currency === currency ? accountSpendMicros : 0,
         daysElapsed,
       ),
+      ...(() => {
+        const entry = periods.get(campaign.id);
+        return entry
+          ? {
+              last_7_days: periodData(entry.current),
+              previous_7_days: periodData(entry.previous),
+              change_vs_previous_7_days_pct: {
+                spend: entry.change_pct.cost,
+                clicks: entry.change_pct.clicks,
+                conversions: entry.change_pct.conversions,
+                cost_per_conversion: entry.change_pct.cost_per_conversion,
+                return_on_ad_spend: entry.change_pct.roas,
+              },
+            }
+          : { last_7_days: null };
+      })(),
       has_change_waiting_for_decision: pendingCampaignIds.has(campaign.id),
     })),
     past_decisions: context.decided
@@ -336,6 +429,7 @@ function accountData(context: PromptContext): string {
       })),
     ...waitingData(context),
     ...keywordData(context),
+    business_last_30_days: businessData(context.business ?? null),
     products_in_store: context.productTotal,
     products_shown: context.products.slice(0, MAX_PRODUCTS).map((product) => ({
       title: product.title,

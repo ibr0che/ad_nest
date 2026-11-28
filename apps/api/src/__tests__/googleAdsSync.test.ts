@@ -1,8 +1,11 @@
 import { randomBytes } from 'node:crypto';
+import pino from 'pino';
 import request from 'supertest';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { createGoogleAdsClient } from '../lib/googleAds';
+import { createGoogleAdsClient, googleErrorDetail } from '../lib/googleAds';
 import { createSecretBox } from '../lib/secretBox';
+import { createJobHandlers } from '../worker/jobs';
+import { createWorker } from '../worker/runner';
 import { ADMIN, CUSTOMER_A, CUSTOMER_B, MEMBER_A, ORG_A, createTestContext } from './helpers';
 
 const MANAGER = '9000000001';
@@ -26,9 +29,20 @@ let google: {
   clients: Record<string, unknown[]>;
   campaigns: unknown[];
   metrics: unknown[];
+  /** Rows for the daily-figures query, and how Google answers it. */
+  daily: unknown[];
+  dailyStatus: number;
   refresh: { status: number; body: unknown };
   queryStatus: number;
   mutateStatus: number;
+  /** What a refused change is answered with. */
+  mutateError: unknown;
+  /** The campaigns' budget is shared with other campaigns. */
+  budgetShared: boolean;
+  /** Google answers changes with success but keeps nothing (to test the read-back). */
+  forgetChanges: boolean;
+  /** The next real change is made, but its answer is lost on the way back. */
+  dropAnswer: boolean;
 };
 
 const campaignRow = (id: number, name: string, status: string, budgetMicros: number | null) => ({
@@ -40,6 +54,10 @@ const metricRow = (id: number, costMicros: number, clicks: number, conversions: 
   campaign: { id: String(id) },
   metrics: { costMicros: String(costMicros), clicks: String(clicks), conversions },
 });
+
+type LiveCampaign = ReturnType<typeof campaignRow>;
+const liveCampaigns = () => google.campaigns as LiveCampaign[];
+const budgetOf = (campaignId: string) => `customers/${CLIENT}/campaignBudgets/${campaignId}0`;
 
 const googleFetch = vi.fn<typeof fetch>(async (input, init) => {
   const url = String(input);
@@ -74,10 +92,8 @@ const googleFetch = vi.fn<typeof fetch>(async (input, init) => {
     }
     if (google.queryStatus !== 200) return json(google.queryStatus, { error: {} });
     if (query.includes('campaign.campaign_budget')) {
-      const id = /campaign\.id = (\d+)/.exec(query)![1];
-      const found = (google.campaigns as Array<{ campaign: { id: string } }>).find(
-        (row) => row.campaign.id === id,
-      );
+      const id = /campaign\.id = (\d+)/.exec(query)![1]!;
+      const found = liveCampaigns().find((row) => row.campaign.id === id);
       return json(
         200,
         found
@@ -86,8 +102,14 @@ const googleFetch = vi.fn<typeof fetch>(async (input, init) => {
                 results: [
                   {
                     campaign: {
-                      resourceName: `customers/${CLIENT}/campaigns/${id}`,
-                      campaignBudget: `customers/${CLIENT}/campaignBudgets/77`,
+                      resourceName: found.campaign.resourceName,
+                      status: found.campaign.status,
+                      campaignBudget: budgetOf(id),
+                    },
+                    campaignBudget: {
+                      ...found.campaignBudget,
+                      explicitlyShared: google.budgetShared,
+                      referenceCount: google.budgetShared ? '2' : '1',
                     },
                   },
                 ],
@@ -96,6 +118,13 @@ const googleFetch = vi.fn<typeof fetch>(async (input, init) => {
           : [],
       );
     }
+    if (query.includes('segments.date BETWEEN')) {
+      return google.dailyStatus === 200
+        ? json(200, [{ results: google.daily }])
+        : json(google.dailyStatus, {
+            error: { message: 'Bad query', details: [{ errors: [{ message: 'Too many rows' }] }] },
+          });
+    }
     if (query.includes('metrics.cost_micros')) return json(200, [{ results: google.metrics }]);
     // Two batches, as a real stream can arrive.
     return json(200, [
@@ -103,8 +132,28 @@ const googleFetch = vi.fn<typeof fetch>(async (input, init) => {
       { results: google.campaigns.slice(1) },
     ]);
   }
-  if (/\/v26\/customers\/\d+\/(campaigns|campaignBudgets):mutate$/.test(url)) {
-    return json(google.mutateStatus, google.mutateStatus === 200 ? { results: [] } : { error: {} });
+  const mutate = /\/v26\/customers\/\d+\/(campaigns|campaignBudgets):mutate$/.exec(url);
+  if (mutate) {
+    if (google.mutateStatus !== 200) return json(google.mutateStatus, google.mutateError);
+    if (body.validateOnly === true || google.forgetChanges) return json(200, {});
+    // Keep the change, so reading the campaign back shows it.
+    for (const operation of body.operations as Array<{ update: Record<string, string> }>) {
+      const { resourceName, status, amountMicros } = operation.update;
+      for (const row of liveCampaigns()) {
+        if (mutate[1] === 'campaigns' && row.campaign.resourceName === resourceName) {
+          row.campaign.status = status!;
+        }
+        if (mutate[1] === 'campaignBudgets' && budgetOf(row.campaign.id) === resourceName) {
+          row.campaignBudget = { amountMicros: amountMicros! };
+        }
+      }
+    }
+    if (google.dropAnswer) {
+      // The change is made, but the answer never arrives.
+      google.dropAnswer = false;
+      throw new TypeError('fetch failed');
+    }
+    return json(200, { results: [] });
   }
   throw new Error(`Unexpected request to ${url}`);
 });
@@ -126,9 +175,15 @@ beforeEach(async () => {
       campaignRow(12, 'Display', 'PAUSED', null),
     ],
     metrics: [metricRow(11, 4_000_000, 30, 1.6), metricRow(11, 6_000_000, 20, 1.6)],
+    daily: [],
+    dailyStatus: 200,
     refresh: { status: 200, body: { access_token: 'access-2' } },
     queryStatus: 200,
     mutateStatus: 200,
+    mutateError: { error: {} },
+    budgetShared: false,
+    forgetChanges: false,
+    dropAnswer: false,
   };
   ctx = await createTestContext({
     googleAds: {
@@ -324,7 +379,12 @@ describe('approving a change to a Google Ads campaign', () => {
       .id as string;
   const decide = (id: string, decision: 'approve' | 'reject') =>
     post(CUSTOMER_A.id, `/org/approvals/${id}/decision`, { decision });
-  const mutations = () => calls.filter((call) => call.url.endsWith(':mutate'));
+  /** Real changes sent to Google, and the dry runs before them. */
+  const mutations = () =>
+    calls.filter((call) => call.url.endsWith(':mutate') && call.body.validateOnly !== true);
+  const dryRuns = () =>
+    calls.filter((call) => call.url.endsWith(':mutate') && call.body.validateOnly === true);
+  const live = (id: string) => liveCampaigns().find((row) => row.campaign.id === id)!;
 
   beforeEach(async () => {
     await connect(CUSTOMER_A.id);
@@ -357,7 +417,7 @@ describe('approving a change to a Google Ads campaign', () => {
   it('changes the campaign’s budget in Google Ads', async () => {
     const id = await propose({
       kind: 'campaign.set_daily_budget',
-      daily_budget_micros: 80_000_000,
+      daily_budget_micros: 60_000_000,
     });
     await decide(id, 'approve');
 
@@ -367,15 +427,123 @@ describe('approving a change to a Google Ads campaign', () => {
         operations: [
           {
             update: {
-              resourceName: `customers/${CLIENT}/campaignBudgets/77`,
-              amountMicros: '80000000',
+              resourceName: `customers/${CLIENT}/campaignBudgets/110`,
+              amountMicros: '60000000',
             },
             updateMask: 'amount_micros',
           },
         ],
       },
     });
-    expect(ctx.campaigns.get(campaignId)?.daily_budget_micros).toBe(80_000_000);
+    expect(ctx.campaigns.get(campaignId)?.daily_budget_micros).toBe(60_000_000);
+  });
+
+  it('dry-runs each change with Google first, then sends it, then reads it back', async () => {
+    const id = await propose({ kind: 'campaign.set_status', status: 'paused' });
+    await decide(id, 'approve');
+
+    expect(dryRuns()).toHaveLength(1);
+    expect(dryRuns()[0]!.body.operations).toEqual(mutations()[0]!.body.operations);
+    expect(calls.indexOf(dryRuns()[0]!)).toBeLessThan(calls.indexOf(mutations()[0]!));
+    // Read before the change and again after it.
+    const reads = calls.filter((call) => String(call.body.query).includes('campaign.status'));
+    expect(reads).toHaveLength(2);
+    expect(calls.indexOf(reads[1]!)).toBeGreaterThan(calls.indexOf(mutations()[0]!));
+    expect(ctx.auditEntries.at(-1)).toMatchObject({
+      action: 'approval.approved',
+      metadata: { verified: true, already_applied: false },
+    });
+  });
+
+  it('sends nothing when the budget was changed in Google Ads after the proposal', async () => {
+    const id = await propose({
+      kind: 'campaign.set_daily_budget',
+      daily_budget_micros: 40_000_000,
+    });
+    // Someone raised it in Google Ads in the meantime.
+    live('11').campaignBudget = { amountMicros: '80000000' };
+    const res = await decide(id, 'approve');
+
+    expect(res.status).toBe(409);
+    expect(res.body.error.message).toMatch(
+      /daily budget was changed in Google Ads after this was proposed \(it was 50\.00 EUR, it is now 80\.00 EUR\)\. Nothing was changed\./,
+    );
+    expect(dryRuns()).toHaveLength(0);
+    expect(mutations()).toHaveLength(0);
+    expect(ctx.approvals.get(id)?.status).toBe('pending');
+    expect(live('11').campaignBudget).toEqual({ amountMicros: '80000000' });
+  });
+
+  it('sends nothing when the campaign was removed in Google Ads after the proposal', async () => {
+    const id = await propose({ kind: 'campaign.set_status', status: 'paused' });
+    live('11').campaign.status = 'REMOVED';
+    const res = await decide(id, 'approve');
+
+    expect(res.status).toBe(409);
+    expect(res.body.error.message).toMatch(/no longer exists in Google Ads/);
+    expect(mutations()).toHaveLength(0);
+    expect(ctx.approvals.get(id)?.status).toBe('pending');
+  });
+
+  it('records a change Google already has without sending it again', async () => {
+    const id = await propose({ kind: 'campaign.set_status', status: 'paused' });
+    live('11').campaign.status = 'PAUSED';
+    const res = await decide(id, 'approve');
+
+    expect(res.status).toBe(200);
+    expect(res.body.status).toBe('approved');
+    expect(dryRuns()).toHaveLength(0);
+    expect(mutations()).toHaveLength(0);
+    expect(ctx.campaigns.get(campaignId)?.status).toBe('paused');
+    expect(ctx.auditEntries.at(-1)).toMatchObject({
+      metadata: { verified: true, already_applied: true },
+    });
+  });
+
+  it('never applies a change twice when Google’s answer was lost and the owner retries', async () => {
+    const id = await propose({
+      kind: 'campaign.set_daily_budget',
+      daily_budget_micros: 60_000_000,
+    });
+    google.dropAnswer = true;
+    const first = await decide(id, 'approve');
+
+    expect(first.status).toBe(409);
+    expect(first.body.error.message).toMatch(/cannot tell whether the change was made/);
+    expect(first.body.error.message).not.toMatch(/nothing was changed/i);
+    expect(ctx.approvals.get(id)?.status).toBe('pending');
+
+    const second = await decide(id, 'approve');
+    expect(second.status).toBe(200);
+    expect(mutations()).toHaveLength(1);
+    expect(live('11').campaignBudget).toEqual({ amountMicros: '60000000' });
+    expect(ctx.campaigns.get(campaignId)?.daily_budget_micros).toBe(60_000_000);
+  });
+
+  it('refuses to change a budget shared with other campaigns', async () => {
+    google.budgetShared = true;
+    const id = await propose({
+      kind: 'campaign.set_daily_budget',
+      daily_budget_micros: 55_000_000,
+    });
+    const res = await decide(id, 'approve');
+
+    expect(res.status).toBe(409);
+    expect(res.body.error.message).toMatch(/shares its budget with other campaigns/);
+    expect(mutations()).toHaveLength(0);
+    expect(ctx.approvals.get(id)?.status).toBe('pending');
+  });
+
+  it('keeps the request waiting when Google accepts but the change does not show', async () => {
+    google.forgetChanges = true;
+    const id = await propose({ kind: 'campaign.set_status', status: 'paused' });
+    const res = await decide(id, 'approve');
+
+    expect(res.status).toBe(409);
+    expect(res.body.error.message).toMatch(/reading it back does not show it/);
+    expect(mutations()).toHaveLength(1);
+    expect(ctx.approvals.get(id)?.status).toBe('pending');
+    expect(ctx.campaigns.get(campaignId)?.status).toBe('enabled');
   });
 
   it('leaves everything unchanged, and the request pending, when Google refuses', async () => {
@@ -389,6 +557,67 @@ describe('approving a change to a Google Ads campaign', () => {
     expect(ctx.approvals.get(id)?.status).toBe('pending');
     expect(ctx.campaigns.get(campaignId)?.status).toBe('enabled');
     expect(ctx.auditEntries).toHaveLength(0);
+  });
+
+  it('tells the owner what Google said when it refuses to resume a campaign', async () => {
+    ctx.campaigns.set(campaignId, { ...ctx.campaigns.get(campaignId)!, status: 'paused' });
+    live('11').campaign.status = 'PAUSED';
+    const id = await propose({ kind: 'campaign.set_status', status: 'enabled' });
+    google.mutateStatus = 400;
+    google.mutateError = {
+      error: {
+        code: 400,
+        message: 'Request contains an invalid argument.',
+        status: 'INVALID_ARGUMENT',
+        details: [
+          {
+            '@type': 'type.googleapis.com/google.ads.googleads.v26.errors.GoogleAdsFailure',
+            errors: [
+              {
+                errorCode: { campaignError: 'CAMPAIGN_CANNOT_BE_ENABLED' },
+                message: 'The campaign cannot be enabled because its end date has passed',
+              },
+            ],
+          },
+        ],
+      },
+    };
+    const res = await decide(id, 'approve');
+
+    expect(res.status).toBe(409);
+    expect(res.body.error.message).toBe(
+      'Google Ads did not accept this change. Google says: The campaign cannot be enabled because its end date has passed. Nothing was changed.',
+    );
+    // The sign-in used for the call is never part of what is shown.
+    expect(res.body.error.message).not.toContain('access-2');
+    expect(ctx.approvals.get(id)?.status).toBe('pending');
+    expect(ctx.campaigns.get(campaignId)?.status).toBe('paused');
+  });
+
+  it('says so when Google cannot be reached at all', async () => {
+    const id = await propose({ kind: 'campaign.set_status', status: 'paused' });
+    googleFetch.mockImplementationOnce(async () => {
+      throw new TypeError('fetch failed');
+    });
+    const res = await decide(id, 'approve');
+
+    expect(res.status).toBe(409);
+    expect(res.body.error.message).toBe(
+      'Google Ads could not be reached, so nothing was changed. Try again in a moment.',
+    );
+    expect(ctx.approvals.get(id)?.status).toBe('pending');
+  });
+
+  it('does not call a mistake in the code a network problem', async () => {
+    const id = await propose({ kind: 'campaign.set_status', status: 'paused' });
+    googleFetch.mockImplementationOnce(async () => {
+      throw new TypeError('Cannot read properties of undefined');
+    });
+    const res = await decide(id, 'approve');
+
+    expect(res.status).toBe(500);
+    expect(res.body.error.message).not.toMatch(/could not be reached/);
+    expect(ctx.approvals.get(id)?.status).toBe('pending');
   });
 
   it('rejecting never calls Google', async () => {
@@ -407,6 +636,130 @@ describe('approving a change to a Google Ads campaign', () => {
     expect(ctx.approvals.get(id)?.status).toBe('pending');
   });
 
+  it('records the attempt: what Google had, what was sent, and that it was verified', async () => {
+    const id = await propose({
+      kind: 'campaign.set_daily_budget',
+      daily_budget_micros: 60_000_000,
+    });
+    await decide(id, 'approve');
+
+    expect(ctx.changeActions).toEqual([
+      expect.objectContaining({
+        organization_id: ORG_A.id,
+        approval_request_id: id,
+        campaign_id: campaignId,
+        kind: 'campaign.set_daily_budget',
+        provider: 'google_ads',
+        executed_by: CUSTOMER_A.id,
+        status: 'succeeded',
+        already_applied: false,
+        verified: true,
+        previous_state: {
+          status: 'enabled',
+          daily_budget_micros: 50_000_000,
+          budget_shared: false,
+        },
+        request: mutations()[0]!.body.operations,
+        error: null,
+      }),
+    ]);
+  });
+
+  it('records a refused attempt with the reason the owner was given', async () => {
+    const id = await propose({ kind: 'campaign.set_status', status: 'paused' });
+    google.mutateStatus = 400;
+    const res = await decide(id, 'approve');
+
+    expect(ctx.changeActions).toEqual([
+      expect.objectContaining({
+        status: 'failed',
+        verified: false,
+        request: null,
+        error: res.body.error.message,
+      }),
+    ]);
+  });
+
+  it('sends a change once when Approve is pressed twice at the same moment', async () => {
+    const id = await propose({
+      kind: 'campaign.set_daily_budget',
+      daily_budget_micros: 60_000_000,
+    });
+    const results = await Promise.all([decide(id, 'approve'), decide(id, 'approve')]);
+
+    expect(results.map((res) => res.status).sort()).toEqual([200, 409]);
+    expect(mutations()).toHaveLength(1);
+    expect(ctx.approvals.get(id)?.status).toBe('approved');
+  });
+
+  it('will not reject a change while it is being applied', async () => {
+    const id = await propose({ kind: 'campaign.set_status', status: 'paused' });
+    await ctx.repos.changeActions.begin(
+      {
+        organization_id: ORG_A.id,
+        approval_request_id: id,
+        campaign_id: campaignId,
+        kind: 'campaign.set_status',
+        provider: 'google_ads',
+        executed_by: CUSTOMER_A.id,
+        started_at: new Date().toISOString(),
+      },
+      new Date(Date.now() - 5 * 60_000).toISOString(),
+    );
+    const res = await decide(id, 'reject');
+
+    expect(res.status).toBe(409);
+    expect(res.body.error.message).toMatch(/being applied right now/);
+    expect(ctx.approvals.get(id)?.status).toBe('pending');
+  });
+
+  it('takes over from an attempt that was cut off, without applying anything twice', async () => {
+    const id = await propose({ kind: 'campaign.set_status', status: 'paused' });
+    // A crash after Google made the change, before AdNest recorded anything.
+    await ctx.repos.changeActions.begin(
+      {
+        organization_id: ORG_A.id,
+        approval_request_id: id,
+        campaign_id: campaignId,
+        kind: 'campaign.set_status',
+        provider: 'google_ads',
+        executed_by: CUSTOMER_A.id,
+        started_at: new Date(Date.now() - 10 * 60_000).toISOString(),
+      },
+      new Date(Date.now() - 20 * 60_000).toISOString(),
+    );
+    live('11').campaign.status = 'PAUSED';
+    const res = await decide(id, 'approve');
+
+    expect(res.status).toBe(200);
+    expect(mutations()).toHaveLength(0);
+    expect(ctx.changeActions.map((a) => [a.status, a.already_applied ?? null])).toEqual([
+      ['abandoned', null],
+      ['succeeded', true],
+    ]);
+  });
+
+  it('sends nothing when the attempt cannot be recorded first', async () => {
+    const id = await propose({ kind: 'campaign.set_status', status: 'paused' });
+    vi.spyOn(ctx.repos.changeActions, 'begin').mockRejectedValue(new Error('database down'));
+    const res = await decide(id, 'approve');
+
+    expect(res.status).toBe(409);
+    expect(res.body.error.message).toMatch(/could not record this change before applying it/);
+    expect(calls).toHaveLength(0);
+    expect(ctx.approvals.get(id)?.status).toBe('pending');
+  });
+
+  it('still rejects when the attempts cannot be read: rejecting sends nothing', async () => {
+    const id = await propose({ kind: 'campaign.set_status', status: 'paused' });
+    vi.spyOn(ctx.repos.changeActions, 'hasRunning').mockRejectedValue(new Error('no table'));
+    const res = await decide(id, 'reject');
+
+    expect(res.status).toBe(200);
+    expect(ctx.approvals.get(id)?.status).toBe('rejected');
+    expect(calls).toHaveLength(0);
+  });
+
   it('refuses to approve a Google campaign on a server without Google configured', async () => {
     const plain = await createTestContext();
     const campaign = { ...ctx.campaigns.get(campaignId)! };
@@ -423,5 +776,201 @@ describe('approving a change to a Google Ads campaign', () => {
 
     expect(res.status).toBe(409);
     expect(plain.campaigns.get(campaign.id)?.status).toBe('enabled');
+  });
+});
+
+describe('googleErrorDetail', () => {
+  it('prefers the specific errors, then the general message', () => {
+    expect(
+      googleErrorDetail({
+        error: {
+          message: 'Request contains an invalid argument.',
+          details: [{ errors: [{ message: 'Too low.' }, { message: 'Too low.' }] }],
+        },
+      }),
+    ).toBe('Too low.');
+    expect(googleErrorDetail({ error: { message: 'The caller does not have permission' } })).toBe(
+      'The caller does not have permission',
+    );
+  });
+
+  it('reads a failed query, which arrives as a list, and the token endpoint’s shape', () => {
+    expect(googleErrorDetail([{ error: { message: 'Unrecognized field.' } }])).toBe(
+      'Unrecognized field.',
+    );
+    expect(
+      googleErrorDetail({ error: 'invalid_grant', error_description: 'Token has been revoked.' }),
+    ).toBe('Token has been revoked.');
+  });
+
+  it('gives nothing when Google said nothing, and never more than 300 characters', () => {
+    expect(googleErrorDetail(null)).toBeNull();
+    expect(googleErrorDetail({ error: {} })).toBeNull();
+    expect(googleErrorDetail({ error: { message: 'x'.repeat(900) } })).toHaveLength(300);
+  });
+});
+
+describe('daily figures and the sync history', () => {
+  const NOW = Date.parse('2026-11-24T10:00:00.000Z');
+  const dailyRow = (id: number, date: string, costMicros: number, conversionsValue = 0) => ({
+    campaign: { id: String(id) },
+    segments: { date },
+    metrics: {
+      impressions: '1000',
+      clicks: '30',
+      costMicros: String(costMicros),
+      conversions: 1.5,
+      conversionsValue,
+    },
+  });
+  const dailyQueries = () =>
+    calls
+      .map((call) => String(call.body.query ?? ''))
+      .filter((query) => query.includes('segments.date BETWEEN'));
+  const stored = () => [...ctx.metricsDaily.values()];
+  const searchId = () => googleCampaigns().find((c) => c.name === 'Search')!.id;
+
+  beforeEach(async () => {
+    await connect(CUSTOMER_A.id);
+    calls = [];
+  });
+
+  it('reads 90 days the first time, then only the last 14, replacing days instead of adding them', async () => {
+    google.daily = [
+      dailyRow(11, '2026-11-20', 4_000_000, 45.5),
+      dailyRow(11, '2026-11-21', 1_000_000),
+      // A campaign AdNest does not have is skipped.
+      dailyRow(999, '2026-11-20', 7_000_000),
+    ];
+    expect((await sync(CUSTOMER_A.id)).status).toBe(200);
+
+    expect(dailyQueries()[0]).toContain("BETWEEN '2026-08-27' AND '2026-11-24'");
+    expect(stored()).toEqual([
+      expect.objectContaining({
+        campaign_id: searchId(),
+        organization_id: ORG_A.id,
+        date: '2026-11-20',
+        impressions: 1000,
+        clicks: 30,
+        cost_micros: 4_000_000,
+        conversions: 1.5,
+        conversion_value_micros: 45_500_000,
+      }),
+      expect.objectContaining({ date: '2026-11-21', cost_micros: 1_000_000 }),
+    ]);
+
+    // Google has since added to one day and no longer reports the other.
+    google.daily = [dailyRow(11, '2026-11-20', 5_000_000)];
+    // The test clock stands still; the earlier sync happened before this one.
+    for (const row of ctx.metricsDaily.values()) row.synced_at = '2026-11-24T04:00:00.000Z';
+    await sync(CUSTOMER_A.id);
+
+    expect(dailyQueries()[1]).toContain("BETWEEN '2026-11-11' AND '2026-11-24'");
+    expect(stored()).toEqual([
+      expect.objectContaining({ date: '2026-11-20', cost_micros: 5_000_000 }),
+    ]);
+  });
+
+  it('records each sync in the history', async () => {
+    google.daily = [dailyRow(11, '2026-11-20', 4_000_000)];
+    await sync(CUSTOMER_A.id);
+
+    expect(ctx.syncRuns).toEqual([
+      expect.objectContaining({
+        organization_id: ORG_A.id,
+        provider: 'google_ads',
+        automatic: false,
+        status: 'succeeded',
+        // Two campaigns and one day of figures.
+        records: 3,
+        error: null,
+      }),
+    ]);
+  });
+
+  it('keeps the campaigns when the daily figures fail, and says so in the history', async () => {
+    google.dailyStatus = 400;
+    const res = await sync(CUSTOMER_A.id);
+
+    expect(res.status).toBe(200);
+    expect(googleCampaigns()).toHaveLength(2);
+    expect(ctx.syncRuns[0]).toMatchObject({
+      status: 'failed',
+      records: 2,
+      error:
+        'The campaigns were updated, but the daily figures were not. Google Ads refused the request: Too many rows',
+    });
+  });
+
+  it('records a failed sync with a sentence for the customer, never Google’s raw answer', async () => {
+    google.refresh = { status: 400, body: { error: 'invalid_grant' } };
+    expect((await sync(CUSTOMER_A.id)).status).toBe(409);
+
+    expect(ctx.syncRuns[0]).toMatchObject({
+      status: 'failed',
+      error: 'Google Ads access has expired or was removed. Connect it again.',
+    });
+    expect(JSON.stringify(ctx.syncRuns)).not.toContain('invalid_grant');
+  });
+
+  describe('run by the worker', () => {
+    const worker = () =>
+      createWorker({
+        repos: ctx.repos,
+        logger: pino({ level: 'silent' }),
+        now: () => NOW,
+        workerId: 'test-worker',
+        handlers: createJobHandlers({
+          repos: ctx.repos,
+          logger: pino({ level: 'silent' }),
+          env: { GOOGLE_ADS_SYNC_INTERVAL_MINUTES: 360, SHOPIFY_SYNC_INTERVAL_MINUTES: 0 },
+          googleAds: {
+            client: createGoogleAdsClient({
+              clientId: 'client-id',
+              clientSecret: 'client-secret',
+              fetch: googleFetch,
+            }),
+            box,
+            now: () => NOW,
+          },
+        }),
+      });
+
+    beforeEach(() => {
+      ctx.clock.now = () => NOW;
+      ctx.auditEntries.length = 0;
+    });
+
+    it('syncs campaigns and daily figures with no person behind it, and audits nothing', async () => {
+      google.daily = [dailyRow(11, '2026-11-20', 4_000_000)];
+      expect(await worker().tick()).toEqual({ ran: 1, failed: 0 });
+
+      expect(googleCampaigns()).toHaveLength(2);
+      expect(stored()).toHaveLength(1);
+      expect(ctx.syncRuns[0]).toMatchObject({ automatic: true, status: 'succeeded' });
+      expect(ctx.auditEntries).toEqual([]);
+      // Through the manager account the owner chose, as the button does.
+      expect(calls.every((call) => call.login === MANAGER)).toBe(true);
+    });
+
+    it('works only for the organization in the job', async () => {
+      await worker().tick();
+      expect(ctx.jobs.map((job) => job.organization_id)).toEqual([ORG_A.id]);
+      expect([...ctx.campaigns.values()].every((c) => c.organization_id === ORG_A.id)).toBe(true);
+      expect(ctx.syncRuns.every((run) => run.organization_id === ORG_A.id)).toBe(true);
+    });
+
+    it('retries when the daily figures fail, and skips a connection that needs reconnecting', async () => {
+      google.dailyStatus = 400;
+      expect(await worker().tick()).toEqual({ ran: 1, failed: 1 });
+      expect(ctx.jobs[0]).toMatchObject({ attempts: 1 });
+      expect(ctx.jobs[0]!.last_error).toMatch(/daily figures were not/);
+
+      ctx.connections[0] = { ...ctx.connections[0]!, status: 'error' };
+      ctx.jobs[0]!.run_at = new Date(NOW).toISOString();
+      calls = [];
+      expect(await worker().tick()).toEqual({ ran: 1, failed: 0 });
+      expect(calls).toEqual([]);
+    });
   });
 });

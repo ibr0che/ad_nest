@@ -1,0 +1,63 @@
+import type { Logger } from 'pino';
+import type { Env } from './config/env';
+import { createAiClientFromEnv } from './lib/ai';
+import { createGoogleAdsClient } from './lib/googleAds';
+import { createSecretBox } from './lib/secretBox';
+import { createShopifyClient } from './lib/shopify';
+import { createSupabaseAdmin } from './lib/supabase';
+import { createSupabaseRepositories } from './repositories/supabase';
+
+/**
+ * Everything with I/O, built from the environment. Shared by the API (`server.ts`) and the
+ * background worker (`worker.ts`), so both talk to the same database and vendors the same
+ * way. Each connector is present only when its settings are complete.
+ */
+export function createDepsFromEnv(env: Env, logger: Logger) {
+  const publicUrl = env.API_PUBLIC_URL ?? `http://localhost:${env.PORT}`;
+
+  // Linking Google Ads needs the OAuth client and the key that encrypts stored tokens.
+  const googleAds =
+    env.GOOGLE_ADS_CLIENT_ID && env.GOOGLE_ADS_CLIENT_SECRET && env.CONNECTIONS_ENCRYPTION_KEY
+      ? {
+          client: createGoogleAdsClient({
+            clientId: env.GOOGLE_ADS_CLIENT_ID,
+            clientSecret: env.GOOGLE_ADS_CLIENT_SECRET,
+          }),
+          box: createSecretBox(env.CONNECTIONS_ENCRYPTION_KEY),
+          redirectUri: new URL('/api/v1/connections/google-ads/callback', publicUrl).toString(),
+        }
+      : undefined;
+  logger.info(`Google Ads connections are ${googleAds ? 'enabled' : 'not configured'}`);
+
+  const shopify =
+    env.SHOPIFY_CLIENT_ID && env.SHOPIFY_CLIENT_SECRET && env.CONNECTIONS_ENCRYPTION_KEY
+      ? {
+          client: createShopifyClient({
+            clientId: env.SHOPIFY_CLIENT_ID,
+            clientSecret: env.SHOPIFY_CLIENT_SECRET,
+          }),
+          box: createSecretBox(env.CONNECTIONS_ENCRYPTION_KEY),
+          redirectUri: new URL('/api/v1/connections/shopify/callback', publicUrl).toString(),
+        }
+      : undefined;
+  logger.info(`Shopify connections are ${shopify ? 'enabled' : 'not configured'}`);
+
+  const repos = createSupabaseRepositories(createSupabaseAdmin(env));
+  return { repos, googleAds, shopify };
+}
+
+/**
+ * The AI model, if one is configured. Only the API needs it: the AI only writes proposals
+ * into the approval queue, and which model answers is decided in lib/ai.
+ */
+export function createAiFromEnv(env: Env, logger: Logger) {
+  const aiClient = createAiClientFromEnv(env);
+  logger.info(
+    `AI suggestions are ${
+      aiClient
+        ? `enabled (${aiClient.provider}: ${aiClient.model}${aiClient.settings ? `; ${aiClient.settings}` : ''})`
+        : 'not configured'
+    }`,
+  );
+  return aiClient ? { ai: aiClient } : undefined;
+}

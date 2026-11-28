@@ -9,7 +9,16 @@ import type { z } from 'zod';
  */
 
 export type AiFailure =
-  'not_authorized' | 'rate_limited' | 'refused' | 'cut_off' | 'invalid_output' | 'unavailable';
+  | 'not_authorized'
+  | 'rate_limited'
+  | 'refused'
+  | 'cut_off'
+  | 'invalid_output'
+  | 'unavailable'
+  /** The account has no credit left (OpenRouter: 402). */
+  | 'out_of_credit'
+  /** No provider meets the routing and privacy requirements (OpenRouter: 503). */
+  | 'no_eligible_provider';
 
 /** Why a call produced nothing usable. `message` is safe to log; it never holds a key. */
 export class AiError extends Error {
@@ -38,6 +47,8 @@ export type AiClient = {
   local: boolean;
   /** The configured model, for records of calls that failed before any answer. */
   model: string;
+  /** Other settings in words, for the start-up log (e.g. provider routing). Never a secret. */
+  settings?: string;
   /** One request, one answer shaped like `schema`. Throws AiError otherwise. */
   generate<T>(input: { system: string; user: string; schema: z.ZodType<T> }): Promise<AiResult<T>>;
 };

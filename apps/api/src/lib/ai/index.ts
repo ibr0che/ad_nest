@@ -25,7 +25,18 @@ const PROVIDERS: Array<{ id: Env['AI_PROVIDER'] & string; create(env: Env): AiCl
     id: 'openrouter',
     create: (env) =>
       env.OPENROUTER_API_KEY
-        ? createOpenRouterClient({ apiKey: env.OPENROUTER_API_KEY, model: env.OPENROUTER_MODEL })
+        ? createOpenRouterClient({
+            apiKey: env.OPENROUTER_API_KEY,
+            model: env.OPENROUTER_MODEL,
+            routing: {
+              order: env.OPENROUTER_PROVIDER_ORDER,
+              only: env.OPENROUTER_PROVIDER_ONLY,
+              sort: env.OPENROUTER_PROVIDER_SORT,
+              allowFallbacks: env.OPENROUTER_ALLOW_FALLBACKS,
+              dataCollection: env.OPENROUTER_DATA_COLLECTION,
+              zdr: env.OPENROUTER_ZDR,
+            },
+          })
         : null,
   },
   {

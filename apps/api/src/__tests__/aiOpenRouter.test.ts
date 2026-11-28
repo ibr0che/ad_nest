@@ -76,7 +76,12 @@ describe('createOpenRouterClient', () => {
     const { client, sentBody } = clientAnswering(() => json(reply('{"summary":"ok"}')));
     await ask(client);
 
-    expect(sentBody().provider).toEqual({ require_parameters: true, data_collection: 'deny' });
+    // By default: no data collection, and zero data retention required.
+    expect(sentBody().provider).toEqual({
+      require_parameters: true,
+      data_collection: 'deny',
+      zdr: true,
+    });
   });
 
   it('uses another model when one is named', async () => {
@@ -99,7 +104,7 @@ describe('createOpenRouterClient', () => {
     [
       'the account is out of credits',
       () => json({ error: { code: 402, message: 'Insufficient credits' } }, 402),
-      'unavailable',
+      'out_of_credit',
     ],
     [
       'the rate limit is reached',
@@ -108,7 +113,21 @@ describe('createOpenRouterClient', () => {
     ],
     [
       'no host meets the routing rules',
-      () => json({ error: { code: 503, message: 'No provider available' } }, 503),
+      () =>
+        json(
+          {
+            error: {
+              code: 503,
+              message: 'There is no available model provider that meets your routing requirements',
+            },
+          },
+          503,
+        ),
+      'no_eligible_provider',
+    ],
+    [
+      'the service is down for another reason',
+      () => json({ error: { code: 503, message: 'Service unavailable' } }, 503),
       'unavailable',
     ],
     [

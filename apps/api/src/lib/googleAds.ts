@@ -14,15 +14,52 @@ const ADS_SCOPE = 'https://www.googleapis.com/auth/adwords';
 export const GOOGLE_ADS_API_VERSION = 'v26';
 const ADS_BASE_URL = `https://googleads.googleapis.com/${GOOGLE_ADS_API_VERSION}`;
 
-/** Something Google refused or answered unexpectedly. The message is safe to log, not to show. */
+/**
+ * Something Google refused or answered unexpectedly. The message holds Google's whole
+ * answer and is for the log; `detail` is Google's own sentence about what was wrong, short
+ * enough to show to the account's owner, or null when Google gave none.
+ */
 export class GoogleAdsError extends Error {
   constructor(
     message: string,
     public readonly status?: number,
+    public readonly detail: string | null = null,
   ) {
     super(message);
     this.name = 'GoogleAdsError';
   }
+}
+
+const MAX_DETAIL_LENGTH = 300;
+
+/**
+ * Google's own words for a failure, read from its error body. The Google Ads API puts the
+ * specific problem in `error.details[].errors[].message` and a general sentence in
+ * `error.message`; the token endpoint answers `{ error, error_description }`. A failed
+ * query arrives as a list holding one such body.
+ */
+export function googleErrorDetail(body: unknown): string | null {
+  const first: unknown = Array.isArray(body) ? body[0] : body;
+  if (typeof first !== 'object' || first === null) return null;
+  const { error, error_description: description } = first as Record<string, unknown>;
+  const text = (value: unknown) =>
+    typeof value === 'string' && value.trim() !== '' ? value.trim() : null;
+
+  let found: string | null;
+  if (typeof error === 'object' && error !== null) {
+    const { message, details } = error as Record<string, unknown>;
+    const specific = (Array.isArray(details) ? details : [])
+      .flatMap((detail) => {
+        const errors = (detail as { errors?: unknown } | null)?.errors;
+        return Array.isArray(errors) ? errors : [];
+      })
+      .map((item) => text((item as { message?: unknown } | null)?.message))
+      .filter((item): item is string => item !== null);
+    found = specific.length > 0 ? [...new Set(specific)].slice(0, 3).join(' ') : text(message);
+  } else {
+    found = text(description) ?? text(error);
+  }
+  return found === null ? null : found.replace(/\s+/g, ' ').slice(0, MAX_DETAIL_LENGTH);
 }
 
 export type GoogleTokens = {
@@ -60,7 +97,11 @@ export function createGoogleAdsClient(options: {
     const body: unknown = await response.json().catch(() => null);
     if (!response.ok) {
       // Google's error bodies describe the problem and never contain our secrets.
-      throw new GoogleAdsError(`${what} failed: ${JSON.stringify(body)}`, response.status);
+      throw new GoogleAdsError(
+        `${what} failed: ${JSON.stringify(body)}`,
+        response.status,
+        googleErrorDetail(body),
+      );
     }
     if (typeof body !== 'object' || body === null) {
       throw new GoogleAdsError(`${what} returned an unexpected response`, response.status);
@@ -158,6 +199,7 @@ export function createGoogleAdsClient(options: {
         throw new GoogleAdsError(
           `Google Ads query failed: ${JSON.stringify(body)}`,
           response.status,
+          googleErrorDetail(body),
         );
       }
       // The stream arrives as a list of batches, each with its own `results`.
@@ -171,21 +213,29 @@ export function createGoogleAdsClient(options: {
     /**
      * Changes campaigns, their budgets, an ad group's keywords, or a campaign's negative
      * keywords. Each operation names its own resource.
+     *
+     * `validateOnly`: Google checks the request and changes nothing ("If true, the request
+     * is validated but not executed. Only errors are returned, not results." — the v26
+     * Mutate*Request reference, checked 2026-11-27). A refusal throws as usual.
      */
     async mutate(
       target: GoogleAdsTarget,
       resource: 'campaigns' | 'campaignBudgets' | 'adGroupCriteria' | 'campaignCriteria',
       operations: unknown[],
+      { validateOnly = false }: { validateOnly?: boolean } = {},
     ): Promise<void> {
       const response = await doFetch(
         `${ADS_BASE_URL}/customers/${target.customerId}/${resource}:mutate`,
         {
           method: 'POST',
           headers: adsHeaders(target),
-          body: JSON.stringify({ operations }),
+          body: JSON.stringify(validateOnly ? { operations, validateOnly: true } : { operations }),
         },
       );
-      await readJson(response, `Changing Google Ads ${resource}`);
+      await readJson(
+        response,
+        `${validateOnly ? 'Checking a change to' : 'Changing'} Google Ads ${resource}`,
+      );
     },
 
     /**

@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import type { BudgetSettings, Campaign } from '@adnest/shared';
+import type { ApprovalRequest, Campaign } from '@adnest/shared';
 import { SUGGESTION_LIMITS, reviewProposals } from '../ai/suggestionPolicy';
 import type { ModelProposal } from '../ai/suggestionPrompt';
 
 const ORG = '11111111-1111-4111-8111-111111111111';
+const SYNCED = '2026-06-01T00:00:00.000Z';
+/** An hour after the figures were synced: fresh. */
+const NOW = Date.parse(SYNCED) + 3_600_000;
 
 const campaign = (index: number, overrides: Partial<Campaign> = {}): Campaign => ({
   id: `22222222-2222-4222-8222-${String(index).padStart(12, '0')}`,
@@ -17,20 +20,16 @@ const campaign = (index: number, overrides: Partial<Campaign> = {}): Campaign =>
   spend_month_micros: 0,
   clicks_month: 0,
   conversions_month: 0,
-  synced_at: '2026-06-01T00:00:00.000Z',
-  created_at: '2026-06-01T00:00:00.000Z',
+  synced_at: SYNCED,
+  created_at: SYNCED,
   ...overrides,
 });
 
-const budget = (overrides: Partial<BudgetSettings> = {}): BudgetSettings => ({
-  organization_id: ORG,
-  currency: 'USD',
-  monthly_budget_micros: null,
-  daily_cap_micros: null,
-  alert_thresholds: [],
-  updated_by: null,
-  updated_at: '2026-06-01T00:00:00.000Z',
-  ...overrides,
+const budgetTo = (target: Campaign, amount: number): ModelProposal => ({
+  campaign_id: target.id,
+  action: 'set_daily_budget',
+  daily_budget: amount,
+  reason: 'Because of the numbers.',
 });
 
 /** Small deterministic generator, so a failing case can be reproduced from its seed. */
@@ -43,53 +42,57 @@ function random(seed: number) {
 }
 
 describe('reviewProposals', () => {
-  it('refuses increases when the campaign’s currency is not the budget’s', () => {
-    const euro = campaign(1, { currency: 'EUR' });
-    const { accepted, skipped } = reviewProposals(
-      [
-        {
-          campaign_id: euro.id,
-          action: 'set_daily_budget',
-          daily_budget: 55,
-          reason: 'r',
-        },
-      ],
-      { campaigns: [euro], budget: budget({ daily_cap_micros: 1_000_000_000 }), pending: [] },
-    );
-    expect(accepted).toEqual([]);
-    expect(skipped[0]!.why).toMatch(/currency differs/);
-  });
-
-  it('allows a larger budget on a paused campaign, which spends nothing until resumed', () => {
-    const paused = campaign(1, { status: 'paused' });
-    const { accepted } = reviewProposals(
-      [
-        {
-          campaign_id: paused.id,
-          action: 'set_daily_budget',
-          daily_budget: 60,
-          reason: 'r',
-        },
-      ],
-      { campaigns: [paused], budget: budget({ daily_cap_micros: 50_000_000 }), pending: [] },
-    );
-    expect(accepted).toHaveLength(1);
-  });
-
-  it('applies no spending limit when none is set', () => {
+  it('no longer applies the old daily cap or monthly budget: only the ±20% rule', () => {
     const one = campaign(1);
-    const { accepted } = reviewProposals(
-      [
-        {
-          campaign_id: one.id,
-          action: 'set_daily_budget',
-          daily_budget: 60,
-          reason: 'r',
-        },
-      ],
-      { campaigns: [one], budget: null, pending: [] },
-    );
+    const { accepted, skipped } = reviewProposals([budgetTo(one, 60)], {
+      campaigns: [one],
+      pending: [],
+      now: NOW,
+    });
+    expect(skipped).toEqual([]);
     expect(accepted).toHaveLength(1);
+    expect(
+      reviewProposals([budgetTo(one, 61)], { campaigns: [one], pending: [], now: NOW }).skipped,
+    ).toEqual([
+      {
+        campaign_name: 'Campaign 1',
+        why: 'the change is larger than 20% of the current daily budget',
+      },
+    ]);
+  });
+
+  it('refuses to judge a Google Ads campaign from figures more than a day old', () => {
+    const old = campaign(1);
+    const sample = campaign(2, { source: 'sample' });
+    const later = Date.parse(SYNCED) + 25 * 3_600_000;
+    const { accepted, skipped } = reviewProposals([budgetTo(old, 55), budgetTo(sample, 55)], {
+      campaigns: [old, sample],
+      pending: [],
+      now: later,
+    });
+    expect(skipped).toEqual([
+      {
+        campaign_name: 'Campaign 1',
+        why: 'its figures are more than 24 hours old; sync Google Ads first',
+      },
+    ]);
+    // Sample campaigns are made up: nothing to sync.
+    expect(accepted.map((item) => item.campaign.id)).toEqual([sample.id]);
+  });
+
+  it('refuses a second change to a campaign that already has one waiting', () => {
+    const one = campaign(1);
+    const waiting = {
+      campaign_id: one.id,
+      kind: 'campaign.set_status',
+      proposed: { status: 'paused' },
+    } as ApprovalRequest;
+    const { skipped } = reviewProposals([budgetTo(one, 55)], {
+      campaigns: [one],
+      pending: [waiting],
+      now: NOW,
+    });
+    expect(skipped[0]!.why).toBe('this campaign already has a change waiting for a decision');
   });
 
   it('holds its limits against any batch of proposals', () => {
@@ -102,12 +105,6 @@ describe('reviewProposals', () => {
           daily_budget_micros: next() < 0.15 ? null : (1 + Math.floor(next() * 200)) * 1_000_000,
         }),
       );
-      const enabledTotal = campaigns
-        .filter((c) => c.status === 'enabled')
-        .reduce((sum, c) => sum + (c.daily_budget_micros ?? 0), 0);
-      // A cap somewhere around what is already committed, sometimes below it.
-      const cap = Math.max(1_000_000, Math.floor(enabledTotal * (0.8 + next() * 0.6)));
-      const settings = budget({ daily_cap_micros: cap });
 
       const proposals: ModelProposal[] = Array.from({ length: 30 }, () => ({
         campaign_id:
@@ -120,8 +117,8 @@ describe('reviewProposals', () => {
 
       const { accepted, skipped } = reviewProposals(proposals, {
         campaigns,
-        budget: settings,
         pending: [],
+        now: NOW,
       });
 
       expect(accepted.length + skipped.length).toBe(proposals.length);
@@ -131,7 +128,6 @@ describe('reviewProposals', () => {
       expect(new Set(ids).size).toBe(ids.length);
       expect(ids.every((id) => campaigns.some((c) => c.id === id))).toBe(true);
 
-      let after = enabledTotal;
       for (const item of accepted) {
         const current = item.campaign.daily_budget_micros;
         if (item.proposed.daily_budget_micros !== undefined) {
@@ -142,18 +138,12 @@ describe('reviewProposals', () => {
           expect(Math.abs(proposed - current!) * 100).toBeLessThanOrEqual(
             current! * SUGGESTION_LIMITS.maxBudgetChangePct,
           );
-          if (item.campaign.status === 'enabled') after += proposed - current!;
         } else if (item.proposed.status === 'enabled') {
           expect(item.campaign.status).toBe('paused');
-          after += current ?? 0;
         } else {
           expect(item.campaign.status).toBe('enabled');
-          after -= current ?? 0;
         }
       }
-      // If every accepted suggestion were approved, spending stays inside the cap,
-      // unless it was already over and the suggestions only reduce it.
-      expect(after).toBeLessThanOrEqual(Math.max(cap, enabledTotal));
     }
   });
 });

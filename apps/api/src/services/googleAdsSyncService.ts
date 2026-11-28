@@ -11,11 +11,17 @@ import type {
 } from '@adnest/shared';
 import { keywordId, type KeywordContext } from '../ai/keywords';
 import { AppError, conflict } from '../lib/errors';
-import { GoogleAdsError, type GoogleAdsClient } from '../lib/googleAds';
+import { GoogleAdsError, type GoogleAdsClient, type GoogleAdsTarget } from '../lib/googleAds';
 import { requireOrgOwner } from '../lib/orgScope';
 import type { SecretBox } from '../lib/secretBox';
-import type { CampaignPatch, NewCampaign, Repositories } from '../repositories/types';
+import type { DailyMetrics, NewCampaign, Repositories } from '../repositories/types';
 import type { AuthUser } from '../types/auth';
+import type { PushOutcome } from './approvalService';
+import { withSyncRun } from './syncHistory';
+
+/** An amount for a message: "50.00 EUR", or "no amount". */
+const money = (micros: number | null, currency: string): string =>
+  micros === null ? 'no amount' : `${(micros / 1_000_000).toFixed(2)} ${currency}`;
 
 const PROVIDER = 'google_ads';
 
@@ -35,10 +41,38 @@ const METRICS_QUERY = `
   FROM campaign
   WHERE segments.date DURING THIS_MONTH`;
 
-const budgetOfCampaignQuery = (campaignId: string) => `
-  SELECT campaign.resource_name, campaign.campaign_budget
+/*
+ * What an approved change is checked against just before, and confirmed against just after,
+ * it is sent. Field names were checked against Google's v26 field reference (campaign,
+ * campaign_budget, ad_group_criterion, campaign_criterion) on 2026-11-27. Every id is digits:
+ * the push functions refuse anything else before building a query. Keyword text is never put
+ * into a query; it is compared in code.
+ */
+const liveCampaignQuery = (campaignId: string) => `
+  SELECT campaign.resource_name, campaign.status, campaign.campaign_budget,
+         campaign_budget.amount_micros, campaign_budget.explicitly_shared,
+         campaign_budget.reference_count
   FROM campaign
   WHERE campaign.id = ${campaignId}`;
+
+const liveKeywordQuery = (adGroupId: string, criterionId: string) => `
+  SELECT ad_group_criterion.status, ad_group_criterion.cpc_bid_micros,
+         ad_group_criterion.effective_cpc_bid_micros, campaign.bidding_strategy_type
+  FROM ad_group_criterion
+  WHERE ad_group.id = ${adGroupId} AND ad_group_criterion.criterion_id = ${criterionId}`;
+
+const adGroupKeywordsQuery = (adGroupId: string) => `
+  SELECT ad_group_criterion.keyword.text, ad_group_criterion.keyword.match_type,
+         ad_group_criterion.status
+  FROM ad_group_criterion
+  WHERE ad_group.id = ${adGroupId} AND ad_group_criterion.type = 'KEYWORD'
+    AND ad_group_criterion.negative = FALSE AND ad_group_criterion.status != 'REMOVED'`;
+
+const campaignNegativesQuery = (campaignId: string) => `
+  SELECT campaign_criterion.keyword.text, campaign_criterion.keyword.match_type
+  FROM campaign_criterion
+  WHERE campaign.id = ${campaignId} AND campaign_criterion.type = 'KEYWORD'
+    AND campaign_criterion.negative = TRUE`;
 
 /*
  * The four questions behind a campaign's details page. Field names were checked against
@@ -110,6 +144,43 @@ const SEARCH_TERMS_QUERY = `
   ORDER BY metrics.cost_micros DESC
   LIMIT 50`;
 
+/**
+ * Each campaign's figures per day. The fields are the ones `dailyQuery` uses (checked
+ * against the v26 field reference on 2026-11-27). Dates are yyyy-mm-dd, built by
+ * `isoDate`, never from input. Asked with a date range, so a day without activity has no
+ * row: that is stored as no row, meaning zero.
+ */
+const dailyMetricsQuery = (from: string, to: string) => `
+  SELECT campaign.id, segments.date, metrics.impressions, metrics.clicks,
+         metrics.cost_micros, metrics.conversions, metrics.conversions_value
+  FROM campaign
+  WHERE segments.date BETWEEN '${from}' AND '${to}'`;
+
+/** Days of daily figures read the first time an account syncs. */
+export const INITIAL_DAYS = 90;
+/** Days re-read on every later sync: Google still adds late conversions to these. */
+export const RECENT_DAYS = 14;
+const DAY_MS = 24 * 60 * 60 * 1000;
+/** yyyy-mm-dd in UTC. */
+const isoDate = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+
+/**
+ * Why a sync failed, in a sentence safe to show the customer and store. The technical
+ * detail goes to the log only.
+ */
+export function syncErrorMessage(error: unknown): string {
+  let message: string;
+  if (error instanceof AppError) message = error.message;
+  else if (error instanceof GoogleAdsError) {
+    message = error.detail
+      ? `Google Ads refused the request: ${error.detail}`
+      : 'Google Ads refused the request.';
+  } else if (error instanceof TypeError && error.message === 'fetch failed') {
+    message = 'Google Ads could not be reached.';
+  } else message = 'Something went wrong while syncing. The details are in the server log.';
+  return message.slice(0, 500);
+}
+
 /** The most keywords read for one account. */
 const MAX_KEYWORDS = 1000;
 
@@ -177,16 +248,29 @@ const addActivity = (total: Activity, metrics: Record<string, unknown> | undefin
  * from the organization's own connection, never from a request.
  */
 export function createGoogleAdsSyncService(
-  repos: Pick<Repositories, 'connections' | 'campaigns' | 'auditLog'>,
+  repos: Pick<Repositories, 'connections' | 'campaigns' | 'auditLog' | 'syncRuns' | 'metricsDaily'>,
   { client, box, logger, now = Date.now }: GoogleAdsSyncDeps,
 ) {
-  /** Everything needed to call Google for one organization's chosen account. */
-  async function sessionFor(organizationId: string) {
+  /** The organization's Google Ads connection, once an account has been chosen. */
+  async function connectionFor(organizationId: string) {
     const connection = await repos.connections.findByProvider(organizationId, PROVIDER);
     if (!connection) throw conflict('Google Ads is not connected');
     if (!connection.external_account_id) {
       throw conflict('Choose which Google Ads account to use on the Connections page first');
     }
+    return { ...connection, external_account_id: connection.external_account_id };
+  }
+
+  /** Everything needed to call Google for one organization's chosen account. */
+  async function sessionFor(organizationId: string) {
+    const connection = await connectionFor(organizationId);
+    return { connection, target: await targetFor(connection) };
+  }
+
+  /** A fresh access token for the connection's chosen account. */
+  async function targetFor(
+    connection: Connection & { external_account_id: string },
+  ): Promise<GoogleAdsTarget> {
     const stored = await repos.connections.getCredentials(connection.id);
     if (!stored) throw conflict('Google Ads needs to be connected again');
     const { refresh_token } = JSON.parse(box.decrypt(stored)) as { refresh_token?: string };
@@ -204,19 +288,110 @@ export function createGoogleAdsSyncService(
       throw error;
     }
     return {
-      connection,
-      target: {
-        accessToken,
-        customerId: connection.external_account_id,
-        loginCustomerId: connection.login_account_id,
-      },
+      accessToken,
+      customerId: connection.external_account_id,
+      loginCustomerId: connection.login_account_id,
     };
   }
 
-  async function syncConnection(
-    connection: Connection,
-    target: Parameters<GoogleAdsClient['search']>[0],
-  ) {
+  /**
+   * Copies the account's daily figures for every campaign AdNest has from it. The first
+   * time, the last INITIAL_DAYS days; after that the last RECENT_DAYS, because Google
+   * keeps adding conversions to recent days for a while. Returns how many rows it stored.
+   */
+  async function syncDailyMetrics(organizationId: string, target: GoogleAdsTarget) {
+    const days = (await repos.metricsDaily.hasAny(organizationId)) ? RECENT_DAYS : INITIAL_DAYS;
+    const today = now();
+    const to = isoDate(today);
+    const from = isoDate(today - (days - 1) * DAY_MS);
+    const rows = (await client.search(target, dailyMetricsQuery(from, to))) as Row[];
+
+    const ids = new Map(
+      (await repos.campaigns.listExternalIds(organizationId, PROVIDER)).map((c) => [
+        c.external_id,
+        c.id,
+      ]),
+    );
+    const byDay = new Map<string, DailyMetrics>();
+    for (const row of rows) {
+      const campaignId = ids.get(String(row.campaign?.id ?? ''));
+      const date = row.segments?.date;
+      // A campaign AdNest does not have (removed since), or a row without a day: skipped.
+      if (!campaignId || typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date)) continue;
+      const key = `${campaignId}|${date}`;
+      const day = byDay.get(key) ?? {
+        campaign_id: campaignId,
+        date,
+        impressions: 0,
+        clicks: 0,
+        cost_micros: 0,
+        conversions: 0,
+        conversion_value_micros: 0,
+      };
+      day.impressions += round(row.metrics?.impressions);
+      day.clicks += round(row.metrics?.clicks);
+      day.cost_micros += round(row.metrics?.costMicros);
+      day.conversions = round(day.conversions + (toNumber(row.metrics?.conversions) ?? 0), 2);
+      // Google gives conversion value in the account's currency, not in micros.
+      day.conversion_value_micros += Math.round(
+        (toNumber(row.metrics?.conversionsValue) ?? 0) * 1_000_000,
+      );
+      byDay.set(key, day);
+    }
+    const daily = [...byDay.values()];
+    await repos.metricsDaily.replaceRange(
+      organizationId,
+      from,
+      to,
+      daily,
+      new Date(today).toISOString(),
+    );
+    return daily.length;
+  }
+
+  /**
+   * One sync, recorded in the sync history: campaigns, then daily figures. If the
+   * campaigns were copied but the daily figures were not, the run is recorded as failed
+   * with that said, and `dailyError` carries it; the campaigns stay updated.
+   */
+  async function recordedSync(
+    organizationId: string,
+    automatic: boolean,
+  ): Promise<{ connection: Connection; count: number; dailyError: string | null }> {
+    const connection = await connectionFor(organizationId);
+    return withSyncRun(
+      { syncRuns: repos.syncRuns, logger, now },
+      {
+        organization_id: organizationId,
+        connection_id: connection.id,
+        provider: PROVIDER,
+        automatic,
+      },
+      syncErrorMessage,
+      async () => {
+        const target = await targetFor(connection);
+        const count = await syncConnection(connection, target);
+        let dailyError: string | null = null;
+        let dailyRows = 0;
+        try {
+          dailyRows = await syncDailyMetrics(organizationId, target);
+        } catch (error) {
+          logger.warn(
+            { err: error, organizationId },
+            'Google Ads daily figures could not be copied',
+          );
+          dailyError = `The campaigns were updated, but the daily figures were not. ${syncErrorMessage(error)}`;
+        }
+        return {
+          result: { connection, count, dailyError },
+          records: count + dailyRows,
+          partialError: dailyError,
+        };
+      },
+    );
+  }
+
+  async function syncConnection(connection: Connection, target: GoogleAdsTarget) {
     const [campaignRows, metricRows] = await Promise.all([
       client.search(target, CAMPAIGNS_QUERY) as Promise<Row[]>,
       client.search(target, METRICS_QUERY) as Promise<Row[]>,
@@ -262,12 +437,93 @@ export function createGoogleAdsSyncService(
     return campaigns.length;
   }
 
+  /**
+   * What the owner is told when an approved change could not be applied in Google Ads:
+   * Google's own reason when it gave one. The whole answer goes to the log. Anything else
+   * (including an answer already written for the owner) is passed on as it is.
+   *
+   * `stage` says how far the change got, because what is true differs:
+   * - `checking`: only reads and the dry run had been sent. Nothing was changed.
+   * - `applying`: the real change was sent. A refusal from Google means nothing changed
+   *   (each call is all-or-nothing); no answer at all means nobody knows.
+   * - `confirming`: Google accepted the change; reading it back failed.
+   * In the last two cases approving again is safe: the push reads Google first and records
+   * a change that is already there without sending it twice.
+   */
+  function pushFailure(
+    error: unknown,
+    stage: 'checking' | 'applying' | 'confirming',
+    context: Record<string, unknown>,
+  ): unknown {
+    // What `fetch` throws when the request never got an answer. Only that: any other
+    // TypeError is a mistake in our code and must not be reported as a network problem.
+    const unreachable = error instanceof TypeError && error.message === 'fetch failed';
+    if (!(error instanceof GoogleAdsError) && !unreachable) return error;
+
+    if (stage === 'confirming') {
+      logger.warn({ err: error, ...context }, 'A Google Ads change could not be read back');
+      return conflict(
+        'Google Ads accepted this change, but AdNest could not read it back to confirm it, so it is still waiting. Approve it again in a moment: AdNest checks Google first and will not make the change twice.',
+      );
+    }
+    if (unreachable) {
+      logger.warn(
+        { err: error, stage, ...context },
+        'Google Ads could not be reached for a change',
+      );
+      return conflict(
+        stage === 'checking'
+          ? 'Google Ads could not be reached, so nothing was changed. Try again in a moment.'
+          : 'Google Ads did not answer, so AdNest cannot tell whether the change was made. It is still waiting. Approve it again in a moment: AdNest checks Google first and will not make the change twice.',
+      );
+    }
+    const refusal = error as GoogleAdsError;
+    logger.warn({ err: refusal, stage, ...context }, 'Google Ads refused a change');
+    const said = refusal.detail
+      ? ` Google says: ${/[.!?]$/.test(refusal.detail) ? refusal.detail : `${refusal.detail}.`}`
+      : '';
+    return conflict(`Google Ads did not accept this change.${said} Nothing was changed.`);
+  }
+
+  /**
+   * Sends one change: first as a dry run (Google checks it and changes nothing), then for
+   * real. `onSent` marks the moment the real call leaves (for `pushFailure`'s stages) and
+   * hands over what is sent, to be recorded.
+   */
+  async function applyChecked(
+    target: GoogleAdsTarget,
+    resource: Parameters<GoogleAdsClient['mutate']>[1],
+    operations: unknown[],
+    onSent: (operations: unknown[]) => void,
+  ): Promise<void> {
+    await client.mutate(target, resource, operations, { validateOnly: true });
+    onSent(operations);
+    await client.mutate(target, resource, operations);
+  }
+
+  /** The value in Google is no longer the one the proposal was made from. Nothing is sent. */
+  function changedSince(what: string, then: string, now: string, context: object) {
+    logger.warn({ ...context, then, now }, 'A change was refused: Google Ads changed since');
+    return conflict(
+      `The ${what} was changed in Google Ads after this was proposed (it was ${then}, it is now ${now}). Nothing was changed. Reject this request and ask for a new one if it is still needed.`,
+    );
+  }
+
+  /** Google accepted a change, but reading it back does not show it. */
+  function notConfirmed(context: object) {
+    logger.warn(context, 'A Google Ads change was accepted but does not show when read back');
+    return conflict(
+      'Google Ads accepted this change, but reading it back does not show it yet, so it is still waiting. Sync campaigns to see the current values, then approve it again or reject it: AdNest checks Google first and will not make the change twice.',
+    );
+  }
+
   return {
     /** Copies the account's campaigns into AdNest. Owners only; nothing is written to Google. */
     async syncCampaigns(actor: AuthUser): Promise<{ count: number }> {
       const organizationId = requireOrgOwner(actor);
-      const { connection, target } = await sessionFor(organizationId);
-      const count = await syncConnection(connection, target);
+      // A daily-figures failure is in the sync history (shown on the Connections page);
+      // the campaigns themselves were copied, so the button reports success.
+      const { connection, count } = await recordedSync(organizationId, false);
       await repos.auditLog.insert({
         organization_id: organizationId,
         actor_id: actor.id,
@@ -277,6 +533,18 @@ export function createGoogleAdsSyncService(
         metadata: { provider: PROVIDER, campaigns: count },
       });
       return { count };
+    },
+
+    /**
+     * The worker's sync: the same as the button, with no person behind it, so it is
+     * recorded in the sync history and the log, not the audit log. Throws when the sync
+     * failed; a daily-figures failure comes back as `dailyError` so the job can retry.
+     */
+    async syncAutomatically(
+      organizationId: string,
+    ): Promise<{ count: number; dailyError: string | null }> {
+      const { count, dailyError } = await recordedSync(organizationId, true);
+      return { count, dailyError };
     },
 
     /**
@@ -547,130 +815,321 @@ export function createGoogleAdsSyncService(
     /**
      * Applies an approved keyword change in Google Ads: pause or resume a keyword, change
      * its bid, add a keyword to an ad group, or add a negative keyword to the campaign.
-     * A refusal by Google throws, and the request stays waiting with nothing changed.
+     *
+     * Before sending, the keyword is read from Google: if it already has the proposed value
+     * the change is recorded without sending anything (a retry never applies it twice); if
+     * it has changed since the proposal, nothing is sent. The change is then dry-run, sent,
+     * and read back to confirm it took effect.
      */
-    async pushKeywordChange(campaign: Campaign, request: ApprovalRequest): Promise<void> {
+    async pushKeywordChange(campaign: Campaign, request: ApprovalRequest): Promise<PushOutcome> {
       const keyword = request.proposed.keyword;
       const isId = (value: string | null): value is string => value !== null && /^\d+$/.test(value);
-      // Every id goes into a resource name, so each must be exactly what Google issues.
+      // Every id goes into a resource name or a query, so each must be exactly what Google issues.
       if (!keyword || campaign.source !== PROVIDER || !isId(campaign.external_id)) {
         throw conflict('This keyword change cannot be applied to this campaign.');
       }
-      const { target } = await sessionFor(campaign.organization_id);
-      const customer = `customers/${target.customerId}`;
+      const campaignId = campaign.external_id;
       const matchType = keyword.match_type.toUpperCase();
+      const sameKeyword = (row: Record<string, unknown> | undefined) => {
+        const found = row?.keyword as { text?: unknown; matchType?: unknown } | undefined;
+        return (
+          typeof found?.text === 'string' &&
+          found.text.trim().toLowerCase() === keyword.text.trim().toLowerCase() &&
+          found.matchType === matchType
+        );
+      };
+      const context = { campaign: campaignId, kind: request.kind, approval: request.id };
+      let stage: 'checking' | 'applying' | 'confirming' = 'checking';
+      let before: Record<string, unknown> | null = null;
+      let sentOperations: unknown[] | null = null;
+      const sent = (operations: unknown[]) => {
+        stage = 'applying';
+        sentOperations = operations;
+      };
+      const done = (alreadyApplied: boolean): PushOutcome => ({
+        already_applied: alreadyApplied,
+        previous_state: before,
+        request: alreadyApplied ? null : sentOperations,
+      });
 
       try {
+        const { target } = await sessionFor(campaign.organization_id);
+        const customer = `customers/${target.customerId}`;
+
         if (request.kind === 'keyword.add_negative') {
-          await client.mutate(target, 'campaignCriteria', [
-            {
-              create: {
-                campaign: `${customer}/campaigns/${campaign.external_id}`,
-                negative: true,
-                keyword: { text: keyword.text, matchType },
+          const negativeExists = async () =>
+            ((await client.search(target, campaignNegativesQuery(campaignId))) as Row[]).some(
+              (row) => sameKeyword(row.campaignCriterion),
+            );
+          const exists = await negativeExists();
+          before = { negative_keyword_exists: exists };
+          if (exists) return done(true);
+          await applyChecked(
+            target,
+            'campaignCriteria',
+            [
+              {
+                create: {
+                  campaign: `${customer}/campaigns/${campaignId}`,
+                  negative: true,
+                  keyword: { text: keyword.text, matchType },
+                },
               },
-            },
-          ]);
-          return;
+            ],
+            sent,
+          );
+          stage = 'confirming';
+          if (!(await negativeExists())) throw notConfirmed(context);
+          return done(false);
         }
+
         if (!isId(keyword.ad_group_id)) {
           throw conflict('This keyword change does not say which ad group it is for.');
         }
+        const adGroupId = keyword.ad_group_id;
+
         if (request.kind === 'keyword.add') {
-          await client.mutate(target, 'adGroupCriteria', [
-            {
-              create: {
-                adGroup: `${customer}/adGroups/${keyword.ad_group_id}`,
-                status: 'ENABLED',
-                keyword: { text: keyword.text, matchType },
+          const findKeyword = async () =>
+            ((await client.search(target, adGroupKeywordsQuery(adGroupId))) as Row[]).find((row) =>
+              sameKeyword(row.adGroupCriterion),
+            );
+          const existing = await findKeyword();
+          before = {
+            keyword_exists: existing !== undefined,
+            ...(existing ? { status: existing.adGroupCriterion?.status ?? null } : {}),
+          };
+          if (existing) {
+            if (existing.adGroupCriterion?.status === 'ENABLED') return done(true);
+            throw conflict(
+              'This keyword is already in the ad group, but paused. Nothing was changed. Reject this request and resume the keyword instead.',
+            );
+          }
+          await applyChecked(
+            target,
+            'adGroupCriteria',
+            [
+              {
+                create: {
+                  adGroup: `${customer}/adGroups/${adGroupId}`,
+                  status: 'ENABLED',
+                  keyword: { text: keyword.text, matchType },
+                },
               },
-            },
-          ]);
-          return;
+            ],
+            sent,
+          );
+          stage = 'confirming';
+          if (!(await findKeyword())) throw notConfirmed(context);
+          return done(false);
         }
+
         if (!isId(keyword.criterion_id)) {
           throw conflict('This keyword change does not say which keyword it is for.');
         }
-        const resourceName = `${customer}/adGroupCriteria/${keyword.ad_group_id}~${keyword.criterion_id}`;
-        if (request.kind === 'keyword.set_bid' && request.proposed.cpc_bid_micros !== undefined) {
-          await client.mutate(target, 'adGroupCriteria', [
-            {
-              update: { resourceName, cpcBidMicros: String(request.proposed.cpc_bid_micros) },
-              updateMask: 'cpc_bid_micros',
-            },
-          ]);
-          return;
+        const criterionId = keyword.criterion_id;
+        const readKeyword = async () => {
+          const [row] = (await client.search(
+            target,
+            liveKeywordQuery(adGroupId, criterionId),
+          )) as Row[];
+          const criterion = row?.adGroupCriterion;
+          if (!criterion || criterion.status === 'REMOVED') return null;
+          return {
+            status: criterion.status === 'ENABLED' ? 'enabled' : 'paused',
+            bid: toNumber(criterion.cpcBidMicros),
+            effectiveBid: toNumber(criterion.effectiveCpcBidMicros),
+            bidding: row?.campaign?.biddingStrategyType,
+          };
+        };
+        const live = await readKeyword();
+        if (live) {
+          before = {
+            status: live.status,
+            cpc_bid_micros: live.bid,
+            effective_cpc_bid_micros: live.effectiveBid,
+          };
         }
+        if (!live) {
+          throw conflict(
+            'This keyword no longer exists in Google Ads. Nothing was changed. Reject this request.',
+          );
+        }
+        const resourceName = `${customer}/adGroupCriteria/${adGroupId}~${criterionId}`;
+
+        if (request.kind === 'keyword.set_bid' && request.proposed.cpc_bid_micros !== undefined) {
+          const bid = request.proposed.cpc_bid_micros;
+          // The rule the proposal passed, asked again: a keyword's own bid only counts
+          // under manual bidding, and the campaign's strategy may have changed since. A
+          // strategy Google did not report counts as not manual.
+          if (!MANUAL_BIDDING.has(String(live.bidding))) {
+            throw conflict(
+              'This campaign no longer uses manual bidding, so a keyword bid would have no effect. Nothing was changed. Reject this request.',
+            );
+          }
+          if (live.bid === bid) return done(true);
+          const before = request.previous.cpc_bid_micros;
+          if (before !== undefined && before !== null && live.effectiveBid !== before) {
+            throw changedSince(
+              'bid on this keyword',
+              money(before, request.previous.currency),
+              money(live.effectiveBid, request.previous.currency),
+              context,
+            );
+          }
+          await applyChecked(
+            target,
+            'adGroupCriteria',
+            [{ update: { resourceName, cpcBidMicros: String(bid) }, updateMask: 'cpc_bid_micros' }],
+            sent,
+          );
+          stage = 'confirming';
+          if ((await readKeyword())?.bid !== bid) throw notConfirmed(context);
+          return done(false);
+        }
+
         if (request.kind === 'keyword.set_status' && request.proposed.status !== undefined) {
-          await client.mutate(target, 'adGroupCriteria', [
-            {
-              update: { resourceName, status: request.proposed.status.toUpperCase() },
-              updateMask: 'status',
-            },
-          ]);
-          return;
+          const status = request.proposed.status;
+          if (live.status === status) return done(true);
+          const before = request.previous.keyword_status;
+          if (before !== undefined && live.status !== before) {
+            throw changedSince('keyword', before, live.status, context);
+          }
+          await applyChecked(
+            target,
+            'adGroupCriteria',
+            [{ update: { resourceName, status: status.toUpperCase() }, updateMask: 'status' }],
+            sent,
+          );
+          stage = 'confirming';
+          if ((await readKeyword())?.status !== status) throw notConfirmed(context);
+          return done(false);
         }
         throw conflict('This keyword change is not one AdNest can apply.');
       } catch (error) {
-        if (error instanceof GoogleAdsError) {
-          logger.warn(
-            { err: error, campaign: campaign.external_id, kind: request.kind },
-            'Google Ads refused a keyword change',
-          );
-          throw conflict('Google Ads did not accept this change. Nothing was changed.');
-        }
-        throw error;
+        throw pushFailure(error, stage, context);
       }
     },
 
     /**
-     * Applies an approved change to the real campaign in Google Ads. Called before
-     * AdNest's own record is changed, so a refusal by Google leaves both untouched.
+     * Applies an approved change to the real campaign in Google Ads. Called before AdNest's
+     * own record is changed, so a refusal by Google leaves both untouched.
+     *
+     * The campaign is read from Google first: if it already has the proposed value the
+     * change is recorded without sending anything (a retry never applies it twice); if its
+     * value is no longer the one the proposal was made from, nothing is sent. A budget shared
+     * with other campaigns is never changed. The change is dry-run, sent, and read back.
      */
-    async pushCampaignChange(campaign: Campaign, patch: CampaignPatch): Promise<void> {
-      const { target } = await sessionFor(campaign.organization_id);
+    async pushCampaignChange(campaign: Campaign, request: ApprovalRequest): Promise<PushOutcome> {
+      if (campaign.source !== PROVIDER || !/^\d+$/.test(campaign.external_id)) {
+        throw conflict('This change cannot be applied to this campaign.');
+      }
+      const campaignId = campaign.external_id;
+      const { proposed, previous } = request;
+      const context = { campaign: campaignId, kind: request.kind, approval: request.id };
+      let stage: 'checking' | 'applying' | 'confirming' = 'checking';
+      let before: Record<string, unknown> | null = null;
+      let sentOperations: unknown[] | null = null;
+      const sent = (operations: unknown[]) => {
+        stage = 'applying';
+        sentOperations = operations;
+      };
+      const done = (alreadyApplied: boolean): PushOutcome => ({
+        already_applied: alreadyApplied,
+        previous_state: before,
+        request: alreadyApplied ? null : sentOperations,
+      });
+
       try {
-        const [row] = (await client.search(
-          target,
-          budgetOfCampaignQuery(campaign.external_id),
-        )) as Row[];
-        const campaignResource = row?.campaign?.resourceName;
-        if (typeof campaignResource !== 'string') {
+        const { target } = await sessionFor(campaign.organization_id);
+        const readCampaign = async () => {
+          const [row] = (await client.search(target, liveCampaignQuery(campaignId))) as Row[];
+          const resourceName = row?.campaign?.resourceName;
+          if (typeof resourceName !== 'string') return null;
+          const budget = row?.campaign?.campaignBudget;
+          return {
+            resourceName,
+            status: toStatus(row?.campaign?.status),
+            budgetResource: typeof budget === 'string' ? budget : null,
+            budget: toNumber(row?.campaignBudget?.amountMicros),
+            shared:
+              row?.campaignBudget?.explicitlyShared === true ||
+              (toNumber(row?.campaignBudget?.referenceCount) ?? 0) > 1,
+          };
+        };
+        const live = await readCampaign();
+        if (live) {
+          before = {
+            status: live.status,
+            daily_budget_micros: live.budget,
+            budget_shared: live.shared,
+          };
+        }
+        if (!live || live.status === 'removed') {
           throw conflict('This campaign no longer exists in Google Ads. Sync and try again.');
         }
 
-        if (patch.status !== undefined) {
-          await client.mutate(target, 'campaigns', [
-            {
-              update: { resourceName: campaignResource, status: patch.status.toUpperCase() },
-              updateMask: 'status',
-            },
-          ]);
+        if (request.kind === 'campaign.set_status' && proposed.status !== undefined) {
+          const status = proposed.status;
+          if (live.status === status) return done(true);
+          if (live.status !== previous.status) {
+            throw changedSince('campaign', previous.status, live.status, context);
+          }
+          await applyChecked(
+            target,
+            'campaigns',
+            [
+              {
+                update: { resourceName: live.resourceName, status: status.toUpperCase() },
+                updateMask: 'status',
+              },
+            ],
+            sent,
+          );
+          stage = 'confirming';
+          if ((await readCampaign())?.status !== status) throw notConfirmed(context);
+          return done(false);
         }
-        if (patch.daily_budget_micros !== undefined) {
-          const budgetResource = row?.campaign?.campaignBudget;
-          if (typeof budgetResource !== 'string') {
+
+        if (
+          request.kind === 'campaign.set_daily_budget' &&
+          proposed.daily_budget_micros !== undefined
+        ) {
+          const amount = proposed.daily_budget_micros;
+          if (!live.budgetResource) {
             throw conflict('This campaign has no budget in Google Ads that can be changed.');
           }
-          await client.mutate(target, 'campaignBudgets', [
-            {
-              update: {
-                resourceName: budgetResource,
-                amountMicros: String(patch.daily_budget_micros),
+          if (live.budget === amount) return done(true);
+          if (live.budget !== previous.daily_budget_micros) {
+            throw changedSince(
+              'daily budget',
+              money(previous.daily_budget_micros, previous.currency),
+              money(live.budget, previous.currency),
+              context,
+            );
+          }
+          if (live.shared) {
+            throw conflict(
+              'This campaign shares its budget with other campaigns in Google Ads, so changing it would change theirs too. AdNest does not change shared budgets. Nothing was changed.',
+            );
+          }
+          await applyChecked(
+            target,
+            'campaignBudgets',
+            [
+              {
+                update: { resourceName: live.budgetResource, amountMicros: String(amount) },
+                updateMask: 'amount_micros',
               },
-              updateMask: 'amount_micros',
-            },
-          ]);
-        }
-      } catch (error) {
-        if (error instanceof GoogleAdsError) {
-          logger.warn(
-            { err: error, campaign: campaign.external_id },
-            'Google Ads refused a change',
+            ],
+            sent,
           );
-          throw conflict('Google Ads did not accept this change. Nothing was changed.');
+          stage = 'confirming';
+          if ((await readCampaign())?.budget !== amount) throw notConfirmed(context);
+          return done(false);
         }
-        throw error;
+        throw conflict('This change is not one AdNest can apply.');
+      } catch (error) {
+        throw pushFailure(error, stage, context);
       }
     },
   };

@@ -8,6 +8,7 @@
   },
   "scripts": {
     "dev": "concurrently -n api,web -c blue,green \"pnpm --filter @adnest/api dev\" \"pnpm --filter @adnest/web dev\"",
+    "dev:worker": "pnpm --filter @adnest/api dev:worker",
     "build": "pnpm -r build",
     "test": "pnpm -r test",
     "typecheck": "pnpm -r typecheck",

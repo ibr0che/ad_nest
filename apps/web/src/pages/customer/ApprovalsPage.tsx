@@ -162,9 +162,9 @@ export function ApprovalsPage() {
   const { user } = useCurrentUser();
   const isOwner = user.org_role === 'owner';
   const [offset, setOffset] = useState(0);
-  // The waiting list starts open, the history closed. With the waiting list hidden the AI
-  // chat takes the whole width.
-  const [waitingOpen, setWaitingOpen] = useState(true);
+  // Both lists start hidden (the owner's choice); their bars still show the counts. With the
+  // waiting list hidden the AI chat takes the whole width.
+  const [waitingOpen, setWaitingOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const pending = useWaitingApprovals();
   const decided = useApprovals({ state: 'decided', limit: PAGE_SIZE, offset });

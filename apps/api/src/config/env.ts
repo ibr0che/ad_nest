@@ -8,113 +8,217 @@ const optionalString = z
   // Trimmed: a stray space pasted around a secret would otherwise break it silently.
   .transform((value) => value?.trim() || undefined);
 
-const envSchema = z.object({
-  PORT: z.coerce.number().int().min(1).max(65535).default(4000),
-  NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
-  /**
-   * How much the API prints. Default `info`: warnings, errors and start-up lines.
-   * `debug` adds a line for every request. An empty value counts as not set.
-   */
-  LOG_LEVEL: z.preprocess(
-    (value) => (value === '' ? undefined : value),
-    z.enum(['debug', 'info', 'warn', 'error', 'silent']).optional(),
-  ),
-  SUPABASE_URL: z.url({ error: 'must be a valid URL, e.g. https://abc123.supabase.co' }),
-  SUPABASE_SERVICE_ROLE_KEY: z.string({ error: 'is required' }).min(1, 'is required'),
-  CORS_ORIGIN: z
-    .string({ error: 'is required' })
-    .min(1, 'is required')
+/** A blank value (or only spaces) counts as not set. */
+const emptyAsUnset = (value: unknown) =>
+  typeof value === 'string' && value.trim() === '' ? undefined : value;
+
+/** Exactly `true` or `false`; anything else is a mistake worth stopping for. */
+const strictBoolean = z
+  .string()
+  .transform((value) => value.trim())
+  .pipe(z.enum(['true', 'false'], { error: 'must be true or false' }))
+  .transform((value) => value === 'true');
+
+/**
+ * A comma-separated list of OpenRouter provider slugs: lower-case letters, digits, `.`,
+ * `_` and `-`, optionally with one `/variant` (e.g. `deepinfra/turbo`). Spaces around
+ * entries and empty entries are ignored; a value with no entry left is a mistake.
+ */
+const providerList = z.preprocess(
+  emptyAsUnset,
+  z
+    .string()
     .transform((value) =>
       value
         .split(',')
-        .map((origin) => origin.trim())
+        .map((entry) => entry.trim())
         .filter(Boolean),
+    )
+    .pipe(
+      z
+        .array(
+          z
+            .string()
+            .regex(
+              /^[a-z0-9][a-z0-9._-]*(\/[a-z0-9._-]+)?$/,
+              'must be provider slugs as OpenRouter writes them, e.g. deepinfra,google-vertex',
+            ),
+        )
+        .min(1, 'lists no provider'),
+    )
+    .optional(),
+);
+
+const envSchema = z
+  .object({
+    PORT: z.coerce.number().int().min(1).max(65535).default(4000),
+    NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+    /**
+     * How much the API prints. Default `info`: warnings, errors and start-up lines.
+     * `debug` adds a line for every request. An empty value counts as not set.
+     */
+    LOG_LEVEL: z.preprocess(
+      (value) => (value === '' ? undefined : value),
+      z.enum(['debug', 'info', 'warn', 'error', 'silent']).optional(),
     ),
-  /**
-   * Encrypts the credentials of connected accounts before they are stored.
-   * Optional until accounts can be connected; an empty value counts as not set.
-   */
-  /**
-   * The OAuth client (Google Cloud > Credentials) used to link Google Ads accounts.
-   * Connecting is switched on when both of these and CONNECTIONS_ENCRYPTION_KEY are set.
-   */
-  GOOGLE_ADS_CLIENT_ID: optionalString,
-  GOOGLE_ADS_CLIENT_SECRET: optionalString,
-  /**
-   * The Shopify app (Dev Dashboard > app > Settings) used to link stores. Connecting
-   * is switched on when both of these and CONNECTIONS_ENCRYPTION_KEY are set.
-   */
-  SHOPIFY_CLIENT_ID: optionalString,
-  SHOPIFY_CLIENT_SECRET: optionalString,
-  /**
-   * How often connected stores are synced automatically, in minutes.
-   * Default 360 (every 6 hours); 0 turns automatic syncing off.
-   */
-  SHOPIFY_SYNC_INTERVAL_MINUTES: z.preprocess(
-    (value) => (value === '' ? undefined : value),
-    z.coerce.number().int().min(0).max(10080).default(360),
-  ),
-  /**
-   * How many proxies sit between visitors and this API (a host's load balancer is one).
-   * Default 0: the API is reached directly, as in development. When it is right, rate
-   * limiting counts each visitor's own address; when it is too low, every visitor shares the
-   * proxy's address and one limit; when it is too high, a visitor can fake their address.
-   */
-  TRUST_PROXY: z.preprocess(
-    (value) => (value === '' ? undefined : value),
-    z.coerce.number().int().min(0).max(10).default(0),
-  ),
-  /**
-   * Which model provider answers AI requests. Optional: when not set, the first provider
-   * below whose settings are filled in is used (OpenRouter, then Ollama, then Anthropic,
-   * then OpenAI-compatible). The list of providers lives in lib/ai/index.ts.
-   */
-  AI_PROVIDER: z.preprocess(
-    (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
-    z.enum(['openrouter', 'ollama', 'anthropic', 'openai_compatible']).optional(),
-  ),
-  /**
-   * OpenRouter API key. OPENROUTER_MODEL is optional; the default (openai/gpt-oss-120b) is
-   * set in lib/ai/openrouter.ts.
-   */
-  OPENROUTER_API_KEY: optionalString,
-  OPENROUTER_MODEL: optionalString,
-  /**
-   * Anthropic API key for AI suggestions. ANTHROPIC_MODEL is optional; the default is set
-   * in lib/ai/anthropic.ts.
-   */
-  ANTHROPIC_API_KEY: optionalString,
-  ANTHROPIC_MODEL: optionalString,
-  /**
-   * A model served by Ollama, e.g. `llama3.1:8b`. No key is needed.
-   * OLLAMA_BASE_URL defaults to http://localhost:11434.
-   */
-  OLLAMA_MODEL: optionalString,
-  OLLAMA_BASE_URL: optionalString.refine((value) => value === undefined || URL.canParse(value), {
-    error: 'must be a valid URL, e.g. http://localhost:11434',
-  }),
-  /**
-   * A model on any server that speaks OpenAI's Chat Completions API (OpenAI, OpenRouter,
-   * Groq, LM Studio, ...). Switched on by OPENAI_MODEL. OPENAI_BASE_URL defaults to
-   * https://api.openai.com/v1; OPENAI_API_KEY may be empty for a local server.
-   */
-  OPENAI_MODEL: optionalString,
-  OPENAI_API_KEY: optionalString,
-  OPENAI_BASE_URL: optionalString.refine((value) => value === undefined || URL.canParse(value), {
-    error: 'must be a valid URL, e.g. https://api.openai.com/v1',
-  }),
-  /** Where this API is reachable from a browser; Google redirects back to it. */
-  API_PUBLIC_URL: optionalString.refine((value) => value === undefined || URL.canParse(value), {
-    error: 'must be a valid URL, e.g. https://api.example.com',
-  }),
-  CONNECTIONS_ENCRYPTION_KEY: z
-    .string()
-    .optional()
-    .transform((value) => value || undefined)
-    .refine((value) => value === undefined || decodeEncryptionKey(value) !== null, {
-      error: 'must be 32 random bytes, base64-encoded',
+    SUPABASE_URL: z.url({ error: 'must be a valid URL, e.g. https://abc123.supabase.co' }),
+    SUPABASE_SERVICE_ROLE_KEY: z.string({ error: 'is required' }).min(1, 'is required'),
+    CORS_ORIGIN: z
+      .string({ error: 'is required' })
+      .min(1, 'is required')
+      .transform((value) =>
+        value
+          .split(',')
+          .map((origin) => origin.trim())
+          .filter(Boolean),
+      ),
+    /**
+     * Encrypts the credentials of connected accounts before they are stored.
+     * Optional until accounts can be connected; an empty value counts as not set.
+     */
+    /**
+     * The OAuth client (Google Cloud > Credentials) used to link Google Ads accounts.
+     * Connecting is switched on when both of these and CONNECTIONS_ENCRYPTION_KEY are set.
+     */
+    GOOGLE_ADS_CLIENT_ID: optionalString,
+    GOOGLE_ADS_CLIENT_SECRET: optionalString,
+    /**
+     * The Shopify app (Dev Dashboard > app > Settings) used to link stores. Connecting
+     * is switched on when both of these and CONNECTIONS_ENCRYPTION_KEY are set.
+     */
+    SHOPIFY_CLIENT_ID: optionalString,
+    SHOPIFY_CLIENT_SECRET: optionalString,
+    /**
+     * How often connected stores are synced automatically, in minutes.
+     * Default 360 (every 6 hours); 0 turns automatic syncing off.
+     */
+    SHOPIFY_SYNC_INTERVAL_MINUTES: z.preprocess(
+      (value) => (value === '' ? undefined : value),
+      z.coerce.number().int().min(0).max(10080).default(360),
+    ),
+    /**
+     * How often the background worker syncs each connected Google Ads account (campaigns and
+     * daily figures), in minutes. Default 360 (every 6 hours); 0 turns it off.
+     */
+    GOOGLE_ADS_SYNC_INTERVAL_MINUTES: z.preprocess(
+      (value) => (value === '' ? undefined : value),
+      z.coerce.number().int().min(0).max(10080).default(360),
+    ),
+    /**
+     * `true`: the API also runs the background worker inside itself, for a host where a
+     * separate worker costs extra (Render's free plan). It then only works while the API is
+     * awake. Default `false`: run the worker on its own (`pnpm dev:worker`, `node dist/worker.js`).
+     */
+    RUN_WORKER_IN_API: z.preprocess(
+      (value) => (value === '' ? undefined : value),
+      z
+        .enum(['true', 'false'])
+        .default('false')
+        .transform((value) => value === 'true'),
+    ),
+    /**
+     * How many proxies sit between visitors and this API (a host's load balancer is one).
+     * Default 0: the API is reached directly, as in development. When it is right, rate
+     * limiting counts each visitor's own address; when it is too low, every visitor shares the
+     * proxy's address and one limit; when it is too high, a visitor can fake their address.
+     */
+    TRUST_PROXY: z.preprocess(
+      (value) => (value === '' ? undefined : value),
+      z.coerce.number().int().min(0).max(10).default(0),
+    ),
+    /**
+     * Which model provider answers AI requests. Optional: when not set, the first provider
+     * below whose settings are filled in is used (OpenRouter, then Ollama, then Anthropic,
+     * then OpenAI-compatible). The list of providers lives in lib/ai/index.ts.
+     */
+    AI_PROVIDER: z.preprocess(
+      (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
+      z.enum(['openrouter', 'ollama', 'anthropic', 'openai_compatible']).optional(),
+    ),
+    /**
+     * OpenRouter API key. OPENROUTER_MODEL is optional; the default (openai/gpt-oss-120b) is
+     * set in lib/ai/openrouter.ts.
+     */
+    OPENROUTER_API_KEY: optionalString,
+    OPENROUTER_MODEL: optionalString,
+    /**
+     * OpenRouter provider routing (lib/ai/openrouter.ts; checked against OpenRouter's
+     * provider-routing docs on 2026-11-28). Every one is optional; an empty value counts as
+     * not set, and a field that is not set is not sent, so OpenRouter's own default applies.
+     * - ORDER: providers to try first, in order, as OpenRouter's slugs (e.g. `deepinfra`).
+     * - ONLY: the only providers allowed. With ORDER too, every ORDER entry must be in ONLY.
+     * - SORT: price | throughput | latency.
+     * - ALLOW_FALLBACKS: true | false. Not set: OpenRouter's default (true).
+     * - DATA_COLLECTION: deny (default) | allow. deny: only providers that do not collect data.
+     * - ZDR: true (default) | false. true: only zero-data-retention endpoints.
+     * The privacy settings are never loosened to make a request succeed: with no eligible
+     * provider the request fails and says so.
+     */
+    OPENROUTER_PROVIDER_ORDER: providerList,
+    OPENROUTER_PROVIDER_ONLY: providerList,
+    OPENROUTER_PROVIDER_SORT: z.preprocess(
+      emptyAsUnset,
+      z
+        .enum(['price', 'throughput', 'latency'], { error: 'must be price, throughput or latency' })
+        .optional(),
+    ),
+    OPENROUTER_ALLOW_FALLBACKS: z.preprocess(emptyAsUnset, strictBoolean.optional()),
+    OPENROUTER_DATA_COLLECTION: z.preprocess(
+      emptyAsUnset,
+      z.enum(['deny', 'allow'], { error: 'must be deny or allow' }).default('deny'),
+    ),
+    OPENROUTER_ZDR: z.preprocess(emptyAsUnset, strictBoolean.default(true)),
+    /**
+     * Anthropic API key for AI suggestions. ANTHROPIC_MODEL is optional; the default is set
+     * in lib/ai/anthropic.ts.
+     */
+    ANTHROPIC_API_KEY: optionalString,
+    ANTHROPIC_MODEL: optionalString,
+    /**
+     * A model served by Ollama, e.g. `llama3.1:8b`. No key is needed.
+     * OLLAMA_BASE_URL defaults to http://localhost:11434.
+     */
+    OLLAMA_MODEL: optionalString,
+    OLLAMA_BASE_URL: optionalString.refine((value) => value === undefined || URL.canParse(value), {
+      error: 'must be a valid URL, e.g. http://localhost:11434',
     }),
-});
+    /**
+     * A model on any server that speaks OpenAI's Chat Completions API (OpenAI, OpenRouter,
+     * Groq, LM Studio, ...). Switched on by OPENAI_MODEL. OPENAI_BASE_URL defaults to
+     * https://api.openai.com/v1; OPENAI_API_KEY may be empty for a local server.
+     */
+    OPENAI_MODEL: optionalString,
+    OPENAI_API_KEY: optionalString,
+    OPENAI_BASE_URL: optionalString.refine((value) => value === undefined || URL.canParse(value), {
+      error: 'must be a valid URL, e.g. https://api.openai.com/v1',
+    }),
+    /** Where this API is reachable from a browser; Google redirects back to it. */
+    API_PUBLIC_URL: optionalString.refine((value) => value === undefined || URL.canParse(value), {
+      error: 'must be a valid URL, e.g. https://api.example.com',
+    }),
+    CONNECTIONS_ENCRYPTION_KEY: z
+      .string()
+      .optional()
+      .transform((value) => value || undefined)
+      .refine((value) => value === undefined || decodeEncryptionKey(value) !== null, {
+        error: 'must be 32 random bytes, base64-encoded',
+      }),
+  })
+  // OpenRouter does not document how `order` and `only` combine, so only the case that
+  // cannot be read two ways is allowed: the preferred order stays inside the allowlist.
+  .superRefine((env, context) => {
+    const only = env.OPENROUTER_PROVIDER_ONLY;
+    const outside = only
+      ? (env.OPENROUTER_PROVIDER_ORDER ?? []).filter((slug) => !only.includes(slug))
+      : [];
+    if (outside.length > 0) {
+      context.addIssue({
+        code: 'custom',
+        path: ['OPENROUTER_PROVIDER_ORDER'],
+        message: `names ${outside.join(', ')}, which is not in OPENROUTER_PROVIDER_ONLY`,
+      });
+    }
+  });
 
 export type Env = z.infer<typeof envSchema>;
 
@@ -131,7 +235,8 @@ export function parseEnv(source: Record<string, string | undefined>): Env {
   if (result.success) return result.data;
 
   const problems = result.error.issues.map((issue) => {
-    const name = issue.path.join('.') || '(root)';
+    // The variable's name, even when the problem is inside it (one entry of a list).
+    const name = issue.path.length > 0 ? String(issue.path[0]) : '(root)';
     const missing = source[name] === undefined || source[name] === '';
     return missing ? `${name} is missing` : `${name} ${issue.message}`;
   });

@@ -50,16 +50,41 @@ type AiEntry = {
   text: string | null;
   skipped: AiSkippedSuggestion[];
   created: number;
+  /** True when the request got no answer; `text` is then the reason. */
+  failed?: boolean;
 };
 
+/** A request that got no answer: shown in the conversation, not only as a passing notice. */
+function FailedExchange({ entry }: { entry: AiEntry }) {
+  return (
+    <li className="space-y-2">
+      <p className="ml-auto w-fit max-w-[88%] rounded-2xl rounded-br-md bg-primary px-3 py-2 text-sm text-primary-foreground">
+        {entry.request ?? 'Review all my campaigns'}
+      </p>
+      <div className="w-fit max-w-[94%] space-y-2 rounded-2xl rounded-bl-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm">
+        <p className="font-medium text-destructive">The AI could not answer this.</p>
+        <p className="whitespace-pre-line">{entry.text}</p>
+        <p className="text-xs text-muted-foreground">
+          Nothing was changed. {formatDateTime(entry.created_at)}
+        </p>
+      </div>
+    </li>
+  );
+}
+
 function Exchange({ entry }: { entry: AiEntry }) {
+  if (entry.failed) return <FailedExchange entry={entry} />;
   return (
     <li className="space-y-2">
       <p className="ml-auto w-fit max-w-[88%] rounded-2xl rounded-br-md bg-primary px-3 py-2 text-sm text-primary-foreground">
         {entry.request ?? 'Review all my campaigns'}
       </p>
       <div className="w-fit max-w-[94%] space-y-2 rounded-2xl rounded-bl-md bg-muted px-3 py-2 text-sm">
-        {entry.text ? <p className="whitespace-pre-line">{entry.text}</p> : null}
+        {entry.text ? (
+          <p className="whitespace-pre-line">{entry.text}</p>
+        ) : entry.skipped.length === 0 && entry.created === 0 ? (
+          <p>The AI gave no answer to this. Nothing was changed.</p>
+        ) : null}
         {entry.skipped.length > 0 ? (
           <ul className="list-disc space-y-1 pl-4 text-muted-foreground">
             {entry.skipped.map((item, index) => (
@@ -96,6 +121,8 @@ function Assistant() {
   /** What was just received, shown until the saved copy of it has been fetched. */
   const [freshReview, setFreshReview] = useState<AiReview | null>(null);
   const [freshExchange, setFreshExchange] = useState<AiExchange | null>(null);
+  /** The last request or review that failed, and why. Kept until the next one is sent. */
+  const [failure, setFailure] = useState<AiEntry | null>(null);
   const thread = useRef<HTMLDivElement>(null);
 
   // Only a definite "no" disables the controls; while unknown, pressing gives the real reason.
@@ -140,6 +167,7 @@ function Assistant() {
           },
         ]
       : []),
+    ...(failure ? [failure] : []),
   ].sort((a, b) => a.created_at.localeCompare(b.created_at));
 
   // Keep the newest message in view, including when older ones arrive after it.
@@ -153,6 +181,7 @@ function Assistant() {
     const text = message.trim();
     if (!text || busy || aiOff) return;
     const listed = waiting.data?.data.map((request) => request.id);
+    setFailure(null);
     ask.mutate(
       { message: text, waiting: listed && listed.length > 0 ? listed : undefined },
       {
@@ -176,12 +205,25 @@ function Assistant() {
           ].filter(Boolean);
           toast.success(parts.length > 0 ? parts.join(', ') : 'The AI answered');
         },
-        onError: (error) => toast.error(errorMessage(error)),
+        onError: (error) => {
+          // The reason stays in the conversation: a notice alone is gone in a few seconds.
+          setFailure({
+            created_at: new Date().toISOString(),
+            model: ai.data?.model ?? 'AI',
+            request: text,
+            text: errorMessage(error),
+            skipped: [],
+            created: 0,
+            failed: true,
+          });
+          toast.error(errorMessage(error));
+        },
       },
     );
   }
 
   function reviewAll() {
+    setFailure(null);
     suggest.mutate(undefined, {
       onSuccess: (result) => {
         setFreshReview({
@@ -198,7 +240,18 @@ function Assistant() {
             : `${count} AI ${count === 1 ? 'suggestion' : 'suggestions'} added for your approval`,
         );
       },
-      onError: (error) => toast.error(errorMessage(error)),
+      onError: (error) => {
+        setFailure({
+          created_at: new Date().toISOString(),
+          model: ai.data?.model ?? 'AI',
+          request: null,
+          text: errorMessage(error),
+          skipped: [],
+          created: 0,
+          failed: true,
+        });
+        toast.error(errorMessage(error));
+      },
     });
   }
 

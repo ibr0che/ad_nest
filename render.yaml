@@ -11,13 +11,15 @@ services:
     dockerContext: .
     # Free (the owner's choice, 2026-11-26). Render stops a free service after 15 idle
     # minutes: the next visitor waits about a minute while it starts, and the automatic
-    # Shopify sync only runs while the API happens to be awake (the Sync button always works).
+    # syncs (the background worker, run inside the API here) only run while it happens to be
+    # awake (the Sync buttons always work).
     # `0.5c-512mb` is the smallest plan that never sleeps ($7 a month when checked).
     plan: free
     # Cannot be changed later. Pick the one nearest the Supabase project:
     # oregon | ohio | virginia | frankfurt | singapore
     region: oregon
-    # One copy only: the rate limit and the Shopify sync timer live inside the process.
+    # One copy only: the rate limit lives inside the process. (The worker would be safe with
+    # several copies: the database gives each job to one of them.)
     numInstances: 1
     healthCheckPath: /api/v1/health
     # Every push to the branch deploys. `checksPass` would wait for CI; `off` is by hand.
@@ -32,6 +34,12 @@ services:
       # Check the logs after the first deploy (docs/DEPLOYMENT.md, "After the first deploy").
       - key: TRUST_PROXY
         value: 1
+      # The background worker runs inside the API: a separate Render worker service is not
+      # free (from 0.5c-512mb, about $7 a month, per render.com/pricing on 2026-11-27).
+      # The owner's choice, 2026-11-27. To move it out: set this to false and add a
+      # 'type: worker' service from the same image with the command 'node dist/worker.js'.
+      - key: RUN_WORKER_IN_API
+        value: 'true'
 
       # Typed into Render when the Blueprint is created; never written in this file.
       - key: SUPABASE_URL

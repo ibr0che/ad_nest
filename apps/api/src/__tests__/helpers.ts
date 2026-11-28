@@ -10,6 +10,7 @@ import type {
   NewAuditLogEntry,
   Organization,
   Profile,
+  SyncRun,
 } from '@adnest/shared';
 import { createApp, type AppDeps } from '../app';
 import { createTokenVerifier } from '../lib/tokenVerifier';
@@ -17,6 +18,12 @@ import {
   EmailAlreadyRegisteredError,
   InviteEmailRateLimitedError,
   InviteEmailRejectedError,
+  type ChangeActionResult,
+  type DailyMetrics,
+  type NewChangeAction,
+  type NewOrder,
+  type NewProductVariant,
+  type Job,
   type NewAiRun,
   type Repositories,
 } from '../repositories/types';
@@ -98,6 +105,35 @@ export function createFakeRepos() {
   const connectionCredentials = new Map<string, string>();
   const products = new Map<string, Product>();
   const aiRuns: NewAiRun[] = [];
+  /** The job queue, with the lock the database keeps. */
+  const jobs: Array<Job & { locked_until: string | null }> = [];
+  /** The time the fake job queue uses to decide what is due; tests move it. */
+  const clock = { now: () => Date.now() };
+  const syncRuns: Array<SyncRun & { id: string; organization_id: string }> = [];
+  /** Daily figures, keyed by `${campaign_id}|${date}`. */
+  const metricsDaily = new Map<
+    string,
+    DailyMetrics & { organization_id: string; synced_at: string }
+  >();
+  /** Every attempt to apply an approved change, as the database keeps them. */
+  const changeActions: Array<
+    NewChangeAction & Partial<Omit<ChangeActionResult, 'status'>> & { id: string; status: string }
+  > = [];
+  /** Variants by external id, and orders by external id (each with its lines). */
+  const productVariants = new Map<
+    string,
+    NewProductVariant & { organization_id: string; synced_at: string }
+  >();
+  /** As the database: a variant goes with its product (on delete cascade). */
+  const dropOrphanVariants = () => {
+    for (const [key, variant] of [...productVariants]) {
+      if (!products.has(variant.product_id)) productVariants.delete(key);
+    }
+  };
+  const orders = new Map<
+    string,
+    NewOrder & { id: string; organization_id: string; synced_at: string }
+  >();
   const inviteCalls: Array<{ email: string; fullName?: string; redirectTo: string }> = [];
   /** Set to make the next invite fail the way the email provider would. */
   const inviteBehaviour: { rateLimited: boolean; rejected: 'invalid' | 'not_authorized' | null } = {
@@ -232,6 +268,10 @@ export function createFakeRepos() {
         campaigns.set(id, updated);
         return updated;
       },
+      listExternalIds: async (organizationId, source) =>
+        [...campaigns.values()]
+          .filter((c) => c.organization_id === organizationId && c.source === source)
+          .map((c) => ({ id: c.id, external_id: c.external_id })),
     },
     approvals: {
       listByOrganization: async (organizationId, { state, ...query }) =>
@@ -356,6 +396,7 @@ export function createFakeRepos() {
             products.delete(product.id);
           }
         }
+        dropOrphanVariants();
       },
       deleteBySource: async (organizationId, source) => {
         for (const product of [...products.values()]) {
@@ -363,7 +404,89 @@ export function createFakeRepos() {
             products.delete(product.id);
           }
         }
+        dropOrphanVariants();
       },
+      listExternalIds: async (organizationId, source) =>
+        [...products.values()]
+          .filter((p) => p.organization_id === organizationId && p.source === source)
+          .map((p) => ({ id: p.id, external_id: p.external_id })),
+    },
+    productVariants: {
+      upsertMany: async (organizationId, rows, syncedAt) => {
+        for (const row of rows) {
+          productVariants.set(`${organizationId}|${row.external_id}`, {
+            ...row,
+            organization_id: organizationId,
+            synced_at: syncedAt,
+          });
+        }
+      },
+      deleteStale: async (organizationId, syncedBefore) => {
+        for (const [key, row] of [...productVariants]) {
+          if (row.organization_id === organizationId && row.synced_at < syncedBefore) {
+            productVariants.delete(key);
+          }
+        }
+      },
+      listWithProducts: async (organizationId) =>
+        [...productVariants.values()]
+          .filter((v) => v.organization_id === organizationId)
+          .map((v) => ({
+            external_id: v.external_id,
+            product_id: v.product_id,
+            product_title: products.get(v.product_id)?.title ?? 'Untitled product',
+            title: v.title,
+            sku: v.sku,
+            unit_cost_micros: v.unit_cost_micros,
+            inventory_tracked: v.inventory_tracked,
+            inventory_quantity: v.inventory_quantity,
+          })),
+    },
+    orders: {
+      latestSourceUpdate: async (organizationId, source) =>
+        [...orders.values()]
+          .filter((o) => o.organization_id === organizationId && o.source === source)
+          .map((o) => o.source_updated_at)
+          .sort()
+          .at(-1) ?? null,
+      upsertMany: async (organizationId, rows, syncedAt) => {
+        for (const row of rows) {
+          const key = `${organizationId}|${row.source}|${row.external_id}`;
+          orders.set(key, {
+            ...row,
+            id: orders.get(key)?.id ?? newId(),
+            organization_id: organizationId,
+            synced_at: syncedAt,
+          });
+        }
+      },
+      deleteBySource: async (organizationId, source) => {
+        for (const [key, row] of [...orders]) {
+          if (row.organization_id === organizationId && row.source === source) orders.delete(key);
+        }
+      },
+      listPlacedSince: async (organizationId, source, placedFrom) =>
+        [...orders.values()]
+          .filter(
+            (o) =>
+              o.organization_id === organizationId &&
+              o.source === source &&
+              o.placed_at >= placedFrom,
+          )
+          .sort((a, b) => a.placed_at.localeCompare(b.placed_at))
+          .map((o) => ({
+            placed_at: o.placed_at,
+            cancelled_at: o.cancelled_at,
+            test: o.test,
+            currency: o.currency,
+            refunded_micros: o.refunded_micros,
+            lines: o.lines.map((line) => ({
+              variant_external_id: line.variant_external_id,
+              quantity: line.quantity,
+              current_quantity: line.current_quantity,
+              discounted_total_micros: line.discounted_total_micros,
+            })),
+          })),
     },
     aiRuns: {
       insert: async (run) => {
@@ -407,6 +530,147 @@ export function createFakeRepos() {
             }
           : null;
       },
+    },
+    jobs: {
+      ensure: async (kind, organizationId, runAt) => {
+        if (jobs.some((j) => j.kind === kind && j.organization_id === organizationId)) return;
+        jobs.push({
+          id: newId(),
+          kind,
+          organization_id: organizationId,
+          run_at: runAt,
+          attempts: 0,
+          locked_by: null,
+          locked_until: null,
+          last_error: null,
+        });
+      },
+      // As claim_jobs: due, unlocked (or the lock has expired), oldest first.
+      claim: async (workerId, limit, lockSeconds) => {
+        const now = clock.now();
+        const due = jobs
+          .filter(
+            (j) =>
+              Date.parse(j.run_at) <= now &&
+              (j.locked_until === null || Date.parse(j.locked_until) < now),
+          )
+          .sort((a, b) => a.run_at.localeCompare(b.run_at))
+          .slice(0, limit);
+        for (const job of due) {
+          job.locked_by = workerId;
+          job.locked_until = new Date(now + lockSeconds * 1000).toISOString();
+          job.attempts += 1;
+        }
+        return due.map(({ locked_until: _locked, ...job }) => ({ ...job }));
+      },
+      release: async (id, workerId, { runAt, error, resetAttempts }) => {
+        const job = jobs.find((j) => j.id === id && j.locked_by === workerId);
+        if (!job) return false;
+        Object.assign(job, {
+          run_at: runAt,
+          last_error: error,
+          locked_by: null,
+          locked_until: null,
+          ...(resetAttempts ? { attempts: 0 } : {}),
+        });
+        return true;
+      },
+      delete: async (id) => {
+        const index = jobs.findIndex((j) => j.id === id);
+        if (index >= 0) jobs.splice(index, 1);
+      },
+    },
+    syncRuns: {
+      start: async (run) => {
+        const id = newId();
+        syncRuns.push({
+          ...run,
+          id,
+          status: 'running',
+          records: null,
+          error: null,
+          finished_at: null,
+        });
+        return id;
+      },
+      finish: async (id, result) => {
+        const run = syncRuns.find((r) => r.id === id);
+        if (run) Object.assign(run, result);
+      },
+      latestByConnections: async (connectionIds) =>
+        connectionIds.flatMap((connectionId) => {
+          const latest = syncRuns
+            .filter((r) => r.connection_id === connectionId)
+            .sort((a, b) => b.started_at.localeCompare(a.started_at))[0];
+          if (!latest) return [];
+          const { id: _id, organization_id: _org, ...run } = latest;
+          return [run];
+        }),
+    },
+    metricsDaily: {
+      hasAny: async (organizationId) =>
+        [...metricsDaily.values()].some((row) => row.organization_id === organizationId),
+      replaceRange: async (organizationId, from, to, rows, syncedAt) => {
+        for (const row of rows) {
+          metricsDaily.set(`${row.campaign_id}|${row.date}`, {
+            ...row,
+            organization_id: organizationId,
+            synced_at: syncedAt,
+          });
+        }
+        for (const [key, row] of [...metricsDaily]) {
+          if (
+            row.organization_id === organizationId &&
+            row.date >= from &&
+            row.date <= to &&
+            row.synced_at < syncedAt
+          ) {
+            metricsDaily.delete(key);
+          }
+        }
+      },
+      listSince: async (organizationId, from) =>
+        [...metricsDaily.values()]
+          .filter((row) => row.organization_id === organizationId && row.date >= from)
+          .sort(
+            (a, b) => a.date.localeCompare(b.date) || a.campaign_id.localeCompare(b.campaign_id),
+          )
+          .map(({ organization_id: _org, synced_at: _at, ...row }) => row),
+    },
+    changeActions: {
+      // As the database: one attempt per request may be running; a stale one is abandoned.
+      begin: async (action, staleBefore) => {
+        for (const running of changeActions) {
+          if (
+            running.approval_request_id === action.approval_request_id &&
+            running.status === 'executing' &&
+            running.started_at < staleBefore
+          ) {
+            Object.assign(running, { status: 'abandoned', finished_at: action.started_at });
+          }
+        }
+        if (
+          changeActions.some(
+            (a) => a.approval_request_id === action.approval_request_id && a.status === 'executing',
+          )
+        ) {
+          return null;
+        }
+        const id = newId();
+        changeActions.push({ ...action, id, status: 'executing' });
+        return id;
+      },
+      finish: async (id, result) => {
+        const action = changeActions.find((a) => a.id === id && a.status === 'executing');
+        if (action) Object.assign(action, result);
+      },
+      hasRunning: async (approvalRequestId, staleBefore) =>
+        changeActions.some(
+          (a) =>
+            a.approval_request_id === approvalRequestId &&
+            a.status === 'executing' &&
+            a.started_at >= staleBefore,
+        ),
     },
     budgets: {
       findByOrganization: async (organizationId) => budgets.get(organizationId) ?? null,
@@ -456,6 +720,13 @@ export function createFakeRepos() {
     connectionCredentials,
     products,
     aiRuns,
+    jobs,
+    clock,
+    syncRuns,
+    metricsDaily,
+    changeActions,
+    productVariants,
+    orders,
     banCalls,
     inviteCalls,
     inviteBehaviour,

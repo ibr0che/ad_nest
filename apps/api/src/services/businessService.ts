@@ -1,0 +1,80 @@
+import type { BusinessSummary } from '@adnest/shared';
+import { requireOrganizationId } from '../lib/orgScope';
+import { summarizeBusiness } from '../metrics/business';
+import type { Repositories } from '../repositories/types';
+import type { AuthUser } from '../types/auth';
+
+/** Days the summary covers, ending today. */
+export const BUSINESS_PERIOD_DAYS = 30;
+const DAY_MS = 24 * 60 * 60 * 1000;
+const isoDate = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+
+/**
+ * The organization's business over the last BUSINESS_PERIOD_DAYS days: store sales, the
+ * cost of the goods sold, Google Ads spend and stock running out. Read only from AdNest's
+ * synced copies, never live from Shopify or Google, so it is quick. Any member may read it.
+ */
+export function createBusinessService(
+  repos: Pick<
+    Repositories,
+    'connections' | 'orders' | 'productVariants' | 'metricsDaily' | 'campaigns' | 'syncRuns'
+  >,
+  { now = Date.now }: { now?: () => number } = {},
+) {
+  return {
+    /** The caller's own organization's summary. */
+    summary(user: AuthUser): Promise<BusinessSummary> {
+      return summaryFor(requireOrganizationId(user));
+    },
+    /**
+     * The summary for an organization code has already resolved from a signed-in person's
+     * profile (the AI, for the owner who asked). Never pass an id from a request.
+     */
+    summaryFor,
+  };
+
+  async function summaryFor(organizationId: string): Promise<BusinessSummary> {
+    const today = now();
+    const period = {
+      from: isoDate(today - (BUSINESS_PERIOD_DAYS - 1) * DAY_MS),
+      to: isoDate(today),
+      days: BUSINESS_PERIOD_DAYS,
+    };
+
+    const [store, googleAds] = await Promise.all([
+      repos.connections.findByProvider(organizationId, 'shopify'),
+      repos.connections.findByProvider(organizationId, 'google_ads'),
+    ]);
+    const hasStore = store?.external_account_id != null;
+
+    const [orders, variants, adSpend] = await Promise.all([
+      hasStore
+        ? repos.orders.listPlacedSince(organizationId, 'shopify', `${period.from}T00:00:00Z`)
+        : Promise.resolve([]),
+      hasStore ? repos.productVariants.listWithProducts(organizationId) : Promise.resolve([]),
+      googleAds ? adSpendFor(organizationId, googleAds.id, period.from) : Promise.resolve(null),
+    ]);
+    return summarizeBusiness({ hasStore, orders, variants, adSpend, period });
+  }
+
+  /**
+   * Google Ads spend over the period from the stored daily figures. A day with no row had
+   * no activity, so an account whose latest sync read its daily figures and found none
+   * spent nothing. Null (unknown) when the latest sync did not succeed, so the figures
+   * may be missing, or when there is no campaign to take the currency from.
+   */
+  async function adSpendFor(organizationId: string, connectionId: string, from: string) {
+    const [latest] = await repos.syncRuns.latestByConnections([connectionId]).catch(() => []);
+    if (latest?.status !== 'succeeded') return null;
+    const [days, campaigns] = await Promise.all([
+      repos.metricsDaily.listSince(organizationId, from),
+      repos.campaigns.listByOrganization(organizationId, { limit: 100, offset: 0 }),
+    ]);
+    // One ad account per organization, so one currency.
+    const currency = campaigns.data.find((c) => c.source === 'google_ads')?.currency;
+    if (!currency) return null;
+    return { micros: days.reduce((total, day) => total + day.cost_micros, 0), currency };
+  }
+}
+
+export type BusinessService = ReturnType<typeof createBusinessService>;

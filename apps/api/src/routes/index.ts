@@ -1,4 +1,5 @@
 import { Router, type RequestHandler } from 'express';
+import type { Logger } from 'pino';
 import { createAdminController } from '../controllers/adminController';
 import { getHealth } from '../controllers/healthController';
 import { createMeController } from '../controllers/meController';
@@ -8,6 +9,7 @@ import { createAdminService } from '../services/adminService';
 import { createAiSuggestionService, type AiSuggestionDeps } from '../services/aiSuggestionService';
 import { createApprovalService } from '../services/approvalService';
 import { createBudgetService } from '../services/budgetService';
+import { createBusinessService } from '../services/businessService';
 import { createCampaignService } from '../services/campaignService';
 import { createConnectionService } from '../services/connectionService';
 import {
@@ -26,6 +28,7 @@ import {
 
 type Deps = {
   repos: Repositories;
+  logger: Logger;
   authenticate: RequestHandler;
   /** Where invitation emails send people, e.g. http://localhost:5173 */
   webOrigin: string;
@@ -37,6 +40,7 @@ type Deps = {
 /** All `/api/v1` routes. Routes only wire middleware to controllers. */
 export function createV1Router({
   repos,
+  logger,
   authenticate,
   webOrigin,
   googleAds,
@@ -48,10 +52,12 @@ export function createV1Router({
   const googleAdsSync = googleAds ? createGoogleAdsSyncService(repos, googleAds) : null;
   const invites = createInviteService(repos, { webOrigin });
   const campaigns = createCampaignService(repos);
+  const business = createBusinessService(repos);
   const approvals = createApprovalService(
     repos,
     googleAdsSync ? { google_ads: googleAdsSync.pushCampaignChange } : {},
     googleAdsSync ? { google_ads: googleAdsSync.pushKeywordChange } : {},
+    { logger },
   );
   const me = createMeController({
     me: createMeService(repos),
@@ -67,14 +73,21 @@ export function createV1Router({
       // recorded in the activity log. It has no way to approve.
       rejectApproval: (actor, approvalId) =>
         approvals.decideApproval(actor, approvalId, { decision: 'reject' }),
+      // Sales, costs, stock and ad spend, worked out by code for the owner's organization.
+      business: business.summaryFor,
     }),
     googleAdsSync,
-    connections: createConnectionService(repos, [
-      ...(googleAdsConnect ? (['google_ads'] as const) : []),
-      ...(shopifyService ? (['shopify'] as const) : []),
-    ]),
+    connections: createConnectionService(
+      repos,
+      [
+        ...(googleAdsConnect ? (['google_ads'] as const) : []),
+        ...(shopifyService ? (['shopify'] as const) : []),
+      ],
+      logger,
+    ),
     shopify: shopifyService,
     products: createProductService(repos),
+    business,
     googleAds: googleAdsConnect,
   });
   const admin = createAdminController(createAdminService(repos), invites, campaigns);
@@ -143,6 +156,7 @@ export function createV1Router({
   router.post('/org/connections/shopify/sync', me.syncShopify);
   router.delete('/org/connections/shopify', me.disconnectShopify);
   router.get('/org/products', me.listProducts);
+  router.get('/org/business', me.getBusiness);
 
   const adminRouter = Router();
   adminRouter.use(requireRole('admin'));

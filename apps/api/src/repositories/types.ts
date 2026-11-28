@@ -16,8 +16,10 @@ import type {
   Profile,
   Role,
   Product,
+  SyncRun,
   UpdateBudgetSettingsInput,
 } from '@adnest/shared';
+import type { OrderFacts, VariantFacts } from '../metrics/business';
 
 export type Page<T> = { data: T[]; total: number };
 
@@ -111,6 +113,11 @@ export interface CampaignRepository {
   /** Removes the source's campaigns that were last synced before `syncedBefore`. */
   deleteStale(organizationId: string, source: string, syncedBefore: string): Promise<void>;
   update(id: string, patch: CampaignPatch): Promise<Campaign>;
+  /** AdNest's id for each of the source's campaigns, with the source's own id. */
+  listExternalIds(
+    organizationId: string,
+    source: string,
+  ): Promise<Array<{ id: string; external_id: string }>>;
 }
 
 export type NewApprovalRequest = Pick<
@@ -200,6 +207,82 @@ export interface ProductRepository {
   /** Removes the source's products that were last synced before `syncedBefore`. */
   deleteStale(organizationId: string, source: string, syncedBefore: string): Promise<void>;
   deleteBySource(organizationId: string, source: string): Promise<void>;
+  /** AdNest's id for each of the source's products, with the source's own id. */
+  listExternalIds(
+    organizationId: string,
+    source: string,
+  ): Promise<Array<{ id: string; external_id: string }>>;
+}
+
+/** A product variant as it arrives from a store. Money in micros. */
+export type NewProductVariant = {
+  product_id: string;
+  external_id: string;
+  title: string;
+  sku: string | null;
+  currency: string | null;
+  price_micros: number | null;
+  /** The store's own cost per item; null when not entered (never guessed). */
+  unit_cost_micros: number | null;
+  inventory_tracked: boolean | null;
+  inventory_quantity: number | null;
+  source_updated_at: string | null;
+};
+
+export interface ProductVariantRepository {
+  /** Adds the variants, or updates the ones already stored, stamping them with `syncedAt`. */
+  upsertMany(
+    organizationId: string,
+    variants: NewProductVariant[],
+    syncedAt: string,
+  ): Promise<void>;
+  /** Removes the organization's variants last synced before `syncedBefore`. */
+  deleteStale(organizationId: string, syncedBefore: string): Promise<void>;
+  /** Every variant of the organization, with its product's title. */
+  listWithProducts(organizationId: string): Promise<VariantFacts[]>;
+}
+
+/** One line of an order. No customer data. */
+export type NewOrderLine = {
+  external_id: string;
+  variant_external_id: string | null;
+  sku: string | null;
+  quantity: number;
+  current_quantity: number;
+  unit_price_micros: number | null;
+  discounted_total_micros: number | null;
+};
+
+/** An order as it arrives from a store, with its lines. No customer data. */
+export type NewOrder = {
+  source: string;
+  external_id: string;
+  name: string;
+  placed_at: string;
+  source_updated_at: string;
+  cancelled_at: string | null;
+  test: boolean;
+  currency: string;
+  financial_status: string | null;
+  subtotal_micros: number | null;
+  total_micros: number;
+  refunded_micros: number;
+  lines_complete: boolean;
+  lines: NewOrderLine[];
+};
+
+export interface OrderRepository {
+  /** When the most recently changed stored order last changed in the store; null if none. */
+  latestSourceUpdate(organizationId: string, source: string): Promise<string | null>;
+  /** Adds or updates the orders; each order's lines are replaced by the ones given. */
+  upsertMany(organizationId: string, orders: NewOrder[], syncedAt: string): Promise<void>;
+  deleteBySource(organizationId: string, source: string): Promise<void>;
+  /** The source's orders placed on or after `placedFrom`, with their lines. */
+  listPlacedSince(
+    organizationId: string,
+    source: string,
+    placedFrom: string,
+  ): Promise<OrderFacts[]>;
 }
 
 export interface BudgetRepository {
@@ -243,6 +326,125 @@ export interface AiRunRepository {
   listRequests(organizationId: string, purpose: string, limit: number): Promise<AiExchange[]>;
 }
 
+export const JOB_KINDS = ['google_ads.sync', 'shopify.sync'] as const;
+export type JobKind = (typeof JOB_KINDS)[number];
+
+/** A row of the worker's queue. The organization comes from here, never from outside. */
+export type Job = {
+  id: string;
+  kind: JobKind;
+  organization_id: string;
+  run_at: string;
+  /** Attempts in a row, including the one that claimed it. */
+  attempts: number;
+  locked_by: string | null;
+  last_error: string | null;
+};
+
+/** The worker's queue. For the worker only; never reachable from a request. */
+export interface JobRepository {
+  /** Adds the job unless the organization already has one of this kind. */
+  ensure(kind: JobKind, organizationId: string, runAt: string): Promise<void>;
+  /** Locks up to `limit` due jobs for this worker for `lockSeconds`. Never the same job twice. */
+  claim(workerId: string, limit: number, lockSeconds: number): Promise<Job[]>;
+  /**
+   * Unlocks a claimed job and sets its next run. Only while `workerId` still holds it:
+   * returns false when the lock had expired and another worker took the job.
+   */
+  release(
+    id: string,
+    workerId: string,
+    outcome: { runAt: string; error: string | null; resetAttempts: boolean },
+  ): Promise<boolean>;
+  delete(id: string): Promise<void>;
+}
+
+export type NewSyncRun = Pick<
+  SyncRun,
+  'connection_id' | 'provider' | 'automatic' | 'started_at'
+> & { organization_id: string };
+
+export interface SyncRunRepository {
+  /** Records that a sync started. Returns its id. */
+  start(run: NewSyncRun): Promise<string>;
+  finish(
+    id: string,
+    result: Pick<SyncRun, 'records' | 'error' | 'finished_at'> & {
+      status: 'succeeded' | 'failed';
+    },
+  ): Promise<void>;
+  /** The most recent run of each of these connections (none for a connection never synced). */
+  latestByConnections(connectionIds: string[]): Promise<SyncRun[]>;
+}
+
+/** One campaign's figures for one day. Money in micros; `date` is yyyy-mm-dd. */
+export type DailyMetrics = {
+  campaign_id: string;
+  date: string;
+  impressions: number;
+  clicks: number;
+  cost_micros: number;
+  conversions: number;
+  conversion_value_micros: number;
+};
+
+export interface MetricsDailyRepository {
+  /** Whether the organization has any daily figures yet. */
+  hasAny(organizationId: string): Promise<boolean>;
+  /**
+   * Makes the stored days from `from` to `to` (inclusive) exactly `rows`: rows are added or
+   * replaced, and any other stored day in the range (Google no longer reports it) is
+   * removed. Safe to repeat.
+   */
+  replaceRange(
+    organizationId: string,
+    from: string,
+    to: string,
+    rows: DailyMetrics[],
+    syncedAt: string,
+  ): Promise<void>;
+  /** Every day from `from` (inclusive) on, for all the organization's campaigns. */
+  listSince(organizationId: string, from: string): Promise<DailyMetrics[]>;
+}
+
+/** An attempt to apply an approved change in an ad platform, as it starts. */
+export type NewChangeAction = {
+  organization_id: string;
+  approval_request_id: string;
+  campaign_id: string | null;
+  kind: string;
+  provider: 'google_ads';
+  executed_by: string;
+  started_at: string;
+};
+
+/** How an attempt ended. `error` is a sentence for the customer. */
+export type ChangeActionResult = {
+  status: 'succeeded' | 'failed';
+  already_applied: boolean | null;
+  verified: boolean;
+  previous_state: Record<string, unknown> | null;
+  request: unknown[] | null;
+  error: string | null;
+  finished_at: string;
+};
+
+/**
+ * The record of every attempt to apply an approved change, and the lock that lets only one
+ * attempt per request run at a time. Rows are never deleted; a finished row never changes.
+ */
+export interface ChangeActionRepository {
+  /**
+   * Records that an attempt is starting, unless one for the same request is still running.
+   * An attempt that started before `staleBefore` and never finished (a crash) is marked
+   * abandoned first. Returns the new attempt's id, or null when another is running.
+   */
+  begin(action: NewChangeAction, staleBefore: string): Promise<string | null>;
+  finish(id: string, result: ChangeActionResult): Promise<void>;
+  /** Whether an attempt for this request started after `staleBefore` and is still running. */
+  hasRunning(approvalRequestId: string, staleBefore: string): Promise<boolean>;
+}
+
 /** Supabase Auth admin operations the API needs. */
 export interface AuthAdmin {
   /** Blocks or restores sign-in and token refresh for a user. */
@@ -266,5 +468,11 @@ export type Repositories = {
   connections: ConnectionRepository;
   products: ProductRepository;
   aiRuns: AiRunRepository;
+  jobs: JobRepository;
+  syncRuns: SyncRunRepository;
+  metricsDaily: MetricsDailyRepository;
+  changeActions: ChangeActionRepository;
+  productVariants: ProductVariantRepository;
+  orders: OrderRepository;
   authAdmin: AuthAdmin;
 };

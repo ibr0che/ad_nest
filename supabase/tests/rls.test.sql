@@ -74,6 +74,130 @@ insert into public.ai_runs (organization_id, purpose, model, status) values
   ('11111111-1111-4111-8111-111111111111', 'suggest_changes', 'model-a', 'succeeded'),
   ('22222222-2222-4222-8222-222222222222', 'suggest_changes', 'model-b', 'succeeded');
 
+insert into public.product_variants (organization_id, product_id, external_id, title, sku, synced_at)
+  select organization_id, id, external_id || '/v', 'Default', 'SKU-' || title, now()
+    from public.products;
+
+insert into public.orders
+  (id, organization_id, source, external_id, name, placed_at, source_updated_at, currency,
+   total_micros, synced_at) values
+  ('aaaa7777-0000-4000-8000-000000000001', '11111111-1111-4111-8111-111111111111', 'shopify',
+   'gid://shopify/Order/1', '#1001', now(), now(), 'USD', 10000000, now()),
+  ('bbbb7777-0000-4000-8000-000000000001', '22222222-2222-4222-8222-222222222222', 'shopify',
+   'gid://shopify/Order/1', '#2001', now(), now(), 'USD', 20000000, now());
+
+insert into public.order_lines
+  (order_id, organization_id, external_id, quantity, current_quantity) values
+  ('aaaa7777-0000-4000-8000-000000000001', '11111111-1111-4111-8111-111111111111', 'line-a', 1, 1),
+  ('bbbb7777-0000-4000-8000-000000000001', '22222222-2222-4222-8222-222222222222', 'line-b', 2, 2);
+
+select throws_ok(
+  $$ insert into public.product_variants (organization_id, product_id, external_id, title, unit_cost_micros, synced_at)
+      select organization_id, id, 'negative-cost', 'X', -1, now() from public.products limit 1 $$,
+  '23514',
+  null,
+  'a unit cost cannot be negative'
+);
+
+insert into public.jobs (organization_id, kind) values
+  ('11111111-1111-4111-8111-111111111111', 'google_ads.sync'),
+  ('22222222-2222-4222-8222-222222222222', 'google_ads.sync');
+
+insert into public.sync_runs (organization_id, connection_id, provider, automatic, status, finished_at)
+  select organization_id, id, provider, true, 'succeeded', now() from public.connections;
+
+insert into public.metrics_daily (organization_id, campaign_id, date, clicks, synced_at) values
+  ('11111111-1111-4111-8111-111111111111', 'aaaa1111-0000-4000-8000-000000000001', '2026-11-20', 11, now()),
+  ('22222222-2222-4222-8222-222222222222', 'bbbb2222-0000-4000-8000-000000000001', '2026-11-20', 22, now());
+
+insert into public.change_actions
+  (id, organization_id, approval_request_id, kind, provider, status, finished_at) values
+  ('aaaa9999-0000-4000-8000-000000000001', '11111111-1111-4111-8111-111111111111',
+   'aaaa9999-0000-4000-8000-0000000000a1', 'campaign.set_status', 'google_ads', 'succeeded', now()),
+  ('bbbb9999-0000-4000-8000-000000000001', '22222222-2222-4222-8222-222222222222',
+   'bbbb9999-0000-4000-8000-0000000000b1', 'campaign.set_status', 'google_ads', 'succeeded', now());
+
+insert into public.change_actions (organization_id, approval_request_id, kind, provider) values
+  ('11111111-1111-4111-8111-111111111111', 'aaaa9999-0000-4000-8000-0000000000a2',
+   'campaign.set_status', 'google_ads');
+
+select throws_ok(
+  $$ insert into public.change_actions (organization_id, approval_request_id, kind, provider)
+      values ('11111111-1111-4111-8111-111111111111', 'aaaa9999-0000-4000-8000-0000000000a2',
+              'campaign.set_status', 'google_ads') $$,
+  '23505',
+  null,
+  'only one attempt per request can be running'
+);
+
+select lives_ok(
+  $$ update public.change_actions set status = 'succeeded', verified = true, finished_at = now()
+      where approval_request_id = 'aaaa9999-0000-4000-8000-0000000000a2' $$,
+  'a running attempt can be finished'
+);
+
+select throws_ok(
+  $$ update public.change_actions set error = 'rewritten'
+      where id = 'aaaa9999-0000-4000-8000-000000000001' $$,
+  '42501',
+  null,
+  'a finished attempt cannot change'
+);
+
+select throws_ok(
+  $$ delete from public.change_actions where id = 'aaaa9999-0000-4000-8000-000000000001' $$,
+  '42501',
+  null,
+  'attempts are never deleted'
+);
+
+select throws_ok(
+  $$ insert into public.change_actions
+      (organization_id, approval_request_id, kind, provider, status, verified, finished_at)
+      values ('11111111-1111-4111-8111-111111111111', 'aaaa9999-0000-4000-8000-0000000000a3',
+              'campaign.set_status', 'google_ads', 'failed', true, now()) $$,
+  '23514',
+  null,
+  'only a successful attempt can be verified'
+);
+
+select is(
+  (select count(*)::int from public.claim_jobs('worker-1', 10, 60)),
+  2,
+  'a worker claims every due job'
+);
+
+select is(
+  (select count(*)::int from public.claim_jobs('worker-2', 10, 60)),
+  0,
+  'a second worker gets nothing while the jobs are locked'
+);
+
+select throws_ok(
+  $$ insert into public.jobs (organization_id, kind)
+      values ('11111111-1111-4111-8111-111111111111', 'google_ads.sync') $$,
+  '23505',
+  null,
+  'an organization has one job of each kind'
+);
+
+select throws_ok(
+  $$ insert into public.sync_runs (organization_id, connection_id, provider, automatic, status)
+      select organization_id, id, provider, false, 'failed' from public.connections limit 1 $$,
+  '23514',
+  null,
+  'a finished sync run has a finish time'
+);
+
+select throws_ok(
+  $$ insert into public.metrics_daily (organization_id, campaign_id, date, synced_at)
+      values ('11111111-1111-4111-8111-111111111111', 'aaaa1111-0000-4000-8000-000000000001',
+              '2026-11-20', now()) $$,
+  '23505',
+  null,
+  'a campaign has one row per day'
+);
+
 select throws_ok(
   $$ insert into public.approval_requests
       (organization_id, campaign_name, kind, proposed, previous, source)
@@ -453,6 +577,85 @@ select throws_ok(
   'customers cannot record AI runs directly'
 );
 
+select results_eq(
+  $$ select organization_id from public.sync_runs $$,
+  $$ values ('11111111-1111-4111-8111-111111111111'::uuid) $$,
+  'customer A sees only their own organization''s sync runs'
+);
+
+select results_eq(
+  $$ select organization_id from public.change_actions group by organization_id $$,
+  $$ values ('11111111-1111-4111-8111-111111111111'::uuid) $$,
+  'customer A sees only their own organization''s change attempts'
+);
+
+select throws_ok(
+  $$ insert into public.change_actions (organization_id, approval_request_id, kind, provider)
+      values ('11111111-1111-4111-8111-111111111111', 'aaaa9999-0000-4000-8000-0000000000a9',
+              'campaign.set_status', 'google_ads') $$,
+  '42501',
+  null,
+  'customers cannot record change attempts directly'
+);
+
+select results_eq(
+  $$ select sku from public.product_variants $$,
+  $$ values ('SKU-Product A') $$,
+  'customer A sees only their own organization''s variants'
+);
+
+select results_eq(
+  $$ select name from public.orders $$,
+  $$ values ('#1001') $$,
+  'customer A sees only their own organization''s orders'
+);
+
+select results_eq(
+  $$ select external_id from public.order_lines $$,
+  $$ values ('line-a') $$,
+  'customer A sees only their own organization''s order lines'
+);
+
+select throws_ok(
+  $$ insert into public.orders
+      (organization_id, source, external_id, name, placed_at, source_updated_at, currency,
+       total_micros, synced_at)
+      values ('11111111-1111-4111-8111-111111111111', 'shopify', 'forged', '#9', now(), now(),
+              'USD', 1, now()) $$,
+  '42501',
+  null,
+  'customers cannot write orders directly'
+);
+
+select results_eq(
+  $$ select clicks from public.metrics_daily $$,
+  $$ values (11::bigint) $$,
+  'customer A sees only their own organization''s daily figures'
+);
+
+select throws_ok(
+  $$ insert into public.metrics_daily (organization_id, campaign_id, date, synced_at)
+      values ('11111111-1111-4111-8111-111111111111', 'aaaa1111-0000-4000-8000-000000000001',
+              '2026-11-21', now()) $$,
+  '42501',
+  null,
+  'customers cannot write daily figures directly'
+);
+
+select throws_ok(
+  $$ select 1 from public.jobs $$,
+  '42501',
+  null,
+  'customers cannot read the job queue'
+);
+
+select throws_ok(
+  $$ select * from public.claim_jobs('intruder', 10, 60) $$,
+  '42501',
+  null,
+  'customers cannot claim jobs'
+);
+
 select lives_ok(
   $$ select last_synced_at, pending_account_ids from public.connections $$,
   'customers can read when their connection last synced'
@@ -682,6 +885,55 @@ select throws_ok(
   '42501',
   null,
   'anonymous visitors cannot read AI runs'
+);
+
+select throws_ok(
+  $$ select 1 from public.sync_runs $$,
+  '42501',
+  null,
+  'anonymous visitors cannot read sync runs'
+);
+
+select throws_ok(
+  $$ select 1 from public.metrics_daily $$,
+  '42501',
+  null,
+  'anonymous visitors cannot read daily figures'
+);
+
+select throws_ok(
+  $$ select 1 from public.jobs $$,
+  '42501',
+  null,
+  'anonymous visitors cannot read the job queue'
+);
+
+select throws_ok(
+  $$ select 1 from public.change_actions $$,
+  '42501',
+  null,
+  'anonymous visitors cannot read change attempts'
+);
+
+select throws_ok(
+  $$ select 1 from public.orders $$,
+  '42501',
+  null,
+  'anonymous visitors cannot read orders'
+);
+
+select throws_ok(
+  $$ select 1 from public.order_lines $$,
+  '42501',
+  null,
+  'anonymous visitors cannot read order lines'
+);
+
+select throws_ok(
+  $$ select 1 from public.product_variants $$,
+  '42501',
+  null,
+  'anonymous visitors cannot read variants'
 );
 
 reset role;

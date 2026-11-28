@@ -229,7 +229,7 @@ describe('POST /org/approvals/suggest', () => {
     );
   });
 
-  it('shows how spending is pacing against the monthly budget when one is set', async () => {
+  it('is not shown the leftover daily cap and monthly budget (owner’s decision, 2026-11-28)', async () => {
     ctx.budgets.set(ORG_A.id, {
       organization_id: ORG_A.id,
       currency: 'USD',
@@ -242,9 +242,8 @@ describe('POST /org/approvals/suggest', () => {
     await suggest();
     const { account } = shownData();
 
-    expect(account.monthly_budget).toBe(5000);
-    expect(account.daily_cap).toBe(200);
-    expect(account.projected_share_of_monthly_budget_pct).toBeCloseTo(80.3, 1);
+    expect(account.monthly_budget).toBeNull();
+    expect(account.daily_cap).toBeNull();
   });
 
   it('tells the model what the owner did with its earlier suggestions', async () => {
@@ -461,88 +460,26 @@ describe('POST /org/approvals/suggest', () => {
       ]);
     });
 
-    it('cannot push total daily budgets past the daily cap', async () => {
-      // Enabled campaigns already add up to $170 a day.
-      ctx.budgets.set(ORG_A.id, {
-        organization_id: ORG_A.id,
-        currency: 'USD',
-        monthly_budget_micros: null,
-        daily_cap_micros: 180_000_000,
-        alert_thresholds: [],
-        updated_by: CUSTOMER_A.id,
-        updated_at: '2026-06-01T00:00:00.000Z',
-      });
-      answerWith(
-        proposal({ daily_budget: 58 }), // +8 → 178, fits
-        proposal({ campaign_id: summer.id, daily_budget: 125 }), // +5 → 183, does not
-        proposal({ campaign_id: paused.id, action: 'resume', daily_budget: null }), // +30, does not
-      );
-      const res = await suggest();
-
-      expect(res.body.created.map((r: { campaign_id: string }) => r.campaign_id)).toEqual([
-        brand.id,
-      ]);
-      expect(res.body.skipped).toEqual([
-        {
-          campaign_name: 'Summer sale',
-          why: 'it would take total daily budgets past the daily cap',
-        },
-        {
-          campaign_name: 'Returning customers',
-          why: 'it would take total daily budgets past the daily cap',
-        },
-      ]);
-    });
-
-    it('counts increases that are already waiting for a decision against the cap', async () => {
-      ctx.budgets.set(ORG_A.id, {
-        organization_id: ORG_A.id,
-        currency: 'USD',
-        monthly_budget_micros: null,
-        daily_cap_micros: 180_000_000,
-        alert_thresholds: [],
-        updated_by: CUSTOMER_A.id,
-        updated_at: '2026-06-01T00:00:00.000Z',
-      });
-      // A person has already asked for Summer sale to go from $120 to $128: $178 committed.
-      await post(MEMBER_A.id, '/org/approvals', {
-        kind: 'campaign.set_daily_budget',
-        campaign_id: summer.id,
-        daily_budget_micros: 128_000_000,
-      });
-      answerWith(proposal({ daily_budget: 55 }));
-      const res = await suggest();
-
-      expect(res.body.created).toEqual([]);
-      expect(res.body.skipped[0].why).toBe('it would take total daily budgets past the daily cap');
-    });
-
-    it('cannot push projected monthly spend past the monthly budget, but may still cut', async () => {
-      // $170 a day is about $5,168 a month, already over a $5,000 budget.
+    it('is no longer limited by a saved daily cap or monthly budget', async () => {
+      // Enabled campaigns add up to $170 a day; the saved cap of $180 used to block two of these.
       ctx.budgets.set(ORG_A.id, {
         organization_id: ORG_A.id,
         currency: 'USD',
         monthly_budget_micros: 5_000_000_000,
-        daily_cap_micros: null,
+        daily_cap_micros: 180_000_000,
         alert_thresholds: [],
         updated_by: CUSTOMER_A.id,
         updated_at: '2026-06-01T00:00:00.000Z',
       });
       answerWith(
-        proposal({ daily_budget: 51 }),
-        proposal({ campaign_id: summer.id, daily_budget: 100 }),
+        proposal({ daily_budget: 58 }),
+        proposal({ campaign_id: summer.id, daily_budget: 125 }),
+        proposal({ campaign_id: paused.id, action: 'resume', daily_budget: null }),
       );
       const res = await suggest();
 
-      expect(res.body.skipped).toEqual([
-        {
-          campaign_name: 'Brand search',
-          why: 'it would take projected monthly spend past the monthly budget',
-        },
-      ]);
-      expect(res.body.created.map((r: { proposed: unknown }) => r.proposed)).toEqual([
-        { daily_budget_micros: 100_000_000 },
-      ]);
+      expect(res.body.skipped).toEqual([]);
+      expect(res.body.created).toHaveLength(3);
     });
 
     it('takes at most ten suggestions from one run', async () => {
@@ -589,12 +526,34 @@ describe('POST /org/approvals/suggest', () => {
   });
 
   describe('when the model fails', () => {
-    it('says nothing about which model is used or what went wrong inside it', async () => {
-      generate.mockRejectedValue(new AiError('unavailable', 'Model server error 402'));
+    it('says what it means for the owner, then what actually went wrong', async () => {
+      generate.mockRejectedValue(
+        new AiError('unavailable', 'Model server error 402: Insufficient credits on key sk-abc'),
+      );
       const res = await suggest();
       expect(res.status).toBe(409);
+      // The kind of failure, in our words; never what the service itself wrote.
       expect(res.body.error.message).toBe(
-        'The AI could not be reached. Nothing was changed. Try again in a little while.',
+        'The AI could not be reached. Nothing was changed. Try again in a little while. What went wrong: the AI service answered with error 402.',
+      );
+    });
+
+    it.each([
+      [
+        'Ollama could not be reached at http://localhost:11434/api/chat. Is it running?',
+        'the AI server is not running or cannot be reached.',
+      ],
+      ['Ollama did not answer within 300s', 'it did not answer within 300 seconds.'],
+      // What a hosted service reports inside a reply that arrived with status 200.
+      [
+        'Model server error: Provider returned error for openai/gpt-oss-120b',
+        'the AI service reported an error while answering.',
+      ],
+    ])('never shows the server’s address or name: %s', async (detail, said) => {
+      generate.mockRejectedValue(new AiError('unavailable', detail));
+      const res = await suggest();
+      expect(res.body.error.message).toBe(
+        `The AI could not be reached. Nothing was changed. Try again in a little while. What went wrong: ${said}`,
       );
     });
 
@@ -605,12 +564,12 @@ describe('POST /org/approvals/suggest', () => {
       ['not_authorized', 409, /rejected this server/],
       ['rate_limited', 429, /busy/],
     ] as const)('reports "%s" and changes nothing', async (failure, status, message) => {
-      generate.mockRejectedValue(new AiError(failure, 'details for the log'));
+      generate.mockRejectedValue(new AiError(failure, 'the provider said so'));
       const res = await suggest();
 
       expect(res.status).toBe(status);
       expect(res.body.error.message).toMatch(message);
-      expect(res.body.error.message).not.toContain('details for the log');
+      expect(res.body.error.message).not.toContain('the provider said so');
       expect(ctx.approvals.size).toBe(0);
       expect(ctx.auditEntries).toEqual([]);
       expect(ctx.aiRuns).toEqual([

@@ -11,11 +11,15 @@ import type {
   Organization,
   PaginationQuery,
   Profile,
+  SyncRun,
 } from '@adnest/shared';
+import type { OrderFacts, VariantFacts } from '../metrics/business';
 import {
   EmailAlreadyRegisteredError,
   InviteEmailRateLimitedError,
   InviteEmailRejectedError,
+  type DailyMetrics,
+  type Job,
   type Page,
   type Repositories,
 } from './types';
@@ -38,6 +42,12 @@ const PRODUCT_COLUMNS =
   'id, organization_id, source, external_id, title, status, currency, price_micros, total_inventory, source_updated_at, synced_at, created_at';
 /** Rows per write, so one large catalogue does not become one enormous request. */
 const WRITE_CHUNK = 500;
+/** Rows per read when reading everything: Supabase answers at most 1,000 rows a request. */
+const READ_PAGE = 1000;
+const SYNC_RUN_COLUMNS =
+  'connection_id, provider, automatic, status, records, error, started_at, finished_at';
+const METRICS_COLUMNS =
+  'campaign_id, date, impressions, clicks, cost_micros, conversions, conversion_value_micros';
 
 /** ~100 years: Supabase has no "forever" ban, so use a duration that is effectively permanent. */
 const BAN_FOREVER = '876000h';
@@ -213,6 +223,21 @@ export function createSupabaseRepositories(db: SupabaseClient): Repositories {
         if (error) fail('campaigns.update', error);
         return data as Campaign;
       },
+      async listExternalIds(organizationId, source) {
+        const rows: Array<{ id: string; external_id: string }> = [];
+        for (let offset = 0; ; offset += READ_PAGE) {
+          const { data, error } = await db
+            .from('campaigns')
+            .select('id, external_id')
+            .eq('organization_id', organizationId)
+            .eq('source', source)
+            .order('id', { ascending: true })
+            .range(offset, offset + READ_PAGE - 1);
+          if (error) fail('campaigns.listExternalIds', error);
+          rows.push(...((data ?? []) as typeof rows));
+          if ((data ?? []).length < READ_PAGE) return rows;
+        }
+      },
     },
     approvals: {
       async listByOrganization(organizationId, { limit, offset, state }) {
@@ -384,6 +409,173 @@ export function createSupabaseRepositories(db: SupabaseClient): Repositories {
           .eq('source', source);
         if (error) fail('products.deleteBySource', error);
       },
+      async listExternalIds(organizationId, source) {
+        const rows: Array<{ id: string; external_id: string }> = [];
+        for (let offset = 0; ; offset += READ_PAGE) {
+          const { data, error } = await db
+            .from('products')
+            .select('id, external_id')
+            .eq('organization_id', organizationId)
+            .eq('source', source)
+            .order('id', { ascending: true })
+            .range(offset, offset + READ_PAGE - 1);
+          if (error) fail('products.listExternalIds', error);
+          rows.push(...((data ?? []) as typeof rows));
+          if ((data ?? []).length < READ_PAGE) return rows;
+        }
+      },
+    },
+    productVariants: {
+      async upsertMany(organizationId, variants, syncedAt) {
+        for (let start = 0; start < variants.length; start += WRITE_CHUNK) {
+          const { error } = await db.from('product_variants').upsert(
+            variants.slice(start, start + WRITE_CHUNK).map((variant) => ({
+              ...variant,
+              organization_id: organizationId,
+              synced_at: syncedAt,
+            })),
+            { onConflict: 'organization_id,external_id' },
+          );
+          if (error) fail('product_variants.upsertMany', error);
+        }
+      },
+      async deleteStale(organizationId, syncedBefore) {
+        const { error } = await db
+          .from('product_variants')
+          .delete()
+          .eq('organization_id', organizationId)
+          .lt('synced_at', syncedBefore);
+        if (error) fail('product_variants.deleteStale', error);
+      },
+      async listWithProducts(organizationId) {
+        type Row = Omit<VariantFacts, 'product_title'> & { products: { title: string } | null };
+        const rows: VariantFacts[] = [];
+        for (let offset = 0; ; offset += READ_PAGE) {
+          const { data, error } = await db
+            .from('product_variants')
+            .select(
+              'external_id, product_id, title, sku, unit_cost_micros, inventory_tracked, inventory_quantity, products(title)',
+            )
+            .eq('organization_id', organizationId)
+            .order('id', { ascending: true })
+            .range(offset, offset + READ_PAGE - 1);
+          if (error) fail('product_variants.listWithProducts', error);
+          for (const { products, ...variant } of (data ?? []) as unknown as Row[]) {
+            rows.push({
+              ...variant,
+              // bigint columns can arrive as text.
+              unit_cost_micros:
+                variant.unit_cost_micros === null ? null : Number(variant.unit_cost_micros),
+              product_title: products?.title ?? 'Untitled product',
+            });
+          }
+          if ((data ?? []).length < READ_PAGE) return rows;
+        }
+      },
+    },
+    orders: {
+      async latestSourceUpdate(organizationId, source) {
+        const { data, error } = await db
+          .from('orders')
+          .select('source_updated_at')
+          .eq('organization_id', organizationId)
+          .eq('source', source)
+          .order('source_updated_at', { ascending: false })
+          .limit(1)
+          .maybeSingle();
+        if (error) fail('orders.latestSourceUpdate', error);
+        return (data as { source_updated_at: string } | null)?.source_updated_at ?? null;
+      },
+      async upsertMany(organizationId, orders, syncedAt) {
+        for (let start = 0; start < orders.length; start += WRITE_CHUNK) {
+          const chunk = orders.slice(start, start + WRITE_CHUNK);
+          const { data, error } = await db
+            .from('orders')
+            .upsert(
+              chunk.map(({ lines: _lines, ...order }) => ({
+                ...order,
+                organization_id: organizationId,
+                synced_at: syncedAt,
+              })),
+              { onConflict: 'organization_id,source,external_id' },
+            )
+            .select('id, external_id');
+          if (error) fail('orders.upsertMany', error);
+          const ids = new Map(
+            ((data ?? []) as Array<{ id: string; external_id: string }>).map((row) => [
+              row.external_id,
+              row.id,
+            ]),
+          );
+          // An order's lines change (refunds, edits): replace them as a whole.
+          const orderIds = [...ids.values()];
+          if (orderIds.length > 0) {
+            const { error: deleteError } = await db
+              .from('order_lines')
+              .delete()
+              .in('order_id', orderIds);
+            if (deleteError) fail('orders.upsertMany', deleteError);
+          }
+          const lines = chunk.flatMap((order) => {
+            const orderId = ids.get(order.external_id);
+            return orderId
+              ? order.lines.map((line) => ({
+                  ...line,
+                  order_id: orderId,
+                  organization_id: organizationId,
+                }))
+              : [];
+          });
+          for (let at = 0; at < lines.length; at += WRITE_CHUNK) {
+            const { error: lineError } = await db
+              .from('order_lines')
+              .insert(lines.slice(at, at + WRITE_CHUNK));
+            if (lineError) fail('orders.upsertMany', lineError);
+          }
+        }
+      },
+      async deleteBySource(organizationId, source) {
+        const { error } = await db
+          .from('orders')
+          .delete()
+          .eq('organization_id', organizationId)
+          .eq('source', source);
+        if (error) fail('orders.deleteBySource', error);
+      },
+      async listPlacedSince(organizationId, source, placedFrom) {
+        type Row = Omit<OrderFacts, 'lines'> & { order_lines: OrderFacts['lines'] };
+        const rows: OrderFacts[] = [];
+        // Fewer orders per page than READ_PAGE: each brings its lines along.
+        const pageSize = 200;
+        for (let offset = 0; ; offset += pageSize) {
+          const { data, error } = await db
+            .from('orders')
+            .select(
+              'placed_at, cancelled_at, test, currency, refunded_micros, order_lines(variant_external_id, quantity, current_quantity, discounted_total_micros)',
+            )
+            .eq('organization_id', organizationId)
+            .eq('source', source)
+            .gte('placed_at', placedFrom)
+            .order('placed_at', { ascending: true })
+            .order('id', { ascending: true })
+            .range(offset, offset + pageSize - 1);
+          if (error) fail('orders.listPlacedSince', error);
+          for (const { order_lines, ...order } of (data ?? []) as unknown as Row[]) {
+            rows.push({
+              ...order,
+              refunded_micros: Number(order.refunded_micros),
+              lines: (order_lines ?? []).map((line) => ({
+                ...line,
+                discounted_total_micros:
+                  line.discounted_total_micros === null
+                    ? null
+                    : Number(line.discounted_total_micros),
+              })),
+            });
+          }
+          if ((data ?? []).length < pageSize) return rows;
+        }
+      },
     },
     aiRuns: {
       async insert(run) {
@@ -443,6 +635,195 @@ export function createSupabaseRepositories(db: SupabaseClient): Repositories {
           .single();
         if (error) fail('budget_settings.upsert', error);
         return data as BudgetSettings;
+      },
+    },
+    jobs: {
+      async ensure(kind, organizationId, runAt) {
+        const { error } = await db
+          .from('jobs')
+          .upsert(
+            { kind, organization_id: organizationId, run_at: runAt },
+            { onConflict: 'kind,organization_id', ignoreDuplicates: true },
+          );
+        if (error) fail('jobs.ensure', error);
+      },
+      async claim(workerId, limit, lockSeconds) {
+        const { data, error } = await db.rpc('claim_jobs', {
+          p_worker: workerId,
+          p_limit: limit,
+          p_lock_seconds: lockSeconds,
+        });
+        if (error) fail('jobs.claim', error);
+        return ((data ?? []) as Job[]).map((job) => ({
+          id: job.id,
+          kind: job.kind,
+          organization_id: job.organization_id,
+          run_at: job.run_at,
+          attempts: job.attempts,
+          locked_by: job.locked_by,
+          last_error: job.last_error,
+        }));
+      },
+      async release(id, workerId, { runAt, error: lastError, resetAttempts }) {
+        const { data, error } = await db
+          .from('jobs')
+          .update({
+            run_at: runAt,
+            last_error: lastError,
+            locked_until: null,
+            locked_by: null,
+            ...(resetAttempts ? { attempts: 0 } : {}),
+            updated_at: new Date().toISOString(),
+          })
+          .eq('id', id)
+          .eq('locked_by', workerId)
+          .select('id');
+        if (error) fail('jobs.release', error);
+        return (data ?? []).length > 0;
+      },
+      async delete(id) {
+        const { error } = await db.from('jobs').delete().eq('id', id);
+        if (error) fail('jobs.delete', error);
+      },
+    },
+    syncRuns: {
+      async start(run) {
+        const { data, error } = await db
+          .from('sync_runs')
+          .insert({ ...run, status: 'running' })
+          .select('id')
+          .single();
+        if (error) fail('sync_runs.start', error);
+        return (data as { id: string }).id;
+      },
+      async finish(id, result) {
+        const { error } = await db.from('sync_runs').update(result).eq('id', id);
+        if (error) fail('sync_runs.finish', error);
+      },
+      async latestByConnections(connectionIds) {
+        if (connectionIds.length === 0) return [];
+        // One request per connection, each reading one row through the index; an
+        // organization has at most one connection per provider.
+        const runs = await Promise.all(
+          connectionIds.map(async (connectionId) => {
+            const { data, error } = await db
+              .from('sync_runs')
+              .select(SYNC_RUN_COLUMNS)
+              .eq('connection_id', connectionId)
+              .order('started_at', { ascending: false })
+              .limit(1)
+              .maybeSingle();
+            if (error) fail('sync_runs.latestByConnections', error);
+            return (data as SyncRun | null) ?? null;
+          }),
+        );
+        return runs.filter((run): run is SyncRun => run !== null);
+      },
+    },
+    metricsDaily: {
+      async hasAny(organizationId) {
+        const { data, error } = await db
+          .from('metrics_daily')
+          .select('campaign_id')
+          .eq('organization_id', organizationId)
+          .limit(1);
+        if (error) fail('metrics_daily.hasAny', error);
+        return (data ?? []).length > 0;
+      },
+      async replaceRange(organizationId, from, to, rows, syncedAt) {
+        for (let start = 0; start < rows.length; start += WRITE_CHUNK) {
+          const { error } = await db.from('metrics_daily').upsert(
+            rows.slice(start, start + WRITE_CHUNK).map((row) => ({
+              ...row,
+              organization_id: organizationId,
+              synced_at: syncedAt,
+            })),
+            { onConflict: 'campaign_id,date' },
+          );
+          if (error) fail('metrics_daily.replaceRange', error);
+        }
+        // Days in the range that this sync did not write: Google no longer reports them.
+        const { error } = await db
+          .from('metrics_daily')
+          .delete()
+          .eq('organization_id', organizationId)
+          .gte('date', from)
+          .lte('date', to)
+          .lt('synced_at', syncedAt);
+        if (error) fail('metrics_daily.replaceRange', error);
+      },
+      async listSince(organizationId, from) {
+        const rows: DailyMetrics[] = [];
+        for (let offset = 0; ; offset += READ_PAGE) {
+          const { data, error } = await db
+            .from('metrics_daily')
+            .select(METRICS_COLUMNS)
+            .eq('organization_id', organizationId)
+            .gte('date', from)
+            .order('date', { ascending: true })
+            .order('campaign_id', { ascending: true })
+            .range(offset, offset + READ_PAGE - 1);
+          if (error) fail('metrics_daily.listSince', error);
+          for (const row of (data ?? []) as DailyMetrics[]) {
+            // Postgres numeric and bigint can arrive as text.
+            rows.push({
+              campaign_id: row.campaign_id,
+              date: row.date,
+              impressions: Number(row.impressions),
+              clicks: Number(row.clicks),
+              cost_micros: Number(row.cost_micros),
+              conversions: Number(row.conversions),
+              conversion_value_micros: Number(row.conversion_value_micros),
+            });
+          }
+          if ((data ?? []).length < READ_PAGE) return rows;
+        }
+      },
+    },
+    changeActions: {
+      async begin(action, staleBefore) {
+        // An attempt that never finished (the process stopped mid-way): its outcome is
+        // unknown, which the next attempt finds out by reading the platform first.
+        const { error: staleError } = await db
+          .from('change_actions')
+          .update({
+            status: 'abandoned',
+            finished_at: action.started_at,
+            error: 'This attempt stopped before it finished; a later attempt took over.',
+          })
+          .eq('approval_request_id', action.approval_request_id)
+          .eq('status', 'executing')
+          .lt('started_at', staleBefore);
+        if (staleError) fail('change_actions.begin', staleError);
+
+        const { data, error } = await db
+          .from('change_actions')
+          .insert({ ...action, status: 'executing' })
+          .select('id')
+          .single();
+        // 23505: the one-in-flight index refused it: another attempt is running.
+        if (error?.code === '23505') return null;
+        if (error) fail('change_actions.begin', error);
+        return (data as { id: string }).id;
+      },
+      async finish(id, result) {
+        const { error } = await db
+          .from('change_actions')
+          .update(result)
+          .eq('id', id)
+          .eq('status', 'executing');
+        if (error) fail('change_actions.finish', error);
+      },
+      async hasRunning(approvalRequestId, staleBefore) {
+        const { data, error } = await db
+          .from('change_actions')
+          .select('id')
+          .eq('approval_request_id', approvalRequestId)
+          .eq('status', 'executing')
+          .gte('started_at', staleBefore)
+          .limit(1);
+        if (error) fail('change_actions.hasRunning', error);
+        return (data ?? []).length > 0;
       },
     },
     authAdmin: {

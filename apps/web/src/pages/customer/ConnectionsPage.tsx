@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { MegaphoneIcon, PlugIcon, ShoppingBagIcon } from 'lucide-react';
 import { useSearchParams } from 'react-router';
 import { toast } from 'sonner';
-import type { Connection, ConnectionProvider } from '@adnest/shared';
+import type { Connection, ConnectionProvider, SyncRun } from '@adnest/shared';
 import { useCurrentUser } from '@/auth/AuthContext';
 import { GoogleSignInButton, ProviderLogo } from '@/components/BrandLogos';
 import { Benefits, SyncButton, SyncedPageLink } from '@/components/ConnectionParts';
@@ -61,7 +61,8 @@ export const CONNECTION_OPTIONS: ConnectionOption[] = [
     provider: 'shopify',
     name: 'Shopify',
     benefits: [
-      'Your products, prices and stock on the Ads & products page',
+      'Your products, prices, stock and costs on the Ads & products page',
+      'Your recent orders, so AdNest can compare sales with ad spend',
       'The AI assistant is shown your products when it answers',
       'Read-only: AdNest never changes anything in your store',
     ],
@@ -82,6 +83,26 @@ const lastSynced = (connection: Connection | undefined) =>
     : connection.last_synced_at
       ? formatDateTime(connection.last_synced_at)
       : 'Not yet';
+
+/**
+ * The latest sync, when there is something to say about it: it is running, or it failed
+ * (with the reason, written by the API for the customer). A sync that worked shows as
+ * "last synced" in the card already.
+ */
+function LatestSync({ run }: { run: SyncRun | undefined }) {
+  if (!run) return null;
+  if (run.status === 'running') {
+    return <p className="text-sm text-muted-foreground">Syncing now…</p>;
+  }
+  if (run.status === 'failed') {
+    return (
+      <FormError
+        message={`${run.automatic ? 'The automatic sync' : 'The sync'} on ${formatDateTime(run.started_at)} did not finish. ${run.error ?? ''}`.trim()}
+      />
+    );
+  }
+  return null;
+}
 
 /** What the API reports after the round trip to the provider, as `?<provider>=<outcome>`. */
 const OUTCOME_MESSAGES: Record<string, Record<string, { ok: boolean; text: string }>> = {
@@ -293,6 +314,7 @@ export function ConnectionsPage() {
                     value={page.data.length}
                     format={(n) => `${Math.round(n)}/${CONNECTION_OPTIONS.length}`}
                     caption="Google Ads and Shopify"
+                    animate={false}
                   />
                   <Metric
                     title="Campaigns synced"
@@ -342,6 +364,13 @@ export function ConnectionsPage() {
                           </div>
                         </CardHeader>
                         <CardContent className="flex flex-1 flex-col gap-4">
+                          {connection ? (
+                            <LatestSync
+                              run={page.latest_runs.find(
+                                (run) => run.connection_id === connection.id,
+                              )}
+                            />
+                          ) : null}
                           {connection && provider === 'google_ads' ? (
                             <GoogleAdsDetails connection={connection} isOwner={isOwner} />
                           ) : connection ? (

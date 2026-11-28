@@ -38,7 +38,7 @@ in the web app.
 | `OPENROUTER_API_KEY`                      | For the AI     | openrouter.ai, Keys. Secret. `OPENROUTER_MODEL` is optional (default `openai/gpt-oss-120b`).                                                                                            |
 | `AI_PROVIDER`                             | No             | Leave empty: OpenRouter is used when its key is set.                                                                                                                                    |
 | `LOG_LEVEL`                               | No             | Leave empty (`info`).                                                                                                                                                                   |
-| `SHOPIFY_SYNC_INTERVAL_MINUTES`           | No             | Leave empty (every 6 hours). The sync is a timer inside the API, so the API must stay running; see below.                                                                               |
+| `SHOPIFY_SYNC_INTERVAL_MINUTES`           | No             | Leave empty (every 6 hours). Run by the background worker; see below.                                                                                                                   |
 | `OLLAMA_*`, `ANTHROPIC_*`, `OPENAI_*`     | No             | Leave empty unless you choose that provider instead of OpenRouter.                                                                                                                      |
 | `SEED_ADMIN_PASSWORD`, `SEED_ADMIN_EMAIL` | No             | Not read by the running API. Only `pnpm db:seed`, run from your own machine, uses them.                                                                                                 |
 
@@ -53,7 +53,8 @@ Facts below were read on render.com/docs on 2026-11-26.
    - `region`: it cannot be changed later. Choose the one nearest your Supabase project.
    - `plan`: `0.5c-512mb` never sleeps and cost $7 a month when checked. `free` costs
      nothing but stops the API after 15 idle minutes; the next visitor then waits about a
-     minute and the automatic Shopify sync does not run.
+     minute, and the automatic syncs (the background worker, run inside the API on Render:
+     `RUN_WORKER_IN_API=true`) do not run while it sleeps.
 4. Render asks for each value marked `sync: false`. Use the tables above and below. Two of
    them are each other's addresses, which Render forms from the service names:
    `https://adnest-api.onrender.com` (for `API_PUBLIC_URL` and `VITE_API_URL`) and
@@ -67,9 +68,10 @@ Facts below were read on render.com/docs on 2026-11-26.
 
 After that, every push to the branch deploys again (`autoDeployTrigger` in `render.yaml`).
 
-While your own machine and Render both run the API against the same Supabase project, both
-run the automatic Shopify sync. That is harmless but is one more reason for a separate
-development project before real customers arrive.
+While your own machine (`pnpm dev:worker`) and Render both run the worker against the same
+Supabase project, they share one job queue: each job still runs once, on whichever takes it
+first. That is harmless but is one more reason for a separate development project before real
+customers arrive.
 
 Not found in Render's docs, so the first deploy is the test: a maximum length for one request
 (AI requests take the longest); the number of proxies in front of a service; which pnpm
@@ -92,20 +94,24 @@ The build fails on purpose if the service-role key is found in the web app's out
 
 ## Settings outside the two hosts
 
-| Where                                                    | What to set                                                                                                           |
-| -------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| Supabase, Authentication, URL Configuration              | Site URL `https://app.example.com`, and the same address under Redirect URLs (magic links and password resets use it) |
-| Supabase, Authentication, email (SMTP) settings          | A real email sender. The built-in one sends only a few emails an hour.                                                |
-| Google Cloud, the OAuth client, Authorized redirect URIs | `https://api.example.com/api/v1/connections/google-ads/callback`                                                      |
-| Shopify Dev Dashboard, the app, redirect URLs            | `https://api.example.com/api/v1/connections/shopify/callback`                                                         |
-| Shopify Dev Dashboard, the app, App URL                  | The web app's Connections page                                                                                        |
+| Where                                                    | What to set                                                                                                                                                                                 |
+| -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Supabase, Authentication, URL Configuration              | Site URL `https://app.example.com`, and the same address under Redirect URLs (magic links and password resets use it)                                                                       |
+| Supabase, Authentication, email (SMTP) settings          | A real email sender. The built-in one sends only a few emails an hour.                                                                                                                      |
+| Google Cloud, the OAuth client, Authorized redirect URIs | `https://api.example.com/api/v1/connections/google-ads/callback`                                                                                                                            |
+| Shopify Dev Dashboard, the app, redirect URLs            | `https://api.example.com/api/v1/connections/shopify/callback`                                                                                                                               |
+| Shopify Dev Dashboard, the app, App URL                  | The web app's Connections page                                                                                                                                                              |
+| Shopify Dev Dashboard, the app, access scopes            | `read_products,read_orders` (AdNest asks for them when a store connects)                                                                                                                    |
+| Shopify Dev Dashboard, the app, protected customer data  | Request level 1 ("customer data excluding name, address, phone and email"): orders count as customer data. Development stores need no review; any other store needs Shopify's review first. |
 
 ## What the API host must be able to do
 
-- **Stay running.** The automatic Shopify sync is a timer inside the API process. On a host
-  that stops the process between requests the timer never fires; the "Sync" button still works.
-- **Run one copy.** The rate limit is counted in memory, per copy. Several copies each run the
-  sync too (harmless, wasteful).
+- **Stay running, or have a worker.** The automatic Google Ads and Shopify syncs are run by the
+  background worker: its own process (`node dist/worker.js`), or inside the API when
+  `RUN_WORKER_IN_API=true`. Inside an API that a host stops between requests, it only runs
+  while the API is awake; the "Sync" buttons always work. Any number of workers is safe: the
+  database hands each job to one of them.
+- **Run one copy.** The rate limit is counted in memory, per copy.
 - **Allow slow requests.** An AI request waits for the model: about 30 seconds with the local
   model on 2026-11-27; a hosted model has not been timed.
 

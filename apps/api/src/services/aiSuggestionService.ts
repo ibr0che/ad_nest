@@ -1,4 +1,5 @@
 import type { Logger } from 'pino';
+import type { z } from 'zod';
 import type {
   AiAnswerResponse,
   AiConversation,
@@ -6,8 +7,10 @@ import type {
   AiSuggestionStatus,
   AiSuggestionsResponse,
   ApprovalRequest,
+  BusinessSummary,
 } from '@adnest/shared';
 import type { KeywordContext } from '../ai/keywords';
+import { comparePeriods, comparisonStart, type PeriodComparison } from '../metrics/periods';
 import {
   asksToReject,
   outcomeText,
@@ -46,6 +49,11 @@ export type AiSuggestionDeps = {
    * button (owners only, recorded in the activity log). Absent: the chat cannot reject.
    */
   rejectApproval?: (actor: AuthUser, approvalId: string) => Promise<ApprovalRequest>;
+  /**
+   * The organization's store sales, costs, stock and ad spend over 30 days, from AdNest's
+   * synced copies. Absent, or failing: the model is shown campaigns and products only.
+   */
+  business?: (organizationId: string) => Promise<BusinessSummary>;
 };
 
 /** The most rows read per list; also the API's own page limit. */
@@ -62,9 +70,55 @@ const FAILURE_MESSAGES: Record<AiFailure, string> = {
   refused: 'The AI declined to review this account. Nothing was changed.',
   cut_off: 'The AI’s answer was cut off. Nothing was changed; try again.',
   invalid_output: 'The AI’s answer could not be read. Nothing was changed; try again.',
-  // Says nothing about which model or where it runs: the reason is in the API's log.
   unavailable: 'The AI could not be reached. Nothing was changed. Try again in a little while.',
+  out_of_credit: 'The AI service account has run out of credit. Nothing was changed.',
+  // The privacy and routing settings are never loosened to make a request succeed.
+  no_eligible_provider:
+    'No AI host allowed by this server’s privacy and routing settings could answer. Nothing was changed.',
 };
+
+/**
+ * The kinds of failure an owner is told about, each recognized in the provider's message
+ * and said again in words of ours. The provider's own text is never shown: it can name the
+ * model, the server's address or what the service answered, and that stays in the API's log
+ * (the owner's choice, 2026-11-27: say what went wrong, but limited).
+ */
+const FAILURE_DETAILS: Array<[RegExp, (match: RegExpExecArray) => string]> = [
+  [/did not answer within (\d+)s/, (m) => `it did not answer within ${m[1]} seconds`],
+  [/could not be reached/, () => 'the AI server is not running or cannot be reached'],
+  [/\berror (\d{3})\b/, (m) => `the AI service answered with error ${m[1]}`],
+  // An error reported inside a reply that otherwise arrived (OpenRouter does this): there
+  // is no status number, only the service's own text, which is not shown.
+  [/\berror: /, () => 'the AI service reported an error while answering'],
+  [/not valid JSON/, () => 'the answer was not in a form AdNest can read'],
+  [
+    /not in the (expected|requested) (shape|format)/,
+    () => 'the answer was not in the expected form',
+  ],
+];
+
+/**
+ * What the owner is told when the model gave nothing usable: what that means for them,
+ * then which kind of failure it was, when it is one of the kinds above.
+ */
+function failureMessage(failure: AiFailure, detail: string): string {
+  for (const [pattern, say] of FAILURE_DETAILS) {
+    const match = pattern.exec(detail);
+    if (match) return `${FAILURE_MESSAGES[failure]} What went wrong: ${say(match)}.`;
+  }
+  return FAILURE_MESSAGES[failure];
+}
+
+/** The reply when the model answered a typed request with no words and no proposals. */
+const NO_ANSWER =
+  'The AI gave no answer to that, and nothing was changed. Try saying it another way, naming the campaign, for example “resume Summer sale”.';
+
+/** Where a model's answer departs from the shape asked for, as one line. */
+function shapeProblem(error: z.ZodError): string {
+  const [issue] = error.issues;
+  const where = issue?.path.join('.') ?? '';
+  return `the answer was not in the expected shape${issue ? ` (${where ? `${where}: ` : ''}${issue.message})` : ''}`;
+}
 
 /** A model's answer once our own schema has accepted it. */
 type Answer = {
@@ -115,9 +169,16 @@ function numberWaiting(
 export function createAiSuggestionService(
   repos: Pick<
     Repositories,
-    'campaigns' | 'budgets' | 'products' | 'approvals' | 'auditLog' | 'aiRuns'
+    'campaigns' | 'products' | 'approvals' | 'auditLog' | 'aiRuns' | 'metricsDaily'
   >,
-  { ai, logger, now = () => new Date(), keywords: loadKeywords, rejectApproval }: AiSuggestionDeps,
+  {
+    ai,
+    logger,
+    now = () => new Date(),
+    keywords: loadKeywords,
+    rejectApproval,
+    business: loadBusiness,
+  }: AiSuggestionDeps,
 ) {
   /** A failed record must never hide the real outcome from the caller. */
   async function record(run: NewAiRun): Promise<void> {
@@ -139,9 +200,8 @@ export function createAiSuggestionService(
     const organizationId = requireOrgOwner(actor);
     if (!ai) throw conflict('AI suggestions are not set up on this server');
 
-    const [campaignPage, budget, productPage, pendingPage, decidedPage] = await Promise.all([
+    const [campaignPage, productPage, pendingPage, decidedPage] = await Promise.all([
       repos.campaigns.listByOrganization(organizationId, PAGE),
-      repos.budgets.findByOrganization(organizationId),
       repos.products.listByOrganization(organizationId, PAGE),
       repos.approvals.listByOrganization(organizationId, { ...PAGE, state: 'pending' }),
       // Newest first: what the owner did with earlier suggestions.
@@ -163,6 +223,31 @@ export function createAiSuggestionService(
         ? await loadKeywords(organizationId)
         : null;
 
+    // The last seven complete days against the seven before, from the figures the
+    // background sync stored: read from AdNest, never from Google, so this is quick.
+    // Without them (none synced yet) the model gets month totals only.
+    const today = now();
+    const isoToday = today.toISOString().slice(0, 10);
+    let periods: PeriodComparison | null = null;
+    if (campaigns.some((campaign) => campaign.source === 'google_ads')) {
+      try {
+        const daily = await repos.metricsDaily.listSince(organizationId, comparisonStart(isoToday));
+        periods = daily.length > 0 ? comparePeriods(daily, isoToday) : null;
+      } catch (error) {
+        logger.warn({ err: error }, 'Could not read the daily figures for the AI');
+      }
+    }
+
+    // The business side: computed by code from AdNest's copies, never by the model.
+    let business: BusinessSummary | null = null;
+    if (loadBusiness) {
+      try {
+        business = await loadBusiness(organizationId);
+      } catch (error) {
+        logger.warn({ err: error }, 'Could not work out the business figures for the AI');
+      }
+    }
+
     // Only a typed request can name waiting changes by number; a review never rejects.
     const waiting = request === null ? undefined : numberWaiting(pendingPage.data, listed);
 
@@ -170,32 +255,35 @@ export function createAiSuggestionService(
       campaigns,
       keywords,
       waiting,
-      budget,
+      // The leftover daily cap and monthly budget are not used (owner's decision, 2026-11-28).
+      budget: null,
       products: productPage.data,
       productTotal: productPage.total,
       pending: pendingPage.data,
       decided: decidedPage.data,
-      today: now(),
+      periods,
+      business,
+      today,
     };
-    /** `read` trusts the answer only once our own schema accepts it. */
+    /** `read` trusts the answer only once our own schema accepts it; otherwise it says why not. */
     const mode =
       request === null
         ? {
             system: SUGGESTION_SYSTEM_PROMPT,
             user: buildSuggestionRequest(context),
             schema: modelSuggestionsSchema,
-            read(output: unknown): Answer | null {
+            read(output: unknown): Answer | string {
               const parsed = modelSuggestionsSchema.safeParse(output);
               return parsed.success
                 ? { text: parsed.data.summary, proposals: parsed.data.proposals }
-                : null;
+                : shapeProblem(parsed.error);
             },
           }
         : {
             system: REQUEST_SYSTEM_PROMPT,
             user: buildOwnerRequest(context, request),
             schema: modelAnswerSchema,
-            read(output: unknown): Answer | null {
+            read(output: unknown): Answer | string {
               const parsed = modelAnswerSchema.safeParse(output);
               return parsed.success
                 ? {
@@ -204,7 +292,7 @@ export function createAiSuggestionService(
                     leftOut: parsed.data.left_out,
                     reject: parsed.data.reject,
                   }
-                : null;
+                : shapeProblem(parsed.error);
             },
           };
 
@@ -235,13 +323,13 @@ export function createAiSuggestionService(
         output_tokens: 0,
         error: error.failure,
       });
-      const message = FAILURE_MESSAGES[error.failure];
+      const message = failureMessage(error.failure, error.message);
       throw error.failure === 'rate_limited' ? rateLimited(message) : conflict(message);
     }
 
     const answer = mode.read(result.output);
-    if (!answer) {
-      logger.warn('AI suggestions failed: the answer did not match the expected shape');
+    if (typeof answer === 'string') {
+      logger.warn(`AI suggestions failed: ${answer}`);
       await record({
         ...base,
         ...nothing,
@@ -250,7 +338,7 @@ export function createAiSuggestionService(
         ...result.usage,
         error: 'invalid_output',
       });
-      throw conflict(FAILURE_MESSAGES.invalid_output);
+      throw conflict(failureMessage('invalid_output', answer));
     }
 
     // Rejections first, so "reject number 2 and propose 5% instead" is judged against a
@@ -293,9 +381,9 @@ export function createAiSuggestionService(
     // A typed request passes exactly the same checks as a review: asking does not widen them.
     const { accepted, skipped } = reviewProposals(answer.proposals, {
       campaigns,
-      budget,
       pending: stillPending,
       keywords,
+      now: today.getTime(),
     });
 
     const created: ApprovalRequest[] = [];
@@ -343,7 +431,8 @@ export function createAiSuggestionService(
     const text = (
       decisions || proposals
         ? [decisions, proposals].filter(Boolean).join('\n')
-        : answer.text.trim()
+        : // A typed request always gets a reply, even when the model sent no words at all.
+          answer.text.trim() || (request === null ? '' : NO_ANSWER)
     ).slice(0, MAX_SUMMARY_LENGTH);
     await record({
       ...base,

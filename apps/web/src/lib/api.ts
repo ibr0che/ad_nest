@@ -1,6 +1,7 @@
 import type { z } from 'zod';
 import {
   apiErrorSchema,
+  businessSummarySchema,
   aiAnswerResponseSchema,
   aiConversationSchema,
   aiSuggestionStatusSchema,
@@ -184,6 +185,7 @@ export function createApiClient(options: {
       disconnectShopify: () => requestEmpty('/org/connections/shopify', { method: 'DELETE' }),
       listProducts: (page: PageParams) =>
         request('/org/products', listResponseSchema(productSchema), { query: page }),
+      getBusiness: () => request('/org/business', businessSummarySchema),
       syncGoogleAds: () =>
         request('/org/connections/google_ads/sync', syncResponseSchema, { method: 'POST' }),
       disconnectGoogleAds: () => requestEmpty('/org/connections/google_ads', { method: 'DELETE' }),

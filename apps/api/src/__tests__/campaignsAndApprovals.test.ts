@@ -116,7 +116,37 @@ describe('POST /org/approvals', () => {
   const budgetChange = () => ({
     kind: 'campaign.set_daily_budget',
     campaign_id: campaignA.id,
-    daily_budget_micros: 80_000_000,
+    daily_budget_micros: 60_000_000,
+  });
+
+  it('holds a person’s proposal to the same rules as the AI’s', async () => {
+    const propose = (body: object) =>
+      post(MEMBER_A.id, '/org/approvals', { campaign_id: campaignA.id, ...body });
+
+    // ±20% of $50: $40 to $60.
+    const tooBig = await propose({
+      kind: 'campaign.set_daily_budget',
+      daily_budget_micros: 61_000_000,
+    });
+    expect(tooBig.status).toBe(409);
+    expect(tooBig.body.error.message).toBe(
+      'This change cannot be proposed: the change is larger than 20% of the current daily budget.',
+    );
+    expect(
+      (await propose({ kind: 'campaign.set_daily_budget', daily_budget_micros: 39_990_000 }))
+        .status,
+    ).toBe(409);
+    expect(
+      (await propose({ kind: 'campaign.set_daily_budget', daily_budget_micros: 40_000_000 }))
+        .status,
+    ).toBe(201);
+
+    // One waiting change per campaign.
+    const second = await propose({ kind: 'campaign.set_status', status: 'paused' });
+    expect(second.status).toBe(409);
+    expect(second.body.error.message).toBe(
+      'This change cannot be proposed: this campaign already has a change waiting for a decision.',
+    );
   });
 
   it('a member can propose a budget change; the campaign is untouched until approved', async () => {
@@ -128,7 +158,7 @@ describe('POST /org/approvals', () => {
       campaign_id: campaignA.id,
       campaign_name: 'Brand search',
       kind: 'campaign.set_daily_budget',
-      proposed: { daily_budget_micros: 80_000_000 },
+      proposed: { daily_budget_micros: 60_000_000 },
       previous: { daily_budget_micros: 50_000_000, status: 'enabled', currency: 'USD' },
       note: 'Q4 push',
       status: 'pending',
@@ -192,10 +222,26 @@ describe('POST /org/approvals/:id/decision', () => {
     propose(MEMBER_A.id, {
       kind: 'campaign.set_daily_budget',
       campaign_id: campaignA.id,
-      daily_budget_micros: 80_000_000,
+      daily_budget_micros: 60_000_000,
     });
   const decide = (userId: string, id: string, body: object) =>
     post(userId, `/org/approvals/${id}/decision`, body);
+
+  it('refuses to apply a stored request outside the rules, even when an owner approves', async () => {
+    // As a request written before the ±20% rule, or altered in the database since.
+    const id = await proposeBudget();
+    const stored = ctx.approvals.get(id)!;
+    ctx.approvals.set(id, { ...stored, proposed: { daily_budget_micros: 150_000_000 } });
+    const res = await decide(CUSTOMER_A.id, id, { decision: 'approve' });
+
+    expect(res.status).toBe(409);
+    expect(res.body.error.message).toBe(
+      'This change is outside the rules (the change is larger than 20% of the current daily budget), so it can only be rejected.',
+    );
+    expect(ctx.approvals.get(id)?.status).toBe('pending');
+    expect(ctx.campaigns.get(campaignA.id)?.daily_budget_micros).toBe(50_000_000);
+    expect((await decide(CUSTOMER_A.id, id, { decision: 'reject' })).status).toBe(200);
+  });
 
   it('an owner approving applies the change and records the decision', async () => {
     const id = await proposeBudget();
@@ -209,7 +255,7 @@ describe('POST /org/approvals/:id/decision', () => {
       decision_note: 'Go ahead',
     });
     expect(res.body.decided_at).toEqual(expect.any(String));
-    expect(ctx.campaigns.get(campaignA.id)?.daily_budget_micros).toBe(80_000_000);
+    expect(ctx.campaigns.get(campaignA.id)?.daily_budget_micros).toBe(60_000_000);
     expect(ctx.auditEntries).toEqual([
       {
         organization_id: ORG_A.id,
@@ -220,7 +266,7 @@ describe('POST /org/approvals/:id/decision', () => {
         metadata: {
           kind: 'campaign.set_daily_budget',
           campaign: 'Brand search',
-          proposed: { daily_budget_micros: 80_000_000 },
+          proposed: { daily_budget_micros: 60_000_000 },
           note: 'Go ahead',
         },
       },
@@ -311,9 +357,11 @@ describe('GET /org/approvals', () => {
       await post(MEMBER_A.id, '/org/approvals', {
         kind: 'campaign.set_daily_budget',
         campaign_id: campaignA.id,
-        daily_budget_micros: 80_000_000,
+        daily_budget_micros: 60_000_000,
       })
     ).body.id;
+    // One waiting change per campaign: the first is decided before the next is proposed.
+    await post(CUSTOMER_A.id, `/org/approvals/${first}/decision`, { decision: 'reject' });
     await post(MEMBER_A.id, '/org/approvals', {
       kind: 'campaign.set_status',
       campaign_id: campaignA.id,
@@ -324,7 +372,6 @@ describe('GET /org/approvals', () => {
       campaign_id: campaignB.id,
       status: 'paused',
     });
-    await post(CUSTOMER_A.id, `/org/approvals/${first}/decision`, { decision: 'reject' });
 
     const all = await get(MEMBER_A.id, '/org/approvals');
     const pending = await get(MEMBER_A.id, '/org/approvals?state=pending');

@@ -5,7 +5,6 @@ import {
   type ApprovalEvidenceItem,
   type ApprovalKeyword,
   type ApprovalRequest,
-  type BudgetSettings,
   type Campaign,
 } from '@adnest/shared';
 import {
@@ -15,27 +14,27 @@ import {
   type AdKeyword,
   type KeywordContext,
 } from './keywords';
+import { CHANGE_LIMITS, checkProposal, type CampaignChange } from '../policy/changePolicy';
 import { buildEvidence, buildKeywordEvidence } from './suggestionMetrics';
 import type { ModelProposal } from './suggestionPrompt';
 
 /**
  * The rules every AI suggestion must pass before it reaches the approval queue.
  * Pure: no I/O, no model. The prompt tells the model these rules, but this is where
- * they are enforced, so nothing the model writes can get around them.
+ * they are enforced, so nothing the model writes can get around them. Campaign changes go
+ * through the one policy every proposal passes (`policy/changePolicy.ts`); what is here on
+ * top is the AI's own: keyword rules and how many suggestions one run may make.
  */
 export const SUGGESTION_LIMITS = {
   /** Suggestions accepted from one run. */
   maxProposals: 10,
-  /** How far a new daily budget may be from the current one, in percent. */
-  maxBudgetChangePct: 20,
-  /** How far a new keyword bid may be from the current one, in percent. */
-  maxBidChangePct: 20,
+  /** From the one policy every change passes (policy/changePolicy.ts). */
+  maxBudgetChangePct: CHANGE_LIMITS.maxBudgetChangePct,
+  maxBidChangePct: CHANGE_LIMITS.maxBidChangePct,
   /** New keywords, and new negative keywords, accepted from one run. */
   maxNewKeywords: 5,
   maxNewNegatives: 5,
   maxEvidenceItems: MAX_APPROVAL_EVIDENCE_ITEMS,
-  /** Average days in a month times ten, to compare daily budgets with a monthly one in integers. */
-  daysPerMonthTimesTen: 304,
 } as const;
 
 export type AcceptedProposal = {
@@ -53,11 +52,12 @@ export type SkippedProposal = { campaign_name: string | null; why: string };
 export type PolicyContext = {
   /** The organization's own campaigns. A proposal for any other id is refused. */
   campaigns: Campaign[];
-  budget: BudgetSettings | null;
   /** Every request still waiting for a decision. */
   pending: ApprovalRequest[];
   /** The account's keywords as Google reports them now; null when they could not be read. */
   keywords?: KeywordContext | null;
+  /** The time the AI's figures are judged against (milliseconds). */
+  now?: number;
 };
 
 const isCampaignKind = (kind: ApprovalRequest['kind']) => kind.startsWith('campaign.');
@@ -83,30 +83,6 @@ function keywordTarget(
   }
   // A status change and a bid change to the same keyword are different changes.
   return `${kind}:${keyword.ad_group_id}~${keyword.criterion_id}`;
-}
-
-/**
- * What the organization's enabled campaigns would spend per day if every waiting request
- * were approved, counting only requests that raise spending. Campaigns in another
- * currency than the budget settings are left out; increases to those are refused outright.
- */
-function committedDailyMicros(context: PolicyContext, currency: string): number {
-  let total = 0;
-  for (const campaign of context.campaigns) {
-    if (campaign.currency !== currency || campaign.status === 'removed') continue;
-    const waiting = context.pending.filter(
-      (request) => request.campaign_id === campaign.id && isCampaignKind(request.kind),
-    );
-    const willRun =
-      campaign.status === 'enabled' ||
-      waiting.some((request) => request.proposed.status === 'enabled');
-    if (!willRun) continue;
-    const budgets = waiting
-      .map((request) => request.proposed.daily_budget_micros)
-      .filter((value): value is number => value !== undefined);
-    total += Math.max(campaign.daily_budget_micros ?? 0, ...budgets);
-  }
-  return total;
 }
 
 export function reviewProposals(
@@ -137,32 +113,8 @@ export function reviewProposals(
     ),
   );
   const keywordsById = new Map((context.keywords?.keywords ?? []).map((k) => [k.id, k]));
-  const { budget } = context;
-  const hasSpendLimit =
-    budget !== null && (budget.daily_cap_micros !== null || budget.monthly_budget_micros !== null);
-  let committed = budget ? committedDailyMicros(context, budget.currency) : 0;
   let newKeywords = 0;
   let newNegatives = 0;
-
-  /** Whether adding `extra` per day stays inside the organization's limits; if not, why. */
-  function overLimit(campaign: Campaign, extra: number): string | null {
-    if (!budget || !hasSpendLimit || extra <= 0) return null;
-    if (campaign.currency !== budget.currency) {
-      return 'its currency differs from the budget settings, so the spending limits cannot be checked';
-    }
-    const next = committed + extra;
-    if (budget.daily_cap_micros !== null && next > budget.daily_cap_micros) {
-      return 'it would take total daily budgets past the daily cap';
-    }
-    if (
-      budget.monthly_budget_micros !== null &&
-      BigInt(next) * BigInt(limits.daysPerMonthTimesTen) >
-        BigInt(budget.monthly_budget_micros) * 10n
-    ) {
-      return 'it would take projected monthly spend past the monthly budget';
-    }
-    return null;
-  }
 
   /**
    * A keyword proposal, checked against the account as Google reports it now. Returns what
@@ -424,57 +376,45 @@ export function reviewProposals(
       continue;
     }
 
-    let kind: ApprovalRequest['kind'];
-    let proposed: ApprovalRequest['proposed'];
-    let extra = 0;
-
+    let change: CampaignChange;
     if (proposal.action === 'set_daily_budget') {
-      const current = campaign.daily_budget_micros;
       const next = toMicros(proposal.daily_budget);
-      if (current === null) {
-        skip('the campaign has no daily budget to adjust');
-        continue;
-      }
       if (next === null) {
         skip('the new daily budget was not a valid amount');
         continue;
       }
-      if (next === current) {
-        skip('the campaign already has that daily budget');
-        continue;
-      }
-      if (Math.abs(next - current) * 100 > current * limits.maxBudgetChangePct) {
-        skip(`the change is larger than ${limits.maxBudgetChangePct}% of the current daily budget`);
-        continue;
-      }
-      // A paused campaign spends nothing, so a bigger budget on it commits nothing yet.
-      extra = campaign.status === 'enabled' ? next - current : 0;
-      kind = 'campaign.set_daily_budget';
-      proposed = { daily_budget_micros: next };
+      change = { kind: 'campaign.set_daily_budget', daily_budget_micros: next };
     } else if (proposal.action === 'pause') {
       if (campaign.status !== 'enabled') {
         skip('the campaign is not running, so it cannot be paused');
         continue;
       }
-      kind = 'campaign.set_status';
-      proposed = { status: 'paused' };
+      change = { kind: 'campaign.set_status', status: 'paused' };
     } else {
       if (campaign.status !== 'paused') {
-        skip('the campaign is not paused, so it cannot be resumed');
+        skip(
+          'AdNest shows the campaign as running, not paused, so there is nothing to resume. If it was paused in Google Ads itself, sync Google Ads first',
+        );
         continue;
       }
-      extra = campaign.daily_budget_micros ?? 0;
-      kind = 'campaign.set_status';
-      proposed = { status: 'enabled' };
+      change = { kind: 'campaign.set_status', status: 'enabled' };
     }
-
-    const limitProblem = overLimit(campaign, extra);
-    if (limitProblem) {
-      skip(limitProblem);
+    // The same policy a person's proposal passes (waiting changes, ±20%, fresh figures).
+    const problem = checkProposal(campaign, change, {
+      pending: context.pending,
+      source: 'ai',
+      now: context.now,
+    });
+    if (problem) {
+      skip(problem);
       continue;
     }
+    const kind: ApprovalRequest['kind'] = change.kind;
+    const proposed: ApprovalRequest['proposed'] =
+      change.kind === 'campaign.set_daily_budget'
+        ? { daily_budget_micros: change.daily_budget_micros }
+        : { status: change.status };
 
-    committed += Math.max(extra, 0);
     takenCampaigns.add(campaign.id);
     // The numbers shown with the suggestion come from the stored figures, not from the model.
     accepted.push({

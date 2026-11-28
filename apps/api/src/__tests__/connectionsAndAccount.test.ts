@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import request from 'supertest';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Connection } from '@adnest/shared';
 import { EnvValidationError, parseEnv } from '../config/env';
 import { createSecretBox, decodeEncryptionKey } from '../lib/secretBox';
@@ -124,7 +124,58 @@ describe('GET /org/connections', () => {
   it('is empty until something is connected', async () => {
     const res = await call('get', MEMBER_A.id, '/org/connections');
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({ data: [], total: 0, connectable: [] });
+    expect(res.body).toEqual({ data: [], total: 0, connectable: [], latest_runs: [] });
+  });
+
+  it('shows each connection’s latest sync, for the caller’s organization only', async () => {
+    const own = connection(ORG_A.id, 'google_ads');
+    const other = connection(ORG_B.id, 'google_ads');
+    ctx.connections.push(own, other);
+    const run = (connectionId: string, organizationId: string, startedAt: string) => ({
+      connection_id: connectionId,
+      organization_id: organizationId,
+      provider: 'google_ads' as const,
+      automatic: true,
+      started_at: startedAt,
+    });
+    await ctx.repos.syncRuns.start(run(own.id, ORG_A.id, '2026-11-20T10:00:00.000Z'));
+    const latest = await ctx.repos.syncRuns.start(
+      run(own.id, ORG_A.id, '2026-11-21T10:00:00.000Z'),
+    );
+    await ctx.repos.syncRuns.finish(latest, {
+      status: 'failed',
+      records: null,
+      error: 'Google Ads could not be reached.',
+      finished_at: '2026-11-21T10:00:05.000Z',
+    });
+    await ctx.repos.syncRuns.start(run(other.id, ORG_B.id, '2026-11-22T10:00:00.000Z'));
+
+    const res = await call('get', CUSTOMER_A.id, '/org/connections');
+
+    expect(res.body.latest_runs).toEqual([
+      {
+        connection_id: own.id,
+        provider: 'google_ads',
+        automatic: true,
+        status: 'failed',
+        records: null,
+        error: 'Google Ads could not be reached.',
+        started_at: '2026-11-21T10:00:00.000Z',
+        finished_at: '2026-11-21T10:00:05.000Z',
+      },
+    ]);
+  });
+
+  it('still lists connections when the sync history cannot be read', async () => {
+    ctx.connections.push(connection(ORG_A.id, 'google_ads'));
+    vi.spyOn(ctx.repos.syncRuns, 'latestByConnections').mockRejectedValue(
+      new Error('relation "sync_runs" does not exist'),
+    );
+    const res = await call('get', CUSTOMER_A.id, '/org/connections');
+
+    expect(res.status).toBe(200);
+    expect(res.body.total).toBe(1);
+    expect(res.body.latest_runs).toEqual([]);
   });
 
   it('shows only the caller’s organization, and never any credentials', async () => {

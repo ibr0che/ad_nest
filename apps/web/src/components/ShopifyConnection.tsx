@@ -79,7 +79,7 @@ export function ShopifyConnect() {
       ) : null}
       <FormError message={formError} />
       <p className="text-sm text-muted-foreground">
-        You will be sent to your store to approve read-only access to products.
+        You will be sent to your store to approve read-only access to products and orders.
       </p>
     </form>
   );

@@ -4,7 +4,12 @@ import { MegaphoneIcon } from 'lucide-react';
 import { useForm, useWatch } from 'react-hook-form';
 import { Link } from 'react-router';
 import { toast } from 'sonner';
-import { SAMPLE_CAMPAIGN_SOURCE, type Campaign, type CreateApprovalInput } from '@adnest/shared';
+import {
+  MAX_CHANGE_PCT,
+  SAMPLE_CAMPAIGN_SOURCE,
+  type Campaign,
+  type CreateApprovalInput,
+} from '@adnest/shared';
 import { CampaignDetailsSheet } from '@/components/CampaignDetailsSheet';
 import { FormError, FormField } from '@/components/FormField';
 import { PAGE_SIZE, Pagination } from '@/components/Pagination';
@@ -32,6 +37,19 @@ const ALL_LIMIT = 100;
 /** Brings a form that opens below a long table into view. */
 const reveal = (node: HTMLElement | null) => node?.scrollIntoView?.({ block: 'nearest' });
 
+/**
+ * The daily budgets one change may set: within MAX_CHANGE_PCT of today's, in whole cents
+ * (the same rule the API enforces for everyone). Null when the campaign has no budget.
+ */
+function budgetRange(current: number | null): { low: number; high: number } | null {
+  if (current === null || current <= 0) return null;
+  const cent = 10_000;
+  return {
+    low: Math.ceil((current * (100 - MAX_CHANGE_PCT)) / 100 / cent) * cent,
+    high: Math.floor((current * (100 + MAX_CHANGE_PCT)) / 100 / cent) * cent,
+  };
+}
+
 /** Any member can propose a change; nothing happens to the campaign until an owner approves. */
 function ProposeChangeCard({ campaign, onDone }: { campaign: Campaign; onDone: () => void }) {
   const createApproval = useCreateApproval();
@@ -42,6 +60,7 @@ function ProposeChangeCard({ campaign, onDone }: { campaign: Campaign; onDone: (
   });
   const change = useWatch({ control: form.control, name: 'change' });
   const nextStatus = campaign.status === 'enabled' ? 'paused' : 'enabled';
+  const range = budgetRange(campaign.daily_budget_micros);
 
   const onSubmit = form.handleSubmit(async (values) => {
     setFormError(null);
@@ -102,6 +121,11 @@ function ProposeChangeCard({ campaign, onDone }: { campaign: Campaign; onDone: (
                 error={form.formState.errors.dailyBudget?.message}
                 {...form.register('dailyBudget')}
               />
+              <p className="mt-1.5 text-xs text-muted-foreground">
+                {range
+                  ? `From ${formatMoney(range.low, campaign.currency)} to ${formatMoney(range.high, campaign.currency)}: one change may move the budget by up to ${MAX_CHANGE_PCT}%.`
+                  : 'This campaign has no daily budget that can be changed.'}
+              </p>
             </div>
           ) : null}
           <FormField

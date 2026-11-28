@@ -32,6 +32,7 @@ export const queryKeys = {
   orgAiConversation: ['org', 'ai-conversation'] as const,
   orgConnections: ['org', 'connections'] as const,
   orgProducts: (page: PageParams) => ['org', 'products', page] as const,
+  orgBusiness: ['org', 'business'] as const,
   adminOrganizations: (page: PageParams) => ['admin', 'organizations', page] as const,
   adminUsers: (page: PageParams) => ['admin', 'users', page] as const,
   adminAuditLog: (page: PageParams) => ['admin', 'audit-log', page] as const,
@@ -379,6 +380,11 @@ export function useDisconnectShopify() {
     mutationFn: () => api.org.disconnectShopify(),
     onSuccess: () => refreshOrg(client),
   });
+}
+
+/** The store's sales, costs and stock, and ad spend, over the last 30 days (from AdNest's copies). */
+export function useBusinessSummary() {
+  return useQuery({ queryKey: queryKeys.orgBusiness, queryFn: () => api.org.getBusiness() });
 }
 
 export function useProducts(page: PageParams) {

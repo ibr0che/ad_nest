@@ -1,4 +1,12 @@
-import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 
 /** Light or dark, or whatever the device says. */
 export type Theme = 'light' | 'dark' | 'system';
@@ -19,11 +27,22 @@ const STORAGE_KEY = 'adnest-theme';
 const COLOR_STORAGE_KEY = 'adnest-color-theme';
 const DARK_QUERY = '(prefers-color-scheme: dark)';
 
+/** What a person picked: the mode, the colour theme, or (from their account) both. */
+export type ThemeChoice = { theme_mode?: Theme; color_theme?: ColorTheme };
+
 type ThemeContextValue = {
   theme: Theme;
+  /** For a person's own pick: applies it, remembers it on this device, and tells listeners. */
   setTheme: (theme: string) => void;
   colorTheme: ColorTheme;
   setColorTheme: (colorTheme: string) => void;
+  /**
+   * Applies a choice that was saved elsewhere (the person's account) and remembers it on
+   * this device, without telling listeners: it is not a new pick. Unknown values are ignored.
+   */
+  applySaved: (choice: { theme_mode?: unknown; color_theme?: unknown }) => void;
+  /** Calls `listener` whenever the person picks a mode or a theme. Returns how to stop. */
+  onChoice: (listener: (choice: ThemeChoice) => void) => () => void;
 };
 
 const ThemeContext = createContext<ThemeContextValue | null>(null);
@@ -68,6 +87,8 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     readStored(COLOR_STORAGE_KEY, isColorTheme, 'basic'),
   );
 
+  const listeners = useRef(new Set<(choice: ThemeChoice) => void>());
+
   useEffect(() => {
     applyTheme(theme);
     if (theme !== 'system') return;
@@ -82,22 +103,44 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     applyColorTheme(colorTheme);
   }, [colorTheme]);
 
-  const value = useMemo<ThemeContextValue>(
+  // These never change, so something that depends on them does not run again each time
+  // the theme does.
+  const actions = useMemo<Omit<ThemeContextValue, 'theme' | 'colorTheme'>>(
     () => ({
-      theme,
       setTheme: (next) => {
         if (!isTheme(next)) return;
         store(STORAGE_KEY, next);
         setThemeState(next);
+        listeners.current.forEach((listener) => listener({ theme_mode: next }));
       },
-      colorTheme,
       setColorTheme: (next) => {
         if (!isColorTheme(next)) return;
         store(COLOR_STORAGE_KEY, next);
         setColorThemeState(next);
+        listeners.current.forEach((listener) => listener({ color_theme: next }));
+      },
+      applySaved: ({ theme_mode, color_theme }) => {
+        if (isTheme(theme_mode)) {
+          store(STORAGE_KEY, theme_mode);
+          setThemeState(theme_mode);
+        }
+        if (isColorTheme(color_theme)) {
+          store(COLOR_STORAGE_KEY, color_theme);
+          setColorThemeState(color_theme);
+        }
+      },
+      onChoice: (listener) => {
+        listeners.current.add(listener);
+        return () => {
+          listeners.current.delete(listener);
+        };
       },
     }),
-    [theme, colorTheme],
+    [],
+  );
+  const value = useMemo<ThemeContextValue>(
+    () => ({ theme, colorTheme, ...actions }),
+    [theme, colorTheme, actions],
   );
 
   return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;

@@ -1,7 +1,8 @@
 import { defineConfig } from 'tsup';
 
 export default defineConfig({
-  entry: ['src/server.ts'],
+  // The API, and the background worker as its own process.
+  entry: ['src/server.ts', 'src/worker.ts'],
   format: ['esm'],
   target: 'node22',
   outDir: 'dist',

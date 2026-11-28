@@ -7,7 +7,7 @@ export const SITE_NAME = 'AdNest';
 export const SUPPORT_EMAIL: string | null = env.VITE_SUPPORT_EMAIL ?? null;
 
 /** When the Privacy Policy and Terms were last changed. Update it with every edit to them. */
-export const LEGAL_UPDATED = 'November 27, 2026';
+export const LEGAL_UPDATED = 'November 28, 2026';
 
 /** The pages every header and footer links to. */
 export const SITE_LINKS = [

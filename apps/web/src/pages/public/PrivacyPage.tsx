@@ -21,8 +21,11 @@ const SECTIONS: ContentSection[] = [
           in a change you are asked to approve or in one of the assistant’s answers.
         </li>
         <li>
-          <strong>Shopify data,</strong> once you connect a store: your products’ titles, prices,
-          status and stock. We do not collect your customers or your orders.
+          <strong>Shopify data,</strong> once you connect a store: your products and their variants
+          (titles, SKUs, prices, status, stock, and the cost per item you entered in Shopify), and
+          your orders from the last 60 days: what was sold, when, for how much, and what was
+          refunded. We do not collect your customers’ names, email addresses, postal addresses or
+          phone numbers.
         </li>
         <li>
           <strong>Access tokens</strong> that Google and Shopify issue when you connect. They are

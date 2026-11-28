@@ -1,6 +1,6 @@
 import type { Logger } from 'pino';
 import type { Connection, PaginationQuery, Product } from '@adnest/shared';
-import { badRequest, conflict } from '../lib/errors';
+import { AppError, badRequest, conflict } from '../lib/errors';
 import { requireOrganizationId, requireOrgOwner } from '../lib/orgScope';
 import type { SecretBox } from '../lib/secretBox';
 import {
@@ -9,8 +9,9 @@ import {
   type ShopifyClient,
   type ShopifyTokens,
 } from '../lib/shopify';
-import type { NewProduct, Page, Repositories } from '../repositories/types';
+import type { NewProduct, NewProductVariant, Page, Repositories } from '../repositories/types';
 import type { AuthUser } from '../types/auth';
+import { withSyncRun } from './syncHistory';
 
 const PROVIDER = 'shopify';
 const STATE_LIFETIME_MS = 10 * 60 * 1000;
@@ -18,6 +19,33 @@ const STATE_LIFETIME_MS = 10 * 60 * 1000;
 const EXPIRY_MARGIN_MS = 60 * 1000;
 /** 100 products per page: a ceiling of 10,000 products per sync. */
 const MAX_PAGES = 100;
+/** Orders read per sync at most: 500 pages of 12. A larger backlog continues next sync. */
+const MAX_ORDER_PAGES = 500;
+/** How far back the first sync reads orders: all that read_orders gives. */
+const ORDER_DAYS = 60;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * What one store sync copied. `partialError`: a part after the products failed (said for
+ * the customer); `needsReconnect`: the store has not granted reading orders.
+ */
+export type StoreSync = {
+  products: number;
+  variants: number;
+  orders: number;
+  needsReconnect: boolean;
+  partialError: string | null;
+};
+
+/** Why a store sync failed, in a sentence safe to show the customer. Detail goes to the log. */
+export function shopifySyncErrorMessage(error: unknown): string {
+  if (error instanceof AppError) return error.message;
+  if (error instanceof ShopifyError) return 'Shopify refused the request. Try again later.';
+  if (error instanceof TypeError && error.message === 'fetch failed') {
+    return 'Shopify could not be reached.';
+  }
+  return 'Something went wrong while syncing. The details are in the server log.';
+}
 
 /** What the Connections page is told after the round trip to Shopify. */
 export type ShopifyConnectOutcome = 'connected' | 'denied' | 'failed';
@@ -38,7 +66,10 @@ type State = { organizationId: string; userId: string; shop: string; expiresAt: 
  * Only owners can connect, sync and disconnect; every member can read the products.
  */
 export function createShopifyService(
-  repos: Pick<Repositories, 'connections' | 'products' | 'profiles' | 'auditLog'>,
+  repos: Pick<
+    Repositories,
+    'connections' | 'products' | 'profiles' | 'auditLog' | 'syncRuns' | 'productVariants' | 'orders'
+  >,
   { client, box, redirectUri, logger, now = Date.now }: ShopifyDeps,
 ) {
   function readState(raw: string): State | null {
@@ -85,7 +116,7 @@ export function createShopifyService(
   }
 
   /** Copies one store's products. The caller has already decided this may happen. */
-  async function syncConnection(connection: Connection): Promise<number> {
+  async function syncConnection(connection: Connection): Promise<StoreSync> {
     const organizationId = connection.organization_id;
     const shop = connection.external_account_id;
     if (!shop) throw conflict('Shopify is not connected');
@@ -120,7 +151,167 @@ export function createShopifyService(
     // Only a sync that saw the whole catalogue may conclude that a product is gone.
     if (complete) await repos.products.deleteStale(organizationId, PROVIDER, startedAt);
     await repos.connections.markSynced(connection.id, startedAt);
-    return products.length;
+
+    // Variants and orders come after the products they belong to. Each part that fails
+    // is said in `partialError`; what came before it stays.
+    let variants = 0;
+    let orders = 0;
+    const problems: string[] = [];
+    let needsReconnect = false;
+    try {
+      variants = await syncVariants(organizationId, shop, accessToken, startedAt);
+    } catch (error) {
+      logger.warn({ err: error, shop }, 'Shopify variants could not be copied');
+      problems.push(`the variants were not (${shopifySyncErrorMessage(error)})`);
+    }
+    try {
+      orders = await syncOrders(organizationId, shop, accessToken, startedAt);
+    } catch (error) {
+      if (error instanceof ShopifyError && error.code === 'ACCESS_DENIED') {
+        // Connected before AdNest asked for orders: only a new connection grants it.
+        needsReconnect = true;
+        problems.push(
+          'the orders were not: the store has to be connected again to let AdNest read orders',
+        );
+      } else {
+        logger.warn({ err: error, shop }, 'Shopify orders could not be copied');
+        problems.push(`the orders were not (${shopifySyncErrorMessage(error)})`);
+      }
+    }
+    return {
+      products: products.length,
+      variants,
+      orders,
+      needsReconnect,
+      partialError:
+        problems.length > 0 ? `The products were updated, but ${problems.join(', and ')}.` : null,
+    };
+  }
+
+  /** Every variant, with its price, stock and the store's unit cost. Returns how many. */
+  async function syncVariants(
+    organizationId: string,
+    shop: string,
+    accessToken: string,
+    startedAt: string,
+  ): Promise<number> {
+    const productIds = new Map(
+      (await repos.products.listExternalIds(organizationId, PROVIDER)).map((p) => [
+        p.external_id,
+        p.id,
+      ]),
+    );
+    const variants: NewProductVariant[] = [];
+    let cursor: string | null = null;
+    let complete = false;
+    for (let page = 0; page < MAX_PAGES; page += 1) {
+      const result = await client.listVariants({ shop, accessToken, cursor });
+      for (const variant of result.variants) {
+        const productId = productIds.get(variant.productId);
+        // A variant of a product AdNest does not have (more than MAX_PAGES of products).
+        if (!productId) continue;
+        variants.push({
+          product_id: productId,
+          external_id: variant.id,
+          title: variant.title,
+          sku: variant.sku,
+          currency: variant.costCurrency,
+          price_micros: variant.priceMicros,
+          unit_cost_micros: variant.unitCostMicros,
+          inventory_tracked: variant.tracked,
+          inventory_quantity: variant.inventoryQuantity,
+          source_updated_at: variant.updatedAt,
+        });
+      }
+      cursor = result.nextCursor;
+      if (!cursor) {
+        complete = true;
+        break;
+      }
+    }
+    await repos.productVariants.upsertMany(organizationId, variants, startedAt);
+    if (complete) await repos.productVariants.deleteStale(organizationId, startedAt);
+    return variants.length;
+  }
+
+  /**
+   * The store's orders: the last ORDER_DAYS days the first time (all that Shopify's
+   * read_orders gives), then those changed since the newest one stored, re-reading one day
+   * before it so an order changed during the last sync is not missed. Returns how many.
+   */
+  async function syncOrders(
+    organizationId: string,
+    shop: string,
+    accessToken: string,
+    startedAt: string,
+  ): Promise<number> {
+    const latest = await repos.orders.latestSourceUpdate(organizationId, PROVIDER);
+    const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+    const search = latest
+      ? `updated_at:>=${day(Date.parse(latest) - DAY_MS)}`
+      : `created_at:>=${day(now() - ORDER_DAYS * DAY_MS)}`;
+
+    let count = 0;
+    let cursor: string | null = null;
+    for (let page = 0; page < MAX_ORDER_PAGES; page += 1) {
+      const result = await client.listOrders({ shop, accessToken, cursor, search });
+      // Written page by page, oldest change first, so a sync cut off part-way resumes
+      // from what it stored.
+      await repos.orders.upsertMany(
+        organizationId,
+        result.orders.map((order) => ({
+          source: PROVIDER,
+          external_id: order.id,
+          name: order.name,
+          placed_at: order.createdAt,
+          source_updated_at: order.updatedAt,
+          cancelled_at: order.cancelledAt,
+          test: order.test,
+          currency: order.currency,
+          financial_status: order.financialStatus,
+          subtotal_micros: order.subtotalMicros,
+          total_micros: order.totalMicros,
+          refunded_micros: order.refundedMicros,
+          lines_complete: order.linesComplete,
+          lines: order.lines.map((line) => ({
+            external_id: line.id,
+            variant_external_id: line.variantId,
+            sku: line.sku,
+            quantity: line.quantity,
+            current_quantity: line.currentQuantity,
+            unit_price_micros: line.unitPriceMicros,
+            discounted_total_micros: line.discountedTotalMicros,
+          })),
+        })),
+        startedAt,
+      );
+      count += result.orders.length;
+      cursor = result.nextCursor;
+      if (!cursor) break;
+    }
+    return count;
+  }
+
+  /** One sync of the store's products, recorded in the sync history. */
+  function recordedSync(connection: Connection, automatic: boolean): Promise<StoreSync> {
+    return withSyncRun(
+      { syncRuns: repos.syncRuns, logger, now },
+      {
+        organization_id: connection.organization_id,
+        connection_id: connection.id,
+        provider: PROVIDER,
+        automatic,
+      },
+      shopifySyncErrorMessage,
+      async () => {
+        const result = await syncConnection(connection);
+        return {
+          result,
+          records: result.products + result.variants + result.orders,
+          partialError: result.partialError,
+        };
+      },
+    );
   }
 
   return {
@@ -225,47 +416,35 @@ export function createShopifyService(
       const connection = await repos.connections.findByProvider(organizationId, PROVIDER);
       if (!connection?.external_account_id) throw conflict('Shopify is not connected');
 
-      const count = await syncConnection(connection);
+      // A part that failed (variants, orders) is in the sync history, shown on the
+      // Connections page; the products were copied, so the button reports success.
+      const result = await recordedSync(connection, false);
       await repos.auditLog.insert({
         organization_id: organizationId,
         actor_id: actor.id,
         action: 'connection.synced',
         target_type: 'connection',
         target_id: connection.id,
-        metadata: { provider: PROVIDER, products: count },
+        metadata: {
+          provider: PROVIDER,
+          products: result.products,
+          variants: result.variants,
+          orders: result.orders,
+        },
       });
-      return { count };
+      return { count: result.products };
     },
 
     /**
-     * Background job: syncs every connected store that has not synced within
-     * `intervalMs`. One store failing never stops the others. Automatic runs are
-     * logged, not written to the audit log, which records what people did.
+     * The worker's sync of one organization's store. Recorded in the sync history and
+     * the log, not the audit log, which records what people did. Returns null when there
+     * is nothing to sync: no store, or one that needs connecting again (a sync would only
+     * fail until the owner does). Throws when the sync fails, so the job can retry.
      */
-    async syncDue(intervalMs: number): Promise<{ synced: number; failed: number }> {
-      const cutoff = now() - intervalMs;
-      const due = (await repos.connections.listByProvider(PROVIDER)).filter(
-        (connection) =>
-          connection.status === 'connected' &&
-          connection.external_account_id !== null &&
-          (connection.last_synced_at === null || Date.parse(connection.last_synced_at) <= cutoff),
-      );
-
-      let synced = 0;
-      let failed = 0;
-      for (const connection of due) {
-        try {
-          await syncConnection(connection);
-          synced += 1;
-        } catch (error) {
-          failed += 1;
-          logger.warn(
-            { err: error, shop: connection.external_account_id },
-            'Automatic Shopify sync failed',
-          );
-        }
-      }
-      return { synced, failed };
+    async syncAutomatically(organizationId: string): Promise<StoreSync | null> {
+      const connection = await repos.connections.findByProvider(organizationId, PROVIDER);
+      if (!connection?.external_account_id || connection.status !== 'connected') return null;
+      return recordedSync(connection, true);
     },
 
     /**
@@ -278,7 +457,9 @@ export function createShopifyService(
       if (!connection) throw conflict('Shopify is not connected');
 
       await repos.connections.delete(connection.id);
+      // The copied catalogue (its variants go with it) and the copied orders.
       await repos.products.deleteBySource(organizationId, PROVIDER);
+      await repos.orders.deleteBySource(organizationId, PROVIDER);
       await repos.auditLog.insert({
         organization_id: organizationId,
         actor_id: actor.id,

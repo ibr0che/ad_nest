@@ -86,7 +86,7 @@ const review = (
 ) =>
   reviewProposals(proposals, {
     campaigns: [shoes, sample],
-    budget: null,
+    now: Date.parse(shoes.synced_at),
     pending: context.pending ?? [],
     keywords: context.keywords === undefined ? data() : context.keywords,
   });
@@ -399,21 +399,13 @@ describe('keyword changes beside everything else', () => {
     ]);
   });
 
-  it('does not read a waiting keyword pause as the campaign being paused', () => {
-    // A resumed campaign counts against the daily cap; a paused keyword must not.
+  it('does not read a waiting keyword pause as a waiting change to the campaign', () => {
+    // One waiting change per campaign counts changes to the campaign itself, not its keywords.
     const result = reviewProposals([proposal({ action: 'set_daily_budget', daily_budget: 55 })], {
       campaigns: [shoes],
-      budget: {
-        organization_id: ORG,
-        currency: 'USD',
-        monthly_budget_micros: null,
-        daily_cap_micros: 55_000_000,
-        alert_thresholds: [],
-        updated_by: null,
-        updated_at: '2026-06-01T00:00:00.000Z',
-      },
       pending: [pendingPause],
       keywords: data(),
+      now: Date.parse(shoes.synced_at),
     });
     expect(result.accepted).toHaveLength(1);
   });

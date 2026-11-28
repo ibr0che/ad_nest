@@ -5,7 +5,7 @@ import type { Logger } from 'pino';
 import type { Env } from './config/env';
 import type { AiClient } from './lib/ai';
 import type { GoogleAdsConnectDeps } from './services/googleAdsConnectService';
-import { createShopifyService, type ShopifyDeps } from './services/shopifyService';
+import type { ShopifyDeps } from './services/shopifyService';
 import { createRequestLogger } from './lib/logger';
 import { createProfileCache } from './lib/profileCache';
 import type { TokenVerifier } from './lib/tokenVerifier';
@@ -35,47 +35,6 @@ export type AppDeps = {
   /** Present only when the server has an AI model configured. */
   ai?: { ai: AiClient; now?: () => Date };
 };
-
-/** How often the background job looks for stores that are due a sync. */
-const SYNC_CHECK_MS = 5 * 60 * 1000;
-
-/**
- * Starts the automatic Shopify sync, if Shopify is configured and the interval is not 0.
- * Returns a function that stops it. Runs in this process: with several API instances,
- * each would sync, which is harmless but wasteful.
- */
-export function startBackgroundJobs(
-  { repos, logger, shopify }: Pick<AppDeps, 'repos' | 'logger' | 'shopify'>,
-  options: { shopifySyncIntervalMinutes: number },
-): () => void {
-  if (!shopify || options.shopifySyncIntervalMinutes <= 0) return () => {};
-  const service = createShopifyService(repos, { ...shopify, logger });
-  const intervalMs = options.shopifySyncIntervalMinutes * 60 * 1000;
-  let running = false;
-
-  const timer = setInterval(
-    () => {
-      // A slow run must not overlap the next one.
-      if (running) return;
-      running = true;
-      service
-        .syncDue(intervalMs)
-        .then(({ synced, failed }) => {
-          if (synced + failed > 0) {
-            logger.info(`Automatic Shopify sync: ${synced} synced, ${failed} failed`);
-          }
-        })
-        .catch((error: unknown) => logger.error({ err: error }, 'Automatic Shopify sync crashed'))
-        .finally(() => {
-          running = false;
-        });
-    },
-    Math.min(SYNC_CHECK_MS, intervalMs),
-  );
-  // Never keeps the process alive on its own.
-  timer.unref();
-  return () => clearInterval(timer);
-}
 
 /** Builds the Express app. All I/O dependencies are injected so tests can replace them. */
 export function createApp({
@@ -121,6 +80,7 @@ export function createApp({
     '/api/v1',
     createV1Router({
       repos,
+      logger,
       authenticate,
       googleAds: googleAds ? { ...googleAds, logger } : undefined,
       shopify: shopify ? { ...shopify, logger } : undefined,

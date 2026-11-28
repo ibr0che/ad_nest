@@ -3,7 +3,9 @@ import request from 'supertest';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createSecretBox } from '../lib/secretBox';
 import { createShopifyClient, normalizeShop } from '../lib/shopify';
-import { createShopifyService } from '../services/shopifyService';
+import pino from 'pino';
+import { createJobHandlers } from '../worker/jobs';
+import { createWorker } from '../worker/runner';
 import {
   ADMIN,
   CUSTOMER_A,
@@ -28,8 +30,13 @@ let shopify: {
   token: { status: number; body: unknown };
   /** One entry per page of products, in order. */
   pages: Array<{ status?: number; body: unknown }>;
+  /** Pages of variants and of orders; an empty list answers with no rows. */
+  variantPages: Array<{ status?: number; body: unknown }>;
+  orderPages: Array<{ status?: number; body: unknown }>;
 };
 let calls: Array<{ url: string; body: string; token: string | null }>;
+/** Every wait the client made before retrying a throttled request, in milliseconds. */
+let sleeps: number[];
 
 const product = (id: number, title: string, extra: Record<string, unknown> = {}) => ({
   id: `gid://shopify/Product/${id}`,
@@ -63,7 +70,15 @@ const shopifyFetch = vi.fn<typeof fetch>(async (input, init) => {
     return json(shopify.token.status, shopify.token.body);
   }
   if (url === `https://${SHOP}/admin/api/2026-10/graphql.json`) {
-    const next = shopify.pages.shift();
+    const query = String((JSON.parse(String(init?.body)) as { query: string }).query);
+    const empty = (field: string): { status?: number; body: unknown } => ({
+      body: { data: { [field]: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } } } },
+    });
+    const next = query.includes('productVariants(')
+      ? (shopify.variantPages.shift() ?? empty('productVariants'))
+      : query.includes('orders(')
+        ? (shopify.orderPages.shift() ?? empty('orders'))
+        : shopify.pages.shift();
     if (!next) throw new Error('No more product pages prepared');
     return json(next.status ?? 200, next.body);
   }
@@ -72,8 +87,14 @@ const shopifyFetch = vi.fn<typeof fetch>(async (input, init) => {
 
 beforeEach(async () => {
   clock = Date.parse('2026-11-23T10:00:00.000Z');
-  shopify = { token: { status: 200, body: tokens(1) }, pages: [] };
+  shopify = {
+    token: { status: 200, body: tokens(1) },
+    pages: [],
+    variantPages: [],
+    orderPages: [],
+  };
   calls = [];
+  sleeps = [];
   shopifyFetch.mockClear();
   ctx = await createTestContext({
     shopify: {
@@ -82,6 +103,9 @@ beforeEach(async () => {
         clientSecret: SECRET,
         fetch: shopifyFetch,
         now: () => clock,
+        sleep: async (ms) => {
+          sleeps.push(ms);
+        },
       }),
       box,
       redirectUri: REDIRECT_URI,
@@ -161,7 +185,7 @@ describe('starting the Shopify connection', () => {
     expect(url.origin + url.pathname).toBe(`https://${SHOP}/admin/oauth/authorize`);
     expect(Object.fromEntries(url.searchParams)).toMatchObject({
       client_id: 'shopify-client',
-      scope: 'read_products',
+      scope: 'read_products,read_orders',
       redirect_uri: REDIRECT_URI,
     });
     expect(res.body.url).not.toContain(SECRET);
@@ -327,7 +351,11 @@ describe('syncing products', () => {
     expect(res.status).toBe(200);
     expect(res.body).toEqual({ count: 3 });
     // The second request continues from the first page's cursor, with the access token.
-    expect(calls.map((call) => JSON.parse(call.body).variables.after)).toEqual([null, 'cursor-1']);
+    const productReads = calls.filter((call) => call.body.includes('products('));
+    expect(productReads.map((call) => JSON.parse(call.body).variables.after)).toEqual([
+      null,
+      'cursor-1',
+    ]);
     expect(calls.every((call) => call.token === 'access-1')).toBe(true);
 
     const listed = await listProducts(MEMBER_A.id);
@@ -356,7 +384,7 @@ describe('syncing products', () => {
         organization_id: ORG_A.id,
         actor_id: CUSTOMER_A.id,
         action: 'connection.synced',
-        metadata: { provider: 'shopify', products: 3 },
+        metadata: { provider: 'shopify', products: 3, variants: 0, orders: 0 },
       }),
     ]);
   });
@@ -438,63 +466,364 @@ describe('syncing products', () => {
   });
 });
 
-describe('automatic sync', () => {
-  const service = () =>
-    createShopifyService(ctx.repos, {
-      client: createShopifyClient({
-        clientId: 'shopify-client',
-        clientSecret: SECRET,
-        fetch: shopifyFetch,
-        now: () => clock,
-      }),
-      box,
-      redirectUri: REDIRECT_URI,
-      logger: { warn: vi.fn() },
-      now: () => clock,
-    });
+describe('automatic sync, run by the worker', () => {
   const SIX_HOURS = 6 * 3600 * 1000;
+  const worker = () =>
+    createWorker({
+      repos: ctx.repos,
+      logger: pino({ level: 'silent' }),
+      now: () => clock,
+      workerId: 'test-worker',
+      handlers: createJobHandlers({
+        repos: ctx.repos,
+        logger: pino({ level: 'silent' }),
+        env: { SHOPIFY_SYNC_INTERVAL_MINUTES: 360, GOOGLE_ADS_SYNC_INTERVAL_MINUTES: 0 },
+        shopify: {
+          client: createShopifyClient({
+            clientId: 'shopify-client',
+            clientSecret: SECRET,
+            fetch: shopifyFetch,
+            now: () => clock,
+            sleep: async (ms) => {
+              sleeps.push(ms);
+            },
+          }),
+          box,
+          redirectUri: REDIRECT_URI,
+          now: () => clock,
+        },
+      }),
+    });
 
   beforeEach(async () => {
     await connect(CUSTOMER_A.id);
+    ctx.clock.now = () => clock;
     ctx.auditEntries.length = 0;
     calls.length = 0;
   });
 
-  it('syncs a store that has never synced, without an audit entry', async () => {
+  it('syncs a store that has never synced, without an audit entry, and records the run', async () => {
     shopify.pages = [page([product(1, 'Blue mug')])];
-    expect(await service().syncDue(SIX_HOURS)).toEqual({ synced: 1, failed: 0 });
+    expect(await worker().tick()).toEqual({ ran: 1, failed: 0 });
 
     expect(ctx.products.size).toBe(1);
     expect(ctx.connections[0]?.last_synced_at).toBe('2026-11-23T10:00:00.000Z');
     // The audit log records what people did; automatic runs are only logged.
     expect(ctx.auditEntries).toHaveLength(0);
+    expect(ctx.syncRuns).toMatchObject([
+      { provider: 'shopify', automatic: true, status: 'succeeded', records: 1, error: null },
+    ]);
+    expect(ctx.jobs).toMatchObject([
+      { kind: 'shopify.sync', organization_id: ORG_A.id, attempts: 0, locked_by: null },
+    ]);
   });
 
-  it('leaves a recently synced store alone until the interval has passed', async () => {
+  it('runs again only once the interval has passed', async () => {
     shopify.pages = [page([product(1, 'Blue mug')])];
-    await service().syncDue(SIX_HOURS);
+    const w = worker();
+    await w.tick();
     calls.length = 0;
 
     clock += SIX_HOURS - 60_000;
-    expect(await service().syncDue(SIX_HOURS)).toEqual({ synced: 0, failed: 0 });
+    expect(await w.tick()).toEqual({ ran: 0, failed: 0 });
     expect(calls).toHaveLength(0);
 
     clock += 2 * 60_000;
     shopify.token.body = tokens(2);
     shopify.pages = [page([product(1, 'Blue mug'), product(2, 'Red mug')])];
-    expect(await service().syncDue(SIX_HOURS)).toEqual({ synced: 1, failed: 0 });
+    expect(await w.tick()).toEqual({ ran: 1, failed: 0 });
     expect(ctx.products.size).toBe(2);
   });
 
-  it('skips a connection that needs attention, and survives a store that fails', async () => {
+  it('skips a store that needs connecting again', async () => {
     ctx.connections[0] = { ...ctx.connections[0]!, status: 'error' };
-    expect(await service().syncDue(SIX_HOURS)).toEqual({ synced: 0, failed: 0 });
+    expect(await worker().tick()).toEqual({ ran: 1, failed: 0 });
     expect(calls).toHaveLength(0);
+    expect(ctx.syncRuns).toHaveLength(0);
+  });
 
-    ctx.connections[0] = { ...ctx.connections[0]!, status: 'connected' };
+  it('retries a store that fails, after a minute, and records why', async () => {
     shopify.pages = [{ status: 500, body: { errors: 'Internal error' } }];
-    expect(await service().syncDue(SIX_HOURS)).toEqual({ synced: 0, failed: 1 });
+    const w = worker();
+    expect(await w.tick()).toEqual({ ran: 1, failed: 1 });
     expect(ctx.products.size).toBe(0);
+    expect(ctx.jobs[0]).toMatchObject({
+      attempts: 1,
+      last_error: 'Shopify refused the request. Try again later.',
+      run_at: new Date(clock + 60_000).toISOString(),
+    });
+    expect(ctx.syncRuns[0]).toMatchObject({
+      status: 'failed',
+      error: 'Shopify refused the request. Try again later.',
+    });
+
+    shopify.pages = [page([product(1, 'Blue mug')])];
+    clock += 60_000;
+    expect(await w.tick()).toEqual({ ran: 1, failed: 0 });
+    expect(ctx.products.size).toBe(1);
+    expect(ctx.jobs[0]).toMatchObject({ attempts: 0, last_error: null });
+  });
+
+  it('does not keep retrying when only connecting the store again would help', async () => {
+    shopify.pages = [page([product(1, 'Blue mug')])];
+    shopify.orderPages = [
+      { body: { errors: [{ message: 'Access denied', extensions: { code: 'ACCESS_DENIED' } }] } },
+    ];
+    expect(await worker().tick()).toEqual({ ran: 1, failed: 0 });
+    expect(ctx.jobs[0]).toMatchObject({ attempts: 0, last_error: null });
+    expect(ctx.syncRuns[0]).toMatchObject({ status: 'failed' });
+  });
+
+  it('removes the job once the store is disconnected', async () => {
+    const w = worker();
+    await w.schedule();
+    ctx.connections.length = 0;
+    expect(await w.tick()).toEqual({ ran: 1, failed: 0 });
+    expect(ctx.jobs).toHaveLength(0);
+  });
+});
+
+describe('variants, unit costs and orders', () => {
+  const variant = (id: number, productId: number, extra: Record<string, unknown> = {}) => ({
+    id: `gid://shopify/ProductVariant/${id}`,
+    title: 'Default Title',
+    sku: `SKU-${id}`,
+    price: '19.99',
+    inventoryQuantity: 7,
+    updatedAt: '2026-11-01T00:00:00Z',
+    product: { id: `gid://shopify/Product/${productId}` },
+    inventoryItem: { tracked: true, unitCost: { amount: '8.50', currencyCode: 'USD' } },
+    ...extra,
+  });
+  const variantPage = (nodes: unknown[], endCursor: string | null = null) => ({
+    body: {
+      data: {
+        productVariants: { nodes, pageInfo: { hasNextPage: endCursor !== null, endCursor } },
+      },
+    },
+  });
+  const money = (amount: string) => ({ shopMoney: { amount } });
+  const line = (
+    id: number,
+    variantId: number | null,
+    quantity = 2,
+    currentQuantity = quantity,
+  ) => ({
+    id: `gid://shopify/LineItem/${id}`,
+    sku: variantId === null ? null : `SKU-${variantId}`,
+    quantity,
+    currentQuantity,
+    variant: variantId === null ? null : { id: `gid://shopify/ProductVariant/${variantId}` },
+    originalUnitPriceSet: money('19.99'),
+    discountedTotalSet: money(String(19.99 * quantity)),
+  });
+  const order = (id: number, extra: Record<string, unknown> = {}) => ({
+    id: `gid://shopify/Order/${id}`,
+    name: `#${1000 + id}`,
+    createdAt: '2026-11-20T09:00:00Z',
+    updatedAt: '2026-11-20T09:00:00Z',
+    cancelledAt: null,
+    test: false,
+    currencyCode: 'USD',
+    displayFinancialStatus: 'PAID',
+    subtotalPriceSet: money('39.98'),
+    totalPriceSet: money('44.98'),
+    totalRefundedSet: money('0.0'),
+    lineItems: { nodes: [line(id * 10, 11)], pageInfo: { hasNextPage: false } },
+    ...extra,
+  });
+  const orderPage = (nodes: unknown[], endCursor: string | null = null) => ({
+    body: { data: { orders: { nodes, pageInfo: { hasNextPage: endCursor !== null, endCursor } } } },
+  });
+  const orderReads = () =>
+    calls
+      .filter((call) => call.body.includes('orders('))
+      .map((call) => JSON.parse(call.body) as { query: string; variables: { query: string } });
+  const stored = () => [...ctx.orders.values()];
+
+  beforeEach(async () => {
+    await connect(CUSTOMER_A.id);
+    shopify.pages = [page([product(1, 'Blue mug'), product(2, 'Poster')])];
+    calls.length = 0;
+  });
+
+  it('copies each variant SKU, price, stock and unit cost, under its product', async () => {
+    shopify.variantPages = [
+      variantPage([variant(11, 1)], 'v-1'),
+      // No cost entered, stock not tracked; and a variant of a product AdNest does not have.
+      variantPage([
+        variant(21, 2, {
+          inventoryItem: { tracked: false, unitCost: null },
+          inventoryQuantity: null,
+        }),
+        variant(99, 404),
+      ]),
+    ];
+    expect((await sync(CUSTOMER_A.id)).status).toBe(200);
+
+    const blueMug = [...ctx.products.values()].find((p) => p.title === 'Blue mug')!;
+    expect([...ctx.productVariants.values()]).toEqual([
+      expect.objectContaining({
+        organization_id: ORG_A.id,
+        product_id: blueMug.id,
+        external_id: 'gid://shopify/ProductVariant/11',
+        sku: 'SKU-11',
+        price_micros: 19_990_000,
+        unit_cost_micros: 8_500_000,
+        currency: 'USD',
+        inventory_tracked: true,
+        inventory_quantity: 7,
+      }),
+      expect.objectContaining({
+        external_id: 'gid://shopify/ProductVariant/21',
+        // Not entered: unknown, never 0.
+        unit_cost_micros: null,
+        inventory_tracked: false,
+        inventory_quantity: null,
+      }),
+    ]);
+  });
+
+  it('copies the last 60 days of orders, never asking for customer details', async () => {
+    shopify.orderPages = [
+      orderPage([order(1)], 'o-1'),
+      orderPage([
+        order(2, {
+          test: true,
+          totalRefundedSet: money('19.99'),
+          lineItems: {
+            nodes: [line(20, 11, 2, 1), line(21, null, 1)],
+            pageInfo: { hasNextPage: true },
+          },
+        }),
+      ]),
+    ];
+    expect((await sync(CUSTOMER_A.id)).status).toBe(200);
+
+    // The first sync reads back 60 days from 2026-11-23.
+    expect(orderReads()[0]!.variables.query).toBe('created_at:>=2026-09-24');
+    expect(orderReads()[1]!.variables).toMatchObject({ after: 'o-1' });
+    expect(orderReads()[0]!.query).not.toMatch(/customer|email|phone|address|billing|shipping/i);
+
+    expect(stored()).toEqual([
+      expect.objectContaining({
+        organization_id: ORG_A.id,
+        external_id: 'gid://shopify/Order/1',
+        name: '#1001',
+        placed_at: '2026-11-20T09:00:00Z',
+        test: false,
+        currency: 'USD',
+        financial_status: 'paid',
+        subtotal_micros: 39_980_000,
+        total_micros: 44_980_000,
+        refunded_micros: 0,
+        lines_complete: true,
+        lines: [
+          {
+            external_id: 'gid://shopify/LineItem/10',
+            variant_external_id: 'gid://shopify/ProductVariant/11',
+            sku: 'SKU-11',
+            quantity: 2,
+            current_quantity: 2,
+            unit_price_micros: 19_990_000,
+            discounted_total_micros: 39_980_000,
+          },
+        ],
+      }),
+      expect.objectContaining({
+        external_id: 'gid://shopify/Order/2',
+        test: true,
+        refunded_micros: 19_990_000,
+        // It had more lines than one read returns.
+        lines_complete: false,
+        lines: [
+          expect.objectContaining({ quantity: 2, current_quantity: 1 }),
+          expect.objectContaining({ variant_external_id: null }),
+        ],
+      }),
+    ]);
+    expect(ctx.syncRuns.at(-1)).toMatchObject({ status: 'succeeded', records: 4 });
+  });
+
+  it('later reads only orders changed since the newest one, re-reading a day, and replaces them', async () => {
+    shopify.orderPages = [orderPage([order(1)])];
+    await sync(CUSTOMER_A.id);
+
+    shopify.pages = [page([product(1, 'Blue mug'), product(2, 'Poster')])];
+    shopify.orderPages = [
+      orderPage([
+        order(1, {
+          updatedAt: '2026-11-22T12:00:00Z',
+          totalRefundedSet: money('44.98'),
+          lineItems: { nodes: [line(10, 11, 2, 0)], pageInfo: { hasNextPage: false } },
+        }),
+      ]),
+    ];
+    await sync(CUSTOMER_A.id);
+
+    expect(orderReads().at(-1)!.variables.query).toBe('updated_at:>=2026-11-19');
+    expect(stored()).toHaveLength(1);
+    expect(stored()[0]).toMatchObject({
+      refunded_micros: 44_980_000,
+      lines: [expect.objectContaining({ current_quantity: 0 })],
+    });
+  });
+
+  it('keeps products and variants when the store has not allowed orders, and says to reconnect', async () => {
+    shopify.variantPages = [variantPage([variant(11, 1)])];
+    shopify.orderPages = [
+      {
+        body: {
+          errors: [
+            { message: 'Access denied for orders field.', extensions: { code: 'ACCESS_DENIED' } },
+          ],
+        },
+      },
+    ];
+    const res = await sync(CUSTOMER_A.id);
+
+    expect(res.status).toBe(200);
+    expect(ctx.products.size).toBe(2);
+    expect(ctx.productVariants.size).toBe(1);
+    expect(ctx.syncRuns.at(-1)).toMatchObject({
+      status: 'failed',
+      error:
+        'The products were updated, but the orders were not: the store has to be connected again to let AdNest read orders.',
+    });
+  });
+
+  it('waits and tries again when Shopify says it is too busy', async () => {
+    shopify.pages = [
+      {
+        body: {
+          errors: [{ message: 'Throttled', extensions: { code: 'THROTTLED' } }],
+          extensions: {
+            cost: {
+              requestedQueryCost: 300,
+              throttleStatus: { maximumAvailable: 1000, currentlyAvailable: 100, restoreRate: 50 },
+            },
+          },
+        },
+      },
+      page([product(1, 'Blue mug')]),
+    ];
+    expect((await sync(CUSTOMER_A.id)).status).toBe(200);
+
+    // (300 - 100) / 50 = 4 seconds until the bucket holds enough.
+    expect(sleeps).toEqual([4000]);
+    expect(ctx.products.size).toBe(1);
+  });
+
+  it('disconnecting deletes the copied variants and orders too', async () => {
+    shopify.variantPages = [variantPage([variant(11, 1)])];
+    shopify.orderPages = [orderPage([order(1)])];
+    await sync(CUSTOMER_A.id);
+    await request(ctx.app)
+      .delete('/api/v1/org/connections/shopify')
+      .set(await as(CUSTOMER_A.id));
+
+    expect(ctx.productVariants.size).toBe(0);
+    expect(ctx.orders.size).toBe(0);
   });
 });
 

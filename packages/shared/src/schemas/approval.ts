@@ -23,6 +23,12 @@ export const APPROVAL_SOURCES = ['person', 'ai'] as const;
 export const approvalSourceSchema = z.enum(APPROVAL_SOURCES);
 export type ApprovalSource = z.infer<typeof approvalSourceSchema>;
 
+/**
+ * How far one change may move a daily budget or a keyword bid, in percent, whoever proposes
+ * it. The API enforces it (apps/api/src/policy/changePolicy.ts); the web app shows it.
+ */
+export const MAX_CHANGE_PCT = 20;
+
 export const MAX_APPROVAL_REASON_LENGTH = 600;
 export const MAX_APPROVAL_EVIDENCE_ITEMS = 6;
 

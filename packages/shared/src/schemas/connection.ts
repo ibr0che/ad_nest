@@ -35,9 +35,29 @@ export const connectionSchema = z.object({
 });
 export type Connection = z.infer<typeof connectionSchema>;
 
-/** GET /org/connections. `connectable` lists the providers this server is set up to link. */
+/**
+ * One sync of a connection: pressed by an owner, or run by the worker. `error` is written
+ * for the customer; the technical detail is only in the server log.
+ */
+export const syncRunSchema = z.object({
+  connection_id: uuidSchema,
+  provider: connectionProviderSchema,
+  automatic: z.boolean(),
+  status: z.enum(['running', 'succeeded', 'failed']),
+  records: z.number().int().nullable(),
+  error: z.string().nullable(),
+  started_at: timestampSchema,
+  finished_at: timestampSchema.nullable(),
+});
+export type SyncRun = z.infer<typeof syncRunSchema>;
+
+/**
+ * GET /org/connections. `connectable` lists the providers this server is set up to link;
+ * `latest_runs` has each connection's most recent sync, when there is one.
+ */
 export const connectionsResponseSchema = listResponseSchema(connectionSchema).extend({
   connectable: z.array(connectionProviderSchema),
+  latest_runs: z.array(syncRunSchema).default([]),
 });
 export type ConnectionsResponse = z.infer<typeof connectionsResponseSchema>;
 

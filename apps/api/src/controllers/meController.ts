@@ -21,6 +21,7 @@ import { requireOrganizationId } from '../lib/orgScope';
 import type { AiSuggestionService } from '../services/aiSuggestionService';
 import type { ApprovalService } from '../services/approvalService';
 import type { BudgetService } from '../services/budgetService';
+import type { BusinessService } from '../services/businessService';
 import type { CampaignService } from '../services/campaignService';
 import type { ConnectionService } from '../services/connectionService';
 import type { GoogleAdsConnectService } from '../services/googleAdsConnectService';
@@ -61,7 +62,8 @@ type MeController = Record<
   | 'startShopify'
   | 'syncShopify'
   | 'disconnectShopify'
-  | 'listProducts',
+  | 'listProducts'
+  | 'getBusiness',
   RequestHandler
 >;
 
@@ -81,6 +83,7 @@ export function createMeController(services: {
   /** Null when this server is not configured to link Shopify. */
   shopify: ShopifyService | null;
   products: ProductService;
+  business: BusinessService;
 }): MeController {
   const shopify = (): ShopifyService => {
     if (!services.shopify) throw conflict('Connecting Shopify is not set up on this server');
@@ -222,6 +225,9 @@ export function createMeController(services: {
     async listProducts(req, res) {
       const page = paginationQuerySchema.parse(req.query);
       res.json(await services.products.listProducts(currentUser(req), page));
+    },
+    async getBusiness(req, res) {
+      res.json(await services.business.summary(currentUser(req)));
     },
   };
 }
