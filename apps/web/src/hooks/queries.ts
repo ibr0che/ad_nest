@@ -17,6 +17,8 @@ import type {
   InviteMemberInput,
   UpdateMemberInput,
   UpdateUserInput,
+  GenerateAdDraftsInput,
+  GenerateLandingPagesInput,
 } from '@adnest/shared';
 import { PAGE_SIZE } from '@/components/Pagination';
 import { api, type ApprovalListParams, type PageParams } from '@/lib/api';
@@ -33,9 +35,13 @@ export const queryKeys = {
   orgConnections: ['org', 'connections'] as const,
   orgProducts: (page: PageParams) => ['org', 'products', page] as const,
   orgBusiness: ['org', 'business'] as const,
+  orgAttention: ['org', 'attention'] as const,
+  orgAdDrafts: ['org', 'ad-drafts'] as const,
+  orgLandingPages: ['org', 'landing-pages'] as const,
   adminOrganizations: (page: PageParams) => ['admin', 'organizations', page] as const,
   adminUsers: (page: PageParams) => ['admin', 'users', page] as const,
   adminAuditLog: (page: PageParams) => ['admin', 'audit-log', page] as const,
+  adminAiUsage: (days: number) => ['admin', 'ai-usage', days] as const,
 };
 
 /** Queries under ['org'] that are costly or unrelated to most changes. */
@@ -184,6 +190,14 @@ export function useAdminAuditLog(page: PageParams) {
     queryKey: queryKeys.adminAuditLog(page),
     queryFn: () => api.admin.listAuditLog(page),
     placeholderData: keepPreviousData,
+  });
+}
+
+/** Every organization's use of the AI over the last `days` days. Admins only. */
+export function useAdminAiUsage(days: number) {
+  return useQuery({
+    queryKey: queryKeys.adminAiUsage(days),
+    queryFn: () => api.admin.getAiUsage(days),
   });
 }
 
@@ -385,6 +399,82 @@ export function useDisconnectShopify() {
 /** The store's sales, costs and stock, and ad spend, over the last 30 days (from AdNest's copies). */
 export function useBusinessSummary() {
   return useQuery({ queryKey: queryKeys.orgBusiness, queryFn: () => api.org.getBusiness() });
+}
+
+/** The organization's landing page ideas, each built for preview. */
+export function useLandingPages() {
+  return useQuery({
+    queryKey: queryKeys.orgLandingPages,
+    queryFn: () => api.org.listLandingPages(),
+  });
+}
+
+export function useGenerateLandingPages() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (input: GenerateLandingPagesInput) => api.org.generateLandingPages(input),
+    onSuccess: () =>
+      Promise.all([
+        client.invalidateQueries({ queryKey: queryKeys.orgLandingPages }),
+        client.invalidateQueries({ queryKey: ['org', 'activity'] }),
+      ]),
+  });
+}
+
+export function useDiscardLandingPage() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.org.discardLandingPage(id),
+    onSuccess: () =>
+      Promise.all([
+        client.invalidateQueries({ queryKey: queryKeys.orgLandingPages }),
+        client.invalidateQueries({ queryKey: ['org', 'activity'] }),
+      ]),
+  });
+}
+
+/** The organization's ad ideas that are not discarded, newest first. */
+export function useAdDrafts() {
+  return useQuery({ queryKey: queryKeys.orgAdDrafts, queryFn: () => api.org.listAdDrafts() });
+}
+
+/** Asks the AI for ad ideas (owners). Slow: the model writes several ads. */
+export function useGenerateAdDrafts() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (input: GenerateAdDraftsInput) => api.org.generateAdDrafts(input),
+    onSuccess: () =>
+      Promise.all([
+        client.invalidateQueries({ queryKey: queryKeys.orgAdDrafts }),
+        client.invalidateQueries({ queryKey: ['org', 'activity'] }),
+      ]),
+  });
+}
+
+/** Proposes putting an ad idea live: it then waits on the Approvals page like any change. */
+export function useProposeAdDraft() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.org.proposeAdDraft(id),
+    onSuccess: () => refreshOrg(client),
+  });
+}
+
+export function useDiscardAdDraft() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.org.discardAdDraft(id),
+    onSuccess: () =>
+      Promise.all([
+        client.invalidateQueries({ queryKey: queryKeys.orgAdDrafts }),
+        client.invalidateQueries({ queryKey: ['org', 'activity'] }),
+      ]),
+  });
+}
+
+/** What needs attention, worked out by the API from AdNest's copies. */
+export function useAttention() {
+  return useQuery({ queryKey: queryKeys.orgAttention, queryFn: () => api.org.getAttention() });
 }
 
 export function useProducts(page: PageParams) {

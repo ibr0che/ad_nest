@@ -58,6 +58,11 @@ export type PolicyContext = {
   keywords?: KeywordContext | null;
   /** The time the AI's figures are judged against (milliseconds). */
   now?: number;
+  /**
+   * Each campaign's clicks over the last 14 complete days (AdNest id → clicks), from the
+   * stored daily figures. A campaign missing from it had none.
+   */
+  recentClicks?: ReadonlyMap<string, number>;
 };
 
 const isCampaignKind = (kind: ApprovalRequest['kind']) => kind.startsWith('campaign.');
@@ -404,6 +409,7 @@ export function reviewProposals(
       pending: context.pending,
       source: 'ai',
       now: context.now,
+      recentClicks: context.recentClicks?.get(campaign.id) ?? 0,
     });
     if (problem) {
       skip(problem);

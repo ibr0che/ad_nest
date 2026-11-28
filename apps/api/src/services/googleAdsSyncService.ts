@@ -14,9 +14,17 @@ import { AppError, conflict } from '../lib/errors';
 import { GoogleAdsError, type GoogleAdsClient, type GoogleAdsTarget } from '../lib/googleAds';
 import { requireOrgOwner } from '../lib/orgScope';
 import type { SecretBox } from '../lib/secretBox';
-import type { DailyMetrics, NewCampaign, Repositories } from '../repositories/types';
+import { normalizeItemId, type ProductDay } from '../metrics/productMapping';
+import type {
+  DailyMetrics,
+  LandingPageRow,
+  NewCampaign,
+  Repositories,
+} from '../repositories/types';
 import type { AuthUser } from '../types/auth';
 import type { PushOutcome } from './approvalService';
+import { refreshProductMappingsQuietly, type ProductMappingRepos } from './productMappingService';
+import { proposeFromRulesQuietly, type RuleProposalRepos } from './ruleProposalService';
 import { withSyncRun } from './syncHistory';
 
 /** An amount for a message: "50.00 EUR", or "no amount". */
@@ -156,6 +164,70 @@ const dailyMetricsQuery = (from: string, to: string) => `
   FROM campaign
   WHERE segments.date BETWEEN '${from}' AND '${to}'`;
 
+/*
+ * Creating an approved responsive search ad. Field names from Google's v26 reference
+ * (AdGroupAd, ResponsiveSearchAdInfo, AdTextAsset; the ad_group_ad field reference), checked
+ * 2026-11-28. Ids are digits, checked before a query is built; ad text is never put into a
+ * query, it is compared in code.
+ */
+const adGroupOwnerQuery = (adGroupId: string) => `
+  SELECT ad_group.id, ad_group.status, campaign.id
+  FROM ad_group
+  WHERE ad_group.id = ${adGroupId}`;
+
+const searchAdsQuery = (adGroupId: string) => `
+  SELECT ad_group_ad.resource_name, ad_group_ad.status, ad_group_ad.ad.final_urls,
+         ad_group_ad.ad.responsive_search_ad.headlines,
+         ad_group_ad.ad.responsive_search_ad.descriptions
+  FROM ad_group_ad
+  WHERE ad_group.id = ${adGroupId} AND ad_group_ad.ad.type = 'RESPONSIVE_SEARCH_AD'
+    AND ad_group_ad.status != 'REMOVED'`;
+
+/** The texts of a list of AdTextAssets as Google returns them ({ text }). */
+const assetTexts = (value: unknown): string[] =>
+  Array.isArray(value)
+    ? value.flatMap((asset) => {
+        const text = (asset as { text?: unknown } | null)?.text;
+        return typeof text === 'string' ? [text] : [];
+      })
+    : [];
+
+const sameLines = (a: string[], b: string[]) => {
+  const norm = (lines: string[]) =>
+    [...lines]
+      .map((l) => l.trim())
+      .sort()
+      .join('\n');
+  return a.length === b.length && norm(a) === norm(b);
+};
+
+/**
+ * Google's figures per product id, for Shopping and Performance Max campaigns: what
+ * product mapping matches on and where a product's own ad spend comes from. Fields checked
+ * against the v26 field reference for shopping_performance_view on 2026-11-28 (segments
+ * product_item_id and date, the metrics). `campaign.id` is selectable because campaign is
+ * one of its segmenting resources; not yet seen answered by Google with real data. A
+ * Search-only account simply has no rows. Dates are built by `isoDate`, never from input.
+ */
+const productMetricsQuery = (from: string, to: string) => `
+  SELECT campaign.id, segments.product_item_id, segments.date, metrics.impressions,
+         metrics.clicks, metrics.cost_micros, metrics.conversions, metrics.conversions_value
+  FROM shopping_performance_view
+  WHERE segments.date BETWEEN '${from}' AND '${to}'`;
+
+/**
+ * The pages each campaign's ads lead to (ad_group_ad.ad.final_urls, v26 field reference,
+ * checked 2026-11-28). Performance Max asset groups are not read yet.
+ */
+const LANDING_PAGES_QUERY = `
+  SELECT campaign.id, ad_group_ad.ad.final_urls
+  FROM ad_group_ad
+  WHERE ad_group_ad.status != 'REMOVED' AND ad_group.status != 'REMOVED'
+    AND campaign.status != 'REMOVED'`;
+
+/** The most landing pages kept for one account. */
+const MAX_LANDING_PAGES = 5000;
+
 /** Days of daily figures read the first time an account syncs. */
 export const INITIAL_DAYS = 90;
 /** Days re-read on every later sync: Google still adds late conversions to these. */
@@ -248,7 +320,12 @@ const addActivity = (total: Activity, metrics: Record<string, unknown> | undefin
  * from the organization's own connection, never from a request.
  */
 export function createGoogleAdsSyncService(
-  repos: Pick<Repositories, 'connections' | 'campaigns' | 'auditLog' | 'syncRuns' | 'metricsDaily'>,
+  repos: Pick<
+    Repositories,
+    'connections' | 'campaigns' | 'auditLog' | 'syncRuns' | 'metricsDaily'
+  > &
+    ProductMappingRepos &
+    RuleProposalRepos,
   { client, box, logger, now = Date.now }: GoogleAdsSyncDeps,
 ) {
   /** The organization's Google Ads connection, once an account has been chosen. */
@@ -350,14 +427,87 @@ export function createGoogleAdsSyncService(
   }
 
   /**
-   * One sync, recorded in the sync history: campaigns, then daily figures. If the
-   * campaigns were copied but the daily figures were not, the run is recorded as failed
-   * with that said, and `dailyError` carries it; the campaigns stay updated.
+   * Google's figures per product id, per campaign and day, and the pages each campaign's
+   * ads lead to: the evidence product mapping works from. The figures are re-read like the
+   * daily figures (INITIAL_DAYS the first time, then RECENT_DAYS). Returns rows stored.
+   */
+  async function syncProductEvidence(organizationId: string, target: GoogleAdsTarget) {
+    const days = (await repos.productMetricsDaily.hasAny(organizationId))
+      ? RECENT_DAYS
+      : INITIAL_DAYS;
+    const today = now();
+    const to = isoDate(today);
+    const from = isoDate(today - (days - 1) * DAY_MS);
+    const [productRows, pageRows] = await Promise.all([
+      client.search(target, productMetricsQuery(from, to)) as Promise<Row[]>,
+      client.search(target, LANDING_PAGES_QUERY) as Promise<Row[]>,
+    ]);
+    const ids = new Map(
+      (await repos.campaigns.listExternalIds(organizationId, PROVIDER)).map((c) => [
+        c.external_id,
+        c.id,
+      ]),
+    );
+
+    const byKey = new Map<string, ProductDay>();
+    for (const row of productRows) {
+      const campaignId = ids.get(String(row.campaign?.id ?? ''));
+      const date = row.segments?.date;
+      const rawItem = row.segments?.productItemId;
+      if (!campaignId || typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date)) continue;
+      if (typeof rawItem !== 'string') continue;
+      const itemId = normalizeItemId(rawItem);
+      if (itemId === '' || itemId.length > 200) continue;
+      const key = `${campaignId}|${itemId}|${date}`;
+      const day = byKey.get(key) ?? {
+        campaign_id: campaignId,
+        item_id: itemId,
+        date,
+        impressions: 0,
+        clicks: 0,
+        cost_micros: 0,
+        conversions: 0,
+        conversion_value_micros: 0,
+      };
+      day.impressions += round(row.metrics?.impressions);
+      day.clicks += round(row.metrics?.clicks);
+      day.cost_micros += round(row.metrics?.costMicros);
+      day.conversions = round(day.conversions + (toNumber(row.metrics?.conversions) ?? 0), 2);
+      day.conversion_value_micros += Math.round(
+        (toNumber(row.metrics?.conversionsValue) ?? 0) * 1_000_000,
+      );
+      byKey.set(key, day);
+    }
+
+    const pages = new Map<string, LandingPageRow>();
+    for (const row of pageRows) {
+      const campaignId = ids.get(String(row.campaign?.id ?? ''));
+      const ad = (row.adGroupAd as { ad?: { finalUrls?: unknown } } | undefined)?.ad;
+      if (!campaignId || !Array.isArray(ad?.finalUrls)) continue;
+      for (const url of ad.finalUrls) {
+        if (typeof url !== 'string' || url.length > 2048 || !/^https?:\/\//i.test(url)) continue;
+        if (pages.size >= MAX_LANDING_PAGES) break;
+        pages.set(`${campaignId}|${url}`, { campaign_id: campaignId, url });
+      }
+    }
+
+    const syncedAt = new Date(today).toISOString();
+    const productDays = [...byKey.values()];
+    await repos.productMetricsDaily.replaceRange(organizationId, from, to, productDays, syncedAt);
+    await repos.campaignLandingPages.replaceAll(organizationId, [...pages.values()], syncedAt);
+    return productDays.length + pages.size;
+  }
+
+  /**
+   * One sync, recorded in the sync history: campaigns, then daily figures, then the
+   * product evidence. If the campaigns were copied but a later part was not, the run is
+   * recorded as failed with that said, and `partialError` carries it; what was copied stays.
+   * Afterwards the product links are worked out again.
    */
   async function recordedSync(
     organizationId: string,
     automatic: boolean,
-  ): Promise<{ connection: Connection; count: number; dailyError: string | null }> {
+  ): Promise<{ connection: Connection; count: number; partialError: string | null }> {
     const connection = await connectionFor(organizationId);
     return withSyncRun(
       { syncRuns: repos.syncRuns, logger, now },
@@ -382,10 +532,23 @@ export function createGoogleAdsSyncService(
           );
           dailyError = `The campaigns were updated, but the daily figures were not. ${syncErrorMessage(error)}`;
         }
+        let productError: string | null = null;
+        let productRows = 0;
+        try {
+          productRows = await syncProductEvidence(organizationId, target);
+        } catch (error) {
+          logger.warn(
+            { err: error, organizationId },
+            'Google Ads product figures could not be copied',
+          );
+          productError = `The campaigns were updated, but the product figures and ad pages were not. ${syncErrorMessage(error)}`;
+        }
+        await refreshProductMappingsQuietly(repos, organizationId, logger, now);
+        const partialError = dailyError ?? productError;
         return {
-          result: { connection, count, dailyError },
-          records: count + dailyRows,
-          partialError: dailyError,
+          result: { connection, count, partialError },
+          records: count + dailyRows + productRows,
+          partialError,
         };
       },
     );
@@ -524,6 +687,8 @@ export function createGoogleAdsSyncService(
       // A daily-figures failure is in the sync history (shown on the Connections page);
       // the campaigns themselves were copied, so the button reports success.
       const { connection, count } = await recordedSync(organizationId, false);
+      // After the sync is recorded, so the figures the rules read count as current.
+      await proposeFromRulesQuietly(repos, organizationId, logger, now);
       await repos.auditLog.insert({
         organization_id: organizationId,
         actor_id: actor.id,
@@ -538,13 +703,14 @@ export function createGoogleAdsSyncService(
     /**
      * The worker's sync: the same as the button, with no person behind it, so it is
      * recorded in the sync history and the log, not the audit log. Throws when the sync
-     * failed; a daily-figures failure comes back as `dailyError` so the job can retry.
+     * failed; a failure of a later part comes back as `partialError` so the job can retry.
      */
     async syncAutomatically(
       organizationId: string,
-    ): Promise<{ count: number; dailyError: string | null }> {
-      const { count, dailyError } = await recordedSync(organizationId, true);
-      return { count, dailyError };
+    ): Promise<{ count: number; partialError: string | null }> {
+      const { count, partialError } = await recordedSync(organizationId, true);
+      await proposeFromRulesQuietly(repos, organizationId, logger, now);
+      return { count, partialError };
     },
 
     /**
@@ -1019,6 +1185,114 @@ export function createGoogleAdsSyncService(
      * value is no longer the one the proposal was made from, nothing is sent. A budget shared
      * with other campaigns is never changed. The change is dry-run, sent, and read back.
      */
+    /**
+     * Creates an approved responsive search ad in Google Ads, **paused**, so nothing new
+     * shows until the owner turns it on in Google Ads. Checked first: the ad group still
+     * exists in this campaign, and an ad with exactly these lines and page is not already
+     * there (then it is recorded and nothing is sent, so a retry never creates two). Then a
+     * dry run, the real call, and a read-back that must find the ad, paused.
+     */
+    async pushAdCreate(campaign: Campaign, request: ApprovalRequest): Promise<PushOutcome> {
+      const ad = request.proposed.ad;
+      if (
+        request.kind !== 'ad.create_rsa' ||
+        !ad ||
+        campaign.source !== PROVIDER ||
+        !/^\d+$/.test(campaign.external_id) ||
+        !/^\d+$/.test(ad.ad_group_id)
+      ) {
+        throw conflict('This ad cannot be created for this campaign.');
+      }
+      const context = { campaign: campaign.external_id, kind: request.kind, approval: request.id };
+      let stage: 'checking' | 'applying' | 'confirming' = 'checking';
+      let sentOperations: unknown[] | null = null;
+      let before: Record<string, unknown> | null = null;
+
+      try {
+        const { target } = await sessionFor(campaign.organization_id);
+        const [group] = (await client.search(target, adGroupOwnerQuery(ad.ad_group_id))) as Row[];
+        if (
+          !group ||
+          String(group.campaign?.id ?? '') !== campaign.external_id ||
+          group.adGroup?.status === 'REMOVED'
+        ) {
+          throw conflict(
+            'This ad group no longer exists in this campaign in Google Ads. Reject this request and write new ideas.',
+          );
+        }
+        /** The ad group's existing ad with exactly these lines and page, if any. */
+        const findSame = async () => {
+          const rows = (await client.search(target, searchAdsQuery(ad.ad_group_id))) as Row[];
+          before = { responsive_search_ads_in_ad_group: rows.length };
+          for (const row of rows) {
+            const live = row.adGroupAd as
+              | {
+                  resourceName?: unknown;
+                  status?: unknown;
+                  ad?: {
+                    finalUrls?: unknown;
+                    responsiveSearchAd?: { headlines?: unknown; descriptions?: unknown };
+                  };
+                }
+              | undefined;
+            const urls = Array.isArray(live?.ad?.finalUrls) ? live.ad.finalUrls : [];
+            if (
+              typeof live?.resourceName === 'string' &&
+              urls.includes(ad.final_url) &&
+              sameLines(assetTexts(live.ad?.responsiveSearchAd?.headlines), ad.headlines) &&
+              sameLines(assetTexts(live.ad?.responsiveSearchAd?.descriptions), ad.descriptions)
+            ) {
+              return { resourceName: live.resourceName, status: String(live.status ?? '') };
+            }
+          }
+          return null;
+        };
+
+        const existing = await findSame();
+        if (existing) {
+          return {
+            already_applied: true,
+            created: existing.resourceName,
+            previous_state: before,
+            request: null,
+          };
+        }
+
+        const operations = [
+          {
+            create: {
+              adGroup: `customers/${target.customerId}/adGroups/${ad.ad_group_id}`,
+              status: 'PAUSED',
+              ad: {
+                finalUrls: [ad.final_url],
+                responsiveSearchAd: {
+                  headlines: ad.headlines.map((text) => ({ text })),
+                  descriptions: ad.descriptions.map((text) => ({ text })),
+                  ...(ad.path1 ? { path1: ad.path1 } : {}),
+                  ...(ad.path1 && ad.path2 ? { path2: ad.path2 } : {}),
+                },
+              },
+            },
+          },
+        ];
+        await applyChecked(target, 'adGroupAds', operations, (sent) => {
+          stage = 'applying';
+          sentOperations = sent;
+        });
+        stage = 'confirming';
+        const created = await findSame();
+        if (!created || created.status !== 'PAUSED') throw notConfirmed(context);
+        return {
+          already_applied: false,
+          created: created.resourceName,
+          previous_state: before,
+          request: sentOperations,
+        };
+      } catch (error) {
+        throw pushFailure(error, stage, context);
+      }
+    },
+
     async pushCampaignChange(campaign: Campaign, request: ApprovalRequest): Promise<PushOutcome> {
       if (campaign.source !== PROVIDER || !/^\d+$/.test(campaign.external_id)) {
         throw conflict('This change cannot be applied to this campaign.');

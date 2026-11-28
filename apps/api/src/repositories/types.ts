@@ -1,4 +1,5 @@
 import type {
+  AdDraft,
   AiExchange,
   AiReview,
   AiSkippedSuggestion,
@@ -7,6 +8,7 @@ import type {
   AuditLogEntry,
   BudgetSettings,
   Campaign,
+  ChangeAttempt,
   CampaignStatus,
   Connection,
   OrgRole,
@@ -20,6 +22,9 @@ import type {
   UpdateBudgetSettingsInput,
 } from '@adnest/shared';
 import type { OrderFacts, VariantFacts } from '../metrics/business';
+import type { CatalogProduct, ProductDay, ProductLink } from '../metrics/productMapping';
+import type { AiRunFacts, MachineProposalFacts } from '../metrics/aiUsage';
+import type { PageContent } from '../landing/landingPage';
 
 export type Page<T> = { data: T[]; total: number };
 
@@ -150,6 +155,11 @@ export interface ApprovalRepository {
   create(request: NewApprovalRequest): Promise<ApprovalRequest>;
   /** Records the decision only if the request is still pending; null if it no longer is. */
   decide(id: string, decision: ApprovalDecision): Promise<ApprovalRequest | null>;
+  /**
+   * Every organization's requests proposed by the AI or AdNest's rules since `from`, with
+   * their outcome. For the admin's usage page only.
+   */
+  listMachineProposalsSince(from: string): Promise<MachineProposalFacts[]>;
 }
 
 export type NewConnection = Pick<
@@ -198,7 +208,23 @@ export type NewProduct = Pick<
   | 'price_micros'
   | 'total_inventory'
   | 'source_updated_at'
->;
+> & {
+  /** The product's address in the store (/products/<handle>); null when unknown. */
+  handle?: string | null;
+  /** Plain-text description from the store. */
+  description?: string | null;
+  /** Its page on the online store; null when not published there. */
+  online_store_url?: string | null;
+};
+
+/** What a landing page is written from. */
+export type ProductDetails = {
+  id: string;
+  title: string;
+  handle: string | null;
+  description: string | null;
+  online_store_url: string | null;
+};
 
 export interface ProductRepository {
   listByOrganization(organizationId: string, page: PaginationQuery): Promise<Page<Product>>;
@@ -212,6 +238,10 @@ export interface ProductRepository {
     organizationId: string,
     source: string,
   ): Promise<Array<{ id: string; external_id: string }>>;
+  /** Every one of the source's products, with what product mapping matches on. */
+  listCatalog(organizationId: string, source: string): Promise<CatalogProduct[]>;
+  /** One product of the organization, with its description and store address; null if none. */
+  findDetails(organizationId: string, id: string): Promise<ProductDetails | null>;
 }
 
 /** A product variant as it arrives from a store. Money in micros. */
@@ -240,6 +270,11 @@ export interface ProductVariantRepository {
   deleteStale(organizationId: string, syncedBefore: string): Promise<void>;
   /** Every variant of the organization, with its product's title. */
   listWithProducts(organizationId: string): Promise<VariantFacts[]>;
+  /** The variants of these products (AdNest ids), only within the organization. */
+  listByProducts(
+    organizationId: string,
+    productIds: string[],
+  ): Promise<Array<NewProductVariant & { product_id: string }>>;
 }
 
 /** One line of an order. No customer data. */
@@ -274,9 +309,20 @@ export type NewOrder = {
 export interface OrderRepository {
   /** When the most recently changed stored order last changed in the store; null if none. */
   latestSourceUpdate(organizationId: string, source: string): Promise<string | null>;
+  /**
+   * When the least recently re-read stored order placed on or after `placedFrom` was last
+   * synced; null when there is none.
+   */
+  oldestSyncedSince(
+    organizationId: string,
+    source: string,
+    placedFrom: string,
+  ): Promise<string | null>;
   /** Adds or updates the orders; each order's lines are replaced by the ones given. */
   upsertMany(organizationId: string, orders: NewOrder[], syncedAt: string): Promise<void>;
   deleteBySource(organizationId: string, source: string): Promise<void>;
+  /** Removes one order (and its lines), e.g. after the store deleted it. */
+  deleteOne(organizationId: string, source: string, externalId: string): Promise<void>;
   /** The source's orders placed on or after `placedFrom`, with their lines. */
   listPlacedSince(
     organizationId: string,
@@ -316,6 +362,8 @@ export type NewAiRun = {
   summary: string | null;
   skipped: AiSkippedSuggestion[];
   error: string | null;
+  /** How long the call to the model took, in milliseconds. */
+  duration_ms?: number;
 };
 
 export interface AiRunRepository {
@@ -324,6 +372,8 @@ export interface AiRunRepository {
   findLatestReview(organizationId: string, purpose: string): Promise<AiReview | null>;
   /** The organization's successful typed requests for this purpose, newest first. */
   listRequests(organizationId: string, purpose: string, limit: number): Promise<AiExchange[]>;
+  /** Every organization's runs since `from`. For the admin's usage page only. */
+  listSince(from: string): Promise<AiRunFacts[]>;
 }
 
 export const JOB_KINDS = ['google_ads.sync', 'shopify.sync'] as const;
@@ -345,6 +395,11 @@ export type Job = {
 export interface JobRepository {
   /** Adds the job unless the organization already has one of this kind. */
   ensure(kind: JobKind, organizationId: string, runAt: string): Promise<void>;
+  /**
+   * Brings the organization's job of this kind forward to `runAt` (adding it if missing),
+   * unless it is already due by then. A burst of calls gives one run.
+   */
+  runBy(kind: JobKind, organizationId: string, runAt: string): Promise<void>;
   /** Locks up to `limit` due jobs for this worker for `lockSeconds`. Never the same job twice. */
   claim(workerId: string, limit: number, lockSeconds: number): Promise<Job[]>;
   /**
@@ -367,6 +422,11 @@ export type NewSyncRun = Pick<
 export interface SyncRunRepository {
   /** Records that a sync started. Returns its id. */
   start(run: NewSyncRun): Promise<string>;
+  /**
+   * Removes every connection's finished runs that started before `before`, except each
+   * connection's most recent run. Returns how many were removed.
+   */
+  deleteOld(before: string): Promise<number>;
   finish(
     id: string,
     result: Pick<SyncRun, 'records' | 'error' | 'finished_at'> & {
@@ -407,6 +467,101 @@ export interface MetricsDailyRepository {
   listSince(organizationId: string, from: string): Promise<DailyMetrics[]>;
 }
 
+export interface ProductMetricsDailyRepository {
+  /** Whether the organization has any product figures yet. */
+  hasAny(organizationId: string): Promise<boolean>;
+  /**
+   * Makes the stored days from `from` to `to` (inclusive) exactly `rows`, as
+   * MetricsDailyRepository.replaceRange does. Safe to repeat.
+   */
+  replaceRange(
+    organizationId: string,
+    from: string,
+    to: string,
+    rows: ProductDay[],
+    syncedAt: string,
+  ): Promise<void>;
+  /** Every day from `from` (inclusive) on. */
+  listSince(organizationId: string, from: string): Promise<ProductDay[]>;
+}
+
+export type LandingPageRow = { campaign_id: string; url: string };
+
+export interface CampaignLandingPageRepository {
+  /** Makes the organization's stored pages exactly `rows`. */
+  replaceAll(organizationId: string, rows: LandingPageRow[], syncedAt: string): Promise<void>;
+  listByOrganization(organizationId: string): Promise<LandingPageRow[]>;
+}
+
+export interface ProductMappingRepository {
+  /** Makes the organization's stored links exactly `links`. */
+  replaceAll(organizationId: string, links: ProductLink[], refreshedAt: string): Promise<void>;
+  /** Every link of the organization, strongest first. */
+  listByOrganization(organizationId: string): Promise<ProductLink[]>;
+}
+
+/** An ad draft as stored. `concept_name` is added by the service from the library. */
+export type StoredAdDraft = Omit<AdDraft, 'concept_name'> & { organization_id: string };
+export type NewAdDraft = Omit<
+  StoredAdDraft,
+  'id' | 'status' | 'created_at' | 'approval_request_id' | 'google_resource_name'
+>;
+
+/** A draft's move to another state, e.g. proposed (with its request) or live (with its ad). */
+export type AdDraftStateChange = {
+  status: 'draft' | 'proposed' | 'live';
+  approval_request_id?: string | null;
+  google_resource_name?: string | null;
+};
+
+export interface AdDraftRepository {
+  /** Stores the drafts. Returns them as stored. */
+  createMany(drafts: NewAdDraft[]): Promise<StoredAdDraft[]>;
+  /** The organization's drafts not discarded (draft, proposed, live), newest first. */
+  listByOrganization(
+    organizationId: string,
+    { campaignId, limit }: { campaignId?: string; limit: number },
+  ): Promise<StoredAdDraft[]>;
+  findById(id: string): Promise<StoredAdDraft | null>;
+  /** Marks a draft discarded, only if it still is a draft; null if it no longer is. */
+  discard(id: string, discardedAt: string): Promise<StoredAdDraft | null>;
+  /** The concepts of the campaign's most recent drafts (discarded ones too), newest first. */
+  recentConcepts(campaignId: string, limit: number): Promise<string[]>;
+  /**
+   * Moves a draft to another state, only if it is in one of `from`; null if it is not
+   * (someone else moved it first).
+   */
+  setState(
+    id: string,
+    change: AdDraftStateChange,
+    from: Array<StoredAdDraft['status']>,
+  ): Promise<StoredAdDraft | null>;
+}
+
+/** A landing-page draft as stored. */
+export type StoredLandingPage = {
+  id: string;
+  organization_id: string;
+  product_id: string;
+  concept: string;
+  content: PageContent;
+  target_url: string;
+  status: 'draft' | 'discarded';
+  model: string;
+  created_by: string | null;
+  created_at: string;
+};
+export type NewLandingPage = Omit<StoredLandingPage, 'id' | 'status' | 'created_at'>;
+
+export interface LandingPageRepository {
+  createMany(pages: NewLandingPage[]): Promise<StoredLandingPage[]>;
+  /** The organization's pages not discarded, newest first. */
+  listByOrganization(organizationId: string, limit: number): Promise<StoredLandingPage[]>;
+  findById(id: string): Promise<StoredLandingPage | null>;
+  /** Marks a page discarded, only if it still is a draft; null if not. */
+  discard(id: string, discardedAt: string): Promise<StoredLandingPage | null>;
+}
+
 /** An attempt to apply an approved change in an ad platform, as it starts. */
 export type NewChangeAction = {
   organization_id: string;
@@ -443,6 +598,11 @@ export interface ChangeActionRepository {
   finish(id: string, result: ChangeActionResult): Promise<void>;
   /** Whether an attempt for this request started after `staleBefore` and is still running. */
   hasRunning(approvalRequestId: string, staleBefore: string): Promise<boolean>;
+  /** The attempts for these requests, only within the organization, newest first. */
+  listByRequests(
+    organizationId: string,
+    approvalRequestIds: string[],
+  ): Promise<Array<ChangeAttempt & { approval_request_id: string }>>;
 }
 
 /** Supabase Auth admin operations the API needs. */
@@ -474,5 +634,10 @@ export type Repositories = {
   changeActions: ChangeActionRepository;
   productVariants: ProductVariantRepository;
   orders: OrderRepository;
+  productMetricsDaily: ProductMetricsDailyRepository;
+  campaignLandingPages: CampaignLandingPageRepository;
+  productMappings: ProductMappingRepository;
+  adDrafts: AdDraftRepository;
+  landingPages: LandingPageRepository;
   authAdmin: AuthAdmin;
 };

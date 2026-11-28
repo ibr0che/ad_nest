@@ -1,5 +1,6 @@
 import type { RequestHandler } from 'express';
 import {
+  aiUsageQuerySchema,
   adminInviteUserSchema,
   createOrganizationSchema,
   organizationIdParamsSchema,
@@ -20,6 +21,7 @@ type AdminController = Record<
   | 'inviteUser'
   | 'updateUser'
   | 'listAuditLog'
+  | 'getAiUsage'
   | 'loadSampleCampaigns',
   RequestHandler
 >;
@@ -30,6 +32,10 @@ export function createAdminController(
   campaigns: CampaignService,
 ): AdminController {
   return {
+    async getAiUsage(req, res) {
+      const { days } = aiUsageQuerySchema.parse(req.query);
+      res.json(await admin.aiUsage(days));
+    },
     async listOrganizations(req, res) {
       res.json(await admin.listOrganizations(paginationQuerySchema.parse(req.query)));
     },

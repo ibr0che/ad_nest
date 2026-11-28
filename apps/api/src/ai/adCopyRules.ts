@@ -1,0 +1,191 @@
+/**
+ * The checks every line of AI-written ad text passes before an owner sees it. Pure: no I/O.
+ *
+ * From Google (Google Ads Help and Advertising Policies, read 2026-11-28): 3–15 headlines
+ * of at most 30 characters, 2–4 descriptions of at most 90, display paths of at most 15,
+ * double-width characters (Chinese, Japanese, Korean) count as two; no repeated
+ * punctuation ("!!"), no gimmicky capitals ("FREE"), no emoji, no extra spaces, no phone
+ * numbers, no repeated words within a line.
+ *
+ * AdNest's own, stricter rules (Google's pages do not settle them, so AdNest errs on the
+ * safe side): no "!" in headlines and at most one in the whole ad; no unverifiable claims
+ * ("#1", "best", "guaranteed", "free shipping"…); no duplicate lines; a display path 2 only
+ * with a path 1; and no number that is not in AdNest's facts, so the model cannot invent a
+ * price, a discount or a count.
+ *
+ * A bad line is dropped, never rewritten. A draft that falls below Google's minimum
+ * number of lines is refused.
+ */
+import { RSA_LIMITS } from '@adnest/shared';
+
+/** Google's width: double-width scripts count as two characters. */
+export function adTextLength(text: string): number {
+  let length = 0;
+  for (const char of text) {
+    const code = char.codePointAt(0)!;
+    const wide =
+      (code >= 0x1100 && code <= 0x115f) || // Hangul Jamo
+      (code >= 0x2e80 && code <= 0xa4cf) || // CJK radicals … Yi
+      (code >= 0xac00 && code <= 0xd7a3) || // Hangul syllables
+      (code >= 0xf900 && code <= 0xfaff) || // CJK compatibility ideographs
+      (code >= 0xfe30 && code <= 0xfe4f) || // CJK compatibility forms
+      (code >= 0xff00 && code <= 0xff60) || // full-width forms
+      (code >= 0xffe0 && code <= 0xffe6) ||
+      (code >= 0x20000 && code <= 0x3fffd); // CJK extensions
+    length += wide ? 2 : 1;
+  }
+  return length;
+}
+
+const EMOJI = /\p{Extended_Pictographic}/u;
+const REPEATED_PUNCTUATION = /([!?.,:;@#$%&*+=~^_-])\1/;
+/** Seven or more digits, allowing spaces, dots, dashes and brackets between them. */
+const PHONE = /(?:\+?\d[\s().-]*){7,}/;
+const CLAIMS =
+  /(#\s?1\b|\bno\.?\s?1\b|\bnumber one\b|\bbest\b|\bcheapest\b|\blowest price|\bguarantee|\bfree shipping\b|\bfree delivery\b|\baward|\bofficial\b)/i;
+
+/** What the facts allow: the numbers in them, and words written in capitals there (brands). */
+export type AllowedText = { numbers: ReadonlySet<string>; capitalWords: ReadonlySet<string> };
+
+/** Why a line may not be used, or null when it may. */
+export function lineProblem(
+  text: string,
+  kind: 'headline' | 'description',
+  allowed: AllowedText,
+): string | null {
+  const limit = kind === 'headline' ? RSA_LIMITS.headlineLength : RSA_LIMITS.descriptionLength;
+  return textProblem(text, limit, allowed, { noExclamation: kind === 'headline', noRepeats: true });
+}
+
+/**
+ * The same checks for any text AdNest shows or publishes on an owner's behalf: length,
+ * spacing, emoji, repeated punctuation, capitals, phone numbers, unverifiable claims, web
+ * addresses and numbers not in AdNest's facts. `noRepeats` refuses a word used twice (fine
+ * for an ad line, wrong for a paragraph); `noExclamation` refuses "!".
+ */
+export function textProblem(
+  text: string,
+  limit: number,
+  allowed: AllowedText,
+  {
+    noExclamation = false,
+    noRepeats = false,
+  }: { noExclamation?: boolean; noRepeats?: boolean } = {},
+): string | null {
+  if (text.trim() === '') return 'it is empty';
+  if (text !== text.trim() || /\s{2,}/.test(text)) return 'it has extra spaces';
+  if (adTextLength(text) > limit) return `it is longer than ${limit} characters`;
+  if (EMOJI.test(text)) return 'it has an emoji';
+  if (REPEATED_PUNCTUATION.test(text)) return 'it repeats punctuation or a symbol';
+  if (noExclamation && text.includes('!')) {
+    return limit === RSA_LIMITS.headlineLength
+      ? 'a headline may not have "!"'
+      : 'it may not have "!"';
+  }
+  for (const word of text.match(/\b[A-Z]{4,}\b/g) ?? []) {
+    if (!allowed.capitalWords.has(word)) return `it has "${word}" in capitals`;
+  }
+  if (PHONE.test(text)) return 'it looks like it has a phone number';
+  if (CLAIMS.test(text))
+    return 'it makes a claim AdNest cannot check (best, #1, guarantee, free shipping…)';
+  if (/https?:\/\/|www\./i.test(text)) return 'it has a web address';
+  const words = text.toLowerCase().match(/\p{L}{3,}/gu) ?? [];
+  if (noRepeats && new Set(words).size < words.length) return 'it repeats a word';
+  for (const number of text.match(/\d+(?:[.,]\d+)?/g) ?? []) {
+    if (!allowed.numbers.has(number.replace(',', '.'))) {
+      return `it has the number ${number}, which is not in AdNest's facts`;
+    }
+  }
+  return null;
+}
+
+/** Why a display path may not be used, or null when it may. */
+export function pathProblem(path: string): string | null {
+  if (adTextLength(path) > RSA_LIMITS.pathLength) {
+    return `it is longer than ${RSA_LIMITS.pathLength} characters`;
+  }
+  if (!/^[\p{L}\p{N}-]+$/u.test(path)) return 'it may only have letters, numbers and dashes';
+  return null;
+}
+
+/**
+ * What these texts (prices, names, keywords from AdNest's data) allow in ad text: every
+ * number in them, and every word they write in capitals.
+ */
+export function allowedFrom(texts: Array<string | null | undefined>): AllowedText {
+  const found = new Set<string>();
+  const capitalWords = new Set<string>();
+  for (const text of texts) {
+    for (const word of text?.match(/\b[A-Z]{4,}\b/g) ?? []) capitalWords.add(word);
+  }
+  for (const text of texts) {
+    for (const number of text?.match(/\d+(?:[.,]\d+)?/g) ?? []) {
+      const plain = number.replace(',', '.');
+      found.add(plain);
+      // "19.99" also allows "19" (as in "From $19"), never the other way round.
+      found.add(plain.split('.')[0]!);
+    }
+  }
+  return { numbers: found, capitalWords };
+}
+
+export type CheckedAd = {
+  headlines: string[];
+  descriptions: string[];
+  path1: string | null;
+  path2: string | null;
+  /** Why lines were dropped. */
+  dropped: string[];
+};
+
+/**
+ * Keeps the lines that pass, in order, without duplicates and within Google's maximum
+ * counts; returns null with the reason when too few remain.
+ */
+export function checkAd(
+  ad: { headlines: string[]; descriptions: string[]; path1: string | null; path2: string | null },
+  allowed: AllowedText,
+): CheckedAd | { refused: string } {
+  const dropped: string[] = [];
+  const keep = (lines: string[], kind: 'headline' | 'description', max: number) => {
+    const kept: string[] = [];
+    const seen = new Set<string>();
+    for (const line of lines) {
+      const problem = lineProblem(line, kind, allowed);
+      const key = line.trim().toLowerCase();
+      if (problem) dropped.push(`${kind} "${line.slice(0, 60)}": ${problem}`);
+      else if (seen.has(key)) dropped.push(`${kind} "${line.slice(0, 60)}": it is a duplicate`);
+      else if (kept.length >= max)
+        dropped.push(`${kind} "${line.slice(0, 60)}": over Google's ${max}`);
+      else {
+        kept.push(line);
+        seen.add(key);
+      }
+    }
+    return kept;
+  };
+  const headlines = keep(ad.headlines, 'headline', RSA_LIMITS.maxHeadlines);
+  const descriptions = keep(ad.descriptions, 'description', RSA_LIMITS.maxDescriptions);
+  const lines = [...headlines, ...descriptions].join(' ');
+  if ((lines.match(/!/g) ?? []).length > 1) {
+    return { refused: 'the ad has more than one "!"' };
+  }
+  if (headlines.length < RSA_LIMITS.minHeadlines) {
+    return { refused: `fewer than ${RSA_LIMITS.minHeadlines} headlines passed the checks` };
+  }
+  if (descriptions.length < RSA_LIMITS.minDescriptions) {
+    return { refused: `fewer than ${RSA_LIMITS.minDescriptions} descriptions passed the checks` };
+  }
+
+  let path1 = ad.path1?.trim() || null;
+  let path2 = ad.path2?.trim() || null;
+  const p1 = path1 ? pathProblem(path1) : null;
+  if (p1) {
+    dropped.push(`display path "${path1}": ${p1}`);
+    path1 = null;
+  }
+  const p2 = path2 ? pathProblem(path2) : null;
+  if (p2) dropped.push(`display path "${path2}": ${p2}`);
+  if (p2 || !path1) path2 = null;
+  return { headlines, descriptions, path1, path2, dropped };
+}

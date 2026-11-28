@@ -44,21 +44,61 @@ function random(seed: number) {
 describe('reviewProposals', () => {
   it('no longer applies the old daily cap or monthly budget: only the ±20% rule', () => {
     const one = campaign(1);
+    const recentClicks = new Map([[one.id, 100]]);
     const { accepted, skipped } = reviewProposals([budgetTo(one, 60)], {
       campaigns: [one],
       pending: [],
       now: NOW,
+      recentClicks,
     });
     expect(skipped).toEqual([]);
     expect(accepted).toHaveLength(1);
     expect(
-      reviewProposals([budgetTo(one, 61)], { campaigns: [one], pending: [], now: NOW }).skipped,
+      reviewProposals([budgetTo(one, 61)], {
+        campaigns: [one],
+        pending: [],
+        now: NOW,
+        recentClicks,
+      }).skipped,
     ).toEqual([
       {
         campaign_name: 'Campaign 1',
         why: 'the change is larger than 20% of the current daily budget',
       },
     ]);
+  });
+
+  it('refuses a budget change for a Google Ads campaign with too few recent clicks', () => {
+    const quiet = campaign(1);
+    const busy = campaign(2);
+    const sample = campaign(3, { source: 'sample' });
+    const { accepted, skipped } = reviewProposals(
+      [budgetTo(quiet, 55), budgetTo(busy, 55), budgetTo(sample, 55)],
+      {
+        campaigns: [quiet, busy, sample],
+        pending: [],
+        now: NOW,
+        recentClicks: new Map([
+          [quiet.id, 29],
+          [busy.id, 30],
+        ]),
+      },
+    );
+    expect(skipped).toEqual([
+      {
+        campaign_name: 'Campaign 1',
+        why: 'it had 29 clicks in the last 14 days, too few to judge a budget change from (at least 30 are needed)',
+      },
+    ]);
+    // Sample campaigns are made up; pausing never needs clicks.
+    expect(accepted.map((item) => item.campaign.id)).toEqual([busy.id, sample.id]);
+    expect(
+      reviewProposals([{ ...budgetTo(quiet, 50), action: 'pause' }], {
+        campaigns: [quiet],
+        pending: [],
+        now: NOW,
+      }).accepted,
+    ).toHaveLength(1);
   });
 
   it('refuses to judge a Google Ads campaign from figures more than a day old', () => {

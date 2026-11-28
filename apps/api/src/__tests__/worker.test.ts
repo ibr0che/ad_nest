@@ -70,6 +70,42 @@ describe('scheduling', () => {
   });
 });
 
+describe('housekeeping', () => {
+  it('removes sync history older than 90 days, keeping each connection’s latest run', async () => {
+    const run = async (connectionId: string, daysAgo: number) => {
+      const at = new Date(START - daysAgo * 24 * HOUR).toISOString();
+      const id = await fakes.repos.syncRuns.start({
+        organization_id: ORG_A.id,
+        connection_id: connectionId,
+        provider: 'google_ads',
+        automatic: true,
+        started_at: at,
+      });
+      await fakes.repos.syncRuns.finish(id, {
+        status: 'succeeded',
+        records: 1,
+        error: null,
+        finished_at: at,
+      });
+    };
+    await run('busy', 200);
+    await run('busy', 91);
+    await run('busy', 2);
+    // A connection that stopped syncing long ago keeps its last run.
+    await run('quiet', 300);
+    await run('quiet', 120);
+
+    const log = logger();
+    await worker(async () => ({ status: 'done' }), 'worker-1', log).tick();
+
+    expect(fakes.syncRuns.map((r) => [r.connection_id, r.started_at.slice(0, 10)])).toEqual([
+      ['busy', '2026-11-25'],
+      ['quiet', '2026-07-30'],
+    ]);
+    expect(log.info).toHaveBeenCalledWith({ removed: 3 }, 'Removed old sync history');
+  });
+});
+
 describe('running jobs', () => {
   it('runs each due job with its own organization, then schedules the next run', async () => {
     const seen: string[] = [];

@@ -16,3 +16,6 @@ supabase/.branches/
 .DS_Store
 .vscode/
 .idea/
+
+# Claude's working notes for this project: kept locally, not shared.
+CLAUDE.md

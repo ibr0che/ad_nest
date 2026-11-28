@@ -23,6 +23,9 @@ const PRODUCTS_QUERY = `
       nodes {
         id
         title
+        handle
+        description(truncateAt: 2000)
+        onlineStoreUrl
         status
         totalInventory
         updatedAt
@@ -57,6 +60,34 @@ const VARIANTS_QUERY = `
   }
 `;
 const VARIANT_PAGE_SIZE = 100;
+
+/*
+ * Webhooks, checked against shopify.dev on 2026-11-28 (webhookSubscriptionCreate and the
+ * WebhookSubscriptionTopic enum, 2026-10): the address field is `uri`. Order topics need
+ * read_orders; the three privacy topics cannot be subscribed through the API and are set
+ * in the app's configuration in the Dev Dashboard instead (see docs/DEPLOYMENT.md).
+ */
+export const WEBHOOK_TOPICS = [
+  'ORDERS_CREATE',
+  'ORDERS_UPDATED',
+  'ORDERS_DELETE',
+  'APP_UNINSTALLED',
+] as const;
+const WEBHOOKS_QUERY = `
+  query Webhooks {
+    webhookSubscriptions(first: 100) {
+      nodes { id topic uri }
+    }
+  }
+`;
+const SUBSCRIBE_MUTATION = `
+  mutation Subscribe($topic: WebhookSubscriptionTopic!, $webhookSubscription: WebhookSubscriptionInput!) {
+    webhookSubscriptionCreate(topic: $topic, webhookSubscription: $webhookSubscription) {
+      webhookSubscription { id topic uri }
+      userErrors { field message }
+    }
+  }
+`;
 
 /** Lines read per order; an order with more is stored with `linesComplete: false`. */
 const ORDER_LINES_PER_ORDER = 10;
@@ -182,6 +213,12 @@ export type ShopifyProduct = {
   /** Shopify's global id, e.g. gid://shopify/Product/123 */
   id: string;
   title: string;
+  /** The product's address in the online store: /products/<handle>. */
+  handle: string | null;
+  /** Plain text, HTML removed, at most 2,000 characters; null when empty. */
+  description: string | null;
+  /** Its page on the online store; null when not published there. */
+  onlineStoreUrl: string | null;
   /** Lower-case: active, draft, archived, unlisted. */
   status: string;
   totalInventory: number | null;
@@ -368,6 +405,58 @@ export function createShopifyClient(options: {
       return matches(raw);
     },
 
+    /**
+     * True only if a webhook really came from Shopify: `X-Shopify-Hmac-SHA256` must be the
+     * base64 HMAC-SHA256 of the raw body, keyed with the app's client secret (shopify.dev,
+     * "Verify webhook deliveries", checked 2026-11-28).
+     */
+    verifyWebhook(rawBody: Buffer, hmacHeader: string | undefined): boolean {
+      if (!hmacHeader) return false;
+      const given = Buffer.from(hmacHeader, 'base64');
+      const expected = createHmac('sha256', options.clientSecret).update(rawBody).digest();
+      return given.length === expected.length && timingSafeEqual(given, expected);
+    },
+
+    /**
+     * Makes sure the store sends AdNest the webhooks it acts on, at `uri`. Existing
+     * subscriptions to the same topic and address are kept; Shopify deletes a subscription
+     * after 8 failed deliveries, so calling this again restores it. Returns the topics it
+     * subscribed to now.
+     */
+    async ensureWebhooks(input: {
+      shop: string;
+      accessToken: string;
+      uri: string;
+    }): Promise<string[]> {
+      const data = await graphql(input, WEBHOOKS_QUERY, {}, 'Reading Shopify webhooks');
+      const nodes = (data.webhookSubscriptions as { nodes?: unknown } | undefined)?.nodes;
+      const existing = new Set(
+        (Array.isArray(nodes) ? nodes : []).flatMap((node) => {
+          const { topic, uri } = (node ?? {}) as { topic?: unknown; uri?: unknown };
+          return typeof topic === 'string' && uri === input.uri ? [topic] : [];
+        }),
+      );
+      const created: string[] = [];
+      for (const topic of WEBHOOK_TOPICS) {
+        if (existing.has(topic)) continue;
+        const result = await graphql(
+          input,
+          SUBSCRIBE_MUTATION,
+          { topic, webhookSubscription: { uri: input.uri } },
+          'Subscribing to a Shopify webhook',
+        );
+        const errors = (result.webhookSubscriptionCreate as { userErrors?: unknown } | undefined)
+          ?.userErrors;
+        if (Array.isArray(errors) && errors.length > 0) {
+          throw new ShopifyError(
+            `Subscribing to ${topic} was refused: ${JSON.stringify(errors).slice(0, 300)}`,
+          );
+        }
+        created.push(topic);
+      }
+      return created;
+    },
+
     /** Facts about the configured secret that are safe to log when a signature fails. */
     secretDiagnostics(): { length: number; hasWhitespace: boolean } {
       return {
@@ -422,6 +511,12 @@ export function createShopifyClient(options: {
           {
             id: node.id,
             title: node.title,
+            handle: typeof node.handle === 'string' && node.handle !== '' ? node.handle : null,
+            description: text(node.description)?.trim() || null,
+            onlineStoreUrl:
+              typeof node.onlineStoreUrl === 'string' && /^https?:\/\//.test(node.onlineStoreUrl)
+                ? node.onlineStoreUrl
+                : null,
             status: typeof node.status === 'string' ? node.status.toLowerCase() : 'unknown',
             totalInventory: typeof node.totalInventory === 'number' ? node.totalInventory : null,
             priceMicros:

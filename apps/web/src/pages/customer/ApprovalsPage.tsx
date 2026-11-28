@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { ClockIcon, ListChecksIcon } from 'lucide-react';
 import { toast } from 'sonner';
-import type { ApprovalRequest } from '@adnest/shared';
+import type { ApprovalListItem } from '@adnest/shared';
 import { useCurrentUser } from '@/auth/AuthContext';
 import { AiAssistant } from '@/components/AiAssistant';
 import { CollapsibleSection } from '@/components/CollapsibleSection';
@@ -27,6 +27,7 @@ import {
   useWaitingApprovals,
 } from '@/hooks/queries';
 import { describeApproval } from '@/lib/approvals';
+import { describeAttempt } from '@/lib/changeAttempts';
 import { errorMessage, formatDateTime } from '@/lib/format';
 import { cn } from '@/lib/utils';
 
@@ -44,7 +45,7 @@ function PendingRequest({
 }: {
   /** Its place in the waiting list, which the owner can name to the AI ("reject 2"). */
   number: number;
-  request: ApprovalRequest;
+  request: ApprovalListItem;
   proposer: string;
   /** The decision being sent for this request right now, if any. */
   deciding: 'approve' | 'reject' | null;
@@ -55,8 +56,12 @@ function PendingRequest({
   const [noteOpen, setNoteOpen] = useState(false);
   const [note, setNote] = useState('');
   const isAi = request.source === 'ai';
+  const isRule = request.source === 'rule';
   const title = describeApproval(request);
   const decide = (decision: 'approve' | 'reject') => onDecide?.(decision, note.trim() || undefined);
+  // An approval whose change did not go through leaves the request waiting: say what happened.
+  const lastAttempt = request.attempts[0];
+  const attempt = lastAttempt ? describeAttempt(lastAttempt) : null;
 
   return (
     <li className="space-y-3 rounded-lg border p-4">
@@ -70,9 +75,9 @@ function PendingRequest({
               {number}
             </span>
             {title}
-            {isAi ? (
+            {isAi || isRule ? (
               <Badge variant="secondary" className="ml-2 align-middle">
-                AI suggestion
+                {isAi ? 'AI suggestion' : 'AdNest rule'}
               </Badge>
             ) : null}
           </p>
@@ -81,8 +86,13 @@ function PendingRequest({
             {request.proposed.keyword?.ad_group_name
               ? ` · ad group ${request.proposed.keyword.ad_group_name}`
               : ''}{' '}
-            · {isAi ? 'suggested by AdNest AI' : `proposed by ${proposer}`} ·{' '}
-            {formatDateTime(request.created_at)}
+            ·{' '}
+            {isAi
+              ? 'suggested by AdNest AI'
+              : isRule
+                ? 'suggested by AdNest’s stock and contribution rules'
+                : `proposed by ${proposer}`}{' '}
+            · {formatDateTime(request.created_at)}
           </p>
         </div>
         {onDecide ? (
@@ -112,12 +122,34 @@ function PendingRequest({
         )}
       </div>
 
+      {attempt && lastAttempt ? (
+        <p
+          className={cn(
+            'rounded-md px-3 py-2 text-sm',
+            attempt.tone === 'bad' ? 'bg-destructive/10 text-destructive' : 'bg-muted',
+          )}
+        >
+          Approved {formatDateTime(lastAttempt.started_at)}. {attempt.text}.
+          {attempt.tone === 'bad'
+            ? ' Approving again is safe: AdNest checks Google Ads first.'
+            : ''}
+        </p>
+      ) : null}
       {request.note ? (
         <p className="text-sm">
           {isAi ? 'You asked: ' : ''}“{request.note}”
         </p>
       ) : null}
       {request.reason ? <p className="text-sm">{request.reason}</p> : null}
+      {request.proposed.ad ? (
+        <div className="space-y-1 rounded-md bg-muted px-3 py-2 text-sm">
+          <p className="text-xs text-muted-foreground">
+            Created paused in Google Ads, leading to {request.proposed.ad.final_url}
+          </p>
+          <p>{request.proposed.ad.headlines.join(' · ')}</p>
+          <p className="text-muted-foreground">{request.proposed.ad.descriptions.join(' ')}</p>
+        </div>
+      ) : null}
       {request.evidence && request.evidence.length > 0 ? (
         <dl className="flex flex-wrap gap-2 text-sm">
           {request.evidence.map((item, index) => (
@@ -158,6 +190,27 @@ function PendingRequest({
   );
 }
 
+/** The History's "In Google Ads" column: what the latest attempt did, and how many there were. */
+function AttemptSummary({ request }: { request: ApprovalListItem }) {
+  const [latest] = request.attempts;
+  if (request.status !== 'approved') return <span className="text-muted-foreground">—</span>;
+  if (!latest) {
+    // Sample campaigns exist only in AdNest; older approvals predate the record.
+    return <span className="text-muted-foreground">No record</span>;
+  }
+  const { text, tone } = describeAttempt(latest);
+  return (
+    <span className={tone === 'bad' ? 'text-destructive' : undefined}>
+      {text}
+      {request.attempts.length > 1 ? (
+        <span className="block text-xs text-muted-foreground">
+          {request.attempts.length} attempts
+        </span>
+      ) : null}
+    </span>
+  );
+}
+
 export function ApprovalsPage() {
   const { user } = useCurrentUser();
   const isOwner = user.org_role === 'owner';
@@ -172,7 +225,7 @@ export function ApprovalsPage() {
   const decide = useDecideApproval();
 
   function decideRequest(
-    request: ApprovalRequest,
+    request: ApprovalListItem,
     decision: 'approve' | 'reject',
     note: string | undefined,
   ) {
@@ -304,6 +357,7 @@ export function ApprovalsPage() {
                       <TableHead>Proposed by</TableHead>
                       <TableHead>Decision</TableHead>
                       <TableHead>Decided by</TableHead>
+                      <TableHead>In Google Ads</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
@@ -319,7 +373,11 @@ export function ApprovalsPage() {
                           {describeApproval(request)}
                         </TableCell>
                         <TableCell>
-                          {request.source === 'ai' ? 'AdNest AI' : nameOf(request.requested_by)}
+                          {request.source === 'ai'
+                            ? 'AdNest AI'
+                            : request.source === 'rule'
+                              ? 'AdNest rules'
+                              : nameOf(request.requested_by)}
                         </TableCell>
                         <TableCell>
                           <Badge variant={request.status === 'approved' ? 'default' : 'secondary'}>
@@ -332,6 +390,9 @@ export function ApprovalsPage() {
                           ) : null}
                         </TableCell>
                         <TableCell>{nameOf(request.decided_by)}</TableCell>
+                        <TableCell className="max-w-xs whitespace-normal text-sm">
+                          <AttemptSummary request={request} />
+                        </TableCell>
                       </TableRow>
                     ))}
                   </TableBody>

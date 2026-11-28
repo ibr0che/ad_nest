@@ -1,6 +1,7 @@
 import { ArrowRightIcon, ListChecks, Plug, TrendingUp, Zap } from 'lucide-react';
 import { Link } from 'react-router';
 import { useCurrentUser } from '@/auth/AuthContext';
+import { AttentionCard } from '@/components/AttentionCard';
 import { BusinessSummaryCard } from '@/components/BusinessSummaryCard';
 import { GrowBar } from '@/components/glass/GrowBar';
 import { Metric } from '@/components/glass/Metric';
@@ -63,7 +64,9 @@ export function OverviewPage() {
     <>
       <Heading firstName={firstName} />
 
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      <AttentionCard />
+
+      <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <Metric
           title="Spend this month"
           icon={<TrendingUp className="size-4" />}
@@ -144,9 +147,9 @@ export function OverviewPage() {
                   <li key={request.id} className="py-2.5 first:pt-0 last:pb-0">
                     <p className="text-sm font-medium">
                       {describeApproval(request)}
-                      {request.source === 'ai' ? (
+                      {request.source !== 'person' ? (
                         <Badge variant="secondary" className="ml-2 align-middle">
-                          AI
+                          {request.source === 'ai' ? 'AI' : 'Rule'}
                         </Badge>
                       ) : null}
                     </p>

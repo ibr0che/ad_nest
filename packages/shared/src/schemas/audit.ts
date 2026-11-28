@@ -23,6 +23,10 @@ export const AUDIT_ACTIONS = [
   'connection.synced',
   'ai.suggestions_requested',
   'ai.request_sent',
+  'ad_drafts.generated',
+  'ad_draft.discarded',
+  'landing_pages.generated',
+  'landing_page.discarded',
 ] as const;
 export const auditActionSchema = z.enum(AUDIT_ACTIONS);
 export type AuditAction = z.infer<typeof auditActionSchema>;

@@ -38,8 +38,13 @@ const summary = (overrides: Partial<BusinessSummary> = {}): BusinessSummary => (
       margin_pct: 62.5,
       inventory: 12,
       days_of_stock: 18,
+      ad_spend_micros: null,
+      contribution_after_ads_micros: null,
     },
   ],
+  advertised_products: [],
+  unlinked_product_ad_spend_micros: null,
+  product_links: [],
   stock_alerts: [
     {
       product_id: 'p2',
@@ -123,6 +128,50 @@ describe('the business card on the Overview', () => {
       ),
     ).toBeInTheDocument();
     expect(screen.getByText('Nothing that is selling is about to run out.')).toBeInTheDocument();
+  });
+
+  it('shows which ads lead to which products, with how sure AdNest is', async () => {
+    getBusiness.mockResolvedValue(
+      summary({
+        advertised_products: [
+          {
+            ...summary().products[0]!,
+            ad_spend_micros: 120_000_000,
+            contribution_after_ads_micros: 130_000_000,
+          },
+        ],
+        unlinked_product_ad_spend_micros: 15_000_000,
+        product_links: [
+          {
+            campaign_id: 'c1',
+            campaign_name: 'Shopping - all',
+            product_id: 'p1',
+            product_title: 'AirFlex Hoodie',
+            confidence: 'confirmed',
+            evidence: ['Google reported spend on this product.'],
+          },
+          {
+            campaign_id: 'c2',
+            campaign_name: 'Mugs search',
+            product_id: 'p3',
+            product_title: 'Travel Mug',
+            confidence: 'uncertain',
+            evidence: ['The campaign name contains this product title.'],
+          },
+        ],
+      }),
+    );
+    show();
+
+    expect(await screen.findByText('Shopping - all → AirFlex Hoodie')).toBeInTheDocument();
+    expect(screen.getByText('Confirmed')).toBeInTheDocument();
+    expect(screen.getByText('Looks related')).toBeInTheDocument();
+    expect(
+      screen.getByText('$120.00 spent on it, $130.00 estimated contribution after ads'),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/\$15\.00 of product ad spend could not be linked/),
+    ).toBeInTheDocument();
   });
 
   it('points to Connections when no store is connected', async () => {

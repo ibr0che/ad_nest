@@ -1,6 +1,7 @@
 import {
   SAMPLE_CAMPAIGN_SOURCE,
   type Campaign,
+  type ApprovalListItem,
   type ApprovalListQuery,
   type ApprovalRequest,
   type CreateApprovalInput,
@@ -21,6 +22,8 @@ import type { AuthUser } from '../types/auth';
  */
 export type PushOutcome = {
   already_applied: boolean;
+  /** What was created, when the change creates something (an ad's resource name). */
+  created?: string | null;
   /** What the platform had just before (ids, statuses, amounts; never a secret). */
   previous_state: Record<string, unknown> | null;
   /** The operations sent; null when nothing was sent. */
@@ -38,6 +41,8 @@ export type CampaignChangePusher = (
   campaign: Campaign,
   request: ApprovalRequest,
 ) => Promise<PushOutcome>;
+/** Creates an approved ad where the campaign lives. */
+export type AdChangePusher = (campaign: Campaign, request: ApprovalRequest) => Promise<PushOutcome>;
 /** Applies an approved keyword change where the campaign lives. */
 export type KeywordChangePusher = (
   campaign: Campaign,
@@ -45,12 +50,21 @@ export type KeywordChangePusher = (
 ) => Promise<PushOutcome>;
 
 export function createApprovalService(
-  repos: Pick<Repositories, 'approvals' | 'campaigns' | 'auditLog' | 'changeActions'>,
+  repos: Pick<Repositories, 'approvals' | 'campaigns' | 'auditLog' | 'changeActions' | 'adDrafts'>,
   /** One per campaign source. Sample campaigns have none: they exist only in AdNest. */
   pushers: Partial<Record<string, CampaignChangePusher>> = {},
   /** One per campaign source that has keywords. Keywords exist only in the ad platform. */
   keywordPushers: Partial<Record<string, KeywordChangePusher>> = {},
-  { logger, now = Date.now }: { logger?: Pick<Logger, 'error'>; now?: () => number } = {},
+  {
+    logger,
+    now = Date.now,
+    adPushers = {},
+  }: {
+    logger?: Pick<Logger, 'error'>;
+    now?: () => number;
+    /** One per campaign source that can hold ads made in AdNest. */
+    adPushers?: Partial<Record<string, AdChangePusher>>;
+  } = {},
 ) {
   /**
    * Applies an approved change in the ad platform as one recorded attempt (`change_actions`).
@@ -146,8 +160,23 @@ export function createApprovalService(
 
   return {
     /** The caller's own organization's requests, newest first. */
-    listApprovals(user: AuthUser, query: ApprovalListQuery): Promise<Page<ApprovalRequest>> {
-      return repos.approvals.listByOrganization(requireOrganizationId(user), query);
+    /** The organization's requests, each with its attempts to apply it (newest first). */
+    async listApprovals(user: AuthUser, query: ApprovalListQuery): Promise<Page<ApprovalListItem>> {
+      const organizationId = requireOrganizationId(user);
+      const page = await repos.approvals.listByOrganization(organizationId, query);
+      const attempts = await repos.changeActions.listByRequests(
+        organizationId,
+        page.data.map((request) => request.id),
+      );
+      return {
+        total: page.total,
+        data: page.data.map((request) => ({
+          ...request,
+          attempts: attempts
+            .filter((attempt) => attempt.approval_request_id === request.id)
+            .map(({ approval_request_id: _id, ...attempt }) => attempt),
+        })),
+      };
     },
 
     /** Proposes a change to a campaign. Any member may propose; nothing changes until approved. */
@@ -249,6 +278,7 @@ export function createApprovalService(
       // A keyword change touches nothing AdNest stores: the campaign's own record is only
       // patched for a campaign change. (A keyword's `status` is not the campaign's.)
       const isKeywordChange = request.kind.startsWith('keyword.');
+      const isAdChange = request.kind.startsWith('ad.');
       const patch: CampaignPatch = {};
       if (!isKeywordChange) {
         if (request.proposed.daily_budget_micros !== undefined) {
@@ -276,7 +306,11 @@ export function createApprovalService(
         // A campaign that lives in an ad platform is changed there first, checked against
         // the values the proposal was made from and read back afterwards. If anything
         // fails, this throws and the request stays pending.
-        if (isKeywordChange) {
+        if (isAdChange) {
+          const pushAd = adPushers[campaign.source];
+          if (!pushAd) throw conflict('Ads cannot be created from AdNest for this campaign');
+          outcome = await applyRecorded(actor, request, campaign, pushAd);
+        } else if (isKeywordChange) {
           const pushKeyword = keywordPushers[campaign.source];
           if (!pushKeyword) {
             throw conflict('Keywords cannot be changed from AdNest for this campaign');
@@ -313,8 +347,23 @@ export function createApprovalService(
         throw conflict('This request has already been decided');
       }
 
-      if (approving && request.campaign_id && !isKeywordChange) {
+      if (approving && request.campaign_id && !isKeywordChange && !isAdChange) {
         await repos.campaigns.update(request.campaign_id, patch);
+      }
+      // The draft follows its request: live with its ad once created, a draft again if rejected.
+      const draftId = request.proposed.ad?.ad_draft_id;
+      if (isAdChange && draftId) {
+        try {
+          await repos.adDrafts.setState(
+            draftId,
+            approving
+              ? { status: 'live', google_resource_name: outcome?.created ?? null }
+              : { status: 'draft', approval_request_id: null },
+            ['proposed'],
+          );
+        } catch (error) {
+          logger?.error({ err: error, approval: request.id }, 'Could not update the ad draft');
+        }
       }
 
       await repos.auditLog.insert({
@@ -331,6 +380,7 @@ export function createApprovalService(
           // Present when the change was applied in an ad platform: it was read back and
           // shows there. `already_applied`: nothing had to be sent.
           ...(outcome ? { verified: true, already_applied: outcome.already_applied } : {}),
+          ...(outcome?.created ? { created: outcome.created } : {}),
         },
       });
       return decided;

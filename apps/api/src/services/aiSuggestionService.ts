@@ -305,6 +305,9 @@ export function createAiSuggestionService(
     };
     const nothing = { proposals_created: 0, proposals_skipped: 0, summary: null, skipped: [] };
     let result;
+    // How long the model took, kept with the run for the admin's usage page.
+    const started = Date.now();
+    const timed = () => ({ duration_ms: Date.now() - started });
     try {
       result = await ai.generate<unknown>({
         system: mode.system,
@@ -317,6 +320,7 @@ export function createAiSuggestionService(
       await record({
         ...base,
         ...nothing,
+        ...timed(),
         model: ai.model,
         status: 'failed',
         input_tokens: 0,
@@ -327,12 +331,15 @@ export function createAiSuggestionService(
       throw error.failure === 'rate_limited' ? rateLimited(message) : conflict(message);
     }
 
+    // Taken now: what follows (rejections, saving proposals) is AdNest's time, not the model's.
+    const modelTime = timed();
     const answer = mode.read(result.output);
     if (typeof answer === 'string') {
       logger.warn(`AI suggestions failed: ${answer}`);
       await record({
         ...base,
         ...nothing,
+        ...modelTime,
         model: result.model,
         status: 'failed',
         ...result.usage,
@@ -384,6 +391,7 @@ export function createAiSuggestionService(
       pending: stillPending,
       keywords,
       now: today.getTime(),
+      recentClicks: recentClicksFrom(periods),
     });
 
     const created: ApprovalRequest[] = [];
@@ -436,6 +444,7 @@ export function createAiSuggestionService(
     ).slice(0, MAX_SUMMARY_LENGTH);
     await record({
       ...base,
+      ...modelTime,
       model: result.model,
       status: 'succeeded',
       ...result.usage,
@@ -503,3 +512,16 @@ export function createAiSuggestionService(
 }
 
 export type AiSuggestionService = ReturnType<typeof createAiSuggestionService>;
+
+/**
+ * Each campaign's clicks over the 14 complete days the comparison covers (the last 7 and
+ * the 7 before), for the minimum-data rule. No figures: every campaign counts as none.
+ */
+function recentClicksFrom(periods: PeriodComparison | null): Map<string, number> {
+  return new Map(
+    (periods?.campaigns ?? []).map((entry) => [
+      entry.campaign_id,
+      entry.current.clicks + entry.previous.clicks,
+    ]),
+  );
+}

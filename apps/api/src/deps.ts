@@ -14,6 +14,9 @@ import { createSupabaseRepositories } from './repositories/supabase';
  */
 export function createDepsFromEnv(env: Env, logger: Logger) {
   const publicUrl = env.API_PUBLIC_URL ?? `http://localhost:${env.PORT}`;
+  // Shopify only delivers webhooks over HTTPS.
+  const webhookBase =
+    env.WEBHOOK_PUBLIC_URL ?? (publicUrl.startsWith('https://') ? publicUrl : undefined);
 
   // Linking Google Ads needs the OAuth client and the key that encrypts stored tokens.
   const googleAds =
@@ -38,9 +41,19 @@ export function createDepsFromEnv(env: Env, logger: Logger) {
           }),
           box: createSecretBox(env.CONNECTIONS_ENCRYPTION_KEY),
           redirectUri: new URL('/api/v1/connections/shopify/callback', publicUrl).toString(),
+          webhookUri: webhookBase
+            ? new URL('/api/v1/webhooks/shopify', webhookBase).toString()
+            : undefined,
         }
       : undefined;
   logger.info(`Shopify connections are ${shopify ? 'enabled' : 'not configured'}`);
+  if (shopify) {
+    logger.info(
+      shopify.webhookUri
+        ? `Shopify webhooks go to ${shopify.webhookUri}`
+        : 'Shopify webhooks are off (no https WEBHOOK_PUBLIC_URL); stores sync on schedule only',
+    );
+  }
 
   const repos = createSupabaseRepositories(createSupabaseAdmin(env));
   return { repos, googleAds, shopify };

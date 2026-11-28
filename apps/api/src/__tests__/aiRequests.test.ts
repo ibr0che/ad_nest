@@ -218,6 +218,9 @@ describe('POST /org/approvals/ask', () => {
           'Nothing has changed yet. Waiting for your approval:\n- Pause the campaign Summer sale',
         skipped: [],
         error: null,
+        // How long the model took, and when (set by the database).
+        duration_ms: expect.any(Number),
+        created_at: expect.any(String),
       },
     ]);
     expect(ctx.auditEntries).toEqual([

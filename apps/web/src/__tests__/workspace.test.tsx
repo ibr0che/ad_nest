@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
   SyncRun,
   AiSuggestionStatus,
+  ApprovalListItem,
   ApprovalRequest,
   Campaign,
   Connection,
@@ -18,6 +19,8 @@ import { ApiError } from '@/lib/api';
 import type * as ApiModule from '@/lib/api';
 import { describeApproval } from '@/lib/approvals';
 import { ApprovalsPage } from '@/pages/customer/ApprovalsPage';
+import { AdIdeasPanel } from '@/pages/customer/AdIdeasPanel';
+import { LandingPagesPanel } from '@/pages/customer/LandingPagesPanel';
 import { AdsAndProductsPage } from '@/pages/customer/AdsAndProductsPage';
 import { CampaignsPanel } from '@/pages/customer/CampaignsPage';
 import { usePrefetchAdmin, usePrefetchWorkspace } from '@/hooks/queries';
@@ -49,6 +52,14 @@ const mocks = vi.hoisted(() => ({
     syncShopify: vi.fn(),
     disconnectShopify: vi.fn(),
     listProducts: vi.fn(),
+    listAdDrafts: vi.fn(),
+    generateAdDrafts: vi.fn(),
+    discardAdDraft: vi.fn(),
+    proposeAdDraft: vi.fn(),
+    getAttention: vi.fn(),
+    listLandingPages: vi.fn(),
+    generateLandingPages: vi.fn(),
+    discardLandingPage: vi.fn(),
   },
   admin: {
     listOrganizations: vi.fn(),
@@ -109,7 +120,7 @@ const campaign = (overrides: Partial<Campaign> = {}): Campaign => ({
   ...overrides,
 });
 
-const approval = (overrides: Partial<ApprovalRequest> = {}): ApprovalRequest => ({
+const approval = (overrides: Partial<ApprovalListItem> = {}): ApprovalListItem => ({
   id: '55555555-5555-4555-8555-555555555555',
   organization_id: ORG_ID,
   campaign_id: campaign().id,
@@ -127,6 +138,7 @@ const approval = (overrides: Partial<ApprovalRequest> = {}): ApprovalRequest => 
   decided_at: null,
   decision_note: null,
   created_at: '2026-06-03T00:00:00.000Z',
+  attempts: [],
   ...overrides,
 });
 
@@ -605,6 +617,107 @@ describe('ApprovalsPage', () => {
     fireEvent.click(await screen.findByRole('button', { name: /^History/ }));
     expect(await screen.findByText('“not before the sale ends”')).toBeInTheDocument();
     expect(screen.getByText('AdNest AI', { selector: 'td' })).toBeInTheDocument();
+  });
+
+  it('shows the ad itself on a request to put it live', async () => {
+    org.listApprovals.mockImplementation(async ({ state }: { state?: string }) =>
+      state === 'pending'
+        ? page([
+            approval({
+              kind: 'ad.create_rsa',
+              proposed: {
+                ad: {
+                  ad_draft_id: 'd1',
+                  ad_group_id: '501',
+                  ad_group_name: 'Mugs',
+                  headlines: ['Blue Mug for Coffee', 'Made for Slow Mornings', 'Shop Mugs'],
+                  descriptions: ['A sturdy mug.', 'Order online.'],
+                  path1: null,
+                  path2: null,
+                  final_url: 'https://shop.example/mugs',
+                },
+              },
+            }),
+          ])
+        : page([]),
+    );
+    renderAs(owner, <ApprovalsPage />);
+    fireEvent.click(await screen.findByRole('button', { name: /^Waiting for a decision/ }));
+    expect(
+      await screen.findByText('Create a new ad (paused): “Blue Mug for Coffee” in ad group Mugs'),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/Created paused in Google Ads, leading to https:\/\/shop\.example\/mugs/),
+    ).toBeInTheDocument();
+  });
+
+  it('labels a change suggested by AdNest’s rules, with its reason', async () => {
+    org.listApprovals.mockImplementation(async ({ state }: { state?: string }) =>
+      state === 'pending'
+        ? page([
+            approval({
+              source: 'rule',
+              requested_by: null,
+              note: null,
+              reason: 'Most of its product spend went to products that are sold out.',
+            }),
+          ])
+        : page([]),
+    );
+    renderAs(owner, <ApprovalsPage />);
+
+    fireEvent.click(await screen.findByRole('button', { name: /^Waiting for a decision/ }));
+    expect(await screen.findByText('AdNest rule')).toBeInTheDocument();
+    expect(
+      screen.getByText(/suggested by AdNest’s stock and contribution rules/),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText('Most of its product spend went to products that are sold out.'),
+    ).toBeInTheDocument();
+  });
+
+  it('says what happened in Google Ads: confirmed in the history, a failure on a waiting change', async () => {
+    const attempt = {
+      already_applied: false,
+      executed_by: ME.id,
+      started_at: '2026-06-04T00:00:00.000Z',
+      finished_at: '2026-06-04T00:00:05.000Z',
+    };
+    org.listApprovals.mockImplementation(async ({ state }: { state?: string }) =>
+      state === 'pending'
+        ? page([
+            approval({
+              attempts: [
+                {
+                  ...attempt,
+                  status: 'failed',
+                  verified: false,
+                  error: 'Changed in Google Ads after this was proposed.',
+                },
+              ],
+            }),
+          ])
+        : page([
+            approval({
+              id: '55555555-5555-4555-8555-000000000002',
+              status: 'approved',
+              decided_by: ME.id,
+              decided_at: '2026-06-04T00:00:00.000Z',
+              attempts: [{ ...attempt, status: 'succeeded', verified: true, error: null }],
+            }),
+          ]),
+    );
+    renderAs(owner, <ApprovalsPage />);
+
+    fireEvent.click(await screen.findByRole('button', { name: /^Waiting for a decision/ }));
+    expect(
+      await screen.findByText(/Not applied: Changed in Google Ads after this was proposed./),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/Approving again is safe/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /^History/ }));
+    expect(
+      await screen.findByText('Applied in Google Ads and confirmed by reading it back'),
+    ).toBeInTheDocument();
   });
 
   it('shows a keyword change with its ad group and lets an owner approve it', async () => {
@@ -1407,6 +1520,7 @@ describe('the products list', () => {
       source_updated_at: '2026-11-01T00:00:00Z',
       synced_at: '2026-11-23T10:00:00.000Z',
       created_at: '2026-11-23T10:00:00.000Z',
+      variants: [],
     };
     org.listProducts.mockResolvedValue(
       page([
@@ -1440,13 +1554,248 @@ describe('the products list', () => {
     expect(within(row).getByText('1,200')).toBeInTheDocument();
     const poster = screen.getByText('Poster').closest('tr')!;
     expect(within(poster).getByText('Draft')).toBeInTheDocument();
-    expect(within(poster).getAllByText('—')).toHaveLength(2);
+    // No price, no stock and no variants.
+    expect(within(poster).getAllByText('—')).toHaveLength(3);
+  });
+
+  it("opens a product's variants with SKU, cost per item, what is kept and stock", async () => {
+    org.listProducts.mockResolvedValue(
+      page([
+        {
+          id: '99999999-9999-4999-8999-000000000001',
+          organization_id: ORG_ID,
+          source: 'shopify',
+          external_id: 'gid://shopify/Product/1',
+          title: 'Blue mug',
+          status: 'active',
+          currency: 'USD',
+          price_micros: 20_000_000,
+          total_inventory: 5,
+          source_updated_at: null,
+          synced_at: '2026-11-23T10:00:00.000Z',
+          created_at: '2026-11-23T10:00:00.000Z',
+          variants: [
+            {
+              external_id: 'gid://shopify/ProductVariant/1',
+              title: 'Large',
+              sku: 'MUG-L',
+              price_micros: 20_000_000,
+              unit_cost_micros: 8_000_000,
+              margin_pct: 60,
+              inventory_tracked: true,
+              inventory_quantity: 5,
+            },
+            {
+              external_id: 'gid://shopify/ProductVariant/2',
+              title: 'Small',
+              sku: null,
+              price_micros: 15_000_000,
+              unit_cost_micros: null,
+              margin_pct: null,
+              inventory_tracked: false,
+              inventory_quantity: null,
+            },
+          ],
+        },
+      ]),
+    );
+    renderAs(owner, <ProductsPanel />);
+
+    const toggle = await screen.findByRole('button', { name: /2 variants/ });
+    expect(screen.queryByText('MUG-L')).not.toBeInTheDocument();
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    const large = screen.getByText('MUG-L').closest('tr')!;
+    expect(within(large).getByText('$8.00')).toBeInTheDocument();
+    expect(within(large).getByText('60%')).toBeInTheDocument();
+    const small = screen.getByText('Small').closest('tr')!;
+    expect(within(small).getByText('Not entered')).toBeInTheDocument();
+    expect(within(small).getByText('Not tracked')).toBeInTheDocument();
   });
 
   it('shows an error state when products cannot be loaded', async () => {
     org.listProducts.mockRejectedValue(new ApiError(500, 'internal_error', 'Server is down'));
     renderAs(owner, <ProductsPanel />);
     expect(await screen.findByText('Server is down')).toBeInTheDocument();
+  });
+});
+
+describe('ad ideas', () => {
+  const draft = {
+    id: '77777777-7777-4777-8777-777777777777',
+    campaign_id: campaign().id,
+    ad_group_id: '501',
+    ad_group_name: 'Mugs',
+    product_id: null,
+    concept: 'benefit_first',
+    concept_name: 'Benefit first',
+    headlines: ['Blue Mug for Coffee', 'Made for Slow Mornings', 'Shop the Blue Mug'],
+    descriptions: ['A sturdy mug that keeps coffee warm.', 'Order online today.'],
+    path1: 'mugs',
+    path2: null,
+    final_url: 'https://shop.example/collections/mugs',
+    status: 'draft' as 'draft' | 'proposed' | 'live' | 'discarded',
+    approval_request_id: null,
+    google_resource_name: null,
+    model: 'test-model',
+    created_by: ME.id,
+    created_at: '2026-11-28T10:00:00.000Z',
+  };
+
+  beforeEach(() => {
+    org.listCampaigns.mockResolvedValue(page([campaign({ source: 'google_ads' })]));
+    org.listProducts.mockResolvedValue(page([]));
+    org.listAdDrafts.mockResolvedValue({ data: [draft] });
+    org.getAttention.mockResolvedValue({ count: 0, items: [] });
+  });
+
+  it('suggests fresh ideas for a campaign people click less, and picks it in the form', async () => {
+    org.getAttention.mockResolvedValue({
+      count: 1,
+      items: [
+        {
+          kind: 'fresh_creative',
+          severity: 'warning',
+          title: 'Brand search: people click its ads less often',
+          detail: 'Clicks per 100 views fell from 5 to 3 (-40%).',
+          review: 'ideas',
+          campaign_id: campaign().id,
+        },
+      ],
+    });
+    renderAs(owner, <AdIdeasPanel />);
+    expect(
+      await screen.findByText('Brand search: people click its ads less often'),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Write ideas for this campaign' }));
+    expect(screen.getByRole('combobox', { name: 'Campaign' })).toHaveValue(campaign().id);
+  });
+
+  it('shows each idea with its concept, lines, character counts and where it leads', async () => {
+    renderAs(owner, <AdIdeasPanel />);
+    expect(await screen.findByText('Benefit first')).toBeInTheDocument();
+    expect(screen.getByText('Made for Slow Mornings')).toBeInTheDocument();
+    expect(screen.getByText('22/30')).toBeInTheDocument();
+    expect(screen.getByText('shop.example/mugs')).toBeInTheDocument();
+    expect(screen.getByText(/goes live only after approval, and paused/)).toBeInTheDocument();
+  });
+
+  it('lets an owner propose putting an idea live, and shows where each one stands', async () => {
+    org.proposeAdDraft.mockResolvedValue({ ...draft, status: 'proposed' });
+    org.listAdDrafts.mockResolvedValue({
+      data: [draft, { ...draft, id: '77777777-7777-4777-8777-000000000002', status: 'live' }],
+    });
+    renderAs(owner, <AdIdeasPanel />);
+    expect(await screen.findByText('In Google Ads, paused')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Propose to put live' }));
+    await waitFor(() => expect(org.proposeAdDraft).toHaveBeenCalledWith(draft.id));
+  });
+
+  it('lets an owner discard an idea', async () => {
+    org.discardAdDraft.mockResolvedValue({ ...draft, status: 'discarded' });
+    renderAs(owner, <AdIdeasPanel />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Discard' }));
+    await waitFor(() => expect(org.discardAdDraft).toHaveBeenCalledWith(draft.id));
+  });
+
+  it('asks the AI for ideas for the chosen campaign, and lists what the checks left out', async () => {
+    org.generateAdDrafts.mockResolvedValue({
+      drafts: [draft],
+      refused: [{ concept: 'Question', why: 'fewer than 3 headlines passed the checks' }],
+    });
+    renderAs(owner, <AdIdeasPanel />);
+    fireEvent.change(await screen.findByRole('combobox', { name: 'Campaign' }), {
+      target: { value: campaign().id },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Write ad ideas' }));
+    await waitFor(() =>
+      expect(org.generateAdDrafts).toHaveBeenCalledWith({ campaign_id: campaign().id }),
+    );
+    expect(await screen.findByText(/1 thing AdNest’s checks left out/)).toBeInTheDocument();
+  });
+
+  it('gives a member the ideas to read but no way to write or discard them', async () => {
+    renderAs(member, <AdIdeasPanel />);
+    expect(await screen.findByText('Benefit first')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Write ad ideas' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Discard' })).not.toBeInTheDocument();
+  });
+});
+
+describe('landing pages', () => {
+  const pageDraft = {
+    id: '88888888-8888-4888-8888-888888888888',
+    product_id: '99999999-9999-4999-8999-000000000001',
+    product_title: 'Blue mug',
+    concept: 'product_spotlight',
+    concept_name: 'Product spotlight',
+    content: {
+      headline: 'The Mug for Slow Mornings',
+      subheadline: 'One sentence.',
+      bullets: ['a', 'b', 'c'],
+      sections: [],
+      cta: 'See the mug',
+    },
+    target_url: 'https://shop.example/products/blue-mug',
+    target_url_built: false,
+    html: '<!doctype html><h1>The Mug for Slow Mornings</h1>',
+    status: 'draft' as const,
+    model: 'test-model',
+    created_by: ME.id,
+    created_at: '2026-11-28T10:00:00.000Z',
+  };
+
+  beforeEach(() => {
+    org.listProducts.mockResolvedValue(
+      page([
+        {
+          id: pageDraft.product_id,
+          organization_id: ORG_ID,
+          source: 'shopify',
+          external_id: 'gid://shopify/Product/1',
+          title: 'Blue mug',
+          status: 'active',
+          currency: 'USD',
+          price_micros: 9_000_000,
+          total_inventory: 3,
+          source_updated_at: null,
+          synced_at: '2026-11-28T10:00:00.000Z',
+          created_at: '2026-11-28T10:00:00.000Z',
+          variants: [],
+        },
+      ]),
+    );
+    org.listLandingPages.mockResolvedValue({ data: [pageDraft] });
+  });
+
+  it('previews each page in a sandboxed frame and says it is not published', async () => {
+    renderAs(owner, <LandingPagesPanel />);
+    const frame = await screen.findByTitle('Preview: The Mug for Slow Mornings');
+    expect(frame).toHaveAttribute('sandbox', '');
+    expect(frame).toHaveAttribute('srcdoc', pageDraft.html);
+    expect(screen.getByText('Preview only. Not published to your store.')).toBeInTheDocument();
+    expect(
+      screen.getByText(/button leads to https:\/\/shop\.example\/products\/blue-mug/),
+    ).toBeInTheDocument();
+  });
+
+  it('asks the AI for pages for the chosen product', async () => {
+    org.generateLandingPages.mockResolvedValue({ drafts: [pageDraft], refused: [] });
+    renderAs(owner, <LandingPagesPanel />);
+    fireEvent.change(await screen.findByRole('combobox', { name: 'Product' }), {
+      target: { value: pageDraft.product_id },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Write page ideas' }));
+    await waitFor(() =>
+      expect(org.generateLandingPages).toHaveBeenCalledWith({ product_id: pageDraft.product_id }),
+    );
+  });
+
+  it('gives a member the previews but no way to write or discard', async () => {
+    renderAs(member, <LandingPagesPanel />);
+    expect(await screen.findByTitle('Preview: The Mug for Slow Mornings')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Write page ideas' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Discard' })).not.toBeInTheDocument();
   });
 });
 

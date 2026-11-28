@@ -41,6 +41,9 @@ let sleeps: number[];
 const product = (id: number, title: string, extra: Record<string, unknown> = {}) => ({
   id: `gid://shopify/Product/${id}`,
   title,
+  handle: title.toLowerCase().replaceAll(' ', '-'),
+  description: `About the ${title}.`,
+  onlineStoreUrl: `https://shop.example/products/${title.toLowerCase().replaceAll(' ', '-')}`,
   status: 'ACTIVE',
   totalInventory: 12,
   updatedAt: '2026-11-01T00:00:00Z',
@@ -377,6 +380,12 @@ describe('syncing products', () => {
       total_inventory: null,
     });
     expect(listed.body.data[2]).toMatchObject({ title: 'Red mug', status: 'draft' });
+    // The address in the store, for matching the pages ads lead to.
+    expect([...ctx.products.values()].find((p) => p.title === 'Blue mug')?.handle).toBe('blue-mug');
+    expect([...ctx.products.values()].find((p) => p.title === 'Blue mug')).toMatchObject({
+      description: 'About the Blue mug.',
+      online_store_url: 'https://shop.example/products/blue-mug',
+    });
 
     expect(ctx.connections[0]?.last_synced_at).toBe('2026-11-23T10:00:00.000Z');
     expect(ctx.auditEntries).toEqual([
@@ -767,6 +776,24 @@ describe('variants, unit costs and orders', () => {
       refunded_micros: 44_980_000,
       lines: [expect.objectContaining({ current_quantity: 0 })],
     });
+  });
+
+  it('reads the whole 60 days again once a stored order has not been re-read for a week', async () => {
+    shopify.orderPages = [orderPage([order(1)])];
+    await sync(CUSTOMER_A.id);
+    // The order was last read eight days ago; nothing marked it as changed since.
+    for (const stored of ctx.orders.values()) stored.synced_at = '2026-11-15T00:00:00.000Z';
+
+    shopify.pages = [page([product(1, 'Blue mug'), product(2, 'Poster')])];
+    shopify.orderPages = [orderPage([order(1)])];
+    await sync(CUSTOMER_A.id);
+
+    expect(orderReads().at(-1)!.variables.query).toBe('created_at:>=2026-09-24');
+    // Read again, so the next sync only asks for what changed.
+    shopify.pages = [page([product(1, 'Blue mug'), product(2, 'Poster')])];
+    shopify.orderPages = [orderPage([])];
+    await sync(CUSTOMER_A.id);
+    expect(orderReads().at(-1)!.variables.query).toMatch(/^updated_at:>=/);
   });
 
   it('keeps products and variants when the store has not allowed orders, and says to reconnect', async () => {

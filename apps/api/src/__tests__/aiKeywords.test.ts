@@ -484,7 +484,8 @@ describe('what the AI is shown about the store', () => {
     ]);
     const { system } = generate.mock.calls.at(-1)![0];
     expect(system).toMatch(/never profit/);
-    expect(system).toMatch(/Never state that a campaign advertises a product/);
+    expect(system).toMatch(/For a campaign and product with no link, never claim one/);
+    expect(system).toMatch(/Never work out a product's share of a campaign's spend yourself/);
   });
 
   it('is told there is no store when none is connected', async () => {
@@ -814,6 +815,24 @@ describe('keyword changes from proposal to Google', () => {
       if (input.kind.startsWith('keyword.')) throw new Error('violates check constraint');
       return create(input);
     });
+    // Enough recent clicks for the AI to judge a budget change.
+    await ctx.repos.metricsDaily.replaceRange(
+      ORG_A.id,
+      '2026-11-20',
+      '2026-11-20',
+      [
+        {
+          campaign_id: synced.id,
+          date: '2026-11-20',
+          impressions: 1000,
+          clicks: 40,
+          cost_micros: 10_000_000,
+          conversions: 1,
+          conversion_value_micros: 0,
+        },
+      ],
+      '2026-11-24T06:00:00.000Z',
+    );
     answerWith(
       proposal({ keyword_id: '501~1' }),
       proposal({ action: 'set_daily_budget', daily_budget: 55 }),

@@ -28,9 +28,12 @@ export type JobHandler = {
 export const RETRY_DELAYS_MS = [60_000, 5 * 60_000, 30 * 60_000];
 /** After this many failures in a row the job waits for its next regular run. */
 export const MAX_ATTEMPTS = 5;
+/** Sync history older than this is removed (each connection keeps its latest run). */
+export const SYNC_HISTORY_DAYS = 90;
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 export type WorkerOptions = {
-  repos: Pick<Repositories, 'jobs' | 'connections'>;
+  repos: Pick<Repositories, 'jobs' | 'connections' | 'syncRuns'>;
   logger: Pick<Logger, 'debug' | 'info' | 'warn' | 'error'>;
   handlers: Partial<Record<JobKind, JobHandler>>;
   now?: () => number;
@@ -44,6 +47,8 @@ export type WorkerOptions = {
   pollMs?: number;
   /** How often to make sure every connection has its job. */
   scheduleEveryMs?: number;
+  /** How often to tidy up (remove old sync history). */
+  housekeepingEveryMs?: number;
 };
 
 /**
@@ -64,9 +69,26 @@ export function createWorker({
   lockSeconds = 600,
   pollMs = 30_000,
   scheduleEveryMs = 5 * 60_000,
+  housekeepingEveryMs = DAY_MS,
 }: WorkerOptions) {
   const kinds = Object.keys(handlers) as JobKind[];
   let lastScheduled = -Infinity;
+  let lastHousekeeping = -Infinity;
+
+  /**
+   * Removes sync history older than SYNC_HISTORY_DAYS. Any worker may do it; doing it twice
+   * is harmless. A failure is logged and tried again next time.
+   */
+  async function housekeeping(): Promise<void> {
+    try {
+      const removed = await repos.syncRuns.deleteOld(
+        new Date(now() - SYNC_HISTORY_DAYS * DAY_MS).toISOString(),
+      );
+      if (removed > 0) logger.info({ removed }, 'Removed old sync history');
+    } catch (error) {
+      logger.warn({ err: error }, 'Old sync history could not be removed');
+    }
+  }
 
   /**
    * Gives every connected organization its job, if it does not have one yet. A new job
@@ -151,6 +173,10 @@ export function createWorker({
       await schedule();
       lastScheduled = now();
     }
+    if (now() - lastHousekeeping >= housekeepingEveryMs) {
+      lastHousekeeping = now();
+      await housekeeping();
+    }
     const jobs = await repos.jobs.claim(workerId, batchSize, lockSeconds);
     let failed = 0;
     for (const job of jobs) {
@@ -192,7 +218,7 @@ export function createWorker({
     };
   }
 
-  return { tick, schedule, start, workerId };
+  return { tick, schedule, housekeeping, start, workerId };
 }
 
 export type Worker = ReturnType<typeof createWorker>;

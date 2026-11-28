@@ -139,7 +139,72 @@ function Summary({ data }: { data: BusinessSummary }) {
           )}
         </section>
       </div>
+
+      {data.product_links.length > 0 && <AdsAndProducts data={data} money={money} />}
     </div>
+  );
+}
+
+const CONFIDENCE_LABEL = {
+  confirmed: 'Confirmed',
+  likely: 'Likely',
+  uncertain: 'Looks related',
+} as const;
+
+/**
+ * Which campaigns advertise which products, as the API worked it out from evidence. Only
+ * confirmed links carry a product's ad spend; the others say why they are less sure.
+ */
+function AdsAndProducts({
+  data,
+  money,
+}: {
+  data: BusinessSummary;
+  money: (micros: number | null, currency: string | null) => string;
+}) {
+  const spend = new Map(data.advertised_products.map((p) => [p.product_id, p]));
+  return (
+    <section>
+      <h3 className="mb-2 text-sm font-semibold">Which ads lead to which products</h3>
+      <ul className="divide-y">
+        {data.product_links.slice(0, 6).map((link) => {
+          const product = link.confidence === 'confirmed' ? spend.get(link.product_id) : undefined;
+          return (
+            <li
+              key={`${link.campaign_id}-${link.product_id}`}
+              className="flex items-start justify-between gap-3 py-2 text-sm"
+            >
+              <span className="min-w-0">
+                <span className="block truncate font-medium">
+                  {link.campaign_name} → {link.product_title}
+                </span>
+                {link.evidence[0] && (
+                  <span className="block text-xs text-muted-foreground">{link.evidence[0]}</span>
+                )}
+                {product && (
+                  <span className="block text-xs text-muted-foreground">
+                    {money(product.ad_spend_micros, data.ad_currency)} spent on it
+                    {product.contribution_after_ads_micros !== null
+                      ? `, ${money(product.contribution_after_ads_micros, data.currency)} estimated contribution after ads`
+                      : ''}
+                  </span>
+                )}
+              </span>
+              <Badge variant={link.confidence === 'confirmed' ? 'default' : 'secondary'}>
+                {CONFIDENCE_LABEL[link.confidence]}
+              </Badge>
+            </li>
+          );
+        })}
+      </ul>
+      {data.unlinked_product_ad_spend_micros !== null &&
+        data.unlinked_product_ad_spend_micros > 0 && (
+          <p className="mt-2 text-xs text-muted-foreground">
+            {money(data.unlinked_product_ad_spend_micros, data.ad_currency)} of product ad spend
+            could not be linked to a product in your store.
+          </p>
+        )}
+    </section>
   );
 }
 

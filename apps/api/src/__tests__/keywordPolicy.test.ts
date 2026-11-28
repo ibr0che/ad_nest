@@ -89,6 +89,8 @@ const review = (
     now: Date.parse(shoes.synced_at),
     pending: context.pending ?? [],
     keywords: context.keywords === undefined ? data() : context.keywords,
+    // Enough recent clicks for a budget change to be judged.
+    recentClicks: new Map([[shoes.id, 100]]),
   });
 
 const why = (result: ReturnType<typeof review>) => result.skipped.map((skip) => skip.why);
@@ -406,6 +408,7 @@ describe('keyword changes beside everything else', () => {
       pending: [pendingPause],
       keywords: data(),
       now: Date.parse(shoes.synced_at),
+      recentClicks: new Map([[shoes.id, 100]]),
     });
     expect(result.accepted).toHaveLength(1);
   });

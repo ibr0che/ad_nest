@@ -24,9 +24,14 @@ import {
   type NewOrder,
   type NewProductVariant,
   type Job,
+  type LandingPageRow,
+  type StoredAdDraft,
+  type StoredLandingPage,
   type NewAiRun,
   type Repositories,
 } from '../repositories/types';
+import type { ProductDay, ProductLink } from '../metrics/productMapping';
+import type { AiRunFacts } from '../metrics/aiUsage';
 
 export const ISSUER = 'https://test-project.supabase.co/auth/v1';
 
@@ -103,8 +108,17 @@ export function createFakeRepos() {
   const connections: Connection[] = [];
   /** Stored (encrypted) credentials by connection id. */
   const connectionCredentials = new Map<string, string>();
-  const products = new Map<string, Product>();
-  const aiRuns: NewAiRun[] = [];
+  /** Products, with the handle the database keeps beside the shared Product fields. */
+  const products = new Map<
+    string,
+    Product & {
+      handle?: string | null;
+      description?: string | null;
+      online_store_url?: string | null;
+    }
+  >();
+  /** As recorded; `created_at` is set by the database (here: the fake clock). */
+  const aiRuns: Array<NewAiRun & { created_at?: string }> = [];
   /** The job queue, with the lock the database keeps. */
   const jobs: Array<Job & { locked_until: string | null }> = [];
   /** The time the fake job queue uses to decide what is due; tests move it. */
@@ -134,6 +148,25 @@ export function createFakeRepos() {
     string,
     NewOrder & { id: string; organization_id: string; synced_at: string }
   >();
+  /** Product figures, keyed by `${campaign_id}|${item_id}|${date}`. */
+  const productMetricsDaily = new Map<
+    string,
+    ProductDay & { organization_id: string; synced_at: string }
+  >();
+  const landingPages: Array<LandingPageRow & { organization_id: string }> = [];
+  const productMappings: Array<ProductLink & { organization_id: string }> = [];
+  const landingPageDrafts: Array<StoredLandingPage & { discarded_at: string | null }> = [];
+  /** Ad drafts as the database keeps them, with when each was discarded. */
+  const adDrafts: Array<StoredAdDraft & { discarded_at: string | null }> = [];
+  /** As the database: links, figures and pages go with their campaign or product. */
+  const dropOrphanLinks = () => {
+    for (let i = productMappings.length - 1; i >= 0; i -= 1) {
+      const link = productMappings[i]!;
+      if (!campaigns.has(link.campaign_id) || !products.has(link.product_id)) {
+        productMappings.splice(i, 1);
+      }
+    }
+  };
   const inviteCalls: Array<{ email: string; fullName?: string; redirectTo: string }> = [];
   /** Set to make the next invite fail the way the email provider would. */
   const inviteBehaviour: { rateLimited: boolean; rejected: 'invalid' | 'not_authorized' | null } = {
@@ -298,6 +331,13 @@ export function createFakeRepos() {
         approvals.set(created.id, created);
         return created;
       },
+      listMachineProposalsSince: async (from) =>
+        [...approvals.values()]
+          .filter(
+            (a): a is ApprovalRequest & { source: 'ai' | 'rule' } =>
+              a.source !== 'person' && a.created_at >= from,
+          )
+          .map((a) => ({ source: a.source, status: a.status })),
       decide: async (id, decision) => {
         const existing = approvals.get(id);
         if (!existing || existing.status !== 'pending') return null;
@@ -410,6 +450,26 @@ export function createFakeRepos() {
         [...products.values()]
           .filter((p) => p.organization_id === organizationId && p.source === source)
           .map((p) => ({ id: p.id, external_id: p.external_id })),
+      findDetails: async (organizationId, id) => {
+        const p = products.get(id);
+        if (!p || p.organization_id !== organizationId) return null;
+        return {
+          id: p.id,
+          title: p.title,
+          handle: p.handle ?? null,
+          description: p.description ?? null,
+          online_store_url: p.online_store_url ?? null,
+        };
+      },
+      listCatalog: async (organizationId, source) =>
+        [...products.values()]
+          .filter((p) => p.organization_id === organizationId && p.source === source)
+          .map((p) => ({
+            id: p.id,
+            external_id: p.external_id,
+            title: p.title,
+            handle: p.handle ?? null,
+          })),
     },
     productVariants: {
       upsertMany: async (organizationId, rows, syncedAt) => {
@@ -428,6 +488,11 @@ export function createFakeRepos() {
           }
         }
       },
+      listByProducts: async (organizationId, productIds) =>
+        [...productVariants.values()]
+          .filter((v) => v.organization_id === organizationId && productIds.includes(v.product_id))
+          .sort((a, b) => a.title.localeCompare(b.title))
+          .map(({ organization_id: _org, synced_at: _at, ...variant }) => variant),
       listWithProducts: async (organizationId) =>
         [...productVariants.values()]
           .filter((v) => v.organization_id === organizationId)
@@ -443,6 +508,17 @@ export function createFakeRepos() {
           })),
     },
     orders: {
+      oldestSyncedSince: async (organizationId, source, placedFrom) =>
+        [...orders.values()]
+          .filter(
+            (o) =>
+              o.organization_id === organizationId &&
+              o.source === source &&
+              o.placed_at >= placedFrom,
+          )
+          .map((o) => o.synced_at)
+          .sort()
+          .at(0) ?? null,
       latestSourceUpdate: async (organizationId, source) =>
         [...orders.values()]
           .filter((o) => o.organization_id === organizationId && o.source === source)
@@ -464,6 +540,9 @@ export function createFakeRepos() {
         for (const [key, row] of [...orders]) {
           if (row.organization_id === organizationId && row.source === source) orders.delete(key);
         }
+      },
+      deleteOne: async (organizationId, source, externalId) => {
+        orders.delete(`${organizationId}|${source}|${externalId}`);
       },
       listPlacedSince: async (organizationId, source, placedFrom) =>
         [...orders.values()]
@@ -490,8 +569,21 @@ export function createFakeRepos() {
     },
     aiRuns: {
       insert: async (run) => {
-        aiRuns.push(run);
+        aiRuns.push({ ...run, created_at: new Date(clock.now()).toISOString() });
       },
+      listSince: async (from) =>
+        aiRuns
+          .filter((run) => (run.created_at ?? '') >= from)
+          .map((run): AiRunFacts => ({
+            organization_id: run.organization_id,
+            model: run.model,
+            status: run.status,
+            input_tokens: run.input_tokens,
+            output_tokens: run.output_tokens,
+            proposals_skipped: run.proposals_skipped,
+            error: run.error,
+            duration_ms: run.duration_ms ?? null,
+          })),
       listRequests: async (organizationId, purpose, limit) =>
         [...aiRuns]
           .reverse()
@@ -532,6 +624,21 @@ export function createFakeRepos() {
       },
     },
     jobs: {
+      runBy: async (kind, organizationId, runAt) => {
+        const job = jobs.find((j) => j.kind === kind && j.organization_id === organizationId);
+        if (!job) {
+          jobs.push({
+            id: newId(),
+            kind,
+            organization_id: organizationId,
+            run_at: runAt,
+            attempts: 0,
+            locked_by: null,
+            locked_until: null,
+            last_error: null,
+          });
+        } else if (job.run_at > runAt) job.run_at = runAt;
+      },
       ensure: async (kind, organizationId, runAt) => {
         if (jobs.some((j) => j.kind === kind && j.organization_id === organizationId)) return;
         jobs.push({
@@ -581,6 +688,24 @@ export function createFakeRepos() {
       },
     },
     syncRuns: {
+      deleteOld: async (before) => {
+        const latest = new Map<string, string>();
+        for (const run of syncRuns) {
+          const current = syncRuns.find((r) => r.id === latest.get(run.connection_id));
+          if (!current || run.started_at > current.started_at)
+            latest.set(run.connection_id, run.id);
+        }
+        const keep = new Set(latest.values());
+        let removed = 0;
+        for (let i = syncRuns.length - 1; i >= 0; i -= 1) {
+          const run = syncRuns[i]!;
+          if (run.started_at < before && run.status !== 'running' && !keep.has(run.id)) {
+            syncRuns.splice(i, 1);
+            removed += 1;
+          }
+        }
+        return removed;
+      },
       start: async (run) => {
         const id = newId();
         syncRuns.push({
@@ -637,6 +762,152 @@ export function createFakeRepos() {
           )
           .map(({ organization_id: _org, synced_at: _at, ...row }) => row),
     },
+    productMetricsDaily: {
+      hasAny: async (organizationId) =>
+        [...productMetricsDaily.values()].some((row) => row.organization_id === organizationId),
+      replaceRange: async (organizationId, from, to, rows, syncedAt) => {
+        for (const row of rows) {
+          productMetricsDaily.set(`${row.campaign_id}|${row.item_id}|${row.date}`, {
+            ...row,
+            organization_id: organizationId,
+            synced_at: syncedAt,
+          });
+        }
+        for (const [key, row] of [...productMetricsDaily]) {
+          if (
+            row.organization_id === organizationId &&
+            row.date >= from &&
+            row.date <= to &&
+            row.synced_at < syncedAt
+          ) {
+            productMetricsDaily.delete(key);
+          }
+        }
+      },
+      listSince: async (organizationId, from) =>
+        [...productMetricsDaily.values()]
+          .filter((row) => row.organization_id === organizationId && row.date >= from)
+          .sort((a, b) => a.date.localeCompare(b.date))
+          .map(({ organization_id: _org, synced_at: _at, ...row }) => row),
+    },
+    campaignLandingPages: {
+      replaceAll: async (organizationId, rows) => {
+        for (let i = landingPages.length - 1; i >= 0; i -= 1) {
+          if (landingPages[i]!.organization_id === organizationId) landingPages.splice(i, 1);
+        }
+        landingPages.push(...rows.map((row) => ({ ...row, organization_id: organizationId })));
+      },
+      listByOrganization: async (organizationId) =>
+        landingPages
+          .filter((row) => row.organization_id === organizationId && campaigns.has(row.campaign_id))
+          .map(({ organization_id: _org, ...row }) => row),
+    },
+    landingPages: {
+      createMany: async (rows) =>
+        rows.map((row, index) => {
+          const stored = {
+            ...row,
+            id: newId(),
+            status: 'draft' as StoredLandingPage['status'],
+            created_at: new Date(clock.now() + index).toISOString(),
+            discarded_at: null,
+          };
+          landingPageDrafts.push(stored);
+          const { discarded_at: _at, ...page } = stored;
+          return page;
+        }),
+      listByOrganization: async (organizationId, limit) =>
+        landingPageDrafts
+          .filter((p) => p.organization_id === organizationId && p.status === 'draft')
+          .sort((a, b) => b.created_at.localeCompare(a.created_at))
+          .slice(0, limit)
+          .map(({ discarded_at: _at, ...page }) => page),
+      findById: async (id) => {
+        const found = landingPageDrafts.find((p) => p.id === id);
+        if (!found) return null;
+        const { discarded_at: _at, ...page } = found;
+        return page;
+      },
+      discard: async (id, discardedAt) => {
+        const found = landingPageDrafts.find((p) => p.id === id && p.status === 'draft');
+        if (!found) return null;
+        Object.assign(found, { status: 'discarded', discarded_at: discardedAt });
+        const { discarded_at: _at, ...page } = found;
+        return page;
+      },
+    },
+    adDrafts: {
+      createMany: async (rows) =>
+        rows.map((row, index) => {
+          const stored = {
+            ...row,
+            id: newId(),
+            status: 'draft' as StoredAdDraft['status'],
+            approval_request_id: null,
+            google_resource_name: null,
+            // Later drafts of one call sort after earlier ones, as the database's clock would.
+            created_at: new Date(clock.now() + index).toISOString(),
+            discarded_at: null,
+          };
+          adDrafts.push(stored);
+          const { discarded_at: _at, ...draft } = stored;
+          return draft;
+        }),
+      listByOrganization: async (organizationId, { campaignId, limit }) =>
+        adDrafts
+          .filter(
+            (d) =>
+              d.organization_id === organizationId &&
+              d.status !== 'discarded' &&
+              (!campaignId || d.campaign_id === campaignId),
+          )
+          .sort((a, b) => b.created_at.localeCompare(a.created_at))
+          .slice(0, limit)
+          .map(({ discarded_at: _at, ...draft }) => draft),
+      findById: async (id) => {
+        const found = adDrafts.find((d) => d.id === id);
+        if (!found) return null;
+        const { discarded_at: _at, ...draft } = found;
+        return draft;
+      },
+      discard: async (id, discardedAt) => {
+        const found = adDrafts.find((d) => d.id === id && d.status === 'draft');
+        if (!found) return null;
+        Object.assign(found, { status: 'discarded', discarded_at: discardedAt });
+        const { discarded_at: _at, ...draft } = found;
+        return draft;
+      },
+      setState: async (id, change, from) => {
+        const found = adDrafts.find((d) => d.id === id && from.includes(d.status));
+        if (!found) return null;
+        Object.assign(found, change);
+        const { discarded_at: _at, ...draft } = found;
+        return draft;
+      },
+      recentConcepts: async (campaignId, limit) =>
+        adDrafts
+          .filter((d) => d.campaign_id === campaignId)
+          .sort((a, b) => b.created_at.localeCompare(a.created_at))
+          .slice(0, limit)
+          .map((d) => d.concept),
+    },
+    productMappings: {
+      replaceAll: async (organizationId, links) => {
+        for (let i = productMappings.length - 1; i >= 0; i -= 1) {
+          if (productMappings[i]!.organization_id === organizationId) productMappings.splice(i, 1);
+        }
+        productMappings.push(
+          ...links.map((link) => ({ ...link, organization_id: organizationId })),
+        );
+      },
+      listByOrganization: async (organizationId) => {
+        dropOrphanLinks();
+        return productMappings
+          .filter((link) => link.organization_id === organizationId)
+          .sort((a, b) => a.confidence.localeCompare(b.confidence))
+          .map(({ organization_id: _org, ...link }) => link);
+      },
+    },
     changeActions: {
       // As the database: one attempt per request may be running; a stale one is abandoned.
       begin: async (action, staleBefore) => {
@@ -664,6 +935,24 @@ export function createFakeRepos() {
         const action = changeActions.find((a) => a.id === id && a.status === 'executing');
         if (action) Object.assign(action, result);
       },
+      listByRequests: async (organizationId, approvalRequestIds) =>
+        changeActions
+          .filter(
+            (a) =>
+              a.organization_id === organizationId &&
+              approvalRequestIds.includes(a.approval_request_id),
+          )
+          .sort((a, b) => b.started_at.localeCompare(a.started_at))
+          .map((a) => ({
+            approval_request_id: a.approval_request_id,
+            status: a.status as 'executing' | 'succeeded' | 'failed' | 'abandoned',
+            already_applied: a.already_applied ?? null,
+            verified: a.verified ?? false,
+            error: a.error ?? null,
+            executed_by: a.executed_by,
+            started_at: a.started_at,
+            finished_at: a.finished_at ?? null,
+          })),
       hasRunning: async (approvalRequestId, staleBefore) =>
         changeActions.some(
           (a) =>
@@ -727,6 +1016,11 @@ export function createFakeRepos() {
     changeActions,
     productVariants,
     orders,
+    productMetricsDaily,
+    landingPages,
+    productMappings,
+    adDrafts,
+    landingPageDrafts,
     banCalls,
     inviteCalls,
     inviteBehaviour,

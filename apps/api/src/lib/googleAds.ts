@@ -220,7 +220,8 @@ export function createGoogleAdsClient(options: {
      */
     async mutate(
       target: GoogleAdsTarget,
-      resource: 'campaigns' | 'campaignBudgets' | 'adGroupCriteria' | 'campaignCriteria',
+      resource:
+        'campaigns' | 'campaignBudgets' | 'adGroupCriteria' | 'campaignCriteria' | 'adGroupAds',
       operations: unknown[],
       { validateOnly = false }: { validateOnly?: boolean } = {},
     ): Promise<void> {

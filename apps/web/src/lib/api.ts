@@ -1,18 +1,29 @@
 import type { z } from 'zod';
 import {
   apiErrorSchema,
+  adDraftListSchema,
+  landingPageListSchema,
+  generateLandingPagesResponseSchema,
+  discardedLandingPageSchema as discardedSchema,
+  type GenerateLandingPagesInput,
+  adDraftSchema,
+  generateAdDraftsResponseSchema,
+  type GenerateAdDraftsInput,
+  aiUsageSchema,
+  attentionSchema,
   businessSummarySchema,
   aiAnswerResponseSchema,
   aiConversationSchema,
   aiSuggestionStatusSchema,
   aiSuggestionsResponseSchema,
+  approvalListItemSchema,
   approvalRequestSchema,
   campaignDetailsSchema,
   campaignSchema,
   connectionSchema,
   connectionsResponseSchema,
   startConnectionResponseSchema,
-  productSchema,
+  productListItemSchema,
   syncResponseSchema,
   sampleCampaignsResponseSchema,
   auditLogEntrySchema,
@@ -147,7 +158,7 @@ export function createApiClient(options: {
       getCampaignDetails: (id: string) =>
         request(`/org/campaigns/${encodeURIComponent(id)}/details`, campaignDetailsSchema),
       listApprovals: (params: ApprovalListParams) =>
-        request('/org/approvals', listResponseSchema(approvalRequestSchema), { query: params }),
+        request('/org/approvals', listResponseSchema(approvalListItemSchema), { query: params }),
       createApproval: (input: CreateApprovalInput) =>
         request('/org/approvals', approvalRequestSchema, { method: 'POST', body: input }),
       getSuggestionStatus: () => request('/org/approvals/suggest', aiSuggestionStatusSchema),
@@ -184,8 +195,33 @@ export function createApiClient(options: {
         request('/org/connections/shopify/sync', syncResponseSchema, { method: 'POST' }),
       disconnectShopify: () => requestEmpty('/org/connections/shopify', { method: 'DELETE' }),
       listProducts: (page: PageParams) =>
-        request('/org/products', listResponseSchema(productSchema), { query: page }),
+        request('/org/products', listResponseSchema(productListItemSchema), { query: page }),
       getBusiness: () => request('/org/business', businessSummarySchema),
+      getAttention: () => request('/org/attention', attentionSchema),
+      listAdDrafts: () => request('/org/ad-drafts', adDraftListSchema),
+      generateAdDrafts: (input: GenerateAdDraftsInput) =>
+        request('/org/ad-drafts/generate', generateAdDraftsResponseSchema, {
+          method: 'POST',
+          body: input,
+        }),
+      listLandingPages: () => request('/org/landing-pages', landingPageListSchema),
+      generateLandingPages: (input: GenerateLandingPagesInput) =>
+        request('/org/landing-pages/generate', generateLandingPagesResponseSchema, {
+          method: 'POST',
+          body: input,
+        }),
+      discardLandingPage: (id: string) =>
+        request(`/org/landing-pages/${encodeURIComponent(id)}/discard`, discardedSchema, {
+          method: 'POST',
+        }),
+      proposeAdDraft: (id: string) =>
+        request(`/org/ad-drafts/${encodeURIComponent(id)}/propose`, adDraftSchema, {
+          method: 'POST',
+        }),
+      discardAdDraft: (id: string) =>
+        request(`/org/ad-drafts/${encodeURIComponent(id)}/discard`, adDraftSchema, {
+          method: 'POST',
+        }),
       syncGoogleAds: () =>
         request('/org/connections/google_ads/sync', syncResponseSchema, { method: 'POST' }),
       disconnectGoogleAds: () => requestEmpty('/org/connections/google_ads', { method: 'DELETE' }),
@@ -214,6 +250,7 @@ export function createApiClient(options: {
         }),
       listAuditLog: (page: PageParams) =>
         request('/admin/audit-log', listResponseSchema(auditLogEntrySchema), { query: page }),
+      getAiUsage: (days: number) => request('/admin/ai-usage', aiUsageSchema, { query: { days } }),
     },
   };
 }

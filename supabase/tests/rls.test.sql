@@ -91,6 +91,50 @@ insert into public.order_lines
   ('aaaa7777-0000-4000-8000-000000000001', '11111111-1111-4111-8111-111111111111', 'line-a', 1, 1),
   ('bbbb7777-0000-4000-8000-000000000001', '22222222-2222-4222-8222-222222222222', 'line-b', 2, 2);
 
+insert into public.landing_page_drafts
+  (organization_id, product_id, concept, content, target_url, model)
+  select organization_id, id, 'product_spotlight', jsonb_build_object('headline', title),
+         'https://shop.example/products/x', 'test-model'
+    from public.products;
+
+insert into public.ad_drafts
+  (organization_id, campaign_id, concept, headlines, descriptions, final_url, model)
+  select organization_id, id, 'benefit_first', array['a ' || name, 'b', 'c'], array['d', 'e'],
+         'https://shop.example/', 'test-model'
+    from public.campaigns;
+
+select throws_ok(
+  $$ insert into public.ad_drafts
+      (organization_id, campaign_id, concept, headlines, descriptions, final_url, model)
+      select organization_id, id, 'benefit_first', array['only', 'two'], array['d', 'e'],
+             'https://shop.example/', 'test-model'
+        from public.campaigns limit 1 $$,
+  '23514',
+  null,
+  'an ad draft needs at least three headlines'
+);
+
+insert into public.product_metrics_daily (campaign_id, organization_id, item_id, date, cost_micros, synced_at)
+  select id, organization_id, 'item-' || name, current_date, 1000000, now() from public.campaigns;
+
+insert into public.campaign_landing_pages (campaign_id, organization_id, url, synced_at)
+  select id, organization_id, 'https://shop.example/products/' || external_id, now()
+    from public.campaigns;
+
+insert into public.product_mappings (organization_id, campaign_id, product_id, confidence, evidence, refreshed_at)
+  select c.organization_id, c.id, p.id, 'likely', '[]'::jsonb, now()
+    from public.campaigns c join public.products p on p.organization_id = c.organization_id;
+
+select throws_ok(
+  $$ insert into public.product_mappings (organization_id, campaign_id, product_id, confidence, evidence, item_ids, refreshed_at)
+      select c.organization_id, c.id, p.id, 'uncertain', '[]'::jsonb, '{x}', now()
+        from public.campaigns c join public.products p on p.organization_id = c.organization_id
+       limit 1 $$,
+  '23514',
+  null,
+  'only a confirmed link may carry Google product ids'
+);
+
 select throws_ok(
   $$ insert into public.product_variants (organization_id, product_id, external_id, title, unit_cost_micros, synced_at)
       select organization_id, id, 'negative-cost', 'X', -1, now() from public.products limit 1 $$,
@@ -207,6 +251,28 @@ select throws_ok(
   '23514',
   null,
   'an AI suggestion cannot be stored without its reason'
+);
+
+select throws_ok(
+  $$ insert into public.approval_requests
+      (organization_id, campaign_name, kind, proposed, previous, source)
+      values ('11111111-1111-4111-8111-111111111111', 'Campaign A', 'campaign.set_status',
+              '{"status": "paused"}',
+              '{"status": "enabled", "currency": "USD", "daily_budget_micros": null}', 'rule') $$,
+  '23514',
+  null,
+  'a rule''s proposal cannot be stored without its reason'
+);
+
+select throws_ok(
+  $$ insert into public.approval_requests
+      (organization_id, campaign_name, kind, proposed, previous, source, reason)
+      values ('11111111-1111-4111-8111-111111111111', 'Campaign A', 'campaign.set_status',
+              '{"status": "paused"}',
+              '{"status": "enabled", "currency": "USD", "daily_budget_micros": null}', 'robot', 'x') $$,
+  '23514',
+  null,
+  'only a person, the AI or AdNest''s rules can propose'
 );
 
 select throws_ok(
@@ -605,6 +671,50 @@ select results_eq(
 );
 
 select results_eq(
+  $$ select item_id from public.product_metrics_daily $$,
+  $$ values ('item-Campaign A') $$,
+  'customer A sees only their own organization''s product figures'
+);
+
+select results_eq(
+  $$ select url from public.campaign_landing_pages $$,
+  $$ values ('https://shop.example/products/a-1') $$,
+  'customer A sees only their own organization''s ad pages'
+);
+
+select results_eq(
+  $$ select campaign_id from public.product_mappings $$,
+  $$ values ('aaaa1111-0000-4000-8000-000000000001'::uuid) $$,
+  'customer A sees only their own organization''s product links'
+);
+
+select throws_ok(
+  $$ delete from public.product_mappings $$,
+  '42501',
+  null,
+  'customers cannot change product links directly'
+);
+
+select results_eq(
+  $$ select content ->> 'headline' from public.landing_page_drafts $$,
+  $$ values ('Product A') $$,
+  'customer A sees only their own organization''s landing pages'
+);
+
+select results_eq(
+  $$ select headlines[1] from public.ad_drafts $$,
+  $$ values ('a Campaign A') $$,
+  'customer A sees only their own organization''s ad drafts'
+);
+
+select throws_ok(
+  $$ update public.ad_drafts set status = 'discarded', discarded_at = now() $$,
+  '42501',
+  null,
+  'customers cannot change ad drafts directly'
+);
+
+select results_eq(
   $$ select name from public.orders $$,
   $$ values ('#1001') $$,
   'customer A sees only their own organization''s orders'
@@ -934,6 +1044,13 @@ select throws_ok(
   '42501',
   null,
   'anonymous visitors cannot read variants'
+);
+
+select throws_ok(
+  $$ select 1 from public.product_mappings $$,
+  '42501',
+  null,
+  'anonymous visitors cannot read product links'
 );
 
 reset role;

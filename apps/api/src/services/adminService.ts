@@ -1,4 +1,5 @@
 import type {
+  AiUsage,
   AuditLogEntry,
   CreateOrganizationInput,
   NewAuditLogEntry,
@@ -8,12 +9,40 @@ import type {
   UpdateUserInput,
 } from '@adnest/shared';
 import { conflict, notFound } from '../lib/errors';
+import { summarizeAiUsage } from '../metrics/aiUsage';
 import type { Page, Repositories } from '../repositories/types';
 import type { AuthUser } from '../types/auth';
 import { changeOrgRole } from './ownership';
 
-export function createAdminService(repos: Repositories) {
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+export function createAdminService(
+  repos: Repositories,
+  { now = Date.now }: { now?: () => number } = {},
+) {
   return {
+    /**
+     * Every organization's use of the AI over the last `days` days: runs, failures,
+     * tokens, response times, and what owners did with the AI's and the rules' proposals.
+     * Read from AdNest's own records. Admins only (the route checks).
+     */
+    async aiUsage(days: number): Promise<AiUsage> {
+      const to = now();
+      const from = new Date(to - days * DAY_MS).toISOString();
+      const [runs, proposals, organizations] = await Promise.all([
+        repos.aiRuns.listSince(from),
+        repos.approvals.listMachineProposalsSince(from),
+        // Names only; an organization past the first 100 is shown by its id.
+        repos.organizations.list({ limit: 100, offset: 0 }),
+      ]);
+      return summarizeAiUsage({
+        runs,
+        proposals,
+        period: { from: from.slice(0, 10), to: new Date(to).toISOString().slice(0, 10), days },
+        organizationNames: new Map(organizations.data.map((o) => [o.id, o.name])),
+      });
+    },
+
     listOrganizations: (page: PaginationQuery): Promise<Page<Organization>> =>
       repos.organizations.list(page),
 

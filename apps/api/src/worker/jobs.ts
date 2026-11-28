@@ -55,8 +55,8 @@ export function createJobHandlers({
         if (!connection.external_account_id || connection.status !== 'connected') {
           return { status: 'done' };
         }
-        const { dailyError } = await sync.syncAutomatically(job.organization_id);
-        return dailyError ? { status: 'retry', error: dailyError } : { status: 'done' };
+        const { partialError } = await sync.syncAutomatically(job.organization_id);
+        return partialError ? { status: 'retry', error: partialError } : { status: 'done' };
       },
     };
   }

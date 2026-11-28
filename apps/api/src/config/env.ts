@@ -192,6 +192,15 @@ const envSchema = z
     OPENAI_BASE_URL: optionalString.refine((value) => value === undefined || URL.canParse(value), {
       error: 'must be a valid URL, e.g. https://api.openai.com/v1',
     }),
+    /**
+     * The public HTTPS address Shopify sends webhooks to, e.g. a tunnel to this machine
+     * during development. Optional: without it (or an HTTPS API_PUBLIC_URL) stores are not
+     * subscribed to webhooks and only the regular syncs run.
+     */
+    WEBHOOK_PUBLIC_URL: optionalString.refine(
+      (value) => value === undefined || (URL.canParse(value) && value.startsWith('https://')),
+      { error: 'must be an https:// address, e.g. https://abc.trycloudflare.com' },
+    ),
     /** Where this API is reachable from a browser; Google redirects back to it. */
     API_PUBLIC_URL: optionalString.refine((value) => value === undefined || URL.canParse(value), {
       error: 'must be a valid URL, e.g. https://api.example.com',

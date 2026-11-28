@@ -1,5 +1,5 @@
 import type { Logger } from 'pino';
-import type { Connection, PaginationQuery, Product } from '@adnest/shared';
+import type { Connection, PaginationQuery, ProductListItem } from '@adnest/shared';
 import { AppError, badRequest, conflict } from '../lib/errors';
 import { requireOrganizationId, requireOrgOwner } from '../lib/orgScope';
 import type { SecretBox } from '../lib/secretBox';
@@ -11,6 +11,8 @@ import {
 } from '../lib/shopify';
 import type { NewProduct, NewProductVariant, Page, Repositories } from '../repositories/types';
 import type { AuthUser } from '../types/auth';
+import { refreshProductMappingsQuietly, type ProductMappingRepos } from './productMappingService';
+import { proposeFromRulesQuietly, type RuleProposalRepos } from './ruleProposalService';
 import { withSyncRun } from './syncHistory';
 
 const PROVIDER = 'shopify';
@@ -23,6 +25,8 @@ const MAX_PAGES = 100;
 const MAX_ORDER_PAGES = 500;
 /** How far back the first sync reads orders: all that read_orders gives. */
 const ORDER_DAYS = 60;
+/** How often the whole window of orders is read again, not only what changed. */
+export const FULL_ORDER_READ_DAYS = 7;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 /**
@@ -55,6 +59,11 @@ export type ShopifyDeps = {
   box: SecretBox;
   /** Must match a redirect URI configured for the app in Shopify's Dev Dashboard. */
   redirectUri: string;
+  /**
+   * The public https address of POST /api/v1/webhooks/shopify. Absent: stores are not
+   * subscribed to webhooks and only the regular syncs run.
+   */
+  webhookUri?: string;
   logger: Pick<Logger, 'warn'>;
   now?: () => number;
 };
@@ -69,8 +78,10 @@ export function createShopifyService(
   repos: Pick<
     Repositories,
     'connections' | 'products' | 'profiles' | 'auditLog' | 'syncRuns' | 'productVariants' | 'orders'
-  >,
-  { client, box, redirectUri, logger, now = Date.now }: ShopifyDeps,
+  > &
+    ProductMappingRepos &
+    RuleProposalRepos,
+  { client, box, redirectUri, webhookUri, logger, now = Date.now }: ShopifyDeps,
 ) {
   function readState(raw: string): State | null {
     try {
@@ -115,12 +126,27 @@ export function createShopifyService(
     }
   }
 
+  /**
+   * Subscribes the store to the webhooks AdNest acts on, when a webhook address is set.
+   * Best effort: without webhooks the regular syncs still run.
+   */
+  async function ensureWebhooksQuietly(shop: string, accessToken: string): Promise<void> {
+    if (!webhookUri) return;
+    try {
+      await client.ensureWebhooks({ shop, accessToken, uri: webhookUri });
+    } catch (error) {
+      logger.warn({ err: error, shop }, 'Shopify webhooks could not be subscribed');
+    }
+  }
+
   /** Copies one store's products. The caller has already decided this may happen. */
   async function syncConnection(connection: Connection): Promise<StoreSync> {
     const organizationId = connection.organization_id;
     const shop = connection.external_account_id;
     if (!shop) throw conflict('Shopify is not connected');
     const accessToken = await accessTokenFor(connection.id, shop);
+    // Shopify drops a subscription after 8 failed deliveries: put it back on every sync.
+    await ensureWebhooksQuietly(shop, accessToken);
 
     const startedAt = new Date(now()).toISOString();
     const products: NewProduct[] = [];
@@ -133,6 +159,9 @@ export function createShopifyService(
           source: PROVIDER,
           external_id: product.id,
           title: product.title,
+          handle: product.handle,
+          description: product.description,
+          online_store_url: product.onlineStoreUrl,
           status: product.status,
           currency: product.currency,
           price_micros: product.priceMicros,
@@ -178,6 +207,8 @@ export function createShopifyService(
         problems.push(`the orders were not (${shopifySyncErrorMessage(error)})`);
       }
     }
+    // Which campaigns advertise which products, now that the catalogue changed.
+    await refreshProductMappingsQuietly(repos, organizationId, logger, now);
     return {
       products: products.length,
       variants,
@@ -245,11 +276,22 @@ export function createShopifyService(
     accessToken: string,
     startedAt: string,
   ): Promise<number> {
-    const latest = await repos.orders.latestSourceUpdate(organizationId, PROVIDER);
+    const windowStart = now() - ORDER_DAYS * DAY_MS;
+    const [latest, oldestRead] = await Promise.all([
+      repos.orders.latestSourceUpdate(organizationId, PROVIDER),
+      repos.orders.oldestSyncedSince(organizationId, PROVIDER, new Date(windowStart).toISOString()),
+    ]);
+    // Usually only what changed since the newest stored order. But a change Shopify does
+    // not mark as an update (or one missed while a sync failed) would never be read again,
+    // so every FULL_ORDER_READ_DAYS the whole window is read again: when some stored order
+    // in it has not been re-read for that long.
+    const fullRead =
+      latest === null ||
+      (oldestRead !== null && Date.parse(oldestRead) < now() - FULL_ORDER_READ_DAYS * DAY_MS);
     const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
-    const search = latest
-      ? `updated_at:>=${day(Date.parse(latest) - DAY_MS)}`
-      : `created_at:>=${day(now() - ORDER_DAYS * DAY_MS)}`;
+    const search = fullRead
+      ? `created_at:>=${day(windowStart)}`
+      : `updated_at:>=${day(Date.parse(latest) - DAY_MS)}`;
 
     let count = 0;
     let cursor: string | null = null;
@@ -400,6 +442,7 @@ export function createShopifyService(
           target_id: connection.id,
           metadata: { provider: PROVIDER, shop: state.shop },
         });
+        await ensureWebhooksQuietly(state.shop, tokens.accessToken);
         return 'connected';
       } catch (error) {
         logger.warn({ err: error }, 'Connecting Shopify failed');
@@ -419,6 +462,8 @@ export function createShopifyService(
       // A part that failed (variants, orders) is in the sync history, shown on the
       // Connections page; the products were copied, so the button reports success.
       const result = await recordedSync(connection, false);
+      // Stock may have changed: AdNest's rules look again (they only ever propose).
+      await proposeFromRulesQuietly(repos, organizationId, logger, now);
       await repos.auditLog.insert({
         organization_id: organizationId,
         actor_id: actor.id,
@@ -444,7 +489,9 @@ export function createShopifyService(
     async syncAutomatically(organizationId: string): Promise<StoreSync | null> {
       const connection = await repos.connections.findByProvider(organizationId, PROVIDER);
       if (!connection?.external_account_id || connection.status !== 'connected') return null;
-      return recordedSync(connection, true);
+      const result = await recordedSync(connection, true);
+      await proposeFromRulesQuietly(repos, organizationId, logger, now);
+      return result;
     },
 
     /**
@@ -473,11 +520,40 @@ export function createShopifyService(
 }
 
 /** Reading products needs no Shopify configuration, so it lives apart from the service above. */
-export function createProductService(repos: Pick<Repositories, 'products'>) {
+/** The share of the price left after the cost per item, one decimal; null when unknown. */
+export function marginPct(price: number | null, cost: number | null): number | null {
+  if (price === null || cost === null || price <= 0) return null;
+  return Math.round(((price - cost) / price) * 1000) / 10;
+}
+
+export function createProductService(repos: Pick<Repositories, 'products' | 'productVariants'>) {
   return {
-    /** The caller's own organization's products. */
-    listProducts(user: AuthUser, page: PaginationQuery): Promise<Page<Product>> {
-      return repos.products.listByOrganization(requireOrganizationId(user), page);
+    /** The caller's own organization's products, each with its variants. */
+    async listProducts(user: AuthUser, page: PaginationQuery): Promise<Page<ProductListItem>> {
+      const organizationId = requireOrganizationId(user);
+      const products = await repos.products.listByOrganization(organizationId, page);
+      const variants = await repos.productVariants.listByProducts(
+        organizationId,
+        products.data.map((product) => product.id),
+      );
+      return {
+        total: products.total,
+        data: products.data.map((product) => ({
+          ...product,
+          variants: variants
+            .filter((variant) => variant.product_id === product.id)
+            .map((variant) => ({
+              external_id: variant.external_id,
+              title: variant.title,
+              sku: variant.sku,
+              price_micros: variant.price_micros,
+              unit_cost_micros: variant.unit_cost_micros,
+              margin_pct: marginPct(variant.price_micros, variant.unit_cost_micros),
+              inventory_tracked: variant.inventory_tracked,
+              inventory_quantity: variant.inventory_quantity,
+            })),
+        })),
+      };
     },
   };
 }

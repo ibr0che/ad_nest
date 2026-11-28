@@ -76,6 +76,86 @@ describe('the business summary (pure)', () => {
       margin_pct: 60,
       inventory: 100,
       days_of_stock: 750,
+      // No campaign is confirmed to advertise it.
+      ad_spend_micros: null,
+      contribution_after_ads_micros: null,
+    });
+    expect(summary.advertised_products).toEqual([]);
+    expect(summary.product_links).toEqual([]);
+  });
+
+  it("gives a product Google's own spend through confirmed links only", () => {
+    const link = (product: string, confidence: 'confirmed' | 'likely' | 'uncertain') => ({
+      campaign_id: 'campaign-1',
+      campaign_name: 'Shopping',
+      product_id: `product-${product}`,
+      product_title: `Product ${product}`,
+      confidence,
+      evidence: ['Because.'],
+    });
+    const summary = summarizeBusiness({
+      hasStore: true,
+      variants: [variant('a'), variant('b'), variant('c')],
+      orders: [order([line('a', 2, 10_000_000)])],
+      adSpend: { micros: 30_000_000, currency: 'USD' },
+      period: PERIOD,
+      productAds: {
+        byProduct: new Map([
+          ['product-a', 5_000_000],
+          ['product-b', 9_000_000],
+          ['product-c', 7_000_000],
+        ]),
+        unlinkedMicros: 2_000_000,
+      },
+      links: [link('a', 'confirmed'), link('b', 'confirmed'), link('c', 'likely')],
+    });
+
+    // a: sales 20, cost 8, contribution 12, minus its 5 of ads.
+    expect(summary.products[0]).toMatchObject({
+      product_id: 'product-a',
+      ad_spend_micros: 5_000_000,
+      contribution_after_ads_micros: 7_000_000,
+    });
+    // b sold nothing but was advertised; c is only likely, so it carries no spend.
+    expect(
+      summary.advertised_products.map((p) => [p.product_id, p.ad_spend_micros, p.units_sold]),
+    ).toEqual([
+      ['product-b', 9_000_000, 0],
+      ['product-a', 5_000_000, 2],
+    ]);
+    expect(summary.unlinked_product_ad_spend_micros).toBe(2_000_000);
+    expect(summary.product_links).toHaveLength(3);
+  });
+
+  it('gives no product spend when the account spend is unknown or in another currency', () => {
+    const base = {
+      hasStore: true,
+      variants: [variant('a')],
+      orders: [order([line('a', 1, 10_000_000)])],
+      period: PERIOD,
+      productAds: { byProduct: new Map([['product-a', 1_000_000]]), unlinkedMicros: 0 },
+      links: [
+        {
+          campaign_id: 'campaign-1',
+          campaign_name: 'Shopping',
+          product_id: 'product-a',
+          product_title: 'Product a',
+          confidence: 'confirmed' as const,
+          evidence: [],
+        },
+      ],
+    };
+    const unknown = summarizeBusiness({ ...base, adSpend: null });
+    expect(unknown.products[0]).toMatchObject({
+      ad_spend_micros: null,
+      contribution_after_ads_micros: null,
+    });
+    expect(unknown.unlinked_product_ad_spend_micros).toBeNull();
+
+    const euros = summarizeBusiness({ ...base, adSpend: { micros: 1_000_000, currency: 'EUR' } });
+    expect(euros.products[0]).toMatchObject({
+      ad_spend_micros: 1_000_000,
+      contribution_after_ads_micros: null,
     });
   });
 
@@ -295,6 +375,105 @@ describe('GET /org/business', () => {
     it('is unknown when the latest sync did not get the daily figures', async () => {
       await latestSync('failed');
       expect((await get(CUSTOMER_A.id)).body.ad_spend_micros).toBeNull();
+    });
+
+    it('names the linked campaigns and products, and gives confirmed products their spend', async () => {
+      ctx.connections.push(store(ORG_A.id));
+      await latestSync('succeeded');
+      const today = new Date().toISOString().slice(0, 10);
+      await ctx.repos.products.upsertMany(
+        ORG_A.id,
+        [
+          {
+            source: 'shopify',
+            external_id: 'gid://shopify/Product/1',
+            title: 'Blue Mug',
+            status: 'active',
+            currency: 'USD',
+            price_micros: 9_000_000,
+            total_inventory: 3,
+            source_updated_at: null,
+          },
+        ],
+        new Date().toISOString(),
+      );
+      const mug = [...ctx.products.values()][0]!;
+      await ctx.repos.productVariants.upsertMany(
+        ORG_A.id,
+        [
+          {
+            product_id: mug.id,
+            external_id: 'gid://shopify/ProductVariant/2',
+            title: 'Default Title',
+            sku: 'MUG',
+            currency: 'USD',
+            price_micros: 9_000_000,
+            unit_cost_micros: 3_000_000,
+            inventory_tracked: true,
+            inventory_quantity: 3,
+            source_updated_at: null,
+          },
+        ],
+        new Date().toISOString(),
+      );
+      const search = [...ctx.campaigns.values()][0]!;
+      await ctx.repos.productMappings.replaceAll(
+        ORG_A.id,
+        [
+          {
+            campaign_id: search.id,
+            product_id: mug.id,
+            confidence: 'confirmed',
+            evidence: [{ kind: 'product_id', detail: 'Google named it.' }],
+            item_ids: ['shopify_us_1_2'],
+          },
+        ],
+        new Date().toISOString(),
+      );
+      await ctx.repos.productMetricsDaily.replaceRange(
+        ORG_A.id,
+        today,
+        today,
+        [
+          {
+            campaign_id: search.id,
+            item_id: 'shopify_us_1_2',
+            date: today,
+            impressions: 10,
+            clicks: 2,
+            cost_micros: 4_000_000,
+            conversions: 0,
+            conversion_value_micros: 0,
+          },
+          {
+            campaign_id: search.id,
+            item_id: 'unknown-item',
+            date: today,
+            impressions: 10,
+            clicks: 1,
+            cost_micros: 1_000_000,
+            conversions: 0,
+            conversion_value_micros: 0,
+          },
+        ],
+        new Date().toISOString(),
+      );
+
+      const { body } = await get(MEMBER_A.id);
+      expect(body.product_links).toEqual([
+        {
+          campaign_id: search.id,
+          campaign_name: 'Search',
+          product_id: mug.id,
+          product_title: 'Blue Mug',
+          confidence: 'confirmed',
+          evidence: ['Google named it.'],
+        },
+      ]);
+      expect(body.advertised_products).toEqual([
+        expect.objectContaining({ title: 'Blue Mug', ad_spend_micros: 4_000_000, units_sold: 0 }),
+      ]);
+      expect(body.unlinked_product_ad_spend_micros).toBe(1_000_000);
     });
   });
 

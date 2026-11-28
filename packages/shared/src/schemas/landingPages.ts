@@ -1,0 +1,58 @@
+import { z } from 'zod';
+import { timestampSchema, uuidSchema } from './common';
+
+/** A landing-page variant the AI wrote and AdNest built, for an owner to preview. */
+export const landingPageDraftSchema = z.object({
+  id: uuidSchema,
+  product_id: uuidSchema,
+  product_title: z.string(),
+  concept: z.string(),
+  concept_name: z.string(),
+  content: z.object({
+    headline: z.string(),
+    subheadline: z.string(),
+    bullets: z.array(z.string()),
+    sections: z.array(z.object({ title: z.string(), body: z.string() })),
+    cta: z.string(),
+  }),
+  /** Where the page's button leads: the product's own page in the store. */
+  target_url: z.string(),
+  /**
+   * True when Shopify gave no address for the product (a password-protected store, or a
+   * product not on the online store) and AdNest built the usual one from the store's
+   * address and the product's handle. It may not open for visitors.
+   */
+  target_url_built: z.boolean(),
+  /** The page as AdNest builds it: plain HTML, no script. Shown in a sandboxed frame. */
+  html: z.string(),
+  status: z.enum(['draft', 'discarded']),
+  model: z.string(),
+  created_by: uuidSchema.nullable(),
+  created_at: timestampSchema,
+});
+export type LandingPageDraft = z.infer<typeof landingPageDraftSchema>;
+
+export const landingPageListSchema = z.object({ data: z.array(landingPageDraftSchema) });
+
+/** POST /org/landing-pages/generate. Owners only. */
+export const generateLandingPagesSchema = z
+  .object({
+    product_id: uuidSchema,
+    note: z.string().trim().max(300).optional(),
+  })
+  .strict();
+export type GenerateLandingPagesInput = z.infer<typeof generateLandingPagesSchema>;
+
+export const generateLandingPagesResponseSchema = z.object({
+  drafts: z.array(landingPageDraftSchema),
+  refused: z.array(z.object({ concept: z.string().nullable(), why: z.string() })),
+});
+export type GenerateLandingPagesResponse = z.infer<typeof generateLandingPagesResponseSchema>;
+
+export const landingPageIdParamsSchema = z.object({ id: uuidSchema });
+
+/** POST /org/landing-pages/:id/discard. */
+export const discardedLandingPageSchema = z.object({
+  id: uuidSchema,
+  status: z.literal('discarded'),
+});

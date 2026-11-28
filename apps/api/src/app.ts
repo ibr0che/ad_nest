@@ -14,6 +14,7 @@ import { createErrorHandler, notFoundHandler } from './middleware/errorHandler';
 import { createRateLimiter, type RateLimitOptions } from './middleware/rateLimit';
 import type { Repositories } from './repositories/types';
 import { createV1Router } from './routes';
+import { createShopifyWebhookHandler } from './services/shopifyWebhooks';
 
 export type AppDeps = {
   env: Pick<Env, 'NODE_ENV' | 'CORS_ORIGIN'> & Partial<Pick<Env, 'TRUST_PROXY'>>;
@@ -60,6 +61,15 @@ export function createApp({
   if (env.TRUST_PROXY) app.set('trust proxy', env.TRUST_PROXY);
 
   app.use(helmet());
+  // Shopify's webhooks: before the rate limiter (Shopify sends bursts from shared
+  // addresses) and before the JSON parser (the signature covers the raw body).
+  if (shopify) {
+    app.post(
+      '/api/v1/webhooks/shopify',
+      express.raw({ type: () => true, limit: '1mb' }),
+      createShopifyWebhookHandler(repos, { client: shopify.client, logger, now }),
+    );
+  }
   app.use(
     cors({
       origin: env.CORS_ORIGIN,

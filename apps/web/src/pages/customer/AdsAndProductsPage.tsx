@@ -1,4 +1,12 @@
-import { MegaphoneIcon, MousePointerClick, ShoppingBagIcon, TrendingUp, Zap } from 'lucide-react';
+import {
+  LayoutTemplateIcon,
+  LightbulbIcon,
+  MegaphoneIcon,
+  MousePointerClick,
+  ShoppingBagIcon,
+  TrendingUp,
+  Zap,
+} from 'lucide-react';
 import { useSearchParams } from 'react-router';
 import { Metric } from '@/components/glass/Metric';
 import { PageHeader } from '@/components/PageHeader';
@@ -6,7 +14,9 @@ import { PAGE_SIZE } from '@/components/Pagination';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useCampaigns, useProducts } from '@/hooks/queries';
 import { formatMoney } from '@/lib/money';
+import { AdIdeasPanel } from './AdIdeasPanel';
 import { CampaignsPanel } from './CampaignsPage';
+import { LandingPagesPanel } from './LandingPagesPanel';
 import { ProductsPanel } from './ProductsPage';
 
 const number = new Intl.NumberFormat();
@@ -28,7 +38,8 @@ function Count({ value }: { value: number | undefined }) {
  */
 export function AdsAndProductsPage() {
   const [params, setParams] = useSearchParams();
-  const view = params.get('view') === 'products' ? 'products' : 'campaigns';
+  const asked = params.get('view');
+  const view = asked === 'products' || asked === 'ideas' || asked === 'pages' ? asked : 'campaigns';
   // The same requests the two panels make first, so each is fetched once.
   const campaigns = useCampaigns({ limit: 100, offset: 0 });
   const products = useProducts({ limit: PAGE_SIZE, offset: 0 });
@@ -82,7 +93,7 @@ export function AdsAndProductsPage() {
       <Tabs
         value={view}
         onValueChange={(next) =>
-          setParams(next === 'products' ? { view: 'products' } : {}, { replace: true })
+          setParams(next === 'campaigns' ? {} : { view: next }, { replace: true })
         }
         className="gap-4"
       >
@@ -97,12 +108,26 @@ export function AdsAndProductsPage() {
             Products
             <Count value={products.data?.total} />
           </TabsTrigger>
+          <TabsTrigger value="ideas" className="gap-2 rounded-full px-4 py-1.5">
+            <LightbulbIcon aria-hidden />
+            Ad ideas
+          </TabsTrigger>
+          <TabsTrigger value="pages" className="gap-2 rounded-full px-4 py-1.5">
+            <LayoutTemplateIcon aria-hidden />
+            Landing pages
+          </TabsTrigger>
         </TabsList>
         <TabsContent value="campaigns" className="text-base">
           <CampaignsPanel />
         </TabsContent>
         <TabsContent value="products" className="text-base">
           <ProductsPanel />
+        </TabsContent>
+        <TabsContent value="ideas" className="text-base">
+          <AdIdeasPanel />
+        </TabsContent>
+        <TabsContent value="pages" className="text-base">
+          <LandingPagesPanel />
         </TabsContent>
       </Tabs>
     </>

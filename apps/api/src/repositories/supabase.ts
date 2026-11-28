@@ -6,6 +6,7 @@ import type {
   AuditLogEntry,
   BudgetSettings,
   Campaign,
+  ChangeAttempt,
   Connection,
   Product,
   Organization,
@@ -14,12 +15,18 @@ import type {
   SyncRun,
 } from '@adnest/shared';
 import type { OrderFacts, VariantFacts } from '../metrics/business';
+import type { CatalogProduct, ProductDay, ProductLink } from '../metrics/productMapping';
+import type { AiRunFacts, MachineProposalFacts } from '../metrics/aiUsage';
 import {
   EmailAlreadyRegisteredError,
   InviteEmailRateLimitedError,
   InviteEmailRejectedError,
   type DailyMetrics,
   type Job,
+  type NewProductVariant,
+  type ProductDetails,
+  type StoredAdDraft,
+  type StoredLandingPage,
   type Page,
   type Repositories,
 } from './types';
@@ -48,6 +55,11 @@ const SYNC_RUN_COLUMNS =
   'connection_id, provider, automatic, status, records, error, started_at, finished_at';
 const METRICS_COLUMNS =
   'campaign_id, date, impressions, clicks, cost_micros, conversions, conversion_value_micros';
+const LANDING_PAGE_COLUMNS =
+  'id, organization_id, product_id, concept, content, target_url, status, model, created_by, created_at';
+const AD_DRAFT_COLUMNS =
+  'id, organization_id, campaign_id, ad_group_id, ad_group_name, product_id, concept, headlines, descriptions, path1, path2, final_url, status, approval_request_id, google_resource_name, model, created_by, created_at';
+const PRODUCT_METRICS_COLUMNS = `item_id, ${METRICS_COLUMNS}`;
 
 /** ~100 years: Supabase has no "forever" ban, so use a duration that is effectively permanent. */
 const BAN_FOREVER = '876000h';
@@ -275,6 +287,22 @@ export function createSupabaseRepositories(db: SupabaseClient): Repositories {
         if (error) fail('approval_requests.decide', error);
         return (data as ApprovalRequest | null) ?? null;
       },
+      async listMachineProposalsSince(from) {
+        const rows: MachineProposalFacts[] = [];
+        for (let offset = 0; ; offset += READ_PAGE) {
+          const { data, error } = await db
+            .from('approval_requests')
+            .select('source, status')
+            .in('source', ['ai', 'rule'])
+            .gte('created_at', from)
+            .order('created_at', { ascending: true })
+            .order('id', { ascending: true })
+            .range(offset, offset + READ_PAGE - 1);
+          if (error) fail('approval_requests.listMachineProposalsSince', error);
+          rows.push(...((data ?? []) as MachineProposalFacts[]));
+          if ((data ?? []).length < READ_PAGE) return rows;
+        }
+      },
     },
     connections: {
       async listByOrganization(organizationId) {
@@ -424,6 +452,31 @@ export function createSupabaseRepositories(db: SupabaseClient): Repositories {
           if ((data ?? []).length < READ_PAGE) return rows;
         }
       },
+      async findDetails(organizationId, id) {
+        const { data, error } = await db
+          .from('products')
+          .select('id, title, handle, description, online_store_url')
+          .eq('organization_id', organizationId)
+          .eq('id', id)
+          .maybeSingle();
+        if (error) fail('products.findDetails', error);
+        return (data as ProductDetails | null) ?? null;
+      },
+      async listCatalog(organizationId, source) {
+        const rows: CatalogProduct[] = [];
+        for (let offset = 0; ; offset += READ_PAGE) {
+          const { data, error } = await db
+            .from('products')
+            .select('id, external_id, title, handle')
+            .eq('organization_id', organizationId)
+            .eq('source', source)
+            .order('id', { ascending: true })
+            .range(offset, offset + READ_PAGE - 1);
+          if (error) fail('products.listCatalog', error);
+          rows.push(...((data ?? []) as CatalogProduct[]));
+          if ((data ?? []).length < READ_PAGE) return rows;
+        }
+      },
     },
     productVariants: {
       async upsertMany(organizationId, variants, syncedAt) {
@@ -446,6 +499,26 @@ export function createSupabaseRepositories(db: SupabaseClient): Repositories {
           .eq('organization_id', organizationId)
           .lt('synced_at', syncedBefore);
         if (error) fail('product_variants.deleteStale', error);
+      },
+      async listByProducts(organizationId, productIds) {
+        if (productIds.length === 0) return [];
+        const { data, error } = await db
+          .from('product_variants')
+          .select(
+            'product_id, external_id, title, sku, currency, price_micros, unit_cost_micros, inventory_tracked, inventory_quantity, source_updated_at',
+          )
+          .eq('organization_id', organizationId)
+          .in('product_id', productIds)
+          .order('title', { ascending: true })
+          .limit(READ_PAGE);
+        if (error) fail('product_variants.listByProducts', error);
+        type Row = NewProductVariant & { product_id: string };
+        // bigint columns can arrive as text.
+        return ((data ?? []) as Row[]).map((row) => ({
+          ...row,
+          price_micros: row.price_micros === null ? null : Number(row.price_micros),
+          unit_cost_micros: row.unit_cost_micros === null ? null : Number(row.unit_cost_micros),
+        }));
       },
       async listWithProducts(organizationId) {
         type Row = Omit<VariantFacts, 'product_title'> & { products: { title: string } | null };
@@ -485,6 +558,19 @@ export function createSupabaseRepositories(db: SupabaseClient): Repositories {
           .maybeSingle();
         if (error) fail('orders.latestSourceUpdate', error);
         return (data as { source_updated_at: string } | null)?.source_updated_at ?? null;
+      },
+      async oldestSyncedSince(organizationId, source, placedFrom) {
+        const { data, error } = await db
+          .from('orders')
+          .select('synced_at')
+          .eq('organization_id', organizationId)
+          .eq('source', source)
+          .gte('placed_at', placedFrom)
+          .order('synced_at', { ascending: true })
+          .limit(1)
+          .maybeSingle();
+        if (error) fail('orders.oldestSyncedSince', error);
+        return (data as { synced_at: string } | null)?.synced_at ?? null;
       },
       async upsertMany(organizationId, orders, syncedAt) {
         for (let start = 0; start < orders.length; start += WRITE_CHUNK) {
@@ -542,6 +628,16 @@ export function createSupabaseRepositories(db: SupabaseClient): Repositories {
           .eq('source', source);
         if (error) fail('orders.deleteBySource', error);
       },
+      async deleteOne(organizationId, source, externalId) {
+        // Its lines go with it (on delete cascade).
+        const { error } = await db
+          .from('orders')
+          .delete()
+          .eq('organization_id', organizationId)
+          .eq('source', source)
+          .eq('external_id', externalId);
+        if (error) fail('orders.deleteOne', error);
+      },
       async listPlacedSince(organizationId, source, placedFrom) {
         type Row = Omit<OrderFacts, 'lines'> & { order_lines: OrderFacts['lines'] };
         const rows: OrderFacts[] = [];
@@ -580,7 +676,32 @@ export function createSupabaseRepositories(db: SupabaseClient): Repositories {
     aiRuns: {
       async insert(run) {
         const { error } = await db.from('ai_runs').insert(run);
-        if (error) fail('ai_runs.insert', error);
+        if (!error) return;
+        // Before migration 20261204000001 the column does not exist: keep the run anyway.
+        if (run.duration_ms !== undefined && error.message.includes('duration_ms')) {
+          const { duration_ms: _duration, ...withoutDuration } = run;
+          const { error: retryError } = await db.from('ai_runs').insert(withoutDuration);
+          if (retryError) fail('ai_runs.insert', retryError);
+          return;
+        }
+        fail('ai_runs.insert', error);
+      },
+      async listSince(from) {
+        const rows: AiRunFacts[] = [];
+        for (let offset = 0; ; offset += READ_PAGE) {
+          const { data, error } = await db
+            .from('ai_runs')
+            .select(
+              'organization_id, model, status, input_tokens, output_tokens, proposals_skipped, error, duration_ms',
+            )
+            .gte('created_at', from)
+            .order('created_at', { ascending: true })
+            .order('id', { ascending: true })
+            .range(offset, offset + READ_PAGE - 1);
+          if (error) fail('ai_runs.listSince', error);
+          rows.push(...((data ?? []) as AiRunFacts[]));
+          if ((data ?? []).length < READ_PAGE) return rows;
+        }
       },
       async findLatestReview(organizationId, purpose) {
         const { data, error } = await db
@@ -647,6 +768,22 @@ export function createSupabaseRepositories(db: SupabaseClient): Repositories {
           );
         if (error) fail('jobs.ensure', error);
       },
+      async runBy(kind, organizationId, runAt) {
+        const { error: ensureError } = await db
+          .from('jobs')
+          .upsert(
+            { kind, organization_id: organizationId, run_at: runAt },
+            { onConflict: 'kind,organization_id', ignoreDuplicates: true },
+          );
+        if (ensureError) fail('jobs.runBy', ensureError);
+        const { error } = await db
+          .from('jobs')
+          .update({ run_at: runAt, updated_at: new Date().toISOString() })
+          .eq('kind', kind)
+          .eq('organization_id', organizationId)
+          .gt('run_at', runAt);
+        if (error) fail('jobs.runBy', error);
+      },
       async claim(workerId, limit, lockSeconds) {
         const { data, error } = await db.rpc('claim_jobs', {
           p_worker: workerId,
@@ -699,6 +836,39 @@ export function createSupabaseRepositories(db: SupabaseClient): Repositories {
       async finish(id, result) {
         const { error } = await db.from('sync_runs').update(result).eq('id', id);
         if (error) fail('sync_runs.finish', error);
+      },
+      async deleteOld(before) {
+        let removed = 0;
+        for (;;) {
+          const { data, error } = await db
+            .from('sync_runs')
+            .select('id, connection_id')
+            .lt('started_at', before)
+            .neq('status', 'running')
+            .limit(READ_PAGE);
+          if (error) fail('sync_runs.deleteOld', error);
+          const old = (data ?? []) as Array<{ id: string; connection_id: string }>;
+          // Each connection keeps its latest run, however old, for the Connections page.
+          const keep = new Set<string>();
+          for (const connectionId of new Set(old.map((run) => run.connection_id))) {
+            const { data: latest, error: latestError } = await db
+              .from('sync_runs')
+              .select('id')
+              .eq('connection_id', connectionId)
+              .order('started_at', { ascending: false })
+              .limit(1)
+              .maybeSingle();
+            if (latestError) fail('sync_runs.deleteOld', latestError);
+            if (latest) keep.add((latest as { id: string }).id);
+          }
+          const ids = old.map((run) => run.id).filter((id) => !keep.has(id));
+          if (ids.length > 0) {
+            const { error: deleteError } = await db.from('sync_runs').delete().in('id', ids);
+            if (deleteError) fail('sync_runs.deleteOld', deleteError);
+            removed += ids.length;
+          }
+          if (old.length < READ_PAGE || ids.length === 0) return removed;
+        }
       },
       async latestByConnections(connectionIds) {
         if (connectionIds.length === 0) return [];
@@ -780,6 +950,248 @@ export function createSupabaseRepositories(db: SupabaseClient): Repositories {
         }
       },
     },
+    productMetricsDaily: {
+      async hasAny(organizationId) {
+        const { data, error } = await db
+          .from('product_metrics_daily')
+          .select('campaign_id')
+          .eq('organization_id', organizationId)
+          .limit(1);
+        if (error) fail('product_metrics_daily.hasAny', error);
+        return (data ?? []).length > 0;
+      },
+      async replaceRange(organizationId, from, to, rows, syncedAt) {
+        for (let start = 0; start < rows.length; start += WRITE_CHUNK) {
+          const { error } = await db.from('product_metrics_daily').upsert(
+            rows.slice(start, start + WRITE_CHUNK).map((row) => ({
+              ...row,
+              organization_id: organizationId,
+              synced_at: syncedAt,
+            })),
+            { onConflict: 'campaign_id,item_id,date' },
+          );
+          if (error) fail('product_metrics_daily.replaceRange', error);
+        }
+        // Days in the range that this sync did not write: Google no longer reports them.
+        const { error } = await db
+          .from('product_metrics_daily')
+          .delete()
+          .eq('organization_id', organizationId)
+          .gte('date', from)
+          .lte('date', to)
+          .lt('synced_at', syncedAt);
+        if (error) fail('product_metrics_daily.replaceRange', error);
+      },
+      async listSince(organizationId, from) {
+        const rows: ProductDay[] = [];
+        for (let offset = 0; ; offset += READ_PAGE) {
+          const { data, error } = await db
+            .from('product_metrics_daily')
+            .select(PRODUCT_METRICS_COLUMNS)
+            .eq('organization_id', organizationId)
+            .gte('date', from)
+            .order('date', { ascending: true })
+            .order('campaign_id', { ascending: true })
+            .order('item_id', { ascending: true })
+            .range(offset, offset + READ_PAGE - 1);
+          if (error) fail('product_metrics_daily.listSince', error);
+          for (const row of (data ?? []) as ProductDay[]) {
+            // Postgres numeric and bigint can arrive as text.
+            rows.push({
+              campaign_id: row.campaign_id,
+              item_id: row.item_id,
+              date: row.date,
+              impressions: Number(row.impressions),
+              clicks: Number(row.clicks),
+              cost_micros: Number(row.cost_micros),
+              conversions: Number(row.conversions),
+              conversion_value_micros: Number(row.conversion_value_micros),
+            });
+          }
+          if ((data ?? []).length < READ_PAGE) return rows;
+        }
+      },
+    },
+    campaignLandingPages: {
+      async replaceAll(organizationId, rows, syncedAt) {
+        for (let start = 0; start < rows.length; start += WRITE_CHUNK) {
+          const { error } = await db.from('campaign_landing_pages').upsert(
+            rows.slice(start, start + WRITE_CHUNK).map((row) => ({
+              ...row,
+              organization_id: organizationId,
+              synced_at: syncedAt,
+            })),
+            { onConflict: 'campaign_id,url' },
+          );
+          if (error) fail('campaign_landing_pages.replaceAll', error);
+        }
+        const { error } = await db
+          .from('campaign_landing_pages')
+          .delete()
+          .eq('organization_id', organizationId)
+          .lt('synced_at', syncedAt);
+        if (error) fail('campaign_landing_pages.replaceAll', error);
+      },
+      async listByOrganization(organizationId) {
+        const rows: Array<{ campaign_id: string; url: string }> = [];
+        for (let offset = 0; ; offset += READ_PAGE) {
+          const { data, error } = await db
+            .from('campaign_landing_pages')
+            .select('campaign_id, url')
+            .eq('organization_id', organizationId)
+            .order('campaign_id', { ascending: true })
+            .order('url', { ascending: true })
+            .range(offset, offset + READ_PAGE - 1);
+          if (error) fail('campaign_landing_pages.list', error);
+          rows.push(...((data ?? []) as typeof rows));
+          if ((data ?? []).length < READ_PAGE) return rows;
+        }
+      },
+    },
+    landingPages: {
+      async createMany(pages) {
+        if (pages.length === 0) return [];
+        const { data, error } = await db
+          .from('landing_page_drafts')
+          .insert(pages)
+          .select(LANDING_PAGE_COLUMNS);
+        if (error) fail('landing_page_drafts.createMany', error);
+        return (data ?? []) as StoredLandingPage[];
+      },
+      async listByOrganization(organizationId, limit) {
+        const { data, error } = await db
+          .from('landing_page_drafts')
+          .select(LANDING_PAGE_COLUMNS)
+          .eq('organization_id', organizationId)
+          .eq('status', 'draft')
+          .order('created_at', { ascending: false })
+          .order('id', { ascending: true })
+          .limit(limit);
+        if (error) fail('landing_page_drafts.list', error);
+        return (data ?? []) as StoredLandingPage[];
+      },
+      async findById(id) {
+        const { data, error } = await db
+          .from('landing_page_drafts')
+          .select(LANDING_PAGE_COLUMNS)
+          .eq('id', id)
+          .maybeSingle();
+        if (error) fail('landing_page_drafts.findById', error);
+        return (data as StoredLandingPage | null) ?? null;
+      },
+      async discard(id, discardedAt) {
+        const { data, error } = await db
+          .from('landing_page_drafts')
+          .update({ status: 'discarded', discarded_at: discardedAt })
+          .eq('id', id)
+          .eq('status', 'draft')
+          .select(LANDING_PAGE_COLUMNS)
+          .maybeSingle();
+        if (error) fail('landing_page_drafts.discard', error);
+        return (data as StoredLandingPage | null) ?? null;
+      },
+    },
+    adDrafts: {
+      async createMany(drafts) {
+        if (drafts.length === 0) return [];
+        const { data, error } = await db.from('ad_drafts').insert(drafts).select(AD_DRAFT_COLUMNS);
+        if (error) fail('ad_drafts.createMany', error);
+        return (data ?? []) as StoredAdDraft[];
+      },
+      async listByOrganization(organizationId, { campaignId, limit }) {
+        let query = db
+          .from('ad_drafts')
+          .select(AD_DRAFT_COLUMNS)
+          .eq('organization_id', organizationId)
+          .neq('status', 'discarded');
+        if (campaignId) query = query.eq('campaign_id', campaignId);
+        const { data, error } = await query
+          .order('created_at', { ascending: false })
+          .order('id', { ascending: true })
+          .limit(limit);
+        if (error) fail('ad_drafts.list', error);
+        return (data ?? []) as StoredAdDraft[];
+      },
+      async findById(id) {
+        const { data, error } = await db
+          .from('ad_drafts')
+          .select(AD_DRAFT_COLUMNS)
+          .eq('id', id)
+          .maybeSingle();
+        if (error) fail('ad_drafts.findById', error);
+        return (data as StoredAdDraft | null) ?? null;
+      },
+      async discard(id, discardedAt) {
+        const { data, error } = await db
+          .from('ad_drafts')
+          .update({ status: 'discarded', discarded_at: discardedAt })
+          .eq('id', id)
+          .eq('status', 'draft')
+          .select(AD_DRAFT_COLUMNS)
+          .maybeSingle();
+        if (error) fail('ad_drafts.discard', error);
+        return (data as StoredAdDraft | null) ?? null;
+      },
+      async setState(id, change, from) {
+        const { data, error } = await db
+          .from('ad_drafts')
+          .update(change)
+          .eq('id', id)
+          .in('status', from)
+          .select(AD_DRAFT_COLUMNS)
+          .maybeSingle();
+        if (error) fail('ad_drafts.setState', error);
+        return (data as StoredAdDraft | null) ?? null;
+      },
+      async recentConcepts(campaignId, limit) {
+        const { data, error } = await db
+          .from('ad_drafts')
+          .select('concept')
+          .eq('campaign_id', campaignId)
+          .order('created_at', { ascending: false })
+          .limit(limit);
+        if (error) fail('ad_drafts.recentConcepts', error);
+        return ((data ?? []) as Array<{ concept: string }>).map((row) => row.concept);
+      },
+    },
+    productMappings: {
+      async replaceAll(organizationId, links, refreshedAt) {
+        for (let start = 0; start < links.length; start += WRITE_CHUNK) {
+          const { error } = await db.from('product_mappings').upsert(
+            links.slice(start, start + WRITE_CHUNK).map((link) => ({
+              ...link,
+              organization_id: organizationId,
+              refreshed_at: refreshedAt,
+            })),
+            { onConflict: 'campaign_id,product_id' },
+          );
+          if (error) fail('product_mappings.replaceAll', error);
+        }
+        // Links this refresh did not find any more.
+        const { error } = await db
+          .from('product_mappings')
+          .delete()
+          .eq('organization_id', organizationId)
+          .lt('refreshed_at', refreshedAt);
+        if (error) fail('product_mappings.replaceAll', error);
+      },
+      async listByOrganization(organizationId) {
+        const rows: ProductLink[] = [];
+        for (let offset = 0; ; offset += READ_PAGE) {
+          const { data, error } = await db
+            .from('product_mappings')
+            .select('campaign_id, product_id, confidence, evidence, item_ids')
+            .eq('organization_id', organizationId)
+            // Alphabetical happens to be strongest first: confirmed, likely, uncertain.
+            .order('confidence', { ascending: true })
+            .order('id', { ascending: true })
+            .range(offset, offset + READ_PAGE - 1);
+          if (error) fail('product_mappings.list', error);
+          rows.push(...((data ?? []) as ProductLink[]));
+          if ((data ?? []).length < READ_PAGE) return rows;
+        }
+      },
+    },
     changeActions: {
       async begin(action, staleBefore) {
         // An attempt that never finished (the process stopped mid-way): its outcome is
@@ -824,6 +1236,20 @@ export function createSupabaseRepositories(db: SupabaseClient): Repositories {
           .limit(1);
         if (error) fail('change_actions.hasRunning', error);
         return (data ?? []).length > 0;
+      },
+      async listByRequests(organizationId, approvalRequestIds) {
+        if (approvalRequestIds.length === 0) return [];
+        const { data, error } = await db
+          .from('change_actions')
+          .select(
+            'approval_request_id, status, already_applied, verified, error, executed_by, started_at, finished_at',
+          )
+          .eq('organization_id', organizationId)
+          .in('approval_request_id', approvalRequestIds)
+          .order('started_at', { ascending: false })
+          .limit(READ_PAGE);
+        if (error) fail('change_actions.listByRequests', error);
+        return (data ?? []) as Array<ChangeAttempt & { approval_request_id: string }>;
       },
     },
     authAdmin: {

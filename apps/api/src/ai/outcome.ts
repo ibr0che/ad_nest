@@ -13,6 +13,9 @@ export function describeRequest(request: ApprovalRequest): string {
   const { proposed, previous, campaign_name: campaign } = request;
   const money = (micros: number) => formatAmount(micros, previous.currency);
 
+  if (proposed.ad) {
+    return `Create a new ad, paused, in ${campaign}: "${proposed.ad.headlines[0] ?? ''}"`;
+  }
   if (proposed.keyword) {
     const keyword = `“${proposed.keyword.text}”`;
     const match = `${proposed.keyword.match_type} match`;

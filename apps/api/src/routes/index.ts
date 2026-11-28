@@ -8,6 +8,9 @@ import type { Repositories } from '../repositories/types';
 import { createAdminService } from '../services/adminService';
 import { createAiSuggestionService, type AiSuggestionDeps } from '../services/aiSuggestionService';
 import { createApprovalService } from '../services/approvalService';
+import { createAttentionService } from '../services/attentionService';
+import { createAdDraftService } from '../services/adDraftService';
+import { createLandingPageService } from '../services/landingPageService';
 import { createBudgetService } from '../services/budgetService';
 import { createBusinessService } from '../services/businessService';
 import { createCampaignService } from '../services/campaignService';
@@ -57,7 +60,7 @@ export function createV1Router({
     repos,
     googleAdsSync ? { google_ads: googleAdsSync.pushCampaignChange } : {},
     googleAdsSync ? { google_ads: googleAdsSync.pushKeywordChange } : {},
-    { logger },
+    { logger, adPushers: googleAdsSync ? { google_ads: googleAdsSync.pushAdCreate } : {} },
   );
   const me = createMeController({
     me: createMeService(repos),
@@ -88,6 +91,18 @@ export function createV1Router({
     shopify: shopifyService,
     products: createProductService(repos),
     business,
+    attention: createAttentionService(repos, { business: business.summaryFor }),
+    landingPages: createLandingPageService(repos, {
+      ai: ai.ai,
+      business: business.summaryFor,
+      logger,
+    }),
+    adDrafts: createAdDraftService(repos, {
+      ai: ai.ai,
+      keywords: googleAdsSync?.keywordContext,
+      business: business.summaryFor,
+      logger,
+    }),
     googleAds: googleAdsConnect,
   });
   const admin = createAdminController(createAdminService(repos), invites, campaigns);
@@ -157,6 +172,14 @@ export function createV1Router({
   router.delete('/org/connections/shopify', me.disconnectShopify);
   router.get('/org/products', me.listProducts);
   router.get('/org/business', me.getBusiness);
+  router.get('/org/attention', me.getAttention);
+  router.get('/org/ad-drafts', me.listAdDrafts);
+  router.post('/org/ad-drafts/generate', me.generateAdDrafts);
+  router.post('/org/ad-drafts/:id/discard', me.discardAdDraft);
+  router.post('/org/ad-drafts/:id/propose', me.proposeAdDraft);
+  router.get('/org/landing-pages', me.listLandingPages);
+  router.post('/org/landing-pages/generate', me.generateLandingPages);
+  router.post('/org/landing-pages/:id/discard', me.discardLandingPage);
 
   const adminRouter = Router();
   adminRouter.use(requireRole('admin'));
@@ -168,6 +191,7 @@ export function createV1Router({
   adminRouter.post('/users/invite', admin.inviteUser);
   adminRouter.patch('/users/:id', admin.updateUser);
   adminRouter.get('/audit-log', admin.listAuditLog);
+  adminRouter.get('/ai-usage', admin.getAiUsage);
   router.use('/admin', adminRouter);
 
   return router;

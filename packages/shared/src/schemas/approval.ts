@@ -14,12 +14,14 @@ export const APPROVAL_KINDS = [
   'keyword.set_bid',
   'keyword.add',
   'keyword.add_negative',
+  'ad.create_rsa',
 ] as const;
 export const approvalKindSchema = z.enum(APPROVAL_KINDS);
 export type ApprovalKind = z.infer<typeof approvalKindSchema>;
 
 /** Who wrote the proposal: a member of the organization, or the AI on an owner's request. */
-export const APPROVAL_SOURCES = ['person', 'ai'] as const;
+/** Who proposed a change: a member, the AI, or AdNest's own rules (`rules/`). */
+export const APPROVAL_SOURCES = ['person', 'ai', 'rule'] as const;
 export const approvalSourceSchema = z.enum(APPROVAL_SOURCES);
 export type ApprovalSource = z.infer<typeof approvalSourceSchema>;
 
@@ -57,6 +59,22 @@ export const approvalKeywordSchema = z.object({
 });
 export type ApprovalKeyword = z.infer<typeof approvalKeywordSchema>;
 
+/**
+ * The responsive search ad an 'ad.create_rsa' request creates: a copy of the ad draft, so
+ * what an owner approves is exactly what was proposed.
+ */
+export const approvalAdSchema = z.object({
+  ad_draft_id: z.string(),
+  ad_group_id: z.string(),
+  ad_group_name: z.string().nullable(),
+  headlines: z.array(z.string()),
+  descriptions: z.array(z.string()),
+  path1: z.string().nullable(),
+  path2: z.string().nullable(),
+  final_url: z.string(),
+});
+export type ApprovalAd = z.infer<typeof approvalAdSchema>;
+
 /** The statuses a change may ask for. Removing a campaign is not something to propose. */
 const proposableStatusSchema = z.enum(['enabled', 'paused']);
 
@@ -80,6 +98,8 @@ export const approvalRequestSchema = z.object({
     status: proposableStatusSchema.optional(),
     cpc_bid_micros: z.number().int().optional(),
     keyword: approvalKeywordSchema.optional(),
+    /** An ad to create (kind 'ad.create_rsa'), paused. */
+    ad: approvalAdSchema.optional(),
   }),
   /** The campaign's values when the change was proposed. */
   previous: z.object({
@@ -106,6 +126,29 @@ export const approvalRequestSchema = z.object({
   created_at: timestampSchema,
 });
 export type ApprovalRequest = z.infer<typeof approvalRequestSchema>;
+
+/**
+ * One attempt to apply an approved change in Google Ads, from AdNest's record of attempts.
+ * `verified`: reading Google back showed the change. `already_applied`: Google already had
+ * the proposed value, so nothing was sent. `error` is a sentence for the customer.
+ */
+export const changeAttemptSchema = z.object({
+  status: z.enum(['executing', 'succeeded', 'failed', 'abandoned']),
+  already_applied: z.boolean().nullable(),
+  verified: z.boolean(),
+  error: z.string().nullable(),
+  /** The owner who approved it. */
+  executed_by: uuidSchema.nullable(),
+  started_at: timestampSchema,
+  finished_at: timestampSchema.nullable(),
+});
+export type ChangeAttempt = z.infer<typeof changeAttemptSchema>;
+
+/** A request as GET /org/approvals lists it: with its attempts to apply it, newest first. */
+export const approvalListItemSchema = approvalRequestSchema.extend({
+  attempts: z.array(changeAttemptSchema),
+});
+export type ApprovalListItem = z.infer<typeof approvalListItemSchema>;
 
 /** POST /org/approvals. Any member may propose; the organization comes from their profile. */
 export const createApprovalSchema = z.discriminatedUnion('kind', [

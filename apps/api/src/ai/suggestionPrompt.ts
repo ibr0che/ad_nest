@@ -10,7 +10,12 @@ import type { PeriodComparison, PeriodFigures } from '../metrics/periods';
 import type { KeywordContext } from './keywords';
 import { describeRequest, type NumberedRequest } from './outcome';
 import { accountFigures, campaignFigures, monthProgress } from './suggestionMetrics';
+import { CHANGE_LIMITS } from '../policy/changePolicy';
 import { SUGGESTION_LIMITS } from './suggestionPolicy';
+
+/** Clicks over the last 7 complete days and the 7 before. */
+const clicksOverTwoWeeks = (entry: PeriodComparison['campaigns'][number] | undefined) =>
+  entry ? entry.current.clicks + entry.previous.clicks : 0;
 
 /** A field only some actions use. The model must send it (as null); older answers may omit it. */
 const unused = <T extends z.ZodType>(schema: T) => schema.nullable().default(null);
@@ -74,6 +79,8 @@ export const modelAnswerSchema = z.object({
 });
 export type ModelAnswer = z.input<typeof modelAnswerSchema>;
 
+/** How many campaign-to-product links the model is shown, strongest first. */
+const MAX_LINKS_SHOWN = 30;
 /** How many products the model is shown; the rest are only counted. */
 const MAX_PRODUCTS = 40;
 /** How many keywords, negative keywords and search terms the model is shown, costliest first. */
@@ -85,7 +92,7 @@ export const MAX_PAST_DECISIONS = 10;
 
 const CHANGE_RULES = `- For a campaign you can suggest: set its daily budget ("set_daily_budget"), pause it when it is enabled ("pause"), or resume it when it is paused ("resume"). Keyword changes are described further down. Nothing else can be suggested.
 - Suggest at most ${SUGGESTION_LIMITS.maxProposals} changes in total, and at most one campaign change per campaign. Do not suggest a campaign change for a campaign whose "has_change_waiting_for_decision" is true.
-- A new daily budget must be between the campaign's "daily_budget_lowest_allowed" and "daily_budget_highest_allowed", with at most two decimal places. A campaign whose daily budget is null cannot be given one.
+- A new daily budget must be between the campaign's "daily_budget_lowest_allowed" and "daily_budget_highest_allowed", with at most two decimal places. A campaign whose daily budget is null cannot be given one. A campaign whose "budget_change_allowed" is false has had too few clicks in the last 14 days to judge: do not suggest changing its budget, and say so if the owner asks.
 - Keywords: when the data has a "keywords" list you can also pause an enabled keyword ("pause_keyword"), resume a paused one ("resume_keyword"), change a keyword's bid ("set_keyword_bid"), add a keyword to an ad group ("add_keyword"), or add a negative keyword to a campaign ("add_negative_keyword"). When there is no "keywords" list, do not suggest keyword changes.
 - Name an existing keyword by its "keyword_id". A new bid goes in "cpc_bid" and must be between the keyword's "bid_lowest_allowed" and "bid_highest_allowed". A keyword whose "bid_can_be_changed" is false cannot be given a bid; its "why_bid_cannot_be_changed" says why, and that is the reason to give the owner.
 - A new keyword needs "ad_group_id", "keyword_text" and "match_type", which must be "exact" or "phrase", never broad. At most ${SUGGESTION_LIMITS.maxNewKeywords} new keywords.
@@ -95,7 +102,8 @@ const CHANGE_RULES = `- For a campaign you can suggest: set its daily budget ("s
 /** How the model may use the store's figures (business_last_30_days). */
 const STORE_RULES = `- "business_last_30_days" is the store's own side, worked out by AdNest from the connected store: product sales after discounts and refunds (no tax or shipping), the cost of the goods sold (from the cost per item the owner entered in the store), Google Ads spend over the same days, and "estimated_contribution" (sales minus cost of goods) and "estimated_contribution_after_ads" (minus ad spend too). Always call these "estimated contribution", never profit: shipping, payment fees and other costs are not included. A null figure is unknown and "unknown_because" says why: say that plainly, and never fill the gap yourself.
 - "running_low" lists items that are selling and will run out within two weeks at their current pace, or have sold out. When one matters, say so: paying for ads that send people to an item that is about to sell out wastes money. You cannot restock anything or change anything in the store.
-- AdNest does not yet know which campaign advertises which product. Never state that a campaign advertises a product; if a campaign's name plainly names a product, you may say it looks related, and that this is judged only from the name.
+- "campaign_product_links" says which campaign advertises which product, worked out by AdNest from evidence ("why"). "confirmed": Google's own product figures name the product, so you may say the campaign advertises it. "likely": an ad in the campaign leads to the product's page; say it likely advertises it, and why. "uncertain": only the campaign's name suggests it; say it looks related, judged from the name only, and never base a suggestion on it. For a campaign and product with no link, never claim one.
+- A product's "ad_spend" is Google's own figure for that product, through confirmed links only; null means no campaign is confirmed to advertise it. Never work out a product's share of a campaign's spend yourself. "unlinked_product_ad_spend" is product-level spend AdNest could not link to a store product.
 - When "business_last_30_days" is null, no store is connected: there are no sales, costs or stock figures.`;
 
 const NUMBER_RULES = `- Every figure you need is already calculated for you: cost per conversion, cost per click, conversion rate, share of spend, average daily spend, how much of its daily budget each campaign uses, and the month-end projection. Use these figures as given. Do not do your own arithmetic and do not state a number that is not in the data.
@@ -160,6 +168,7 @@ const boundUnits = (micros: number, direction: 'down' | 'up') =>
 
 function describeChange(request: ApprovalRequest): string {
   const { proposed, previous } = request;
+  if (proposed.ad) return `create a new ad (paused): "${proposed.ad.headlines[0] ?? ''}"`;
   if (proposed.keyword) {
     const keyword = `"${proposed.keyword.text}" (${proposed.keyword.match_type})`;
     if (request.kind === 'keyword.add') return `add keyword ${keyword}`;
@@ -220,7 +229,12 @@ function waitingData(context: PromptContext) {
       number,
       change: describeRequest(request),
       campaign: request.campaign_name,
-      proposed_by: request.source === 'ai' ? 'AdNest AI' : 'a team member',
+      proposed_by:
+        request.source === 'ai'
+          ? 'AdNest AI'
+          : request.source === 'rule'
+            ? "AdNest's stock and contribution rules"
+            : 'a team member',
       proposed_on: request.created_at.slice(0, 10),
       owner_asked: request.source === 'ai' ? request.note : null,
       note: request.source === 'ai' ? null : request.note,
@@ -346,6 +360,26 @@ function businessData(business: BusinessSummary | null) {
       kept_after_cost_of_goods_pct: product.margin_pct,
       in_stock: product.inventory,
       days_of_stock_left: product.days_of_stock,
+      ad_spend: units(product.ad_spend_micros),
+      estimated_contribution_after_ads: inStore(product.contribution_after_ads_micros),
+    })),
+    advertised_products: business.advertised_products.map((product) => ({
+      product: product.title,
+      ad_spend: units(product.ad_spend_micros),
+      items_sold: product.units_sold,
+      sales: inStore(product.sales_micros),
+      estimated_contribution: inStore(product.contribution_micros),
+      estimated_contribution_after_ads: inStore(product.contribution_after_ads_micros),
+      in_stock: product.inventory,
+      days_of_stock_left: product.days_of_stock,
+    })),
+    unlinked_product_ad_spend: units(business.unlinked_product_ad_spend_micros),
+    campaign_product_links: business.product_links.slice(0, MAX_LINKS_SHOWN).map((link) => ({
+      campaign_id: link.campaign_id,
+      campaign: link.campaign_name,
+      product: link.product_title,
+      confidence: link.confidence,
+      why: link.evidence[0] ?? null,
     })),
     running_low: business.stock_alerts.map((alert) => ({
       product: alert.product_title,
@@ -391,6 +425,11 @@ function accountData(context: PromptContext): string {
         campaign.daily_budget_micros === null
           ? null
           : boundUnits((campaign.daily_budget_micros * (100 + pct)) / 100, 'up'),
+      // The minimum-data rule (policy/changePolicy.ts), said here so the model does not
+      // propose what code will refuse. Code still checks it.
+      budget_change_allowed:
+        campaign.source !== 'google_ads' ||
+        clicksOverTwoWeeks(periods.get(campaign.id)) >= CHANGE_LIMITS.minClicksForAiBudgetChange,
       spend_this_month: units(campaign.spend_month_micros),
       clicks_this_month: campaign.clicks_month,
       conversions_this_month: campaign.conversions_month,

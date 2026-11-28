@@ -147,6 +147,9 @@ describe('POST /org/approvals/suggest', () => {
           { campaign_name: null, why: 'it names a campaign this organization does not have' },
         ],
         error: null,
+        // How long the model took, and when (set by the database).
+        duration_ms: expect.any(Number),
+        created_at: expect.any(String),
       },
     ]);
     expect(ctx.auditEntries).toEqual([

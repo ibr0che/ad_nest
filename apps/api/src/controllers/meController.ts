@@ -1,5 +1,10 @@
 import type { RequestHandler } from 'express';
 import {
+  generateLandingPagesSchema,
+  landingPageIdParamsSchema,
+  adDraftIdParamsSchema,
+  adDraftListQuerySchema,
+  generateAdDraftsSchema,
   approvalIdParamsSchema,
   approvalListQuerySchema,
   askAiSchema,
@@ -19,7 +24,10 @@ import {
 import { conflict } from '../lib/errors';
 import { requireOrganizationId } from '../lib/orgScope';
 import type { AiSuggestionService } from '../services/aiSuggestionService';
+import type { AdDraftService } from '../services/adDraftService';
+import type { LandingPageService } from '../services/landingPageService';
 import type { ApprovalService } from '../services/approvalService';
+import type { AttentionService } from '../services/attentionService';
 import type { BudgetService } from '../services/budgetService';
 import type { BusinessService } from '../services/businessService';
 import type { CampaignService } from '../services/campaignService';
@@ -63,7 +71,15 @@ type MeController = Record<
   | 'syncShopify'
   | 'disconnectShopify'
   | 'listProducts'
-  | 'getBusiness',
+  | 'getBusiness'
+  | 'getAttention'
+  | 'listAdDrafts'
+  | 'generateAdDrafts'
+  | 'discardAdDraft'
+  | 'proposeAdDraft'
+  | 'listLandingPages'
+  | 'generateLandingPages'
+  | 'discardLandingPage',
   RequestHandler
 >;
 
@@ -84,6 +100,9 @@ export function createMeController(services: {
   shopify: ShopifyService | null;
   products: ProductService;
   business: BusinessService;
+  attention: AttentionService;
+  adDrafts: AdDraftService;
+  landingPages: LandingPageService;
 }): MeController {
   const shopify = (): ShopifyService => {
     if (!services.shopify) throw conflict('Connecting Shopify is not set up on this server');
@@ -228,6 +247,36 @@ export function createMeController(services: {
     },
     async getBusiness(req, res) {
       res.json(await services.business.summary(currentUser(req)));
+    },
+    async getAttention(req, res) {
+      res.json(await services.attention.attention(currentUser(req)));
+    },
+    async listAdDrafts(req, res) {
+      const { campaign_id } = adDraftListQuerySchema.parse(req.query);
+      res.json({ data: await services.adDrafts.list(currentUser(req), campaign_id) });
+    },
+    async generateAdDrafts(req, res) {
+      const input = generateAdDraftsSchema.parse(req.body);
+      res.status(201).json(await services.adDrafts.generate(currentUser(req), input));
+    },
+    async discardAdDraft(req, res) {
+      const { id } = adDraftIdParamsSchema.parse(req.params);
+      res.json(await services.adDrafts.discard(currentUser(req), id));
+    },
+    async listLandingPages(req, res) {
+      res.json({ data: await services.landingPages.list(currentUser(req)) });
+    },
+    async generateLandingPages(req, res) {
+      const input = generateLandingPagesSchema.parse(req.body);
+      res.status(201).json(await services.landingPages.generate(currentUser(req), input));
+    },
+    async discardLandingPage(req, res) {
+      const { id } = landingPageIdParamsSchema.parse(req.params);
+      res.json(await services.landingPages.discard(currentUser(req), id));
+    },
+    async proposeAdDraft(req, res) {
+      const { id } = adDraftIdParamsSchema.parse(req.params);
+      res.status(201).json(await services.adDrafts.propose(currentUser(req), id));
     },
   };
 }

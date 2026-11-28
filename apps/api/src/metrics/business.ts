@@ -9,7 +9,7 @@
  *   entered in the store, or ad spend in a different currency from the store's. Never 0.
  * - Unit costs are today's, from the store; Shopify gives no cost at the time of sale.
  */
-import type { BusinessSummary, ProductPerformance, StockAlert } from '@adnest/shared';
+import type { BusinessSummary, ProductLink, ProductPerformance, StockAlert } from '@adnest/shared';
 
 /** A variant as needed here. */
 export type VariantFacts = {
@@ -42,6 +42,7 @@ export type OrderFacts = {
 export const STOCK_ALERT_DAYS = 14;
 const MAX_PRODUCTS = 10;
 const MAX_ALERTS = 10;
+const MAX_LINKS = 50;
 
 const oneDecimal = (value: number) => Math.round(value * 10) / 10;
 
@@ -52,6 +53,13 @@ export function summarizeBusiness(input: {
   /** Total Google Ads spend over the period, and its currency; null without ads. */
   adSpend: { micros: number; currency: string } | null;
   period: { from: string; to: string; days: number };
+  /**
+   * Each product's ad spend over the period through confirmed links (`productAdSpend`),
+   * in the ad account's currency. Ignored when `adSpend` is null (spend unknown).
+   */
+  productAds?: { byProduct: Map<string, number>; unlinkedMicros: number } | null;
+  /** The campaign-to-product links, strongest first. */
+  links?: ProductLink[];
 }): BusinessSummary {
   const { period } = input;
   const variants = new Map(input.variants.map((variant) => [variant.external_id, variant]));
@@ -123,28 +131,68 @@ export function summarizeBusiness(input: {
       ? null
       : oneDecimal(Math.max(0, inventory) / (sold / period.days));
 
+  const links = input.links ?? [];
+  const confirmed = new Set(
+    links.filter((link) => link.confidence === 'confirmed').map((link) => link.product_id),
+  );
+  // Product spend is only known when the account's spend is, and only in its currency.
+  const productAds = input.adSpend ? (input.productAds ?? null) : null;
+  const sameCurrency = input.adSpend !== null && input.adSpend.currency === currency;
+  const adSpendOf = (productId: string | null): number | null =>
+    productId !== null && productAds && confirmed.has(productId)
+      ? (productAds.byProduct.get(productId) ?? 0)
+      : null;
+
+  const perform = (totals: Totals & { productId: string | null; title: string }) => {
+    const inventory = totals.productId ? (stockByProduct.get(totals.productId) ?? null) : null;
+    const known = !totals.costUnknown;
+    const contribution = known ? totals.sales - totals.cost : null;
+    const adSpend = adSpendOf(totals.productId);
+    return {
+      product_id: totals.productId,
+      title: totals.title,
+      units_sold: totals.units,
+      sales_micros: totals.sales,
+      cost_micros: known ? totals.cost : null,
+      contribution_micros: contribution,
+      margin_pct:
+        contribution !== null && totals.sales > 0
+          ? oneDecimal((contribution / totals.sales) * 100)
+          : null,
+      inventory,
+      days_of_stock: daysOfStock(inventory, totals.units),
+      ad_spend_micros: adSpend,
+      contribution_after_ads_micros:
+        contribution !== null && adSpend !== null && sameCurrency ? contribution - adSpend : null,
+    };
+  };
+
   const products: ProductPerformance[] = [...byProduct.values()]
     .sort((a, b) => b.sales - a.sales)
     .slice(0, MAX_PRODUCTS)
-    .map((totals) => {
-      const inventory = totals.productId ? (stockByProduct.get(totals.productId) ?? null) : null;
-      const known = !totals.costUnknown;
-      const contribution = known ? totals.sales - totals.cost : null;
-      return {
-        product_id: totals.productId,
-        title: totals.title,
-        units_sold: totals.units,
-        sales_micros: totals.sales,
-        cost_micros: known ? totals.cost : null,
-        contribution_micros: contribution,
-        margin_pct:
-          contribution !== null && totals.sales > 0
-            ? oneDecimal((contribution / totals.sales) * 100)
-            : null,
-        inventory,
-        days_of_stock: daysOfStock(inventory, totals.units),
-      };
-    });
+    .map(perform);
+
+  const titleOf = new Map<string, string>();
+  for (const variant of input.variants) titleOf.set(variant.product_id, variant.product_title);
+  for (const link of links)
+    if (!titleOf.has(link.product_id)) titleOf.set(link.product_id, link.product_title);
+  const advertisedProducts: ProductPerformance[] = [...confirmed]
+    .map((productId) => ({ productId, spend: adSpendOf(productId) ?? 0 }))
+    .filter(({ spend }) => spend > 0)
+    .sort((a, b) => b.spend - a.spend)
+    .slice(0, MAX_PRODUCTS)
+    .map(({ productId }) =>
+      perform(
+        byProduct.get(productId) ?? {
+          productId,
+          title: titleOf.get(productId) ?? 'Untitled product',
+          units: 0,
+          sales: 0,
+          cost: 0,
+          costUnknown: false,
+        },
+      ),
+    );
 
   const stockAlerts: StockAlert[] = input.variants
     .flatMap((variant): StockAlert[] => {
@@ -213,6 +261,9 @@ export function summarizeBusiness(input: {
     unknown_because: reasons.length > 0 ? sentence(reasons) : null,
     products,
     stock_alerts: stockAlerts,
+    advertised_products: advertisedProducts,
+    unlinked_product_ad_spend_micros: productAds?.unlinkedMicros ?? null,
+    product_links: links.slice(0, MAX_LINKS),
   };
 }
 

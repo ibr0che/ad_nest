@@ -1,0 +1,195 @@
+import { useState } from 'react';
+import type { LandingPageDraft } from '@adnest/shared';
+import { LayoutTemplateIcon } from 'lucide-react';
+import { toast } from 'sonner';
+import { useCurrentUser } from '@/auth/AuthContext';
+import { DataState } from '@/components/states';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Input } from '@/components/ui/input';
+import {
+  useDiscardLandingPage,
+  useGenerateLandingPages,
+  useLandingPages,
+  useProducts,
+} from '@/hooks/queries';
+import { errorMessage, formatDateTime } from '@/lib/format';
+
+const SELECT =
+  'h-9 w-full rounded-md border border-input bg-transparent px-3 text-sm shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
+
+/**
+ * Landing-page variants: alternative product pages the AI writes and AdNest builds, shown
+ * as a preview in a sandboxed frame (no script runs there). Nothing is published to the
+ * store from here.
+ */
+export function LandingPagesPanel() {
+  const { user } = useCurrentUser();
+  const isOwner = user.org_role === 'owner';
+  const pages = useLandingPages();
+
+  return (
+    <div className="space-y-4">
+      {isOwner ? <WritePages /> : null}
+      <DataState
+        query={pages}
+        loadingRows={2}
+        isEmpty={(list) => list.data.length === 0}
+        empty={{
+          title: 'No landing pages yet',
+          description: isOwner
+            ? 'Choose a product above and AdNest’s AI writes two page ideas, each on a different idea.'
+            : 'An owner can ask AdNest’s AI to write landing page ideas for a product.',
+        }}
+      >
+        {(list) => (
+          <ul className="space-y-4">
+            {list.data.map((page) => (
+              <PageCard key={page.id} page={page} canDiscard={isOwner} />
+            ))}
+          </ul>
+        )}
+      </DataState>
+    </div>
+  );
+}
+
+function WritePages() {
+  const products = useProducts({ limit: 100, offset: 0 });
+  const [productId, setProductId] = useState('');
+  const [note, setNote] = useState('');
+  const generate = useGenerateLandingPages();
+  const [refused, setRefused] = useState<Array<{ concept: string | null; why: string }>>([]);
+
+  function submit(event: React.FormEvent) {
+    event.preventDefault();
+    if (!productId) return;
+    setRefused([]);
+    generate.mutate(
+      { product_id: productId, ...(note.trim() ? { note: note.trim() } : {}) },
+      {
+        onSuccess: (result) => {
+          setRefused(result.refused);
+          toast.success(
+            result.drafts.length === 0
+              ? 'No page passed AdNest’s checks this time'
+              : `${result.drafts.length} page idea${result.drafts.length === 1 ? '' : 's'} written`,
+          );
+        },
+        onError: (error) => toast.error(errorMessage(error)),
+      },
+    );
+  }
+
+  return (
+    <Card className="p-5">
+      <CardHeader className="px-0 pt-0">
+        <CardTitle className="flex items-center gap-2">
+          <LayoutTemplateIcon className="size-5" aria-hidden />
+          Write landing page ideas
+        </CardTitle>
+      </CardHeader>
+      <CardContent className="px-0">
+        {(products.data?.data.length ?? 0) === 0 ? (
+          <p className="text-sm text-muted-foreground">
+            Connect and sync Shopify to write landing pages for its products.
+          </p>
+        ) : (
+          <form onSubmit={submit} className="grid gap-3 md:grid-cols-2">
+            <label className="space-y-1 text-sm">
+              <span className="text-muted-foreground">Product</span>
+              <select
+                className={SELECT}
+                value={productId}
+                onChange={(event) => setProductId(event.target.value)}
+                required
+              >
+                <option value="">Choose a product</option>
+                {(products.data?.data ?? []).map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.title}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="space-y-1 text-sm">
+              <span className="text-muted-foreground">Anything to keep in mind (optional)</span>
+              <Input
+                value={note}
+                maxLength={300}
+                onChange={(event) => setNote(event.target.value)}
+                placeholder="For example: for beginners"
+              />
+            </label>
+            <div className="flex flex-wrap items-center gap-3 md:col-span-2">
+              <Button type="submit" disabled={!productId || generate.isPending}>
+                {generate.isPending ? 'Writing… (up to a minute)' : 'Write page ideas'}
+              </Button>
+              <p className="text-xs text-muted-foreground">
+                Previews only: nothing is published to your store.
+              </p>
+            </div>
+          </form>
+        )}
+        {refused.length > 0 ? (
+          <details className="mt-3 text-sm text-muted-foreground">
+            <summary className="cursor-pointer">
+              {refused.length} thing{refused.length === 1 ? '' : 's'} AdNest’s checks left out
+            </summary>
+            <ul className="mt-2 list-disc space-y-1 pl-5">
+              {refused.map((item, index) => (
+                <li key={index}>
+                  {item.concept ? `${item.concept}: ` : ''}
+                  {item.why}
+                </li>
+              ))}
+            </ul>
+          </details>
+        ) : null}
+      </CardContent>
+    </Card>
+  );
+}
+
+function PageCard({ page, canDiscard }: { page: LandingPageDraft; canDiscard: boolean }) {
+  const discard = useDiscardLandingPage();
+  return (
+    <li className="space-y-3 rounded-lg border bg-card p-4">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <Badge variant="secondary">{page.concept_name}</Badge>
+          <p className="mt-1 text-sm font-medium">{page.product_title}</p>
+          <p className="text-xs text-muted-foreground">
+            {formatDateTime(page.created_at)} · button leads to {page.target_url}
+          </p>
+        </div>
+        {canDiscard ? (
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={discard.isPending}
+            onClick={() =>
+              discard.mutate(page.id, { onError: (error) => toast.error(errorMessage(error)) })
+            }
+          >
+            Discard
+          </Button>
+        ) : null}
+      </div>
+      {/* No script, no same-origin access, no forms, no pop-ups: a picture of the page. */}
+      <iframe
+        title={`Preview: ${page.content.headline}`}
+        sandbox=""
+        srcDoc={page.html}
+        className="h-[32rem] w-full rounded-md border bg-white"
+      />
+      <p className="text-xs text-muted-foreground">
+        Preview only. Not published to your store.
+        {page.target_url_built
+          ? ' Shopify gave no public address for this product (for example because the store has a password), so AdNest built the usual one; it may not open for visitors.'
+          : ''}
+      </p>
+    </li>
+  );
+}

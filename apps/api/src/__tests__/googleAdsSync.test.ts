@@ -32,6 +32,15 @@ let google: {
   /** Rows for the daily-figures query, and how Google answers it. */
   daily: unknown[];
   dailyStatus: number;
+  /** Rows for the product figures (shopping_performance_view), and how Google answers it. */
+  products: unknown[];
+  productsStatus: number;
+  /** Rows for the ads' final URLs (ad_group_ad). */
+  ads: unknown[];
+  /** The ad group an ad is created in: which campaign holds it, or missing. */
+  adGroup: { id: string; campaign: string; status: string } | null;
+  /** Responsive search ads in that ad group, as Google returns them. */
+  rsas: Array<{ adGroupAd: Record<string, unknown> }>;
   refresh: { status: number; body: unknown };
   queryStatus: number;
   mutateStatus: number;
@@ -118,6 +127,32 @@ const googleFetch = vi.fn<typeof fetch>(async (input, init) => {
           : [],
       );
     }
+    if (query.includes('FROM shopping_performance_view')) {
+      return google.productsStatus === 200
+        ? json(200, [{ results: google.products }])
+        : json(google.productsStatus, {
+            error: { message: 'Bad query', details: [{ errors: [{ message: 'Not allowed' }] }] },
+          });
+    }
+    if (query.includes("ad_group_ad.ad.type = 'RESPONSIVE_SEARCH_AD'")) {
+      return json(200, [{ results: google.rsas }]);
+    }
+    if (query.includes('WHERE ad_group.id =')) {
+      const group = google.adGroup;
+      return json(200, [
+        {
+          results: group
+            ? [
+                {
+                  adGroup: { id: group.id, status: group.status },
+                  campaign: { id: group.campaign },
+                },
+              ]
+            : [],
+        },
+      ]);
+    }
+    if (query.includes('FROM ad_group_ad')) return json(200, [{ results: google.ads }]);
     if (query.includes('segments.date BETWEEN')) {
       return google.dailyStatus === 200
         ? json(200, [{ results: google.daily }])
@@ -131,6 +166,17 @@ const googleFetch = vi.fn<typeof fetch>(async (input, init) => {
       { results: google.campaigns.slice(0, 1) },
       { results: google.campaigns.slice(1) },
     ]);
+  }
+  if (/\/v26\/customers\/\d+\/adGroupAds:mutate$/.test(url)) {
+    if (google.mutateStatus !== 200) return json(google.mutateStatus, google.mutateError);
+    if (body.validateOnly === true || google.forgetChanges) return json(200, {});
+    const operations = body.operations as Array<{ create: Record<string, unknown> }>;
+    const results = operations.map((operation, index) => {
+      const resourceName = `customers/${CLIENT}/adGroupAds/501~${900 + google.rsas.length + index}`;
+      google.rsas.push({ adGroupAd: { ...operation.create, resourceName } });
+      return { resourceName };
+    });
+    return json(200, { results });
   }
   const mutate = /\/v26\/customers\/\d+\/(campaigns|campaignBudgets):mutate$/.exec(url);
   if (mutate) {
@@ -177,6 +223,11 @@ beforeEach(async () => {
     metrics: [metricRow(11, 4_000_000, 30, 1.6), metricRow(11, 6_000_000, 20, 1.6)],
     daily: [],
     dailyStatus: 200,
+    products: [],
+    productsStatus: 200,
+    ads: [],
+    adGroup: { id: '501', campaign: '11', status: 'ENABLED' },
+    rsas: [],
     refresh: { status: 200, body: { access_token: 'access-2' } },
     queryStatus: 200,
     mutateStatus: 200,
@@ -826,7 +877,10 @@ describe('daily figures and the sync history', () => {
   const dailyQueries = () =>
     calls
       .map((call) => String(call.body.query ?? ''))
-      .filter((query) => query.includes('segments.date BETWEEN'));
+      .filter(
+        (query) =>
+          query.includes('segments.date BETWEEN') && !query.includes('shopping_performance_view'),
+      );
   const stored = () => [...ctx.metricsDaily.values()];
   const searchId = () => googleCampaigns().find((c) => c.name === 'Search')!.id;
 
@@ -972,5 +1026,289 @@ describe('daily figures and the sync history', () => {
       expect(await worker().tick()).toEqual({ ran: 1, failed: 0 });
       expect(calls).toEqual([]);
     });
+  });
+});
+
+describe('product evidence and product links', () => {
+  const productRow = (campaignId: number, itemId: string, date: string, costMicros: number) => ({
+    campaign: { id: String(campaignId) },
+    segments: { productItemId: itemId, date },
+    metrics: {
+      impressions: '100',
+      clicks: '5',
+      costMicros: String(costMicros),
+      conversions: 1,
+      conversionsValue: 20,
+    },
+  });
+
+  beforeEach(async () => {
+    await connect(CUSTOMER_A.id);
+    calls = [];
+    await ctx.repos.products.upsertMany(
+      ORG_A.id,
+      [
+        {
+          source: 'shopify',
+          external_id: 'gid://shopify/Product/111',
+          title: 'AirFlex Hoodie',
+          handle: 'airflex-hoodie',
+          status: 'active',
+          currency: 'EUR',
+          price_micros: 50_000_000,
+          total_inventory: 10,
+          source_updated_at: null,
+        },
+        {
+          source: 'shopify',
+          external_id: 'gid://shopify/Product/333',
+          title: 'Blue Mug',
+          handle: 'blue-mug',
+          status: 'active',
+          currency: 'EUR',
+          price_micros: 9_000_000,
+          total_inventory: 4,
+          source_updated_at: null,
+        },
+      ],
+      '2026-11-24T09:00:00.000Z',
+    );
+    const hoodie = [...ctx.products.values()].find((p) => p.title === 'AirFlex Hoodie')!;
+    await ctx.repos.productVariants.upsertMany(
+      ORG_A.id,
+      [
+        {
+          product_id: hoodie.id,
+          external_id: 'gid://shopify/ProductVariant/222',
+          title: 'M',
+          sku: 'HOOD-M',
+          currency: 'EUR',
+          price_micros: 50_000_000,
+          unit_cost_micros: 20_000_000,
+          inventory_tracked: true,
+          inventory_quantity: 10,
+          source_updated_at: null,
+        },
+      ],
+      '2026-11-24T09:00:00.000Z',
+    );
+  });
+
+  it('copies product figures and ad pages, and links campaigns to products by evidence', async () => {
+    google.products = [
+      productRow(11, 'shopify_US_111_222', '2026-11-20', 3_000_000),
+      productRow(11, 'SOMETHING-ELSE', '2026-11-20', 1_000_000),
+    ];
+    google.ads = [
+      {
+        campaign: { id: '12' },
+        adGroupAd: {
+          ad: { finalUrls: ['https://shop.example/products/blue-mug', 'javascript:x'] },
+        },
+      },
+    ];
+    expect((await sync(CUSTOMER_A.id)).status).toBe(200);
+
+    expect([...ctx.productMetricsDaily.values()].map((row) => row.item_id).sort()).toEqual([
+      'shopify_us_111_222',
+      'something-else',
+    ]);
+    expect(ctx.landingPages.map((page) => page.url)).toEqual([
+      'https://shop.example/products/blue-mug',
+    ]);
+    const name = (campaignId: string) => ctx.campaigns.get(campaignId)!.name;
+    const title = (productId: string) => ctx.products.get(productId)!.title;
+    expect(
+      ctx.productMappings.map((link) => [
+        name(link.campaign_id),
+        title(link.product_id),
+        link.confidence,
+        link.item_ids,
+      ]),
+    ).toEqual([
+      ['Search', 'AirFlex Hoodie', 'confirmed', ['shopify_us_111_222']],
+      ['Display', 'Blue Mug', 'likely', []],
+    ]);
+    // Two campaigns, two product rows and one page.
+    expect(ctx.syncRuns[0]).toMatchObject({ status: 'succeeded', records: 5 });
+    const productQuery = calls
+      .map((call) => String(call.body.query))
+      .find((query) => query.includes('shopping_performance_view'))!;
+    expect(productQuery).toContain("BETWEEN '2026-08-27' AND '2026-11-24'");
+  });
+
+  it('keeps the campaigns when the product figures fail, and says so in the history', async () => {
+    google.productsStatus = 400;
+    const res = await sync(CUSTOMER_A.id);
+
+    expect(res.status).toBe(200);
+    expect(googleCampaigns()).toHaveLength(2);
+    expect(ctx.syncRuns[0]).toMatchObject({ status: 'failed' });
+    expect(ctx.syncRuns[0]!.error).toMatch(
+      /^The campaigns were updated, but the product figures and ad pages were not\. Google Ads refused the request: Not allowed/,
+    );
+  });
+});
+
+describe('putting an ad draft live', () => {
+  const lines = {
+    headlines: ['Blue Mug for Coffee', 'Made for Slow Mornings', 'Shop the Blue Mug'],
+    descriptions: ['A sturdy mug that keeps coffee warm.', 'Order online today.'],
+  };
+  let searchId: string;
+
+  const draft = async (overrides: Record<string, unknown> = {}) => {
+    const [stored] = await ctx.repos.adDrafts.createMany([
+      {
+        organization_id: ORG_A.id,
+        campaign_id: searchId,
+        ad_group_id: '501',
+        ad_group_name: 'Mugs',
+        product_id: null,
+        concept: 'benefit_first',
+        ...lines,
+        path1: 'mugs',
+        path2: null,
+        final_url: 'https://shop.example/products/blue-mug',
+        model: 'test-model',
+        created_by: CUSTOMER_A.id,
+        ...overrides,
+      },
+    ]);
+    return stored!;
+  };
+  const propose = (id: string, userId = CUSTOMER_A.id) =>
+    post(userId, `/org/ad-drafts/${id}/propose`);
+  const decide = (id: string, decision: 'approve' | 'reject') =>
+    post(CUSTOMER_A.id, `/org/approvals/${id}/decision`, { decision });
+  const draftNow = (id: string) => ctx.adDrafts.find((d) => d.id === id)!;
+  const adMutations = () => calls.filter((call) => call.url.endsWith('/adGroupAds:mutate'));
+
+  beforeEach(async () => {
+    await connect(CUSTOMER_A.id);
+    await sync(CUSTOMER_A.id);
+    searchId = googleCampaigns().find((c) => c.name === 'Search')!.id;
+    calls = [];
+  });
+
+  it('proposes the draft, then creates the ad paused after approval, checked and read back', async () => {
+    const stored = await draft();
+    const proposed = await propose(stored.id);
+    expect(proposed.status).toBe(201);
+    expect(proposed.body).toMatchObject({ status: 'proposed' });
+    // Nothing reaches Google until an owner approves.
+    expect(adMutations()).toEqual([]);
+    const request = [...ctx.approvals.values()][0]!;
+    expect(request).toMatchObject({
+      kind: 'ad.create_rsa',
+      source: 'person',
+      proposed: { ad: { ad_draft_id: stored.id, ad_group_id: '501', ...lines } },
+    });
+
+    const res = await decide(request.id, 'approve');
+    expect(res.status).toBe(200);
+    // A dry run, then the real call, creating the ad paused in the right ad group.
+    expect(adMutations().map((call) => call.body.validateOnly ?? false)).toEqual([true, false]);
+    expect(adMutations()[1]!.body.operations).toEqual([
+      {
+        create: {
+          adGroup: `customers/${CLIENT}/adGroups/501`,
+          status: 'PAUSED',
+          ad: {
+            finalUrls: ['https://shop.example/products/blue-mug'],
+            responsiveSearchAd: {
+              headlines: lines.headlines.map((text) => ({ text })),
+              descriptions: lines.descriptions.map((text) => ({ text })),
+              path1: 'mugs',
+            },
+          },
+        },
+      },
+    ]);
+    expect(draftNow(stored.id)).toMatchObject({
+      status: 'live',
+      google_resource_name: `customers/${CLIENT}/adGroupAds/501~900`,
+    });
+    expect(ctx.changeActions.at(-1)).toMatchObject({
+      kind: 'ad.create_rsa',
+      status: 'succeeded',
+      verified: true,
+      already_applied: false,
+    });
+    expect(ctx.auditEntries.at(-1)).toMatchObject({
+      action: 'approval.approved',
+      metadata: { created: `customers/${CLIENT}/adGroupAds/501~900`, verified: true },
+    });
+  });
+
+  it('sends nothing when the same ad is already there', async () => {
+    const stored = await draft();
+    await propose(stored.id);
+    google.rsas = [
+      {
+        adGroupAd: {
+          resourceName: `customers/${CLIENT}/adGroupAds/501~77`,
+          status: 'PAUSED',
+          ad: {
+            finalUrls: ['https://shop.example/products/blue-mug'],
+            // Same lines, another order.
+            responsiveSearchAd: {
+              headlines: [...lines.headlines].reverse().map((text) => ({ text })),
+              descriptions: lines.descriptions.map((text) => ({ text })),
+            },
+          },
+        },
+      },
+    ];
+    const request = [...ctx.approvals.values()][0]!;
+    expect((await decide(request.id, 'approve')).status).toBe(200);
+    expect(adMutations()).toEqual([]);
+    expect(draftNow(stored.id).google_resource_name).toBe(`customers/${CLIENT}/adGroupAds/501~77`);
+    expect(ctx.changeActions.at(-1)).toMatchObject({ already_applied: true });
+  });
+
+  it('refuses when the ad group is no longer in the campaign, and keeps it waiting', async () => {
+    const stored = await draft();
+    await propose(stored.id);
+    google.adGroup = { id: '501', campaign: '12', status: 'ENABLED' };
+    const request = [...ctx.approvals.values()][0]!;
+    const res = await decide(request.id, 'approve');
+    expect(res.status).toBe(409);
+    expect(res.body.error.message).toMatch(/no longer exists in this campaign/);
+    expect(adMutations()).toEqual([]);
+    expect(ctx.approvals.get(request.id)!.status).toBe('pending');
+    expect(draftNow(stored.id).status).toBe('proposed');
+  });
+
+  it('keeps the request waiting when Google accepts but the ad does not show', async () => {
+    const stored = await draft();
+    await propose(stored.id);
+    google.forgetChanges = true;
+    const request = [...ctx.approvals.values()][0]!;
+    const res = await decide(request.id, 'approve');
+    expect(res.status).toBe(409);
+    expect(res.body.error.message).toMatch(/reading it back does not show it/);
+    expect(ctx.approvals.get(request.id)!.status).toBe('pending');
+  });
+
+  it('turns a rejected proposal back into a draft', async () => {
+    const stored = await draft();
+    await propose(stored.id);
+    const request = [...ctx.approvals.values()][0]!;
+    expect((await decide(request.id, 'reject')).status).toBe(200);
+    expect(draftNow(stored.id)).toMatchObject({ status: 'draft', approval_request_id: null });
+    expect(adMutations()).toEqual([]);
+  });
+
+  it('proposes only owners’ own drafts, once, and only with an ad group', async () => {
+    const stored = await draft();
+    expect((await propose(stored.id, MEMBER_A.id)).status).toBe(403);
+    expect((await propose(stored.id, CUSTOMER_B.id)).status).toBe(404);
+    expect((await propose(stored.id)).status).toBe(201);
+    expect((await propose(stored.id)).status).toBe(409);
+    // Waiting for approval: it can no longer be discarded.
+    expect((await post(CUSTOMER_A.id, `/org/ad-drafts/${stored.id}/discard`)).status).toBe(409);
+    const withoutGroup = await draft({ ad_group_id: null, ad_group_name: null });
+    expect((await propose(withoutGroup.id)).body.error.message).toMatch(/no ad group/);
   });
 });

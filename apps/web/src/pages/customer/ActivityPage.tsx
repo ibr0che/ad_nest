@@ -37,6 +37,10 @@ const ACTION_LABELS: Record<AuditAction, string> = {
   'connection.disconnected': 'Account disconnected',
   'connection.synced': 'Data synced',
   'ai.suggestions_requested': 'AI suggestions requested',
+  'ad_drafts.generated': 'Ad ideas written',
+  'ad_draft.discarded': 'Ad idea discarded',
+  'landing_pages.generated': 'Landing pages written',
+  'landing_page.discarded': 'Landing page discarded',
   'ai.request_sent': 'Request sent to the AI',
 };
 
