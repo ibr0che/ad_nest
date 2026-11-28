@@ -298,6 +298,25 @@ claim changes were "done"; `ai/outcome.ts` now writes that reply instead.
   `openai/gpt-oss-120b`. The owner's PC has an RTX 3060 Ti (8 GB) and runs Ollama locally.
 - The Budget page is removed: "the google api has all the information the ai needs and the
   customer will prompt the budget if needed".
+- Layout changes of 2026-11-27 (later the same day; these replace older notes above where
+  they differ):
+  - **Rail, bottom to top: sign out, the account button, the bell.** The account button is a
+    plain link to Settings (no menu). The theme switch is no longer in the rail: mode and
+    colour theme are chosen on the Settings page only (`ThemeToggle` remains on the public
+    pages). Sign out is on the rail and on the Settings page.
+  - **The bell** (`components/NotificationsButton.tsx`, customer area only) shows the changes
+    waiting for a decision: the count, and the newest five. It is the same request the
+    Overview makes. There is no other kind of notification yet.
+  - **Approvals:** "Waiting for a decision" and "History" are bars that show or hide their
+    list (`components/CollapsibleSection.tsx`); waiting starts open, history closed, and the
+    choice is not remembered between visits. The AI chat has the larger share of the page and
+    all of the width when the waiting list is hidden. The owner said "for now" about the
+    waiting list being collapsible.
+  - **Campaigns and products are one page**, "Ads & products" at `/app/campaigns`
+    (`pages/customer/AdsAndProductsPage.tsx`): totals on top, then two tabs holding
+    `CampaignsPanel` and `ProductsPanel`. `?view=products` opens the products tab;
+    `/app/products` redirects there. The name and the tabs were Claude's choice.
+  - Shopify's Connect button sits beside the store address, and below it on a phone.
 - Design: a navigation rail on the left, taking notes from amboras.com; **solid colours in
   both themes, no backdrop, no glass**; the teal palette and the count-up / grow animations
   stay; Settings lives under the account button; the AI chat is on the Approvals page only;

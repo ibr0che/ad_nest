@@ -17,9 +17,10 @@ import { ApiError } from '@/lib/api';
 import type * as ApiModule from '@/lib/api';
 import { describeApproval } from '@/lib/approvals';
 import { ApprovalsPage } from '@/pages/customer/ApprovalsPage';
-import { CampaignsPage } from '@/pages/customer/CampaignsPage';
+import { AdsAndProductsPage } from '@/pages/customer/AdsAndProductsPage';
+import { CampaignsPanel } from '@/pages/customer/CampaignsPage';
 import { usePrefetchAdmin, usePrefetchWorkspace } from '@/hooks/queries';
-import { ProductsPage } from '@/pages/customer/ProductsPage';
+import { ProductsPanel } from '@/pages/customer/ProductsPage';
 import { CONNECTION_OPTIONS, ConnectionsPage } from '@/pages/customer/ConnectionsPage';
 import { OrganizationCard } from '@/pages/customer/SettingsPage';
 
@@ -165,9 +166,9 @@ beforeEach(() => {
   org.listConnections.mockResolvedValue(connectionsPage([]));
 });
 
-describe('CampaignsPage', () => {
+describe('the campaigns list', () => {
   it('shows an empty state pointing to Connections when there are no campaigns', async () => {
-    renderAs(owner, <CampaignsPage />);
+    renderAs(owner, <CampaignsPanel />);
     expect(await screen.findByText('No campaigns yet')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'View connections' })).toHaveAttribute(
       'href',
@@ -177,10 +178,11 @@ describe('CampaignsPage', () => {
 
   it('asks for the campaign list once for both the tiles and the table', async () => {
     org.listCampaigns.mockResolvedValue(page([campaign()]));
-    renderAs(owner, <CampaignsPage />);
+    org.listProducts.mockResolvedValue(page([]));
+    renderAs(owner, <AdsAndProductsPage />);
 
     await screen.findByText('Brand search');
-    expect(await screen.findByText('Total campaigns')).toBeInTheDocument();
+    expect(await screen.findByText('Campaigns running')).toBeInTheDocument();
     expect(org.listCampaigns).toHaveBeenCalledTimes(1);
     expect(org.listCampaigns).toHaveBeenCalledWith({ limit: 100, offset: 0 });
   });
@@ -197,7 +199,7 @@ describe('CampaignsPage', () => {
         }),
       ]),
     );
-    renderAs(member, <CampaignsPage />);
+    renderAs(member, <CampaignsPanel />);
 
     const row = (await screen.findByText('Brand search')).closest('tr')!;
     expect(within(row).getByText('Running')).toBeInTheDocument();
@@ -264,7 +266,7 @@ describe('CampaignsPage', () => {
         fetched_at: '2026-06-20T12:00:00.000Z',
       },
     });
-    renderAs(member, <CampaignsPage />);
+    renderAs(member, <CampaignsPanel />);
 
     fireEvent.click(await screen.findByRole('button', { name: 'View details of Shoes – Search' }));
 
@@ -294,7 +296,7 @@ describe('CampaignsPage', () => {
       google: null,
       unavailable: 'More details are only available for campaigns synced from Google Ads.',
     });
-    renderAs(owner, <CampaignsPage />);
+    renderAs(owner, <CampaignsPanel />);
 
     fireEvent.click(await screen.findByRole('button', { name: 'View details of Brand search' }));
 
@@ -312,7 +314,7 @@ describe('CampaignsPage', () => {
       google: null,
       unavailable: 'Google Ads access has expired or was removed. Connect it again.',
     });
-    renderAs(owner, <CampaignsPage />);
+    renderAs(owner, <CampaignsPanel />);
 
     fireEvent.click(await screen.findByRole('button', { name: 'View details of Brand search' }));
 
@@ -323,7 +325,7 @@ describe('CampaignsPage', () => {
 
   it('does not ask Google for details until a campaign is opened', async () => {
     org.listCampaigns.mockResolvedValue(page([campaign()]));
-    renderAs(owner, <CampaignsPage />);
+    renderAs(owner, <CampaignsPanel />);
 
     await screen.findByText('Brand search');
     expect(org.getCampaignDetails).not.toHaveBeenCalled();
@@ -332,7 +334,7 @@ describe('CampaignsPage', () => {
   it('lets a member propose a new daily budget, in micros', async () => {
     org.listCampaigns.mockResolvedValue(page([campaign()]));
     org.createApproval.mockResolvedValue(approval());
-    renderAs(member, <CampaignsPage />);
+    renderAs(member, <CampaignsPanel />);
 
     fireEvent.click(
       await screen.findByRole('button', { name: 'Propose a change to Brand search' }),
@@ -357,7 +359,7 @@ describe('CampaignsPage', () => {
   it('proposes pausing a running campaign', async () => {
     org.listCampaigns.mockResolvedValue(page([campaign()]));
     org.createApproval.mockResolvedValue(approval());
-    renderAs(owner, <CampaignsPage />);
+    renderAs(owner, <CampaignsPanel />);
 
     fireEvent.click(
       await screen.findByRole('button', { name: 'Propose a change to Brand search' }),
@@ -379,7 +381,7 @@ describe('CampaignsPage', () => {
     org.createApproval.mockRejectedValue(
       new ApiError(409, 'conflict', 'The campaign already has that value'),
     );
-    renderAs(owner, <CampaignsPage />);
+    renderAs(owner, <CampaignsPanel />);
 
     fireEvent.click(
       await screen.findByRole('button', { name: 'Propose a change to Brand search' }),
@@ -395,7 +397,7 @@ describe('CampaignsPage', () => {
 
   it('shows an error state when campaigns cannot be loaded', async () => {
     org.listCampaigns.mockRejectedValue(new ApiError(500, 'internal_error', 'Server is down'));
-    renderAs(owner, <CampaignsPage />);
+    renderAs(owner, <CampaignsPanel />);
     expect(await screen.findByText('Server is down')).toBeInTheDocument();
   });
 });
@@ -478,7 +480,34 @@ describe('ApprovalsPage', () => {
   it('shows empty states when nothing is waiting and nothing was decided', async () => {
     renderAs(owner, <ApprovalsPage />);
     expect(await screen.findByText('Nothing to approve')).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole('button', { name: /^History/ }));
     expect(await screen.findByText('No decisions yet')).toBeInTheDocument();
+  });
+
+  it('opens on the waiting list with the history hidden, and either can be shown or hidden', async () => {
+    withRequests();
+    renderAs(owner, <ApprovalsPage />);
+
+    const waiting = await screen.findByRole('button', { name: /^Waiting for a decision/ });
+    const history = screen.getByRole('button', { name: /^History/ });
+    expect(waiting).toHaveAttribute('aria-expanded', 'true');
+    expect(history).toHaveAttribute('aria-expanded', 'false');
+    expect(await screen.findByRole('button', { name: /^Approve:/ })).toBeInTheDocument();
+    expect(screen.queryByText('Pause the campaign')).not.toBeInTheDocument();
+    // A hidden section still says how much is in it.
+    await waitFor(() => expect(history).toHaveTextContent('1'));
+
+    fireEvent.click(history);
+    expect(await screen.findByText('Pause the campaign')).toBeInTheDocument();
+
+    fireEvent.click(waiting);
+    expect(waiting).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('button', { name: /^Approve:/ })).not.toBeInTheDocument();
+    // The chat stays, with the page to itself.
+    expect(screen.getByRole('heading', { name: 'AdNest AI' })).toBeInTheDocument();
+
+    fireEvent.click(history);
+    expect(screen.queryByText('Pause the campaign')).not.toBeInTheDocument();
   });
 
   it('shows an owner what is waiting, who proposed it, and the history', async () => {
@@ -490,6 +519,7 @@ describe('ApprovalsPage', () => {
     ).toBeInTheDocument();
     expect(await screen.findByText(/proposed by colleague@example.com/)).toBeInTheDocument();
     expect(screen.getByText('“Q4 push”')).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole('button', { name: /^History/ }));
     expect(await screen.findByText('Pause the campaign')).toBeInTheDocument();
     expect(screen.getByText('Rejected')).toBeInTheDocument();
     expect(await screen.findByText('Me Myself')).toBeInTheDocument();
@@ -547,6 +577,7 @@ describe('ApprovalsPage', () => {
     );
     renderAs(owner, <ApprovalsPage />);
 
+    fireEvent.click(await screen.findByRole('button', { name: /^History/ }));
     expect(await screen.findByText('“not before the sale ends”')).toBeInTheDocument();
     expect(screen.getByText('AdNest AI', { selector: 'td' })).toBeInTheDocument();
   });
@@ -932,6 +963,7 @@ describe('ApprovalsPage', () => {
   it('shows an error state when requests cannot be loaded', async () => {
     org.listApprovals.mockRejectedValue(new ApiError(403, 'forbidden', 'No access'));
     renderAs(owner, <ApprovalsPage />);
+    fireEvent.click(await screen.findByRole('button', { name: /^History/ }));
     expect(await screen.findAllByText('No access')).toHaveLength(2);
   });
 });
@@ -1213,7 +1245,7 @@ describe('Shopify on the Connections page', () => {
     expect(await screen.findByText(/Products last synced/)).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'View products' })).toHaveAttribute(
       'href',
-      '/app/products',
+      '/app/campaigns?view=products',
     );
     expect(screen.queryByRole('button', { name: 'Sync now' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Disconnect' })).not.toBeInTheDocument();
@@ -1240,10 +1272,10 @@ describe('Shopify on the Connections page', () => {
   });
 });
 
-describe('ProductsPage', () => {
+describe('the products list', () => {
   it('points to Connections when there are no products', async () => {
     org.listProducts.mockResolvedValue(page([]));
-    renderAs(member, <ProductsPage />);
+    renderAs(member, <ProductsPanel />);
     expect(await screen.findByText('No products yet')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'View connections' })).toHaveAttribute(
       'href',
@@ -1283,7 +1315,7 @@ describe('ProductsPage', () => {
         },
       ]),
     );
-    renderAs(owner, <ProductsPage />);
+    renderAs(owner, <ProductsPanel />);
 
     const row = (await screen.findByText('Blue mug')).closest('tr')!;
     expect(within(row).getByText('Active')).toBeInTheDocument();
@@ -1296,8 +1328,38 @@ describe('ProductsPage', () => {
 
   it('shows an error state when products cannot be loaded', async () => {
     org.listProducts.mockRejectedValue(new ApiError(500, 'internal_error', 'Server is down'));
-    renderAs(owner, <ProductsPage />);
+    renderAs(owner, <ProductsPanel />);
     expect(await screen.findByText('Server is down')).toBeInTheDocument();
+  });
+});
+
+describe('campaigns and products on one page', () => {
+  it('opens on the campaigns, with the totals and both counts above', async () => {
+    org.listCampaigns.mockResolvedValue(page([campaign()]));
+    org.listProducts.mockResolvedValue(page([]));
+    renderAs(owner, <AdsAndProductsPage />);
+
+    expect(screen.getByRole('heading', { name: 'Ads & products' })).toBeInTheDocument();
+    expect(await screen.findByText('Brand search')).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: /^Campaigns/ })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    expect(screen.getByRole('tab', { name: /^Products/ })).toHaveTextContent('0');
+    expect(screen.getByText('Clicks this month')).toBeInTheDocument();
+    expect(screen.queryByText('No products yet')).not.toBeInTheDocument();
+    // One request each, shared by the tiles and the lists.
+    expect(org.listCampaigns).toHaveBeenCalledTimes(1);
+    expect(org.listProducts).toHaveBeenCalledTimes(1);
+  });
+
+  it('opens on the products when the address asks for them', async () => {
+    org.listProducts.mockResolvedValue(page([]));
+    renderAs(owner, <AdsAndProductsPage />, '/app/campaigns?view=products');
+
+    expect(await screen.findByText('No products yet')).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: /^Products/ })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.queryByText('No campaigns yet')).not.toBeInTheDocument();
   });
 });
 
@@ -1394,7 +1456,7 @@ describe('loading the other pages ahead of the click', () => {
       owner,
       <>
         <Prefetch />
-        <ProductsPage />
+        <ProductsPanel />
       </>,
     );
 

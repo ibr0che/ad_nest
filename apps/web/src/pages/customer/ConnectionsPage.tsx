@@ -61,7 +61,7 @@ export const CONNECTION_OPTIONS: ConnectionOption[] = [
     provider: 'shopify',
     name: 'Shopify',
     benefits: [
-      'Your products, prices and stock on the Products page',
+      'Your products, prices and stock on the Ads & products page',
       'The AI assistant is shown your products when it answers',
       'Read-only: AdNest never changes anything in your store',
     ],

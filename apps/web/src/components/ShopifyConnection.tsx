@@ -50,14 +50,27 @@ export function ShopifyConnect() {
 
   return (
     <form onSubmit={onSubmit} noValidate className="w-full space-y-3">
-      <div>
-        <FormField
-          label="Store address"
-          placeholder="my-store.myshopify.com"
-          autoComplete="off"
-          error={form.formState.errors.shop?.message}
-          {...form.register('shop')}
-        />
+      {/* The button sits beside the address; on a phone it drops below it. Its top margin
+          is the label's height, so it lines up with the input whether or not an error shows. */}
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-start">
+        <div className="min-w-0 flex-1">
+          <FormField
+            label="Store address"
+            placeholder="my-store.myshopify.com"
+            autoComplete="off"
+            error={form.formState.errors.shop?.message}
+            {...form.register('shop')}
+          />
+        </div>
+        <Button
+          type="submit"
+          variant="outline"
+          className="shrink-0 sm:mt-5.5"
+          disabled={form.formState.isSubmitting}
+          aria-label="Connect Shopify"
+        >
+          Connect
+        </Button>
       </div>
       {shopFromShopify ? (
         <p className="text-sm font-medium">
@@ -65,19 +78,9 @@ export function ShopifyConnect() {
         </p>
       ) : null}
       <FormError message={formError} />
-      <div className="flex flex-wrap items-center gap-3">
-        <Button
-          type="submit"
-          variant="outline"
-          disabled={form.formState.isSubmitting}
-          aria-label="Connect Shopify"
-        >
-          Connect
-        </Button>
-        <p className="text-sm text-muted-foreground">
-          You will be sent to your store to approve read-only access to products.
-        </p>
-      </div>
+      <p className="text-sm text-muted-foreground">
+        You will be sent to your store to approve read-only access to products.
+      </p>
     </form>
   );
 }
@@ -122,7 +125,7 @@ export function ShopifyDetails({
             : 'Products have not been synced yet.'}
         </p>
       </div>
-      <SyncedPageLink to="/app/products">View products</SyncedPageLink>
+      <SyncedPageLink to="/app/campaigns?view=products">View products</SyncedPageLink>
       {connection.status === 'error' ? (
         <FormError message="Shopify access has expired or was removed. Disconnect, then connect the store again." />
       ) : null}

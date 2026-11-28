@@ -1,8 +1,6 @@
 import { useState } from 'react';
 import { ShoppingBagIcon } from 'lucide-react';
 import { Link } from 'react-router';
-import { Metric } from '@/components/glass/Metric';
-import { PageHeader } from '@/components/PageHeader';
 import { PAGE_SIZE, Pagination } from '@/components/Pagination';
 import { DataState, EmptyState } from '@/components/states';
 import { Badge } from '@/components/ui/badge';
@@ -22,24 +20,16 @@ import { formatMoney } from '@/lib/money';
 const number = new Intl.NumberFormat();
 const capitalize = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
-/** The organization's copy of its store's products. Read-only: the store is the source. */
-export function ProductsPage() {
+/**
+ * The organization's copy of its store's products. Read-only: the store is the source. The
+ * other half of the Ads & products page.
+ */
+export function ProductsPanel() {
   const [offset, setOffset] = useState(0);
   const products = useProducts({ limit: PAGE_SIZE, offset });
 
   return (
     <>
-      <PageHeader title="Products" />
-      <div className="mb-6 max-w-xs">
-        <Metric
-          title="Total products"
-          icon={<ShoppingBagIcon className="size-4" />}
-          value={products.data?.total ?? 0}
-          display={products.data ? undefined : '—'}
-          tone="teal"
-          animate={false}
-        />
-      </div>
       <DataState query={products}>
         {(page) =>
           page.data.length === 0 ? (

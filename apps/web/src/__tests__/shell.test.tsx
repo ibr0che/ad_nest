@@ -10,7 +10,11 @@ import { CustomerLayout } from '@/layouts/CustomerLayout';
 import type * as ApiModule from '@/lib/api';
 import { routes } from '@/routes';
 
-const org = vi.hoisted(() => ({ getSuggestionStatus: vi.fn(), listAiRequests: vi.fn() }));
+const org = vi.hoisted(() => ({
+  getSuggestionStatus: vi.fn(),
+  listAiRequests: vi.fn(),
+  listApprovals: vi.fn(),
+}));
 
 vi.mock('@/lib/api', async (importOriginal) => {
   const actual = await importOriginal<typeof ApiModule>();
@@ -35,10 +39,11 @@ const owner: MeResponse = {
   },
 };
 
+const signOut = vi.fn(async () => {});
 const auth: AuthContextValue = {
   status: 'signedIn',
   session: { user: { id: owner.user.id } } as Session,
-  signOut: async () => {},
+  signOut,
 };
 
 /** Pretends the window is (or is not) wide enough for the docked assistant. */
@@ -62,7 +67,10 @@ function renderShell(as: MeResponse) {
       {
         path: '/app',
         element: <CustomerLayout />,
-        children: [{ index: true, element: <p>page</p> }],
+        children: [
+          { index: true, element: <p>page</p> },
+          { path: 'settings', element: <p>settings page</p> },
+        ],
       },
     ],
     { initialEntries: ['/app'] },
@@ -90,6 +98,8 @@ beforeEach(() => {
     last_review: null,
   });
   org.listAiRequests.mockReset().mockResolvedValue({ data: [] });
+  org.listApprovals.mockReset().mockResolvedValue({ data: [], total: 0 });
+  signOut.mockClear();
 });
 afterEach(() => vi.unstubAllGlobals());
 
@@ -103,7 +113,7 @@ describe('the customer shell', () => {
       within(nav)
         .getAllByRole('link')
         .map((link) => link.textContent),
-    ).toEqual(['Overview', 'Campaigns', 'Products', 'Connections', 'Approvals', 'Activity']);
+    ).toEqual(['Overview', 'Ads & products', 'Connections', 'Approvals', 'Activity']);
     expect(within(nav).getByRole('link', { name: 'Overview' })).toHaveAttribute(
       'aria-current',
       'page',
@@ -111,21 +121,79 @@ describe('the customer shell', () => {
     expect(screen.getByText('page')).toBeInTheDocument();
   });
 
-  it('keeps Settings and Sign out under the account button', async () => {
+  it('goes to Settings from the account button, with no menu in between', async () => {
     setWide(true);
     renderShell(owner);
 
-    fireEvent.keyDown(screen.getByRole('button', { name: 'Account and settings' }), {
-      key: 'Enter',
-    });
+    const account = screen.getByRole('link', { name: 'Account and settings' });
+    expect(account).toHaveAttribute('href', '/app/settings');
+    fireEvent.click(account);
+    expect(await screen.findByText('settings page')).toBeInTheDocument();
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+  });
 
+  it('signs out from the rail, and has no theme switch there', () => {
+    setWide(true);
+    renderShell(owner);
+
+    expect(screen.queryByRole('button', { name: 'Change theme' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));
+    expect(signOut).toHaveBeenCalledTimes(1);
+  });
+
+  it('has a bell that counts the changes waiting and lists the newest', async () => {
+    setWide(true);
+    org.listApprovals.mockResolvedValue({
+      data: [
+        {
+          id: '55555555-5555-4555-8555-555555555555',
+          organization_id: owner.organization!.id,
+          campaign_id: '44444444-4444-4444-8444-444444444444',
+          campaign_name: 'Brand search',
+          kind: 'campaign.set_status',
+          source: 'user',
+          proposed: { status: 'paused' },
+          previous: { status: 'enabled' },
+          status: 'pending',
+          requested_by: owner.user.id,
+          note: null,
+          reason: null,
+          evidence: null,
+          decided_by: null,
+          decided_at: null,
+          decision_note: null,
+          apply_error: null,
+          created_at: '2026-06-01T00:00:00.000Z',
+        },
+      ],
+      total: 7,
+    });
+    renderShell(owner);
+
+    const bell = await screen.findByRole('button', { name: 'Notifications: 7 waiting' });
+    expect(org.listApprovals).toHaveBeenCalledWith({ state: 'pending', limit: 5, offset: 0 });
+    // Above the account button.
+    expect(
+      bell.compareDocumentPosition(screen.getByRole('link', { name: 'Account and settings' })) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+
+    fireEvent.keyDown(bell, { key: 'Enter' });
     const menu = await screen.findByRole('menu');
-    expect(within(menu).getByText('me@example.com')).toBeInTheDocument();
-    expect(within(menu).getByRole('menuitem', { name: 'Settings' })).toHaveAttribute(
+    expect(within(menu).getByText('Pause the campaign')).toBeInTheDocument();
+    expect(within(menu).getByRole('menuitem', { name: 'See all 7 in Approvals' })).toHaveAttribute(
       'href',
-      '/app/settings',
+      '/app/approvals',
     );
-    expect(within(menu).getByRole('menuitem', { name: 'Sign out' })).toBeInTheDocument();
+  });
+
+  it('says so in the bell when nothing is waiting', async () => {
+    setWide(true);
+    renderShell(owner);
+
+    const bell = await screen.findByRole('button', { name: 'Notifications' });
+    fireEvent.keyDown(bell, { key: 'Enter' });
+    expect(await screen.findByText('Nothing is waiting for you.')).toBeInTheDocument();
   });
 
   it('has a header naming the workspace and a footer linking the policies', () => {

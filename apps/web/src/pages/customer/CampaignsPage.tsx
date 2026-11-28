@@ -1,14 +1,12 @@
 import { useState } from 'react';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { MegaphoneIcon, MousePointerClick, TrendingUp, Zap } from 'lucide-react';
+import { MegaphoneIcon } from 'lucide-react';
 import { useForm, useWatch } from 'react-hook-form';
 import { Link } from 'react-router';
 import { toast } from 'sonner';
 import { SAMPLE_CAMPAIGN_SOURCE, type Campaign, type CreateApprovalInput } from '@adnest/shared';
 import { CampaignDetailsSheet } from '@/components/CampaignDetailsSheet';
 import { FormError, FormField } from '@/components/FormField';
-import { Metric } from '@/components/glass/Metric';
-import { PageHeader } from '@/components/PageHeader';
 import { PAGE_SIZE, Pagination } from '@/components/Pagination';
 import { DataState, EmptyState } from '@/components/states';
 import { Badge } from '@/components/ui/badge';
@@ -127,51 +125,23 @@ function ProposeChangeCard({ campaign, onDone }: { campaign: Campaign; onDone: (
   );
 }
 
-export function CampaignsPage() {
+/**
+ * The campaigns table, with details and "propose a change". One half of the Ads & products
+ * page, which shows the totals above it.
+ */
+export function CampaignsPanel() {
   const [offset, setOffset] = useState(0);
   const [proposingId, setProposingId] = useState<string | null>(null);
   const [viewing, setViewing] = useState<Campaign | null>(null);
-  // One request feeds both the tiles and the table while every campaign fits in it. Only an
-  // organization with more than that pages through the API, and its tiles then cover the
-  // first hundred.
+  // One request feeds both the page's tiles and this table while every campaign fits in it.
+  // Only an organization with more than that pages through the API.
   const summary = useCampaigns({ limit: ALL_LIMIT, offset: 0 });
   const fitsInOne = !summary.data || summary.data.total <= ALL_LIMIT;
   const paged = useCampaigns({ limit: PAGE_SIZE, offset }, { enabled: !fitsInOne });
   const campaigns = fitsInOne ? summary : paged;
-  const summaryCampaigns = summary.data?.data.filter((c) => c.status !== 'removed') ?? [];
-  const totalSpend = summaryCampaigns.reduce((sum, c) => sum + c.spend_month_micros, 0);
-  const totalClicks = summaryCampaigns.reduce((sum, c) => sum + c.clicks_month, 0);
-  const currency = summaryCampaigns[0]?.currency ?? 'USD';
 
   return (
     <>
-      <PageHeader title="Campaigns" />
-      {summary.data ? (
-        <div className="mb-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-          <Metric
-            title="Total campaigns"
-            icon={<MegaphoneIcon className="size-4" />}
-            value={summaryCampaigns.length}
-          />
-          <Metric
-            title="Running"
-            icon={<Zap className="size-4" />}
-            value={summaryCampaigns.filter((c) => c.status === 'enabled').length}
-            tone="teal"
-          />
-          <Metric
-            title="Spend this month"
-            icon={<TrendingUp className="size-4" />}
-            value={totalSpend}
-            format={(n) => formatMoney(Math.round(n), currency)}
-          />
-          <Metric
-            title="Clicks this month"
-            icon={<MousePointerClick className="size-4" />}
-            value={totalClicks}
-          />
-        </div>
-      ) : null}
       <DataState query={campaigns}>
         {(page) => {
           const rows = fitsInOne ? page.data.slice(offset, offset + PAGE_SIZE) : page.data;

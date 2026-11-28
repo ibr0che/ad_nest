@@ -4,6 +4,7 @@ import { toast } from 'sonner';
 import type { ApprovalRequest } from '@adnest/shared';
 import { useCurrentUser } from '@/auth/AuthContext';
 import { AiAssistant } from '@/components/AiAssistant';
+import { CollapsibleSection } from '@/components/CollapsibleSection';
 import { Metric } from '@/components/glass/Metric';
 import { PageHeader } from '@/components/PageHeader';
 import { PAGE_SIZE, Pagination } from '@/components/Pagination';
@@ -27,6 +28,7 @@ import {
 } from '@/hooks/queries';
 import { describeApproval } from '@/lib/approvals';
 import { errorMessage, formatDateTime } from '@/lib/format';
+import { cn } from '@/lib/utils';
 
 /** The longest note the API accepts with a decision. */
 const MAX_NOTE_LENGTH = 500;
@@ -160,6 +162,10 @@ export function ApprovalsPage() {
   const { user } = useCurrentUser();
   const isOwner = user.org_role === 'owner';
   const [offset, setOffset] = useState(0);
+  // The waiting list starts open, the history closed. With the waiting list hidden the AI
+  // chat takes the whole width.
+  const [waitingOpen, setWaitingOpen] = useState(true);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const pending = useWaitingApprovals();
   const decided = useApprovals({ state: 'decided', limit: PAGE_SIZE, offset });
   const { nameOf } = useMemberNames();
@@ -202,18 +208,21 @@ export function ApprovalsPage() {
         />
       </div>
 
-      {/* Owners get the AI chat beside the waiting list, which is where it proposes into. */}
-      <div className={isOwner ? 'grid gap-6 xl:grid-cols-[minmax(0,1fr)_22rem]' : undefined}>
-        {isOwner ? (
-          <aside className="h-[30rem] overflow-hidden rounded-3xl border bg-card shadow-xs xl:order-last xl:h-[34rem]">
-            <AiAssistant />
-          </aside>
-        ) : null}
+      {/* Owners get the AI chat beside the waiting list, which is where it proposes into.
+          The chat has the larger share, and all of the width when the list is hidden. */}
+      <div
+        className={cn(
+          'grid items-start gap-4',
+          isOwner && waitingOpen && 'lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]',
+        )}
+      >
         <div className="min-w-0">
-          <section aria-labelledby="pending-heading" className="mb-8">
-            <h2 id="pending-heading" className="mb-3 text-lg font-medium">
-              Waiting for a decision
-            </h2>
+          <CollapsibleSection
+            title="Waiting for a decision"
+            count={pending.data?.total}
+            open={waitingOpen}
+            onOpenChange={setWaitingOpen}
+          >
             <DataState
               query={pending}
               loadingRows={2}
@@ -221,7 +230,7 @@ export function ApprovalsPage() {
               empty={{
                 title: 'Nothing to approve',
                 description:
-                  'Changes proposed from the Campaigns page, or suggested by AdNest AI, wait here for a decision.',
+                  'Changes proposed from the Ads & products page, or suggested by AdNest AI, wait here for a decision.',
               }}
             >
               {(page) => (
@@ -261,14 +270,22 @@ export function ApprovalsPage() {
                 Only an owner of your organization can approve or reject changes.
               </p>
             )}
-          </section>
+          </CollapsibleSection>
         </div>
+        {isOwner ? (
+          <aside className="h-[min(46rem,calc(100svh-11rem))] min-h-[30rem] overflow-hidden rounded-3xl border bg-card shadow-xs lg:sticky lg:top-0">
+            <AiAssistant />
+          </aside>
+        ) : null}
       </div>
 
-      <section aria-labelledby="history-heading">
-        <h2 id="history-heading" className="mb-3 text-lg font-medium">
-          History
-        </h2>
+      <CollapsibleSection
+        title="History"
+        count={decided.data?.total}
+        open={historyOpen}
+        onOpenChange={setHistoryOpen}
+        className="mt-4"
+      >
         <DataState
           query={decided}
           loadingRows={2}
@@ -324,7 +341,7 @@ export function ApprovalsPage() {
             </>
           )}
         </DataState>
-      </section>
+      </CollapsibleSection>
     </>
   );
 }

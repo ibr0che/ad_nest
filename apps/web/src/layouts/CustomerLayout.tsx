@@ -4,16 +4,16 @@ import {
   LayoutDashboardIcon,
   MegaphoneIcon,
   PlugIcon,
-  ShoppingBagIcon,
 } from 'lucide-react';
 import { useCurrentUser } from '@/auth/AuthContext';
 import { AppShell, type NavItem } from '@/components/AppShell';
+import { NotificationsButton } from '@/components/NotificationsButton';
 import { usePrefetchWorkspace } from '@/hooks/queries';
 
 const ITEMS: NavItem[] = [
   { to: '/app', label: 'Overview', icon: LayoutDashboardIcon, end: true },
-  { to: '/app/campaigns', label: 'Campaigns', icon: MegaphoneIcon },
-  { to: '/app/products', label: 'Products', icon: ShoppingBagIcon },
+  // Campaigns and products share one page.
+  { to: '/app/campaigns', label: 'Ads & products', icon: MegaphoneIcon },
   { to: '/app/connections', label: 'Connections', icon: PlugIcon },
   { to: '/app/approvals', label: 'Approvals', icon: CircleCheckIcon },
   { to: '/app/activity', label: 'Activity', icon: ActivityIcon },
@@ -28,6 +28,7 @@ export function CustomerLayout() {
       items={ITEMS}
       title={organization?.name ?? 'Your workspace'}
       settingsTo="/app/settings"
+      notifications={<NotificationsButton />}
     />
   );
 }

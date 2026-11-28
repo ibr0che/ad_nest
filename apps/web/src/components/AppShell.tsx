@@ -1,21 +1,12 @@
-import type { ComponentType } from 'react';
-import { LogOutIcon, SettingsIcon } from 'lucide-react';
+import type { ComponentType, ReactNode } from 'react';
+import { LogOutIcon } from 'lucide-react';
 import { Link, Outlet, useMatch } from 'react-router';
 import { useAuth, useCurrentUser } from '@/auth/AuthContext';
 import { Button } from '@/components/ui/button';
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
 import { SITE_NAME } from '@/lib/site';
 import { cn } from '@/lib/utils';
 import { Rail } from './glass/Rail';
 import { SiteFooter } from './SiteFooter';
-import { ThemeToggle } from './ThemeToggle';
 
 export type NavItem = {
   to: string;
@@ -25,48 +16,44 @@ export type NavItem = {
   end?: boolean;
 };
 
-/** The account button: who is signed in, their settings, and the way out. */
-function AccountMenu({ settingsTo }: { settingsTo: string }) {
-  const { signOut } = useAuth();
+/** The account button: the signed-in person's initial, which opens their settings. */
+function AccountButton({ settingsTo }: { settingsTo: string }) {
   const { user } = useCurrentUser();
   const name = user.full_name ?? user.email;
   const onSettings = useMatch(settingsTo) !== null;
 
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button
-          variant="ghost"
-          size="icon"
-          className={cn('rounded-full', onSettings && 'ring-2 ring-primary')}
-          aria-label="Account and settings"
+    <Button
+      asChild
+      variant="ghost"
+      size="icon"
+      className={cn('rounded-full', onSettings && 'ring-2 ring-primary')}
+    >
+      <Link to={settingsTo} aria-label="Account and settings" title={name}>
+        <span
+          aria-hidden
+          className="flex size-7 shrink-0 items-center justify-center rounded-full bg-primary text-xs font-semibold text-primary-foreground uppercase"
         >
-          <span
-            aria-hidden
-            className="flex size-7 shrink-0 items-center justify-center rounded-full bg-primary text-xs font-semibold text-primary-foreground uppercase"
-          >
-            {name.charAt(0)}
-          </span>
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" side="right" className="w-60">
-        <DropdownMenuLabel className="flex flex-col gap-0.5">
-          <span className="truncate font-medium">{name}</span>
-          <span className="truncate text-xs font-normal text-muted-foreground">{user.email}</span>
-        </DropdownMenuLabel>
-        <DropdownMenuSeparator />
-        <DropdownMenuItem asChild>
-          <Link to={settingsTo}>
-            <SettingsIcon aria-hidden />
-            Settings
-          </Link>
-        </DropdownMenuItem>
-        <DropdownMenuItem onSelect={() => void signOut()}>
-          <LogOutIcon aria-hidden />
-          Sign out
-        </DropdownMenuItem>
-      </DropdownMenuContent>
-    </DropdownMenu>
+          {name.charAt(0)}
+        </span>
+      </Link>
+    </Button>
+  );
+}
+
+function SignOutButton() {
+  const { signOut } = useAuth();
+  return (
+    <Button
+      variant="ghost"
+      size="icon"
+      className="rounded-full text-muted-foreground hover:text-foreground"
+      aria-label="Sign out"
+      title="Sign out"
+      onClick={() => void signOut()}
+    >
+      <LogOutIcon aria-hidden />
+    </Button>
   );
 }
 
@@ -82,12 +69,15 @@ export function AppShell({
   title,
   badge,
   settingsTo,
+  notifications,
 }: {
+  /** The bell, where the area has something to notify about. Sits above the account button. */
+  notifications?: ReactNode;
   items: NavItem[];
   /** Shown in the header: the workspace the person is in. */
   title: string;
   badge?: string;
-  /** Where the account button's "Settings" goes. */
+  /** Where the account button goes: the settings page, which also has the theme and sign out. */
   settingsTo: string;
 }) {
   return (
@@ -98,8 +88,9 @@ export function AppShell({
         </Link>
         <Rail items={items} />
         <div className="flex shrink-0 items-center gap-1 md:flex-col">
-          <ThemeToggle />
-          <AccountMenu settingsTo={settingsTo} />
+          {notifications}
+          <AccountButton settingsTo={settingsTo} />
+          <SignOutButton />
         </div>
       </aside>
 

@@ -12,10 +12,9 @@ import { CustomerLayout } from '@/layouts/CustomerLayout';
 import { CenteredCard, PublicLayout } from '@/layouts/PublicLayout';
 import { ActivityPage } from '@/pages/customer/ActivityPage';
 import { ApprovalsPage } from '@/pages/customer/ApprovalsPage';
-import { CampaignsPage } from '@/pages/customer/CampaignsPage';
+import { AdsAndProductsPage } from '@/pages/customer/AdsAndProductsPage';
 import { ConnectionsPage } from '@/pages/customer/ConnectionsPage';
 import { OverviewPage } from '@/pages/customer/OverviewPage';
-import { ProductsPage } from '@/pages/customer/ProductsPage';
 import { SettingsPage } from '@/pages/customer/SettingsPage';
 import { NotFoundPage } from '@/pages/NotFoundPage';
 import { AuthCallbackPage } from '@/pages/public/AuthCallbackPage';
@@ -80,8 +79,12 @@ export const routes: RouteObject[] = [
             element: <CustomerLayout />,
             children: [
               { index: true, element: <OverviewPage /> },
-              { path: 'campaigns', element: <CampaignsPage /> },
-              { path: 'products', element: <ProductsPage /> },
+              // Campaigns and products are one page; the old Products address still works.
+              { path: 'campaigns', element: <AdsAndProductsPage /> },
+              {
+                path: 'products',
+                element: <Navigate to="/app/campaigns?view=products" replace />,
+              },
               { path: 'connections', element: <ConnectionsPage /> },
               { path: 'approvals', element: <ApprovalsPage /> },
               { path: 'activity', element: <ActivityPage /> },

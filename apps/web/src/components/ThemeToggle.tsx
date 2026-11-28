@@ -62,7 +62,10 @@ export function ColorThemePicker() {
   );
 }
 
-/** The quick switch in the navigation: light or dark, and the colour theme. */
+/**
+ * The quick switch on the public pages: light or dark, and the colour theme. Inside the app
+ * the same choices are on the Settings page instead (the owner's choice, 2026-11-27).
+ */
 export function ThemeToggle() {
   const { theme = 'system', setTheme, colorTheme, setColorTheme } = useTheme();
 
