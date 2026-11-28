@@ -26,6 +26,38 @@ import type { PushOutcome } from './approvalService';
 import { refreshProductMappingsQuietly, type ProductMappingRepos } from './productMappingService';
 import { proposeFromRulesQuietly, type RuleProposalRepos } from './ruleProposalService';
 import { withSyncRun } from './syncHistory';
+import {
+  AD_GROUPS_QUERY,
+  CAMPAIGN_NEGATIVES_QUERY,
+  KEYWORDS_SNAPSHOT_QUERY,
+  KEYWORD_INITIAL_DAYS,
+  KEYWORD_KEEP_DAYS,
+  isFresh,
+  keywordDaysQuery,
+  parseAdGroups,
+  parseKeywordDays,
+  parseKeywords,
+  parseSearchTermDays,
+  searchTermDaysQuery,
+  storedKeywordContext,
+} from './googleAdsKeywordData';
+import {
+  CAMPAIGN_STATES_QUERY,
+  CONVERSION_ACTIONS_QUERY,
+  RECOMMENDATIONS_QUERY,
+  parseCampaignStates,
+  parseConversionActions,
+  parseRecommendations,
+} from './googleAdsAccountSignals';
+import {
+  CAMPAIGN_NAMES_QUERY,
+  campaignAdGroupsQuery,
+  campaignAdsQuery,
+  campaignByIdQuery,
+  campaignCreateOperations,
+  campaignKeywordsQuery,
+  createdCampaignName,
+} from './googleAdsCampaignCreate';
 
 /** An amount for a message: "50.00 EUR", or "no amount". */
 const money = (micros: number | null, currency: string): string =>
@@ -322,7 +354,13 @@ const addActivity = (total: Activity, metrics: Record<string, unknown> | undefin
 export function createGoogleAdsSyncService(
   repos: Pick<
     Repositories,
-    'connections' | 'campaigns' | 'auditLog' | 'syncRuns' | 'metricsDaily'
+    | 'connections'
+    | 'campaigns'
+    | 'auditLog'
+    | 'syncRuns'
+    | 'metricsDaily'
+    | 'keywordData'
+    | 'accountSignals'
   > &
     ProductMappingRepos &
     RuleProposalRepos,
@@ -499,6 +537,146 @@ export function createGoogleAdsSyncService(
   }
 
   /**
+   * The account's ad groups, keywords and negative keywords as they are now, and each
+   * keyword's and search term's figures per day (KEYWORD_INITIAL_DAYS the first time, then
+   * RECENT_DAYS; older than KEYWORD_KEEP_DAYS removed). Returns rows stored.
+   */
+  async function syncKeywordData(organizationId: string, target: GoogleAdsTarget) {
+    const [hasKeywordDays, hasTermDays] = await Promise.all([
+      repos.keywordData.hasKeywordDays(organizationId),
+      repos.keywordData.hasSearchTermDays(organizationId),
+    ]);
+    const today = now();
+    const to = isoDate(today);
+    const fromFor = (has: boolean) =>
+      isoDate(today - ((has ? RECENT_DAYS : KEYWORD_INITIAL_DAYS) - 1) * DAY_MS);
+    const keywordFrom = fromFor(hasKeywordDays);
+    const termFrom = fromFor(hasTermDays);
+    const [groupRows, keywordRows, negativeRows, keywordDayRows, termRows] = (await Promise.all([
+      client.search(target, AD_GROUPS_QUERY),
+      client.search(target, KEYWORDS_SNAPSHOT_QUERY),
+      client.search(target, CAMPAIGN_NEGATIVES_QUERY),
+      client.search(target, keywordDaysQuery(keywordFrom, to)),
+      client.search(target, searchTermDaysQuery(termFrom, to)),
+    ])) as Row[][];
+
+    const campaigns = new Map(
+      (await repos.campaigns.listExternalIds(organizationId, PROVIDER)).map((c) => [
+        c.external_id,
+        c.id,
+      ]),
+    );
+    const adGroups = parseAdGroups(groupRows!, campaigns);
+    const keywords = parseKeywords(keywordRows!, negativeRows!, campaigns);
+    const keywordDays = parseKeywordDays(keywordDayRows!, campaigns);
+    const termDays = parseSearchTermDays(termRows!, campaigns);
+
+    const syncedAt = new Date(today).toISOString();
+    const keepFrom = isoDate(today - (KEYWORD_KEEP_DAYS - 1) * DAY_MS);
+    await repos.keywordData.replaceSnapshot(organizationId, { adGroups, keywords }, syncedAt);
+    await repos.keywordData.replaceKeywordDays(
+      organizationId,
+      { from: keywordFrom, to, keepFrom },
+      keywordDays,
+      syncedAt,
+    );
+    await repos.keywordData.replaceSearchTermDays(
+      organizationId,
+      { from: termFrom, to, keepFrom },
+      termDays,
+      syncedAt,
+    );
+    return adGroups.length + keywords.length + keywordDays.length + termDays.length;
+  }
+
+  /**
+   * Each campaign's type, bidding strategy and serving status, the conversion actions, and
+   * Google's open recommendations. Each is read on its own: one Google refuses is kept as it
+   * was and named in the returned `failed` list; the others are still stored.
+   */
+  async function syncAccountSignals(connection: Connection, target: GoogleAdsTarget) {
+    const organizationId = connection.organization_id;
+    /** Google's reason for each refused query, for the sync history. */
+    const reasons = new Map<string, string>();
+    const ask = async (what: string, query: string): Promise<Row[] | null> => {
+      try {
+        return (await client.search(target, query)) as Row[];
+      } catch (error) {
+        logger.warn({ err: error, organizationId }, `Google Ads refused the ${what} query`);
+        reasons.set(what, syncErrorMessage(error));
+        return null;
+      }
+    };
+    const [stateRows, actionRows, recommendationRows] = await Promise.all([
+      ask('campaign status', CAMPAIGN_STATES_QUERY),
+      ask('conversion actions', CONVERSION_ACTIONS_QUERY),
+      ask('recommendations', RECOMMENDATIONS_QUERY),
+    ]);
+    const campaigns = new Map(
+      (await repos.campaigns.listExternalIds(organizationId, PROVIDER)).map((c) => [
+        c.external_id,
+        c.id,
+      ]),
+    );
+    const syncedAt = new Date(now()).toISOString();
+    const failed: string[] = [];
+    let rows = 0;
+    if (stateRows) {
+      const states = parseCampaignStates(stateRows, campaigns);
+      await repos.accountSignals.replaceCampaignStates(organizationId, states, syncedAt);
+      rows += states.length;
+    } else failed.push(`campaign statuses (${reasons.get('campaign status')})`);
+    if (actionRows) {
+      const actions = parseConversionActions(actionRows);
+      await repos.accountSignals.replaceConversionActions(
+        organizationId,
+        connection.id,
+        actions,
+        syncedAt,
+      );
+      rows += actions.length;
+    } else failed.push(`conversion actions (${reasons.get('conversion actions')})`);
+    if (recommendationRows) {
+      const recommendations = parseRecommendations(recommendationRows, campaigns);
+      await repos.accountSignals.replaceRecommendations(
+        organizationId,
+        connection.id,
+        recommendations,
+        syncedAt,
+      );
+      rows += recommendations.length;
+    } else failed.push(`Google's recommendations (${reasons.get('recommendations')})`);
+    return { rows, failed };
+  }
+
+  /**
+   * What the AI is shown about keywords from AdNest's own copy, or null when there is no
+   * copy recent enough (then Google is asked directly).
+   */
+  async function storedContext(organizationId: string): Promise<KeywordContext | null> {
+    const snapshot = await repos.keywordData.snapshot(organizationId);
+    const today = now();
+    if (!isFresh(snapshot.syncedAt, today)) return null;
+    // From the first of last month: enough for this month's keyword figures and 30 days of
+    // search terms.
+    const date = new Date(today);
+    const since = isoDate(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() - 1, 1));
+    const [keywordDays, searchTermDays, campaigns] = await Promise.all([
+      repos.keywordData.listKeywordDaysSince(organizationId, since),
+      repos.keywordData.listSearchTermDaysSince(organizationId, since),
+      repos.campaigns.listExternalIds(organizationId, PROVIDER),
+    ]);
+    return storedKeywordContext({
+      adGroups: snapshot.adGroups,
+      keywords: snapshot.keywords,
+      keywordDays,
+      searchTermDays,
+      externalIds: new Map(campaigns.map((c) => [c.id, c.external_id])),
+      now: today,
+    });
+  }
+
+  /**
    * One sync, recorded in the sync history: campaigns, then daily figures, then the
    * product evidence. If the campaigns were copied but a later part was not, the run is
    * recorded as failed with that said, and `partialError` carries it; what was copied stays.
@@ -543,11 +721,37 @@ export function createGoogleAdsSyncService(
           );
           productError = `The campaigns were updated, but the product figures and ad pages were not. ${syncErrorMessage(error)}`;
         }
+        let keywordError: string | null = null;
+        let keywordRows = 0;
+        try {
+          keywordRows = await syncKeywordData(organizationId, target);
+        } catch (error) {
+          logger.warn(
+            { err: error, organizationId },
+            'Google Ads keywords and search terms could not be copied',
+          );
+          keywordError = `The campaigns were updated, but the keywords and search terms were not. ${syncErrorMessage(error)}`;
+        }
+        let signalError: string | null = null;
+        let signalRows = 0;
+        try {
+          const signals = await syncAccountSignals(connection, target);
+          signalRows = signals.rows;
+          if (signals.failed.length > 0) {
+            signalError = `The campaigns were updated, but these could not be read from Google Ads: ${signals.failed.join(', ')}.`;
+          }
+        } catch (error) {
+          logger.warn(
+            { err: error, organizationId },
+            'Google Ads campaign statuses, conversion actions and recommendations could not be copied',
+          );
+          signalError = `The campaigns were updated, but the campaign statuses, conversion actions and recommendations were not. ${syncErrorMessage(error)}`;
+        }
         await refreshProductMappingsQuietly(repos, organizationId, logger, now);
-        const partialError = dailyError ?? productError;
+        const partialError = dailyError ?? productError ?? keywordError ?? signalError;
         return {
           result: { connection, count, partialError },
-          records: count + dailyRows + productRows,
+          records: count + dailyRows + productRows + keywordRows + signalRows,
           partialError,
         };
       },
@@ -847,6 +1051,13 @@ export function createGoogleAdsSyncService(
      * Null when the keywords cannot be read: keyword changes are then not proposed at all.
      */
     async keywordContext(organizationId: string): Promise<KeywordContext | null> {
+      // AdNest's own copy when the last sync is recent; Google directly otherwise.
+      try {
+        const stored = await storedContext(organizationId);
+        if (stored) return stored;
+      } catch (error) {
+        logger.warn({ err: error }, 'Could not read the stored keywords; asking Google');
+      }
       let target;
       try {
         ({ target } = await sessionFor(organizationId));
@@ -1192,6 +1403,129 @@ export function createGoogleAdsSyncService(
      * there (then it is recorded and nothing is sent, so a retry never creates two). Then a
      * dry run, the real call, and a read-back that must find the ad, paused.
      */
+    /**
+     * Google's own location for each place name, for a campaign about to be proposed. Read
+     * only. Each name gets Google's first suggestion that is enabled; a name with none is
+     * returned in `unknown`. The full names go into the request so the owner sees exactly
+     * which places they approve.
+     */
+    async resolveLocations(
+      organizationId: string,
+      names: string[],
+    ): Promise<{ found: Array<{ resource_name: string; name: string }>; unknown: string[] }> {
+      const { target } = await sessionFor(organizationId);
+      const suggestions = await client.suggestGeoTargets(target, names);
+      const found: Array<{ resource_name: string; name: string }> = [];
+      const unknown: string[] = [];
+      for (const name of names) {
+        const match = suggestions.find(
+          (s) =>
+            (s.searchTerm ?? '').trim().toLowerCase() === name.trim().toLowerCase() &&
+            (s.status === null || s.status === 'ENABLED'),
+        );
+        if (!match) unknown.push(name);
+        else if (!found.some((f) => f.resource_name === match.resourceName)) {
+          found.push({ resource_name: match.resourceName, name: match.canonicalName ?? name });
+        }
+      }
+      return { found, unknown };
+    },
+
+    /**
+     * Creates an approved Search campaign in Google Ads, paused, in one all-or-nothing request:
+     * a campaign with the same name already there is checked (the same ad groups and budget,
+     * paused: recorded, nothing sent; anything else: refused), then the request is dry-run,
+     * sent, and read back (paused, Search, the budget, every ad group, keyword and ad).
+     */
+    async pushCampaignCreate(
+      organizationId: string,
+      request: ApprovalRequest,
+    ): Promise<PushOutcome> {
+      const plan = request.proposed.campaign;
+      if (request.kind !== 'campaign.create' || !plan) {
+        throw conflict('This request does not create a campaign.');
+      }
+      const context = { kind: request.kind, approval: request.id };
+      let stage: 'checking' | 'applying' | 'confirming' = 'checking';
+      const keywordCount = plan.ad_groups.reduce((sum, g) => sum + g.keywords.length, 0);
+
+      try {
+        const { target } = await sessionFor(organizationId);
+        /** The campaign as Google has it: paused Search, the budget, every part counted. */
+        const readBack = async (id: string) => {
+          const [rows, groups, keywords, ads] = (await Promise.all([
+            client.search(target, campaignByIdQuery(id)),
+            client.search(target, campaignAdGroupsQuery(id)),
+            client.search(target, campaignKeywordsQuery(id)),
+            client.search(target, campaignAdsQuery(id)),
+          ])) as [Row[], Row[], Row[], Row[]];
+          const row = rows[0];
+          const groupNames = new Set(
+            groups.map((g) =>
+              String(g.adGroup?.name ?? '')
+                .trim()
+                .toLowerCase(),
+            ),
+          );
+          return {
+            matches:
+              row?.campaign?.status === 'PAUSED' &&
+              row.campaign.advertisingChannelType === 'SEARCH' &&
+              toNumber(row.campaignBudget?.amountMicros) === plan.daily_budget_micros &&
+              groups.length === plan.ad_groups.length &&
+              plan.ad_groups.every((g) => groupNames.has(g.name.trim().toLowerCase())),
+            complete: keywords.length === keywordCount && ads.length === plan.ad_groups.length,
+            state: {
+              status: row?.campaign?.status ?? null,
+              ad_groups: groups.length,
+              keywords: keywords.length,
+              ads: ads.length,
+            },
+          };
+        };
+
+        // Google refuses two campaigns with one name: one already there is either this
+        // request's (an answer lost on the way back) or someone else's.
+        const existing = ((await client.search(target, CAMPAIGN_NAMES_QUERY)) as Row[]).find(
+          (row) =>
+            String(row.campaign?.name ?? '')
+              .trim()
+              .toLowerCase() === plan.name.trim().toLowerCase(),
+        );
+        if (existing) {
+          const id = String(existing.campaign?.id ?? '');
+          if (/^\d{1,20}$/.test(id)) {
+            const found = await readBack(id);
+            if (found.matches && found.complete) {
+              return {
+                already_applied: true,
+                created: `customers/${target.customerId}/campaigns/${id}`,
+                previous_state: found.state,
+                request: null,
+              };
+            }
+          }
+          throw conflict(
+            `A campaign called "${plan.name}" already exists in Google Ads, so nothing was created. Reject this request, rename the plan and propose it again.`,
+          );
+        }
+
+        const operations = campaignCreateOperations(target.customerId, plan);
+        await client.mutateAll(target, operations, { validateOnly: true });
+        stage = 'applying';
+        const results = await client.mutateAll(target, operations);
+        stage = 'confirming';
+        const created = createdCampaignName(results);
+        const id = created?.split('/').at(-1);
+        if (!created || !id) throw notConfirmed(context);
+        const found = await readBack(id);
+        if (!found.matches || !found.complete) throw notConfirmed({ ...context, ...found.state });
+        return { already_applied: false, created, previous_state: null, request: operations };
+      } catch (error) {
+        throw pushFailure(error, stage, context);
+      }
+    },
+
     async pushAdCreate(campaign: Campaign, request: ApprovalRequest): Promise<PushOutcome> {
       const ad = request.proposed.ad;
       if (

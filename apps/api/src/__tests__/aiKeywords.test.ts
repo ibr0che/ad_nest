@@ -124,6 +124,8 @@ const googleFetch = vi.fn<typeof fetch>(async (input, init) => {
           {
             adGroupCriterion: { criterionId: '1' },
             adGroup: { id: '501' },
+            campaign: { id: '11' },
+            segments: { date: '2026-11-23' },
             metrics: {
               impressions: '4000',
               clicks: '200',
@@ -142,8 +144,10 @@ const googleFetch = vi.fn<typeof fetch>(async (input, init) => {
           : query.includes('FROM search_term_view')
             ? [
                 {
-                  searchTermView: { searchTerm: 'shoe repair near me' },
+                  searchTermView: { searchTerm: 'shoe repair near me', status: 'NONE' },
                   campaign: { id: '11' },
+                  adGroup: { id: '501' },
+                  segments: { date: '2026-11-23' },
                   metrics: { clicks: '40', costMicros: '52000000', conversions: 0 },
                 },
               ]
@@ -199,7 +203,9 @@ const decide = (id: string, decision: 'approve' | 'reject', userId = CUSTOMER_A.
 /** The JSON the model was shown on the most recent call. */
 const shown = () => {
   const { user } = generate.mock.calls.at(-1)![0];
-  return JSON.parse(user.slice(user.indexOf('{'), user.lastIndexOf('}') + 1));
+  return JSON.parse(
+    user.slice(user.indexOf('<account_data>') + 14, user.indexOf('</account_data>')),
+  );
 };
 
 beforeEach(async () => {
@@ -248,9 +254,62 @@ beforeEach(async () => {
     .query({ code: 'code-1', state });
   await post(CUSTOMER_A.id, '/org/connections/google_ads/sync');
   synced = [...ctx.campaigns.values()].find((c) => c.source === 'google_ads')!;
+  // These tests cover Google's live answers (the fallback when AdNest has no recent copy);
+  // the stored copy has its own tests below.
+  storedCopy = {
+    adGroups: ctx.keywordStore.adGroups,
+    keywords: ctx.keywordStore.keywords,
+  };
+  ctx.keywordStore.adGroups = [];
+  ctx.keywordStore.keywords = [];
   queries = [];
   ctx.auditEntries.length = 0;
   answerWith();
+});
+
+/** What the sync stored, set aside by beforeEach so most tests read Google live. */
+let storedCopy: {
+  adGroups: typeof ctx.keywordStore.adGroups;
+  keywords: typeof ctx.keywordStore.keywords;
+};
+
+describe('the stored copy of keywords and search terms', () => {
+  beforeEach(() => {
+    ctx.keywordStore.adGroups = storedCopy.adGroups;
+    ctx.keywordStore.keywords = storedCopy.keywords;
+  });
+
+  it('is what the sync copied: keywords, negatives, daily figures and search terms', () => {
+    expect(storedCopy.keywords.map((k) => [k.criterion_id, k.text, k.negative])).toEqual(
+      expect.arrayContaining([
+        ['1', 'running shoes', false],
+        ['2', 'trail shoes', false],
+      ]),
+    );
+    expect(ctx.keywordStore.keywordDays).toEqual([
+      expect.objectContaining({ criterion_id: '1', date: '2026-11-23', clicks: 200 }),
+    ]);
+    expect(ctx.keywordStore.searchTermDays).toEqual([
+      expect.objectContaining({ search_term: 'shoe repair near me', clicks: 40, status: 'none' }),
+    ]);
+  });
+
+  it('is what the AI reads, without asking Google again', async () => {
+    // Google would now answer differently: the AI must still be shown the stored copy.
+    google.keywords = [];
+    await ask();
+    const data = shown();
+    expect(data.keywords.map((k: { text: string }) => k.text)).toEqual([
+      'running shoes',
+      'trail shoes',
+    ]);
+    expect(data.keywords[0]).toMatchObject({ clicks_this_month: 200, spend_this_month: 180 });
+    expect(data.search_terms_last_30_days).toEqual([
+      expect.objectContaining({ term: 'shoe repair near me', clicks: 40, cost: 52 }),
+    ]);
+    expect(queries.some((q) => q.includes('FROM keyword_view'))).toBe(false);
+    expect(queries.some((q) => q.includes('FROM search_term_view'))).toBe(false);
+  });
 });
 
 describe('what the AI is shown about keywords', () => {

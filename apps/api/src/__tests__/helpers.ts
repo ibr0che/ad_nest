@@ -4,6 +4,7 @@ import type {
   AuditLogEntry,
   ApprovalRequest,
   BudgetSettings,
+  BusinessProfile,
   Campaign,
   Connection,
   Product,
@@ -29,6 +30,15 @@ import {
   type StoredLandingPage,
   type NewAiRun,
   type Repositories,
+  type KeywordDataRepository,
+  type StoredCampaignState,
+  type StoredCampaignPlan,
+  type StoredConversionAction,
+  type StoredRecommendation,
+  type KeywordDay,
+  type SearchTermDay,
+  type StoredAdGroup,
+  type StoredKeyword,
 } from '../repositories/types';
 import type { ProductDay, ProductLink } from '../metrics/productMapping';
 import type { AiRunFacts } from '../metrics/aiUsage';
@@ -103,6 +113,7 @@ export function createFakeRepos() {
   const organizations = new Map([ORG_A, ORG_B].map((o) => [o.id, o]));
   const auditEntries: NewAuditLogEntry[] = [];
   const budgets = new Map<string, BudgetSettings>();
+  const businessProfiles = new Map<string, BusinessProfile>();
   const campaigns = new Map<string, Campaign>();
   const approvals = new Map<string, ApprovalRequest>();
   const connections: Connection[] = [];
@@ -154,6 +165,23 @@ export function createFakeRepos() {
     ProductDay & { organization_id: string; synced_at: string }
   >();
   const landingPages: Array<LandingPageRow & { organization_id: string }> = [];
+  /** Campaign plans, newest last. */
+  const campaignPlans: StoredCampaignPlan[] = [];
+  /** What Google says about the account beyond figures, as the sync stores it. */
+  const signalStore = {
+    campaignStates: [] as Array<StoredCampaignState & { organization_id: string }>,
+    conversionActions: [] as Array<
+      StoredConversionAction & { organization_id: string; synced_at: string }
+    >,
+    recommendations: [] as Array<StoredRecommendation & { organization_id: string }>,
+  };
+  /** Copied ad groups, keywords and their daily figures, as the sync stores them. */
+  const keywordStore = {
+    adGroups: [] as Array<StoredAdGroup & { organization_id: string; synced_at: string }>,
+    keywords: [] as Array<StoredKeyword & { organization_id: string; synced_at: string }>,
+    keywordDays: [] as Array<KeywordDay & { organization_id: string; synced_at: string }>,
+    searchTermDays: [] as Array<SearchTermDay & { organization_id: string; synced_at: string }>,
+  };
   const productMappings: Array<ProductLink & { organization_id: string }> = [];
   const landingPageDrafts: Array<StoredLandingPage & { discarded_at: string | null }> = [];
   /** Ad drafts as the database keeps them, with when each was discarded. */
@@ -790,6 +818,191 @@ export function createFakeRepos() {
           .sort((a, b) => a.date.localeCompare(b.date))
           .map(({ organization_id: _org, synced_at: _at, ...row }) => row),
     },
+    campaignPlans: {
+      create: async (plan) => {
+        const stored: StoredCampaignPlan = {
+          ...plan,
+          id: `aaaaaaaa-0000-4000-8000-${String(campaignPlans.length + 1).padStart(12, '0')}`,
+          status: 'draft',
+          created_at: new Date(Date.UTC(2026, 10, 28, 0, campaignPlans.length)).toISOString(),
+          edited_at: null,
+          edited_by: null,
+          approval_request_id: null,
+          google_resource_name: null,
+        };
+        campaignPlans.push(stored);
+        return stored;
+      },
+      findById: async (id) => campaignPlans.find((plan) => plan.id === id) ?? null,
+      listByOrganization: async (organizationId, limit) =>
+        campaignPlans
+          .filter((plan) => plan.organization_id === organizationId && plan.status !== 'discarded')
+          .reverse()
+          .slice(0, limit),
+      discard: async (id) => {
+        const plan = campaignPlans.find((p) => p.id === id);
+        if (!plan || plan.status !== 'draft') return false;
+        plan.status = 'discarded';
+        return true;
+      },
+      setState: async (id, state, from) => {
+        const plan = campaignPlans.find((p) => p.id === id);
+        if (!plan || !from.includes(plan.status)) return null;
+        Object.assign(plan, state);
+        return plan;
+      },
+      saveEdit: async (id, edit) => {
+        const plan = campaignPlans.find((p) => p.id === id);
+        if (!plan || plan.status !== 'draft') return null;
+        const stored = plan as StoredCampaignPlan & { original_plan?: unknown };
+        stored.original_plan ??= edit.originalPlan;
+        plan.plan = edit.plan;
+        plan.checks = edit.checks;
+        plan.edited_at = edit.editedAt;
+        plan.edited_by = edit.editedBy;
+        return plan;
+      },
+    },
+    accountSignals: {
+      replaceCampaignStates: async (organizationId, rows) => {
+        signalStore.campaignStates = [
+          ...signalStore.campaignStates.filter((row) => row.organization_id !== organizationId),
+          ...rows.map((row) => ({ ...row, organization_id: organizationId })),
+        ];
+      },
+      replaceConversionActions: async (organizationId, _connectionId, rows, syncedAt) => {
+        signalStore.conversionActions = [
+          ...signalStore.conversionActions.filter((row) => row.organization_id !== organizationId),
+          ...rows.map((row) => ({ ...row, organization_id: organizationId, synced_at: syncedAt })),
+        ];
+      },
+      replaceRecommendations: async (organizationId, _connectionId, rows) => {
+        signalStore.recommendations = [
+          ...signalStore.recommendations.filter((row) => row.organization_id !== organizationId),
+          ...rows.map((row) => ({ ...row, organization_id: organizationId })),
+        ];
+      },
+      list: async (organizationId) => {
+        const mine = <T extends { organization_id: string }>(rows: T[]) =>
+          rows
+            .filter((row) => row.organization_id === organizationId)
+            .map(({ organization_id: _org, ...row }) => row);
+        const actions = signalStore.conversionActions.filter(
+          (row) => row.organization_id === organizationId,
+        );
+        return {
+          campaignStates: mine(signalStore.campaignStates),
+          conversionActions: actions.map(
+            ({ organization_id: _org, synced_at: _at, ...row }) => row,
+          ),
+          recommendations: mine(signalStore.recommendations),
+          conversionActionsSyncedAt:
+            actions
+              .map((row) => row.synced_at)
+              .sort()
+              .at(-1) ?? null,
+        };
+      },
+    },
+    keywordData: (() => {
+      const strip = <T extends { organization_id: string; synced_at: string }>({
+        organization_id: _org,
+        synced_at: _at,
+        ...row
+      }: T) => row;
+      const replaceDays = <T extends { date: string }>(
+        list: Array<T & { organization_id: string; synced_at: string }>,
+        key: (row: T) => string,
+        organizationId: string,
+        range: { from: string; to: string; keepFrom: string },
+        rows: T[],
+        syncedAt: string,
+      ) => {
+        for (const row of rows) {
+          const at = list.findIndex(
+            (existing) => existing.organization_id === organizationId && key(existing) === key(row),
+          );
+          const stored = { ...row, organization_id: organizationId, synced_at: syncedAt };
+          if (at >= 0) list[at] = stored;
+          else list.push(stored);
+        }
+        for (let i = list.length - 1; i >= 0; i -= 1) {
+          const row = list[i]!;
+          if (row.organization_id !== organizationId) continue;
+          const stale = row.date >= range.from && row.date <= range.to && row.synced_at < syncedAt;
+          if (stale || row.date < range.keepFrom) list.splice(i, 1);
+        }
+      };
+      const repo: KeywordDataRepository = {
+        replaceSnapshot: async (organizationId, { adGroups, keywords }, syncedAt) => {
+          keywordStore.adGroups = [
+            ...keywordStore.adGroups.filter((row) => row.organization_id !== organizationId),
+            ...adGroups.map((row) => ({
+              ...row,
+              organization_id: organizationId,
+              synced_at: syncedAt,
+            })),
+          ];
+          keywordStore.keywords = [
+            ...keywordStore.keywords.filter((row) => row.organization_id !== organizationId),
+            ...keywords.map((row) => ({
+              ...row,
+              organization_id: organizationId,
+              synced_at: syncedAt,
+            })),
+          ];
+        },
+        snapshot: async (organizationId) => {
+          const keywords = keywordStore.keywords.filter(
+            (row) => row.organization_id === organizationId,
+          );
+          return {
+            adGroups: keywordStore.adGroups
+              .filter((row) => row.organization_id === organizationId)
+              .map(strip),
+            keywords: keywords.map(strip),
+            syncedAt:
+              keywords
+                .map((row) => row.synced_at)
+                .sort()
+                .at(-1) ?? null,
+          };
+        },
+        hasKeywordDays: async (organizationId) =>
+          keywordStore.keywordDays.some((row) => row.organization_id === organizationId),
+        replaceKeywordDays: async (organizationId, range, rows, syncedAt) =>
+          replaceDays(
+            keywordStore.keywordDays,
+            (row) =>
+              `${row.campaign_id}|${row.ad_group_external_id}|${row.criterion_id}|${row.date}`,
+            organizationId,
+            range,
+            rows,
+            syncedAt,
+          ),
+        listKeywordDaysSince: async (organizationId, from) =>
+          keywordStore.keywordDays
+            .filter((row) => row.organization_id === organizationId && row.date >= from)
+            .map(strip),
+        hasSearchTermDays: async (organizationId) =>
+          keywordStore.searchTermDays.some((row) => row.organization_id === organizationId),
+        replaceSearchTermDays: async (organizationId, range, rows, syncedAt) =>
+          replaceDays(
+            keywordStore.searchTermDays,
+            (row) =>
+              `${row.campaign_id}|${row.ad_group_external_id}|${row.search_term}|${row.date}`,
+            organizationId,
+            range,
+            rows,
+            syncedAt,
+          ),
+        listSearchTermDaysSince: async (organizationId, from) =>
+          keywordStore.searchTermDays
+            .filter((row) => row.organization_id === organizationId && row.date >= from)
+            .map(strip),
+      };
+      return repo;
+    })(),
     campaignLandingPages: {
       replaceAll: async (organizationId, rows) => {
         for (let i = landingPages.length - 1; i >= 0; i -= 1) {
@@ -961,6 +1174,19 @@ export function createFakeRepos() {
             a.started_at >= staleBefore,
         ),
     },
+    businessProfiles: {
+      findByOrganization: async (organizationId) => businessProfiles.get(organizationId) ?? null,
+      upsert: async (organizationId, profile, updatedBy) => {
+        const saved: BusinessProfile = {
+          organization_id: organizationId,
+          ...profile,
+          updated_by: updatedBy,
+          updated_at: '2026-05-01T00:00:00.000Z',
+        };
+        businessProfiles.set(organizationId, saved);
+        return saved;
+      },
+    },
     budgets: {
       findByOrganization: async (organizationId) => budgets.get(organizationId) ?? null,
       upsert: async (organizationId, settings, updatedBy) => {
@@ -1003,6 +1229,7 @@ export function createFakeRepos() {
     organizations,
     auditEntries,
     budgets,
+    businessProfiles,
     campaigns,
     approvals,
     connections,
@@ -1017,6 +1244,9 @@ export function createFakeRepos() {
     productVariants,
     orders,
     productMetricsDaily,
+    keywordStore,
+    signalStore,
+    campaignPlans,
     landingPages,
     productMappings,
     adDrafts,

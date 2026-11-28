@@ -28,7 +28,7 @@ describe('landing page content (pure)', () => {
     expect('dropped' in checked && checked.dropped).toEqual([
       expect.stringMatching(/^point "The best board ever made": it makes a claim/),
       expect.stringMatching(/^point "Easy to turn": it is a duplicate/),
-      expect.stringMatching(/^section "Now 50% off\.": it has the number 50/),
+      expect.stringMatching(/^section "Now 50% off\.": it makes a claim/),
     ]);
   });
 

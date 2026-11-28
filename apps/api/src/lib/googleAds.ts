@@ -240,6 +240,86 @@ export function createGoogleAdsClient(options: {
     },
 
     /**
+     * Several changes of different kinds in one all-or-nothing request (GoogleAdsService
+     * Mutate; v26 reference checked 2026-11-28: "If false, all operations will be carried out
+     * in one transaction if and only if they are all valid"). Objects created in the request
+     * can be referenced by temporary negative ids. Returns Google's per-operation results.
+     *
+     * The REST address follows the one `search` uses (customers/{id}/googleAds:…); Google's
+     * REST reference page for it does not load, so the first dry run is what confirms it.
+     */
+    async mutateAll(
+      target: GoogleAdsTarget,
+      operations: unknown[],
+      { validateOnly = false }: { validateOnly?: boolean } = {},
+    ): Promise<unknown[]> {
+      const response = await doFetch(
+        `${ADS_BASE_URL}/customers/${target.customerId}/googleAds:mutate`,
+        {
+          method: 'POST',
+          headers: adsHeaders(target),
+          body: JSON.stringify({
+            mutateOperations: operations,
+            partialFailure: false,
+            ...(validateOnly ? { validateOnly: true } : {}),
+          }),
+        },
+      );
+      const body = await readJson(
+        response,
+        validateOnly ? 'Checking a new Google Ads campaign' : 'Creating a Google Ads campaign',
+      );
+      return Array.isArray(body.mutateOperationResponses) ? body.mutateOperationResponses : [];
+    },
+
+    /**
+     * Google's own locations for place names (GeoTargetConstantService
+     * SuggestGeoTargetConstants; request fields locale and location_names.names, checked
+     * 2026-11-28). Read only. The REST address is not shown in Google's REST reference.
+     */
+    async suggestGeoTargets(
+      target: GoogleAdsTarget,
+      names: string[],
+    ): Promise<
+      Array<{
+        searchTerm: string | null;
+        resourceName: string;
+        canonicalName: string | null;
+        status: string | null;
+      }>
+    > {
+      const response = await doFetch(`${ADS_BASE_URL}/geoTargetConstants:suggest`, {
+        method: 'POST',
+        headers: adsHeaders(target),
+        body: JSON.stringify({ locale: 'en', locationNames: { names } }),
+      });
+      const body = await readJson(response, 'Looking up locations in Google Ads');
+      const list = Array.isArray(body.geoTargetConstantSuggestions)
+        ? body.geoTargetConstantSuggestions
+        : [];
+      return list.flatMap((item) => {
+        const suggestion = item as {
+          searchTerm?: unknown;
+          geoTargetConstant?: { resourceName?: unknown; canonicalName?: unknown; status?: unknown };
+        };
+        const constant = suggestion.geoTargetConstant;
+        const resourceName = constant?.resourceName;
+        if (typeof resourceName !== 'string' || !/^geoTargetConstants\/\d+$/.test(resourceName)) {
+          return [];
+        }
+        return [
+          {
+            searchTerm: typeof suggestion.searchTerm === 'string' ? suggestion.searchTerm : null,
+            resourceName,
+            canonicalName:
+              typeof constant?.canonicalName === 'string' ? constant.canonicalName : null,
+            status: typeof constant?.status === 'string' ? constant.status : null,
+          },
+        ];
+      });
+    },
+
+    /**
      * The accounts that can hold campaigns, out of everything the sign-in reaches.
      * A manager account cannot hold campaigns itself, so its client accounts are listed
      * in its place, remembering that they are reached through that manager.

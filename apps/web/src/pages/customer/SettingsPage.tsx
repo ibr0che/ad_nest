@@ -6,6 +6,7 @@ import {
   ProfileCard,
   SessionCard,
 } from '@/components/AccountCards';
+import { BusinessProfileCard } from '@/components/BusinessProfileCard';
 import { Detail } from '@/components/Detail';
 import { PageHeader } from '@/components/PageHeader';
 import { TeamCard } from '@/components/TeamCard';
@@ -59,6 +60,7 @@ export function SettingsPage() {
       <div className="grid max-w-2xl gap-4">
         <ProfileCard />
         <OrganizationCard />
+        {organization ? <BusinessProfileCard /> : null}
         {organization ? <TeamCard /> : null}
         <AppearanceCard />
         <PasswordCard />

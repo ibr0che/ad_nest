@@ -1,9 +1,13 @@
-import type { z } from 'zod';
+import { z } from 'zod';
 import {
   apiErrorSchema,
   adDraftListSchema,
   landingPageListSchema,
   generateLandingPagesResponseSchema,
+  campaignPlanSchema,
+  campaignPlanListSchema,
+  type GenerateCampaignPlanInput,
+  type UpdateCampaignPlanInput,
   discardedLandingPageSchema as discardedSchema,
   type GenerateLandingPagesInput,
   adDraftSchema,
@@ -11,7 +15,10 @@ import {
   type GenerateAdDraftsInput,
   aiUsageSchema,
   attentionSchema,
+  accountAuditSchema,
   businessSummarySchema,
+  businessProfileResponseSchema,
+  type UpdateBusinessProfileInput,
   aiAnswerResponseSchema,
   aiConversationSchema,
   aiSuggestionStatusSchema,
@@ -197,7 +204,14 @@ export function createApiClient(options: {
       listProducts: (page: PageParams) =>
         request('/org/products', listResponseSchema(productListItemSchema), { query: page }),
       getBusiness: () => request('/org/business', businessSummarySchema),
+      getBusinessProfile: () => request('/org/business-profile', businessProfileResponseSchema),
+      updateBusinessProfile: (input: UpdateBusinessProfileInput) =>
+        request('/org/business-profile', businessProfileResponseSchema, {
+          method: 'PUT',
+          body: input,
+        }),
       getAttention: () => request('/org/attention', attentionSchema),
+      getAudit: () => request('/org/audit', accountAuditSchema),
       listAdDrafts: () => request('/org/ad-drafts', adDraftListSchema),
       generateAdDrafts: (input: GenerateAdDraftsInput) =>
         request('/org/ad-drafts/generate', generateAdDraftsResponseSchema, {
@@ -205,6 +219,28 @@ export function createApiClient(options: {
           body: input,
         }),
       listLandingPages: () => request('/org/landing-pages', landingPageListSchema),
+      listCampaignPlans: () =>
+        request('/org/campaign-plans', z.object({ data: campaignPlanListSchema })),
+      generateCampaignPlan: (input: GenerateCampaignPlanInput) =>
+        request('/org/campaign-plans/generate', campaignPlanSchema, {
+          method: 'POST',
+          body: input,
+        }),
+      editCampaignPlan: (id: string, input: UpdateCampaignPlanInput) =>
+        request(`/org/campaign-plans/${encodeURIComponent(id)}`, campaignPlanSchema, {
+          method: 'PUT',
+          body: input,
+        }),
+      proposeCampaignPlan: (id: string) =>
+        request(`/org/campaign-plans/${encodeURIComponent(id)}/propose`, campaignPlanSchema, {
+          method: 'POST',
+        }),
+      discardCampaignPlan: (id: string) =>
+        request(
+          `/org/campaign-plans/${encodeURIComponent(id)}/discard`,
+          z.object({ id: z.string(), status: z.literal('discarded') }),
+          { method: 'POST' },
+        ),
       generateLandingPages: (input: GenerateLandingPagesInput) =>
         request('/org/landing-pages/generate', generateLandingPagesResponseSchema, {
           method: 'POST',

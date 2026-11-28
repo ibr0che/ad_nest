@@ -2,6 +2,9 @@ import type { RequestHandler } from 'express';
 import {
   generateLandingPagesSchema,
   landingPageIdParamsSchema,
+  campaignPlanIdParamsSchema,
+  generateCampaignPlanSchema,
+  updateCampaignPlanSchema,
   adDraftIdParamsSchema,
   adDraftListQuerySchema,
   generateAdDraftsSchema,
@@ -16,6 +19,7 @@ import {
   selectAccountSchema,
   startShopifySchema,
   updateBudgetSettingsSchema,
+  updateBusinessProfileSchema,
   updateMemberSchema,
   updateOrganizationSchema,
   updateProfileSchema,
@@ -26,6 +30,9 @@ import { requireOrganizationId } from '../lib/orgScope';
 import type { AiSuggestionService } from '../services/aiSuggestionService';
 import type { AdDraftService } from '../services/adDraftService';
 import type { LandingPageService } from '../services/landingPageService';
+import type { BusinessProfileService } from '../services/businessProfileService';
+import type { AuditService } from '../services/auditService';
+import type { CampaignPlanService } from '../services/campaignPlanService';
 import type { ApprovalService } from '../services/approvalService';
 import type { AttentionService } from '../services/attentionService';
 import type { BudgetService } from '../services/budgetService';
@@ -52,6 +59,8 @@ type MeController = Record<
   | 'listActivity'
   | 'getBudget'
   | 'updateBudget'
+  | 'getBusinessProfile'
+  | 'updateBusinessProfile'
   | 'listCampaigns'
   | 'getCampaign'
   | 'getCampaignDetails'
@@ -73,13 +82,19 @@ type MeController = Record<
   | 'listProducts'
   | 'getBusiness'
   | 'getAttention'
+  | 'getAudit'
   | 'listAdDrafts'
   | 'generateAdDrafts'
   | 'discardAdDraft'
   | 'proposeAdDraft'
   | 'listLandingPages'
   | 'generateLandingPages'
-  | 'discardLandingPage',
+  | 'discardLandingPage'
+  | 'listCampaignPlans'
+  | 'generateCampaignPlan'
+  | 'discardCampaignPlan'
+  | 'editCampaignPlan'
+  | 'proposeCampaignPlan',
   RequestHandler
 >;
 
@@ -89,6 +104,7 @@ export function createMeController(services: {
   organizations: OrganizationService;
   invites: InviteService;
   budgets: BudgetService;
+  businessProfiles: BusinessProfileService;
   campaigns: CampaignService;
   approvals: ApprovalService;
   aiSuggestions: AiSuggestionService;
@@ -101,8 +117,10 @@ export function createMeController(services: {
   products: ProductService;
   business: BusinessService;
   attention: AttentionService;
+  audit: AuditService;
   adDrafts: AdDraftService;
   landingPages: LandingPageService;
+  campaignPlans: CampaignPlanService;
 }): MeController {
   const shopify = (): ShopifyService => {
     if (!services.shopify) throw conflict('Connecting Shopify is not set up on this server');
@@ -161,6 +179,13 @@ export function createMeController(services: {
     async updateBudget(req, res) {
       const input = updateBudgetSettingsSchema.parse(req.body);
       res.json(await services.budgets.updateBudget(currentUser(req), input));
+    },
+    async getBusinessProfile(req, res) {
+      res.json(await services.businessProfiles.getProfile(currentUser(req)));
+    },
+    async updateBusinessProfile(req, res) {
+      const input = updateBusinessProfileSchema.parse(req.body);
+      res.json(await services.businessProfiles.updateProfile(currentUser(req), input));
     },
     async listCampaigns(req, res) {
       const page = paginationQuerySchema.parse(req.query);
@@ -248,6 +273,9 @@ export function createMeController(services: {
     async getBusiness(req, res) {
       res.json(await services.business.summary(currentUser(req)));
     },
+    async getAudit(req, res) {
+      res.json(await services.audit.audit(currentUser(req)));
+    },
     async getAttention(req, res) {
       res.json(await services.attention.attention(currentUser(req)));
     },
@@ -273,6 +301,26 @@ export function createMeController(services: {
     async discardLandingPage(req, res) {
       const { id } = landingPageIdParamsSchema.parse(req.params);
       res.json(await services.landingPages.discard(currentUser(req), id));
+    },
+    async listCampaignPlans(req, res) {
+      res.json({ data: await services.campaignPlans.list(currentUser(req)) });
+    },
+    async generateCampaignPlan(req, res) {
+      const input = generateCampaignPlanSchema.parse(req.body);
+      res.status(201).json(await services.campaignPlans.generate(currentUser(req), input));
+    },
+    async proposeCampaignPlan(req, res) {
+      const { id } = campaignPlanIdParamsSchema.parse(req.params);
+      res.status(201).json(await services.campaignPlans.propose(currentUser(req), id));
+    },
+    async editCampaignPlan(req, res) {
+      const { id } = campaignPlanIdParamsSchema.parse(req.params);
+      const input = updateCampaignPlanSchema.parse(req.body);
+      res.json(await services.campaignPlans.edit(currentUser(req), id, input));
+    },
+    async discardCampaignPlan(req, res) {
+      const { id } = campaignPlanIdParamsSchema.parse(req.params);
+      res.json(await services.campaignPlans.discard(currentUser(req), id));
     },
     async proposeAdDraft(req, res) {
       const { id } = adDraftIdParamsSchema.parse(req.params);

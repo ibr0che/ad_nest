@@ -52,6 +52,10 @@ let google: {
   forgetChanges: boolean;
   /** The next real change is made, but its answer is lost on the way back. */
   dropAnswer: boolean;
+  /** Rows for the conversion actions and recommendations queries, and how the latter is answered. */
+  conversionActions?: unknown[];
+  recommendations?: unknown[];
+  recommendationsStatus?: number;
 };
 
 const campaignRow = (id: number, name: string, status: string, budgetMicros: number | null) => ({
@@ -136,6 +140,14 @@ const googleFetch = vi.fn<typeof fetch>(async (input, init) => {
     }
     if (query.includes("ad_group_ad.ad.type = 'RESPONSIVE_SEARCH_AD'")) {
       return json(200, [{ results: google.rsas }]);
+    }
+    if (query.includes('FROM conversion_action')) {
+      return json(200, [{ results: google.conversionActions ?? [] }]);
+    }
+    if (query.includes('FROM recommendation')) {
+      return (google.recommendationsStatus ?? 200) === 200
+        ? json(200, [{ results: google.recommendations ?? [] }])
+        : json(google.recommendationsStatus!, { error: { message: 'Not allowed' } });
     }
     if (query.includes('WHERE ad_group.id =')) {
       const group = google.adGroup;
@@ -879,7 +891,10 @@ describe('daily figures and the sync history', () => {
       .map((call) => String(call.body.query ?? ''))
       .filter(
         (query) =>
-          query.includes('segments.date BETWEEN') && !query.includes('shopping_performance_view'),
+          query.includes('segments.date BETWEEN') &&
+          !query.includes('shopping_performance_view') &&
+          !query.includes('keyword_view') &&
+          !query.includes('search_term_view'),
       );
   const stored = () => [...ctx.metricsDaily.values()];
   const searchId = () => googleCampaigns().find((c) => c.name === 'Search')!.id;
@@ -935,8 +950,8 @@ describe('daily figures and the sync history', () => {
         provider: 'google_ads',
         automatic: false,
         status: 'succeeded',
-        // Two campaigns and one day of figures.
-        records: 3,
+        // Two campaigns, one day of figures and the two campaigns' statuses.
+        records: 5,
         error: null,
       }),
     ]);
@@ -950,7 +965,7 @@ describe('daily figures and the sync history', () => {
     expect(googleCampaigns()).toHaveLength(2);
     expect(ctx.syncRuns[0]).toMatchObject({
       status: 'failed',
-      records: 2,
+      records: 4,
       error:
         'The campaigns were updated, but the daily figures were not. Google Ads refused the request: Too many rows',
     });
@@ -1129,8 +1144,8 @@ describe('product evidence and product links', () => {
       ['Search', 'AirFlex Hoodie', 'confirmed', ['shopify_us_111_222']],
       ['Display', 'Blue Mug', 'likely', []],
     ]);
-    // Two campaigns, two product rows and one page.
-    expect(ctx.syncRuns[0]).toMatchObject({ status: 'succeeded', records: 5 });
+    // Two campaigns, two product rows, one page and the two campaigns' statuses.
+    expect(ctx.syncRuns[0]).toMatchObject({ status: 'succeeded', records: 7 });
     const productQuery = calls
       .map((call) => String(call.body.query))
       .find((query) => query.includes('shopping_performance_view'))!;
@@ -1310,5 +1325,55 @@ describe('putting an ad draft live', () => {
     expect((await post(CUSTOMER_A.id, `/org/ad-drafts/${stored.id}/discard`)).status).toBe(409);
     const withoutGroup = await draft({ ad_group_id: null, ad_group_name: null });
     expect((await propose(withoutGroup.id)).body.error.message).toMatch(/no ad group/);
+  });
+});
+
+describe('campaign statuses, conversion actions and recommendations', () => {
+  beforeEach(async () => {
+    await connect(CUSTOMER_A.id);
+    google.conversionActions = [
+      {
+        conversionAction: { id: '7', name: 'Purchase', status: 'ENABLED', category: 'PURCHASE' },
+        metrics: { conversionLastConversionDate: '2026-11-20' },
+      },
+    ];
+    google.recommendations = [
+      {
+        recommendation: {
+          resourceName: `customers/${CLIENT}/recommendations/r1`,
+          type: 'CAMPAIGN_BUDGET',
+          campaigns: [`customers/${CLIENT}/campaigns/11`],
+        },
+      },
+    ];
+  });
+
+  it('copies all three with every sync', async () => {
+    await sync(CUSTOMER_A.id);
+    expect(ctx.signalStore.conversionActions).toEqual([
+      expect.objectContaining({ name: 'Purchase', last_conversion_date: '2026-11-20' }),
+    ]);
+    expect(ctx.signalStore.recommendations).toEqual([
+      expect.objectContaining({
+        type: 'CAMPAIGN_BUDGET',
+        campaign_id: googleCampaigns().find((c) => c.external_id === '11')!.id,
+        recommended_budget_micros: null,
+      }),
+    ]);
+    expect(ctx.signalStore.campaignStates).toHaveLength(2);
+    expect(ctx.syncRuns[0]).toMatchObject({ status: 'succeeded', error: null });
+  });
+
+  it('keeps the rest, and says what is missing, when Google refuses one of them', async () => {
+    google.recommendationsStatus = 403;
+    const res = await sync(CUSTOMER_A.id);
+    expect(res.status).toBe(200);
+    expect(ctx.signalStore.conversionActions).toHaveLength(1);
+    expect(ctx.signalStore.recommendations).toEqual([]);
+    expect(ctx.syncRuns[0]).toMatchObject({
+      status: 'failed',
+      error:
+        "The campaigns were updated, but these could not be read from Google Ads: Google's recommendations (Google Ads refused the request: Not allowed).",
+    });
   });
 });

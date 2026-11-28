@@ -9,7 +9,7 @@
  *
  * AdNest's own, stricter rules (Google's pages do not settle them, so AdNest errs on the
  * safe side): no "!" in headlines and at most one in the whole ad; no unverifiable claims
- * ("#1", "best", "guaranteed", "free shipping"…); no duplicate lines; a display path 2 only
+ * ("#1", "best", "guaranteed", shipping promises, deals and price judgements…); no duplicate lines; a display path 2 only
  * with a path 1; and no number that is not in AdNest's facts, so the model cannot invent a
  * price, a discount or a count.
  *
@@ -41,11 +41,57 @@ const EMOJI = /\p{Extended_Pictographic}/u;
 const REPEATED_PUNCTUATION = /([!?.,:;@#$%&*+=~^_-])\1/;
 /** Seven or more digits, allowing spaces, dots, dashes and brackets between them. */
 const PHONE = /(?:\+?\d[\s().-]*){7,}/;
-const CLAIMS =
-  /(#\s?1\b|\bno\.?\s?1\b|\bnumber one\b|\bbest\b|\bcheapest\b|\blowest price|\bguarantee|\bfree shipping\b|\bfree delivery\b|\baward|\bofficial\b)/i;
+/**
+ * Claims AdNest cannot check against its facts: rankings, guarantees, awards, shipping and
+ * delivery promises, and offers or price judgements. (Seen 2026-11-28: a model wrote "fast US
+ * shipping", "ready to ship" and "great price" for a store that states none of them.)
+ */
+const CLAIMS = new RegExp(
+  [
+    String.raw`#\s?1\b`,
+    String.raw`\bno\.?\s?1\b`,
+    String.raw`\bnumber one\b`,
+    String.raw`\bbest\b`,
+    String.raw`\bcheapest\b`,
+    String.raw`\blowest price`,
+    String.raw`\bguarantee`,
+    String.raw`\baward`,
+    String.raw`\bofficial\b`,
+    String.raw`\btop[- ]rated\b`,
+    String.raw`\btrusted\b`,
+    String.raw`\b(?:top|high)[- ]quality\b`,
+    // Shipping and delivery promises.
+    String.raw`\b(?:free|fast|quick|express|same[- ]day|next[- ]day|overnight|speedy)\s+(?:\w+\s+)?(?:shipping|delivery)\b`,
+    String.raw`\bships?\s+(?:today|fast|free|same[- ]day|next[- ]day|in\b)`,
+    String.raw`\bready to ship\b`,
+    // Offers and price judgements.
+    String.raw`\bdeals?\b`,
+    String.raw`\bsale\b`,
+    String.raw`\bdiscount`,
+    String.raw`\b\d+\s?%\s?off\b`,
+    String.raw`\bgreat (?:price|value|deal)`,
+    String.raw`\bbargain`,
+    String.raw`\bclearance\b`,
+  ].join('|'),
+  'i',
+);
 
-/** What the facts allow: the numbers in them, and words written in capitals there (brands). */
-export type AllowedText = { numbers: ReadonlySet<string>; capitalWords: ReadonlySet<string> };
+/**
+ * Any mention of shipping or delivery. AdNest knows nothing about how a business ships, so
+ * these words are refused unless the business's own facts use them (a delivery business may
+ * say so).
+ */
+const SHIPPING = /\b(?:ship(?:s|ped|ping)?|deliver(?:s|ed|y|ies)?)\b/i;
+
+/**
+ * What the facts allow: the numbers in them, words written in capitals there (brands), and
+ * whether they speak of shipping or delivery.
+ */
+export type AllowedText = {
+  numbers: ReadonlySet<string>;
+  capitalWords: ReadonlySet<string>;
+  mentionsShipping?: boolean;
+};
 
 /** Why a line may not be used, or null when it may. */
 export function lineProblem(
@@ -70,7 +116,16 @@ export function textProblem(
   {
     noExclamation = false,
     noRepeats = false,
-  }: { noExclamation?: boolean; noRepeats?: boolean } = {},
+    facts = true,
+  }: {
+    noExclamation?: boolean;
+    noRepeats?: boolean;
+    /**
+     * False leaves out AdNest's own fact rules (capitals, claims, shipping, repeated words,
+     * numbers not in its facts) and keeps Google's limits and formatting rules.
+     */
+    facts?: boolean;
+  } = {},
 ): string | null {
   if (text.trim() === '') return 'it is empty';
   if (text !== text.trim() || /\s{2,}/.test(text)) return 'it has extra spaces';
@@ -82,13 +137,19 @@ export function textProblem(
       ? 'a headline may not have "!"'
       : 'it may not have "!"';
   }
-  for (const word of text.match(/\b[A-Z]{4,}\b/g) ?? []) {
-    if (!allowed.capitalWords.has(word)) return `it has "${word}" in capitals`;
+  if (facts) {
+    for (const word of text.match(/\b[A-Z]{4,}\b/g) ?? []) {
+      if (!allowed.capitalWords.has(word)) return `it has "${word}" in capitals`;
+    }
   }
   if (PHONE.test(text)) return 'it looks like it has a phone number';
-  if (CLAIMS.test(text))
-    return 'it makes a claim AdNest cannot check (best, #1, guarantee, free shipping…)';
   if (/https?:\/\/|www\./i.test(text)) return 'it has a web address';
+  if (!facts) return null;
+  if (CLAIMS.test(text))
+    return 'it makes a claim AdNest cannot check (best, #1, guarantee, shipping promises, deals…)';
+  if (!allowed.mentionsShipping && SHIPPING.test(text)) {
+    return 'it speaks of shipping or delivery, which AdNest has no facts about';
+  }
   const words = text.toLowerCase().match(/\p{L}{3,}/gu) ?? [];
   if (noRepeats && new Set(words).size < words.length) return 'it repeats a word';
   for (const number of text.match(/\d+(?:[.,]\d+)?/g) ?? []) {
@@ -97,6 +158,23 @@ export function textProblem(
     }
   }
   return null;
+}
+
+/**
+ * A line an owner typed: `error` breaks Google's limits or formatting rules and blocks saving;
+ * `warning` only breaks AdNest's stricter fact rules (the owner knows their own business, so
+ * they decide). At most one of the two is set.
+ */
+export function ownerLineCheck(
+  text: string,
+  kind: 'headline' | 'description',
+  allowed: AllowedText,
+): { error: string | null; warning: string | null } {
+  const limit = kind === 'headline' ? RSA_LIMITS.headlineLength : RSA_LIMITS.descriptionLength;
+  const options = { noExclamation: kind === 'headline', noRepeats: true };
+  const error = textProblem(text, limit, allowed, { ...options, facts: false });
+  if (error) return { error, warning: null };
+  return { error: null, warning: textProblem(text, limit, allowed, options) };
 }
 
 /** Why a display path may not be used, or null when it may. */
@@ -126,7 +204,8 @@ export function allowedFrom(texts: Array<string | null | undefined>): AllowedTex
       found.add(plain.split('.')[0]!);
     }
   }
-  return { numbers: found, capitalWords };
+  const mentionsShipping = texts.some((text) => (text ? SHIPPING.test(text) : false));
+  return { numbers: found, capitalWords, mentionsShipping };
 }
 
 export type CheckedAd = {

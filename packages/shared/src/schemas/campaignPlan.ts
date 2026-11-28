@@ -1,0 +1,185 @@
+import { z } from 'zod';
+import { businessGoalSchema } from './businessProfile';
+import { timestampSchema, uuidSchema } from './common';
+
+/*
+ * A proposed Google Ads campaign, built by AdNest for an owner to review. Only Search
+ * campaigns for now: Shopping and Performance Max are structured differently (product data,
+ * asset groups) and get their own plan shapes when they are built.
+ *
+ * Code decides the money, bidding, targeting and checks; the AI writes the words (names,
+ * keywords, ads, summary), and code checks every one of those too. A plan is never sent to
+ * Google Ads.
+ */
+
+export const PLAN_BIDDING_STRATEGIES = [
+  'maximize_clicks',
+  'maximize_conversions',
+  'target_cpa',
+] as const;
+export type PlanBiddingStrategy = (typeof PLAN_BIDDING_STRATEGIES)[number];
+
+export const planKeywordSchema = z.object({
+  text: z.string(),
+  match_type: z.enum(['exact', 'phrase']),
+});
+export type PlanKeyword = z.infer<typeof planKeywordSchema>;
+
+export const planAdSchema = z.object({
+  headlines: z.array(z.string()),
+  descriptions: z.array(z.string()),
+  path1: z.string().nullable(),
+  path2: z.string().nullable(),
+});
+
+export const planAdGroupSchema = z.object({
+  name: z.string(),
+  /** What searches this group is for, in a few words. */
+  theme: z.string(),
+  keywords: z.array(planKeywordSchema),
+  negative_keywords: z.array(planKeywordSchema),
+  /** Null when the ad written for it did not pass the checks. */
+  ad: planAdSchema.nullable(),
+});
+export type PlanAdGroup = z.infer<typeof planAdGroupSchema>;
+
+export const searchCampaignPlanSchema = z.object({
+  campaign_type: z.literal('search'),
+  name: z.string(),
+  goal: businessGoalSchema.nullable(),
+  currency: z.string(),
+  /** Decided by code from the owner's monthly budget; null when it is not known. */
+  daily_budget_micros: z.number().int().nullable(),
+  budget_why: z.string(),
+  bidding: z.object({
+    strategy: z.enum(PLAN_BIDDING_STRATEGIES),
+    target_cpa_micros: z.number().int().nullable(),
+    why: z.string(),
+  }),
+  locations: z.array(z.string()),
+  languages: z.array(z.string()),
+  networks: z.object({
+    google_search: z.literal(true),
+    search_partners: z.boolean(),
+    display: z.boolean(),
+  }),
+  /** Where the ads lead; null when AdNest knows no page for it yet. */
+  final_url: z.string().nullable(),
+  ad_groups: z.array(planAdGroupSchema),
+  /** Negative keywords for the whole campaign. */
+  negative_keywords: z.array(planKeywordSchema),
+  /** The AI's plain-English explanation of the plan. */
+  summary: z.string(),
+});
+export type SearchCampaignPlan = z.infer<typeof searchCampaignPlanSchema>;
+
+export const planChecksSchema = z.object({
+  /** What must be true before this campaign could be created, each marked done or not. */
+  launch_requirements: z.array(z.object({ what: z.string(), done: z.boolean(), why: z.string() })),
+  /** Business answers that would change the plan, from the business profile. */
+  missing_information: z.array(z.object({ field: z.string(), why: z.string() })),
+  /** What the plan assumes because it is not known. */
+  assumptions: z.array(z.string()),
+  warnings: z.array(z.string()),
+  /** What code removed from the AI's answer, and why. */
+  dropped: z.array(z.string()),
+  /** Worked out by code from the data behind the plan, never the AI's own confidence. */
+  confidence: z.enum(['low', 'medium', 'high']),
+  confidence_reasons: z.array(z.string()),
+  risk_level: z.enum(['low', 'medium', 'high']),
+  risk_reasons: z.array(z.string()),
+});
+export type PlanChecks = z.infer<typeof planChecksSchema>;
+
+/** draft → proposed (waiting for approval) → created (in Google Ads, paused); or discarded. */
+export const CAMPAIGN_PLAN_STATUSES = ['draft', 'proposed', 'created', 'discarded'] as const;
+
+export const campaignPlanSchema = z.object({
+  id: uuidSchema,
+  status: z.enum(CAMPAIGN_PLAN_STATUSES),
+  /** What the owner asked for. */
+  brief: z.string(),
+  product_id: uuidSchema.nullable(),
+  plan: searchCampaignPlanSchema,
+  checks: planChecksSchema,
+  model: z.string(),
+  created_by: uuidSchema.nullable(),
+  created_at: timestampSchema,
+  /** When an owner last changed the plan; null while it is as AdNest wrote it. */
+  edited_at: timestampSchema.nullable(),
+  edited_by: uuidSchema.nullable(),
+  /** The request to create it, while one is waiting or once it was approved. */
+  approval_request_id: uuidSchema.nullable(),
+  /** The campaign in Google Ads once created: customers/{c}/campaigns/{id}. */
+  google_resource_name: z.string().nullable(),
+});
+export type CampaignPlan = z.infer<typeof campaignPlanSchema>;
+export const campaignPlanListSchema = z.array(campaignPlanSchema);
+
+export const CAMPAIGN_PLAN_BRIEF_MAX = 1000;
+
+/** POST /org/campaign-plans/generate. Owners only. */
+export const generateCampaignPlanSchema = z
+  .object({
+    brief: z
+      .string()
+      .trim()
+      .min(5, 'Say in a few words what the campaign is for')
+      .max(CAMPAIGN_PLAN_BRIEF_MAX, `Keep it under ${CAMPAIGN_PLAN_BRIEF_MAX} characters`),
+    product_id: uuidSchema.nullable().optional(),
+  })
+  .strict();
+export type GenerateCampaignPlanInput = z.infer<typeof generateCampaignPlanSchema>;
+
+export const campaignPlanIdParamsSchema = z.object({ id: uuidSchema });
+
+/** Ad groups an edited plan may have. */
+export const PLAN_MAX_AD_GROUPS = 5;
+
+/**
+ * PUT /org/campaign-plans/:id. Owners only. The parts of a plan an owner may change; the type,
+ * networks, language and currency stay as AdNest set them. Every word is checked again in the
+ * API: Google's rules block saving, AdNest's stricter fact rules come back as warnings.
+ */
+export const updateCampaignPlanSchema = z
+  .object({
+    name: z.string().trim().min(1, 'Give the campaign a name').max(120),
+    daily_budget_micros: z
+      .number()
+      .int()
+      .positive('Enter a budget greater than zero')
+      .multipleOf(10_000, 'Use whole cents')
+      .max(100_000_000 * 1_000_000)
+      .nullable(),
+    bidding: z.object({
+      strategy: z.enum(PLAN_BIDDING_STRATEGIES),
+      target_cpa_micros: z
+        .number()
+        .int()
+        .positive()
+        .multipleOf(10_000, 'Use whole cents')
+        .nullable(),
+    }),
+    locations: z.array(z.string().trim().min(1).max(100)).max(20),
+    final_url: z
+      .string()
+      .trim()
+      .max(2048)
+      .regex(/^https?:\/\/\S+$/, 'The page must start with https://')
+      .nullable(),
+    ad_groups: z
+      .array(
+        z.object({
+          name: z.string().trim().min(1, 'Every ad group needs a name').max(100),
+          theme: z.string().trim().max(200),
+          keywords: z.array(planKeywordSchema).max(20),
+          negative_keywords: z.array(planKeywordSchema).max(30),
+          ad: planAdSchema.nullable(),
+        }),
+      )
+      .min(1, 'A plan needs at least one ad group')
+      .max(PLAN_MAX_AD_GROUPS),
+    negative_keywords: z.array(planKeywordSchema).max(30),
+  })
+  .strict();
+export type UpdateCampaignPlanInput = z.infer<typeof updateCampaignPlanSchema>;

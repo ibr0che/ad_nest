@@ -55,7 +55,9 @@ const modelRejects = (...numbers: number[]) => {
 };
 const shown = () => {
   const { user } = generate.mock.calls.at(-1)![0];
-  return JSON.parse(user.slice(user.indexOf('{'), user.lastIndexOf('}') + 1));
+  return JSON.parse(
+    user.slice(user.indexOf('<account_data>') + 14, user.indexOf('</account_data>')),
+  );
 };
 
 async function propose(userId: string, campaign: Campaign, dailyBudget: number) {

@@ -1,0 +1,658 @@
+import type { Logger } from 'pino';
+import type {
+  BusinessSummary,
+  CampaignPlan,
+  GenerateCampaignPlanInput,
+  SearchCampaignPlan,
+  UpdateCampaignPlanInput,
+  ApprovalCampaignCreate,
+  ApprovalRequest,
+} from '@adnest/shared';
+import {
+  CAMPAIGN_PLAN_SYSTEM_PROMPT,
+  buildCampaignPlanRequest,
+  modelCampaignPlanSchema,
+} from '../ai/campaignPlanPrompt';
+import {
+  KNOWLEDGE,
+  MAX_ENTRIES_PER_REQUEST,
+  selectKnowledge,
+  type KnowledgeSignal,
+} from '../knowledge';
+import { AiError, type AiClient } from '../lib/ai';
+import { badRequest, conflict, notFound } from '../lib/errors';
+import { checkApproval } from '../policy/changePolicy';
+import { requireOrganizationId, requireOrgOwner } from '../lib/orgScope';
+import { conversionTracking } from '../metrics/accountSignals';
+import { formatAmount } from '../metrics/attention';
+import { checkPlanEdit } from '../planning/editPlan';
+import { checkModelPlan, decideBidding, decideBudget, planChecks } from '../planning/searchPlan';
+import type { Repositories, StoredCampaignPlan } from '../repositories/types';
+import type { AuthUser } from '../types/auth';
+import { emptyProfile, missingAnswers, storeFigures } from './businessProfileService';
+
+/** The `purpose` of these runs in `ai_runs`. */
+export const CAMPAIGN_PLAN_PURPOSE = 'campaign_plan';
+const MAX_LISTED = 20;
+const DAY_MS = 24 * 60 * 60 * 1000;
+const isoDate = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+/** How much of a product's description the model is shown. */
+const DESCRIPTION_CHARS = 800;
+/** Best sellers shown to the model when no product is chosen. */
+const BEST_SELLERS = 10;
+/** Product titles shown to the model when no product is chosen. */
+const MAX_CATALOG_TITLES = 40;
+
+export type CampaignPlanDeps = {
+  ai: AiClient | null;
+  business?: (organizationId: string) => Promise<BusinessSummary>;
+  logger: Pick<Logger, 'warn' | 'error'>;
+  now?: () => number;
+  /**
+   * Google's own locations for place names (read only); absent on a server without Google
+   * Ads, where plans cannot be proposed for creation.
+   */
+  resolveLocations?: (
+    organizationId: string,
+    names: string[],
+  ) => Promise<{ found: Array<{ resource_name: string; name: string }>; unknown: string[] }>;
+};
+
+/** English (Google's language id 1000; the v26 codes and formats page, read 2026-11-28). */
+const ENGLISH = { resource_name: 'languageConstants/1000', name: 'English' };
+
+const toPlan = ({ organization_id: _org, ...plan }: StoredCampaignPlan): CampaignPlan => plan;
+
+/**
+ * Campaign plans: a proposed Search campaign for an owner to review. Code gathers the facts and
+ * decides the money, bidding and targeting; the AI writes the words; code checks every part.
+ * Plans are only stored; nothing is sent to Google Ads.
+ */
+export function createCampaignPlanService(
+  repos: Pick<
+    Repositories,
+    | 'campaignPlans'
+    | 'campaigns'
+    | 'connections'
+    | 'products'
+    | 'productVariants'
+    | 'campaignLandingPages'
+    | 'metricsDaily'
+    | 'accountSignals'
+    | 'businessProfiles'
+    | 'aiRuns'
+    | 'auditLog'
+    | 'approvals'
+  >,
+  { ai, business, logger, now = Date.now, resolveLocations }: CampaignPlanDeps,
+) {
+  async function record(run: Parameters<typeof repos.aiRuns.insert>[0]) {
+    try {
+      await repos.aiRuns.insert(run);
+    } catch (error) {
+      logger.error({ err: error }, 'Could not record the AI run');
+    }
+  }
+
+  /**
+   * What a plan is built and checked against, from AdNest's synced copies: the business
+   * profile, connections, Google Ads campaigns and pages, the store summary, conversion
+   * tracking and the last 30 days' conversions and cost.
+   */
+  async function accountFacts(organizationId: string) {
+    const nowMs = now();
+    const [profileRow, connections, campaignsPage, signals, daily, pages] = await Promise.all([
+      repos.businessProfiles.findByOrganization(organizationId),
+      repos.connections.listByOrganization(organizationId),
+      repos.campaigns.listByOrganization(organizationId, { limit: 100, offset: 0 }),
+      repos.accountSignals.list(organizationId),
+      repos.metricsDaily.listSince(organizationId, isoDate(nowMs - 30 * DAY_MS)),
+      repos.campaignLandingPages.listByOrganization(organizationId),
+    ]);
+    const profile = profileRow ?? emptyProfile(organizationId);
+    const campaigns = campaignsPage.data.filter(
+      (c) => c.source === 'google_ads' && c.status !== 'removed',
+    );
+    const googleAds = connections.find(
+      (c) => c.provider === 'google_ads' && c.status === 'connected',
+    );
+    let summary: BusinessSummary | null = null;
+    if (business) {
+      try {
+        summary = await business(organizationId);
+      } catch (error) {
+        logger.warn({ err: error }, 'Could not read the business summary for a campaign plan');
+      }
+    }
+    const tracking = signals.conversionActionsSyncedAt
+      ? conversionTracking(signals.conversionActions, isoDate(nowMs)).status
+      : null;
+    const ids = new Set(campaigns.map((c) => c.id));
+    const recent = daily.filter((d) => ids.has(d.campaign_id));
+    return {
+      profile,
+      connections,
+      campaigns,
+      pages,
+      summary,
+      missing: missingAnswers(profile, storeFigures(summary)),
+      googleAds,
+      tracking,
+      conversions30d: Math.round(recent.reduce((s, d) => s + d.conversions, 0) * 100) / 100,
+      cost30d: recent.reduce((s, d) => s + d.cost_micros, 0),
+    };
+  }
+
+  return {
+    /** The caller's organization's plans that are not discarded, newest first. Any member. */
+    async list(user: AuthUser): Promise<CampaignPlan[]> {
+      const organizationId = requireOrganizationId(user);
+      return (await repos.campaignPlans.listByOrganization(organizationId, MAX_LISTED)).map(toPlan);
+    },
+
+    /**
+     * Owners only. Proposes creating a draft plan in Google Ads, paused: a request waiting for
+     * an owner's approval like any change, carrying a copy of the campaign with its places
+     * resolved to Google's own locations. Nothing is sent to Google here except that read.
+     */
+    async propose(actor: AuthUser, id: string): Promise<CampaignPlan> {
+      const organizationId = requireOrgOwner(actor);
+      const found = await repos.campaignPlans.findById(id);
+      if (!found || found.organization_id !== organizationId) throw notFound('Plan not found');
+      if (found.status !== 'draft') {
+        throw conflict(
+          found.status === 'proposed'
+            ? 'This plan is already waiting for approval'
+            : `This plan is already ${found.status}`,
+        );
+      }
+      if (!resolveLocations) throw conflict('Google Ads is not set up on this server');
+      const facts = await accountFacts(organizationId);
+      if (!facts.googleAds) throw conflict('Connect Google Ads before creating a campaign.');
+      const { plan } = found;
+      const daily = plan.daily_budget_micros;
+      const finalUrl = plan.final_url;
+      if (daily === null) throw conflict('Set a daily budget first: press Edit plan.');
+      if (plan.locations.length === 0) {
+        throw conflict('Say where to show the ads first: press Edit plan.');
+      }
+      if (!finalUrl) throw conflict('Set the page the ads lead to first: press Edit plan.');
+      const withoutAd = plan.ad_groups.filter((g) => g.ad === null).map((g) => g.name);
+      if (withoutAd.length > 0) {
+        throw conflict(`Write an ad for ${withoutAd.join(', ')} first: press Edit plan.`);
+      }
+
+      const places = await resolveLocations(organizationId, plan.locations);
+      if (places.unknown.length > 0) {
+        throw conflict(
+          `Google Ads does not recognise ${places.unknown.map((p) => `"${p}"`).join(', ')}. Edit the plan's locations, e.g. "San Diego, California" or "United States".`,
+        );
+      }
+      const campaign: ApprovalCampaignCreate = {
+        plan_id: found.id,
+        name: plan.name,
+        currency: plan.currency,
+        daily_budget_micros: daily,
+        bidding: {
+          strategy: plan.bidding.strategy,
+          target_cpa_micros: plan.bidding.target_cpa_micros,
+        },
+        geo_targets: places.found,
+        language: ENGLISH,
+        final_url: finalUrl,
+        ad_groups: plan.ad_groups.map((g) => ({
+          name: g.name,
+          keywords: g.keywords,
+          negative_keywords: g.negative_keywords,
+          ad: g.ad!,
+        })),
+        negative_keywords: plan.negative_keywords,
+        eu_political_advertising: 'does_not_contain',
+      };
+      const problem = checkApproval({
+        kind: 'campaign.create',
+        proposed: { campaign },
+      } as ApprovalRequest);
+      if (problem) throw conflict(`This plan cannot be proposed: ${problem}.`);
+
+      const keywordCount = campaign.ad_groups.reduce((sum, g) => sum + g.keywords.length, 0);
+      const request = await repos.approvals.create({
+        organization_id: organizationId,
+        campaign_id: null,
+        campaign_name: plan.name,
+        kind: 'campaign.create',
+        proposed: { campaign },
+        // There is no campaign yet: these say "nothing before".
+        previous: { daily_budget_micros: null, status: 'paused', currency: plan.currency },
+        note: null,
+        source: 'person',
+        reason: `Creates a Search campaign in Google Ads, paused, so it spends nothing until it is launched: ${campaign.ad_groups.length} ad group${campaign.ad_groups.length === 1 ? '' : 's'}, ${keywordCount} keywords, ${formatAmount(daily, plan.currency)} a day, in ${places.found.map((p) => p.name).join('; ')}. Approving also declares to Google that the campaign contains no political advertising aimed at the EU.`,
+        evidence: null,
+        requested_by: actor.id,
+      });
+      const moved = await repos.campaignPlans.setState(
+        id,
+        { status: 'proposed', approval_request_id: request.id },
+        ['draft'],
+      );
+      if (!moved) throw conflict('This plan changed while it was being proposed. Look again.');
+      await repos.auditLog.insert({
+        organization_id: organizationId,
+        actor_id: actor.id,
+        action: 'approval.requested',
+        target_type: 'approval',
+        target_id: request.id,
+        metadata: { kind: request.kind, campaign: plan.name, campaign_plan_id: id },
+      });
+      return toPlan(moved);
+    },
+
+    /** Owners only. Discards a draft plan. */
+    async discard(actor: AuthUser, id: string): Promise<{ id: string; status: 'discarded' }> {
+      const organizationId = requireOrgOwner(actor);
+      const found = await repos.campaignPlans.findById(id);
+      if (!found || found.organization_id !== organizationId) throw notFound('Plan not found');
+      if (!(await repos.campaignPlans.discard(id, new Date(now()).toISOString()))) {
+        throw conflict('This plan was already discarded');
+      }
+      await repos.auditLog.insert({
+        organization_id: organizationId,
+        actor_id: actor.id,
+        action: 'campaign_plan.discarded',
+        target_type: 'campaign_plan',
+        target_id: id,
+        metadata: { name: found.plan.name },
+      });
+      return { id, status: 'discarded' };
+    },
+
+    /**
+     * Owners only. Saves an owner's changes to a draft plan after the same checks: Google's
+     * limits, keyword rules and what the account's evidence allows for bidding refuse the
+     * change; AdNest's stricter fact rules on ad text are kept as warnings on the plan. The
+     * plan as AdNest wrote it is kept on the first edit, for comparison later.
+     */
+    async edit(actor: AuthUser, id: string, input: UpdateCampaignPlanInput): Promise<CampaignPlan> {
+      const organizationId = requireOrgOwner(actor);
+      const found = await repos.campaignPlans.findById(id);
+      if (!found || found.organization_id !== organizationId) throw notFound('Plan not found');
+      if (found.status !== 'draft') throw conflict('Only a draft plan can be changed');
+
+      const facts = await accountFacts(organizationId);
+      const { profile } = facts;
+      const product = found.product_id
+        ? await repos.products.findDetails(organizationId, found.product_id)
+        : null;
+      const checked = checkPlanEdit(input, {
+        tracking: facts.tracking,
+        conversions30d: facts.conversions30d,
+        facts: [
+          found.brief,
+          profile.offering,
+          profile.industry,
+          profile.target_customer,
+          profile.conversion_definition,
+          ...profile.locations_served,
+          product?.title,
+          product?.description,
+        ],
+      });
+      if (!checked.ok) throw badRequest(checked.errors.slice(0, 8).join(' '));
+
+      // Why the money and bidding are what they are, now that the owner may have chosen.
+      const decidedBudget = decideBudget(profile, facts.campaigns);
+      const currency = found.plan.currency;
+      const daily = checked.changes.daily_budget_micros;
+      let budgetWhy = found.plan.budget_why;
+      const warnings = [...checked.warnings];
+      if (daily !== found.plan.daily_budget_micros) {
+        budgetWhy =
+          daily === null
+            ? 'No daily budget set yet.'
+            : `Set by you: ${formatAmount(daily, currency)} a day.`;
+        const monthly = profile.monthly_ad_budget_micros;
+        if (daily !== null && monthly !== null) {
+          const room = decidedBudget.daily_budget_micros ?? 0;
+          if (daily > room) {
+            warnings.push(
+              `The daily budget of ${formatAmount(daily, currency)} is more than the ${formatAmount(room, currency)} a day left of your ${formatAmount(monthly, currency)} monthly budget after your other campaigns.`,
+            );
+          }
+        }
+      }
+      const advised = decideBidding({
+        tracking: facts.tracking,
+        conversions30d: facts.conversions30d,
+        cost30dMicros: facts.cost30d,
+        currency,
+      });
+      const chosen = checked.changes.bidding;
+      const biddingWhy =
+        chosen.strategy === found.plan.bidding.strategy &&
+        chosen.target_cpa_micros === found.plan.bidding.target_cpa_micros
+          ? found.plan.bidding.why
+          : chosen.strategy === advised.strategy
+            ? advised.why
+            : `Chosen by you. AdNest's advice was different: ${advised.why}`;
+
+      const plan: SearchCampaignPlan = {
+        ...found.plan,
+        ...checked.changes,
+        budget_why: budgetWhy,
+        bidding: { ...chosen, why: biddingWhy },
+      };
+      const sameUrl = plan.final_url === found.plan.final_url;
+      const checks = planChecks({
+        googleAdsConnected: Boolean(facts.googleAds),
+        tracking: facts.tracking,
+        conversions30d: facts.conversions30d,
+        locations: plan.locations,
+        budget: { daily_budget_micros: plan.daily_budget_micros, currency, why: budgetWhy },
+        monthlyBudgetMicros: profile.monthly_ad_budget_micros,
+        finalUrl: plan.final_url,
+        finalUrlBuilt:
+          sameUrl &&
+          found.checks.launch_requirements.some((r) => r.why.includes('built by AdNest')),
+        adGroups: plan.ad_groups,
+        missing: facts.missing,
+        dropped: found.checks.dropped,
+        assumptions: found.checks.assumptions,
+      });
+      checks.warnings = [...checks.warnings, ...warnings];
+
+      const editedAt = new Date(now()).toISOString();
+      const saved = await repos.campaignPlans.saveEdit(id, {
+        plan,
+        checks,
+        // The plan as AdNest wrote it; the repository keeps only the first one.
+        originalPlan: found.plan,
+        editedAt,
+        editedBy: actor.id,
+      });
+      if (!saved) throw conflict('Only a draft plan can be changed');
+      await repos.auditLog.insert({
+        organization_id: organizationId,
+        actor_id: actor.id,
+        action: 'campaign_plan.edited',
+        target_type: 'campaign_plan',
+        target_id: id,
+        metadata: {
+          name: plan.name,
+          ad_groups: plan.ad_groups.length,
+          keywords: plan.ad_groups.reduce((sum, g) => sum + g.keywords.length, 0),
+          warnings: warnings.length,
+        },
+      });
+      return toPlan(saved);
+    },
+
+    /** Owners only. Builds one Search campaign plan from the owner's brief. */
+    async generate(actor: AuthUser, input: GenerateCampaignPlanInput): Promise<CampaignPlan> {
+      const organizationId = requireOrgOwner(actor);
+      if (!ai) throw conflict('The AI is not set up on this server');
+
+      // ------------------------------------------------------------ facts, from AdNest's copies
+      const {
+        profile,
+        connections,
+        campaigns,
+        pages,
+        summary,
+        missing,
+        googleAds,
+        tracking,
+        conversions30d,
+        cost30d,
+      } = await accountFacts(organizationId);
+      const catalogTitles = input.product_id
+        ? []
+        : (await repos.products.listCatalog(organizationId, 'shopify').catch(() => []))
+            .map((p) => p.title)
+            .slice(0, MAX_CATALOG_TITLES);
+
+      let product: {
+        id: string;
+        title: string;
+        description: string | null;
+        price: string | null;
+        url: string | null;
+        urlBuilt: boolean;
+      } | null = null;
+      if (input.product_id) {
+        const details = await repos.products.findDetails(organizationId, input.product_id);
+        if (!details) throw notFound('Product not found');
+        const variants = await repos.productVariants.listByProducts(organizationId, [details.id]);
+        const lowest = variants
+          .filter((v) => v.price_micros !== null && v.currency)
+          .sort((a, b) => a.price_micros! - b.price_micros!)[0];
+        let url = details.online_store_url;
+        let urlBuilt = false;
+        if (!url) {
+          const shop = connections.find((c) => c.provider === 'shopify')?.external_account_id;
+          if (shop && /^[a-z0-9][a-z0-9-]*\.myshopify\.com$/.test(shop) && details.handle) {
+            url = `https://${shop}/products/${encodeURIComponent(details.handle)}`;
+            urlBuilt = true;
+          }
+        }
+        product = {
+          id: details.id,
+          title: details.title,
+          description: details.description?.slice(0, DESCRIPTION_CHARS) ?? null,
+          price: lowest ? formatAmount(lowest.price_micros!, lowest.currency!) : null,
+          url,
+          urlBuilt,
+        };
+      }
+
+      // ------------------------------------------------------------ decided by code
+      const budget = decideBudget(profile, campaigns);
+      const bidding = decideBidding({
+        tracking,
+        conversions30d,
+        cost30dMicros: cost30d,
+        currency: budget.currency,
+      });
+      // Where the ads lead: the product's page, the owner's website, or a page the account's
+      // ads already use. Never a page the AI makes up.
+      const usedPages = new Map<string, number>();
+      for (const page of pages) usedPages.set(page.url, (usedPages.get(page.url) ?? 0) + 1);
+      const mostUsed = [...usedPages].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
+      // The store's own home page, built from its address, comes before a page some ad
+      // happens to use (seen 2026-11-28: a test ad's page was not the business's site).
+      const shop = connections.find((c) => c.provider === 'shopify')?.external_account_id;
+      const storeHome =
+        shop && /^[a-z0-9][a-z0-9-]*\.myshopify\.com$/.test(shop) ? `https://${shop}` : null;
+      const finalUrl = product?.url ?? profile.website ?? storeHome ?? mostUsed;
+      const finalUrlBuilt =
+        (finalUrl === product?.url && Boolean(product?.urlBuilt)) ||
+        (finalUrl === storeHome && finalUrl !== null);
+      const locations = profile.locations_served;
+      const assumptions = ['Ads in English, the language the plan is written in.'];
+
+      const decided = {
+        daily_budget:
+          budget.daily_budget_micros === null ? null : budget.daily_budget_micros / 1_000_000,
+        currency: budget.currency,
+        budget_reason: budget.why,
+        bid_strategy: bidding.strategy,
+        target_cost_per_conversion:
+          bidding.target_cpa_micros === null ? null : bidding.target_cpa_micros / 1_000_000,
+        bidding_reason: bidding.why,
+        locations,
+        networks: 'Google Search only (no search partners, no Display Network)',
+        landing_page: finalUrl,
+      };
+      const data = {
+        decided_by_adnest: decided,
+        business: {
+          type: profile.business_type,
+          industry: profile.industry,
+          what_they_sell: profile.offering,
+          target_customer: profile.target_customer,
+          main_goal: profile.primary_goal,
+          what_counts_as_a_result: profile.conversion_definition,
+          seasonality: profile.seasonality,
+        },
+        product: product
+          ? { title: product.title, description: product.description, price: product.price }
+          : null,
+        store_best_sellers: product
+          ? []
+          : (summary?.products ?? []).slice(0, BEST_SELLERS).map((p) => p.title),
+        // What the store really sells, so the plan never invents a product line.
+        store_products: product ? [] : catalogTitles,
+        existing_campaigns: campaigns.map((c) => c.name),
+        conversion_tracking: tracking,
+      };
+      const signalsForKnowledge = new Set<KnowledgeSignal>(['always']);
+      if (tracking !== 'recording') signalsForKnowledge.add('no_conversions');
+      if (summary?.has_store) signalsForKnowledge.add('store');
+      // How AdNest builds a new Search campaign always comes first; the rest by relevance.
+      const pinned = KNOWLEDGE.filter(
+        (entry) => entry.id === 'strategy.campaigns.new_search_campaign',
+      );
+      const knowledge = [
+        ...pinned,
+        ...selectKnowledge({
+          request: `${input.brief} keywords negative ads bidding`,
+          signals: signalsForKnowledge,
+        }).filter((entry) => !pinned.includes(entry)),
+      ].slice(0, MAX_ENTRIES_PER_REQUEST);
+
+      // ------------------------------------------------------------ the words, from the AI
+      const base = {
+        organization_id: organizationId,
+        requested_by: actor.id,
+        purpose: CAMPAIGN_PLAN_PURPOSE,
+        request: input.brief,
+        summary: null,
+      };
+      const started = Date.now();
+      let result;
+      try {
+        result = await ai.generate({
+          system: CAMPAIGN_PLAN_SYSTEM_PROMPT,
+          user: buildCampaignPlanRequest({ brief: input.brief, data, knowledge }),
+          schema: modelCampaignPlanSchema,
+        });
+      } catch (error) {
+        if (!(error instanceof AiError)) throw error;
+        logger.warn({ failure: error.failure }, `Campaign plan failed: ${error.message}`);
+        await record({
+          ...base,
+          model: ai.model,
+          status: 'failed',
+          input_tokens: 0,
+          output_tokens: 0,
+          proposals_created: 0,
+          proposals_skipped: 0,
+          skipped: [],
+          error: error.failure,
+          duration_ms: Date.now() - started,
+        });
+        throw conflict('The AI could not write a plan just now. Try again in a minute.');
+      }
+      const durationMs = Date.now() - started;
+      const parsed = modelCampaignPlanSchema.parse(result.output);
+
+      // ------------------------------------------------------------ checked by code
+      const checked = checkModelPlan(parsed, [
+        input.brief,
+        profile.offering,
+        profile.industry,
+        profile.target_customer,
+        profile.conversion_definition,
+        ...profile.locations_served,
+        product?.title,
+        product?.description,
+        product?.price,
+      ]);
+      const modelAssumptions = parsed.assumptions
+        .map((a) => a.replace(/\s+/g, ' ').trim().slice(0, 300))
+        .filter(Boolean)
+        .slice(0, 8);
+      const plan: SearchCampaignPlan = {
+        campaign_type: 'search',
+        name: checked.name,
+        goal: profile.primary_goal,
+        currency: budget.currency,
+        daily_budget_micros: budget.daily_budget_micros,
+        budget_why: budget.why,
+        bidding: {
+          strategy: bidding.strategy,
+          target_cpa_micros: bidding.target_cpa_micros,
+          why: bidding.why,
+        },
+        locations,
+        languages: ['English'],
+        networks: { google_search: true, search_partners: false, display: false },
+        final_url: finalUrl,
+        ad_groups: checked.adGroups,
+        negative_keywords: checked.negatives,
+        summary: parsed.summary.replace(/\s+/g, ' ').trim().slice(0, 2000),
+      };
+      const checks = planChecks({
+        googleAdsConnected: Boolean(googleAds),
+        tracking,
+        conversions30d,
+        locations,
+        budget,
+        monthlyBudgetMicros: profile.monthly_ad_budget_micros,
+        finalUrl,
+        finalUrlBuilt,
+        adGroups: checked.adGroups,
+        missing,
+        dropped: checked.dropped,
+        assumptions: [...assumptions, ...modelAssumptions],
+      });
+      if (checked.adGroups.length === 0) {
+        await record({
+          ...base,
+          model: result.model,
+          status: 'failed',
+          ...result.usage,
+          proposals_created: 0,
+          proposals_skipped: checked.dropped.length,
+          skipped: checked.dropped.slice(0, 20).map((why) => ({ campaign_name: null, why })),
+          error: 'no_ad_groups',
+          duration_ms: durationMs,
+        });
+        throw conflict(
+          'None of the ad groups the AI wrote passed AdNest’s checks. Try again, or describe the campaign in more detail.',
+        );
+      }
+
+      const stored = await repos.campaignPlans.create({
+        organization_id: organizationId,
+        brief: input.brief,
+        product_id: product?.id ?? null,
+        plan,
+        checks,
+        model: result.model,
+        created_by: actor.id,
+      });
+      await record({
+        ...base,
+        model: result.model,
+        status: 'succeeded',
+        ...result.usage,
+        proposals_created: 1,
+        proposals_skipped: checked.dropped.length,
+        skipped: checked.dropped.slice(0, 20).map((why) => ({ campaign_name: null, why })),
+        error: null,
+        duration_ms: durationMs,
+      });
+      await repos.auditLog.insert({
+        organization_id: organizationId,
+        actor_id: actor.id,
+        action: 'campaign_plan.generated',
+        target_type: 'campaign_plan',
+        target_id: stored.id,
+        metadata: { name: plan.name, ad_groups: plan.ad_groups.length },
+      });
+      return toPlan(stored);
+    },
+  };
+}
+
+export type CampaignPlanService = ReturnType<typeof createCampaignPlanService>;

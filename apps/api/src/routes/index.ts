@@ -12,6 +12,9 @@ import { createAttentionService } from '../services/attentionService';
 import { createAdDraftService } from '../services/adDraftService';
 import { createLandingPageService } from '../services/landingPageService';
 import { createBudgetService } from '../services/budgetService';
+import { createBusinessProfileService } from '../services/businessProfileService';
+import { createAuditService } from '../services/auditService';
+import { createCampaignPlanService } from '../services/campaignPlanService';
 import { createBusinessService } from '../services/businessService';
 import { createCampaignService } from '../services/campaignService';
 import { createConnectionService } from '../services/connectionService';
@@ -56,17 +59,26 @@ export function createV1Router({
   const invites = createInviteService(repos, { webOrigin });
   const campaigns = createCampaignService(repos);
   const business = createBusinessService(repos);
+  const audit = createAuditService(repos, { business: business.summaryFor });
+  const businessProfiles = createBusinessProfileService(repos, {
+    summaryFor: business.summaryFor,
+  });
   const approvals = createApprovalService(
     repos,
     googleAdsSync ? { google_ads: googleAdsSync.pushCampaignChange } : {},
     googleAdsSync ? { google_ads: googleAdsSync.pushKeywordChange } : {},
-    { logger, adPushers: googleAdsSync ? { google_ads: googleAdsSync.pushAdCreate } : {} },
+    {
+      logger,
+      adPushers: googleAdsSync ? { google_ads: googleAdsSync.pushAdCreate } : {},
+      createCampaign: googleAdsSync?.pushCampaignCreate,
+    },
   );
   const me = createMeController({
     me: createMeService(repos),
     organizations: createOrganizationService(repos),
     invites,
     budgets: createBudgetService(repos),
+    businessProfiles,
     campaigns,
     approvals,
     aiSuggestions: createAiSuggestionService(repos, {
@@ -78,6 +90,8 @@ export function createV1Router({
         approvals.decideApproval(actor, approvalId, { decision: 'reject' }),
       // Sales, costs, stock and ad spend, worked out by code for the owner's organization.
       business: business.summaryFor,
+      // AdNest's own audit, the same the Overview shows.
+      audit: audit.auditFor,
     }),
     googleAdsSync,
     connections: createConnectionService(
@@ -92,6 +106,13 @@ export function createV1Router({
     products: createProductService(repos),
     business,
     attention: createAttentionService(repos, { business: business.summaryFor }),
+    audit,
+    campaignPlans: createCampaignPlanService(repos, {
+      ai: ai.ai,
+      business: business.summaryFor,
+      logger,
+      resolveLocations: googleAdsSync?.resolveLocations,
+    }),
     landingPages: createLandingPageService(repos, {
       ai: ai.ai,
       business: business.summaryFor,
@@ -152,6 +173,8 @@ export function createV1Router({
   router.get('/org/activity', me.listActivity);
   router.get('/org/budget', me.getBudget);
   router.put('/org/budget', me.updateBudget);
+  router.get('/org/business-profile', me.getBusinessProfile);
+  router.put('/org/business-profile', me.updateBusinessProfile);
   router.get('/org/campaigns', me.listCampaigns);
   router.get('/org/campaigns/:id', me.getCampaign);
   router.get('/org/campaigns/:id/details', me.getCampaignDetails);
@@ -173,6 +196,7 @@ export function createV1Router({
   router.get('/org/products', me.listProducts);
   router.get('/org/business', me.getBusiness);
   router.get('/org/attention', me.getAttention);
+  router.get('/org/audit', me.getAudit);
   router.get('/org/ad-drafts', me.listAdDrafts);
   router.post('/org/ad-drafts/generate', me.generateAdDrafts);
   router.post('/org/ad-drafts/:id/discard', me.discardAdDraft);
@@ -180,6 +204,11 @@ export function createV1Router({
   router.get('/org/landing-pages', me.listLandingPages);
   router.post('/org/landing-pages/generate', me.generateLandingPages);
   router.post('/org/landing-pages/:id/discard', me.discardLandingPage);
+  router.get('/org/campaign-plans', me.listCampaignPlans);
+  router.post('/org/campaign-plans/generate', me.generateCampaignPlan);
+  router.post('/org/campaign-plans/:id/discard', me.discardCampaignPlan);
+  router.put('/org/campaign-plans/:id', me.editCampaignPlan);
+  router.post('/org/campaign-plans/:id/propose', me.proposeCampaignPlan);
 
   const adminRouter = Router();
   adminRouter.use(requireRole('admin'));

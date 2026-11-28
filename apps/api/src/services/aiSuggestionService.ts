@@ -1,6 +1,7 @@
 import type { Logger } from 'pino';
 import type { z } from 'zod';
 import type {
+  AccountAudit,
   AiAnswerResponse,
   AiConversation,
   AiSkippedSuggestion,
@@ -27,12 +28,14 @@ import {
   modelAnswerSchema,
   modelSuggestionsSchema,
   type ModelProposal,
+  type PromptContext,
 } from '../ai/suggestionPrompt';
 import { AiError, type AiClient, type AiFailure } from '../lib/ai';
 import { conflict, rateLimited } from '../lib/errors';
 import { requireOrgOwner, requireOrganizationId } from '../lib/orgScope';
 import type { NewAiRun, Repositories } from '../repositories/types';
 import type { AuthUser } from '../types/auth';
+import { emptyProfile, missingAnswers, storeFigures } from './businessProfileService';
 
 /** `ai` is null when the server has no model configured: the status says so, reviews refuse. */
 export type AiSuggestionDeps = {
@@ -54,6 +57,11 @@ export type AiSuggestionDeps = {
    * synced copies. Absent, or failing: the model is shown campaigns and products only.
    */
   business?: (organizationId: string) => Promise<BusinessSummary>;
+  /**
+   * The account audit (the same one the Overview shows), from AdNest's synced copies.
+   * Absent, or failing: the model works from the account data alone.
+   */
+  audit?: (organizationId: string) => Promise<AccountAudit>;
 };
 
 /** The most rows read per list; also the API's own page limit. */
@@ -169,7 +177,14 @@ function numberWaiting(
 export function createAiSuggestionService(
   repos: Pick<
     Repositories,
-    'campaigns' | 'products' | 'approvals' | 'auditLog' | 'aiRuns' | 'metricsDaily'
+    | 'campaigns'
+    | 'products'
+    | 'approvals'
+    | 'auditLog'
+    | 'aiRuns'
+    | 'metricsDaily'
+    | 'businessProfiles'
+    | 'accountSignals'
   >,
   {
     ai,
@@ -178,6 +193,7 @@ export function createAiSuggestionService(
     keywords: loadKeywords,
     rejectApproval,
     business: loadBusiness,
+    audit: loadAudit,
   }: AiSuggestionDeps,
 ) {
   /** A failed record must never hide the real outcome from the caller. */
@@ -248,6 +264,37 @@ export function createAiSuggestionService(
       }
     }
 
+    // What the owner told AdNest about the business, and what is still unknown.
+    let profile: PromptContext['profile'] = null;
+    try {
+      const saved =
+        (await repos.businessProfiles.findByOrganization(organizationId)) ??
+        emptyProfile(organizationId);
+      profile = { profile: saved, missing: missingAnswers(saved, storeFigures(business)) };
+    } catch (error) {
+      logger.warn({ err: error }, 'Could not read the business profile for the AI');
+    }
+
+    // What Google says about the account beyond figures, from the last sync's copy.
+    let signals: PromptContext['signals'] = null;
+    if (campaigns.some((campaign) => campaign.source === 'google_ads')) {
+      try {
+        signals = await repos.accountSignals.list(organizationId);
+      } catch (error) {
+        logger.warn({ err: error }, 'Could not read the Google Ads account checks for the AI');
+      }
+    }
+
+    // AdNest's own audit of the account: the same findings the Overview shows.
+    let audit: AccountAudit | null = null;
+    if (loadAudit && campaigns.some((campaign) => campaign.source === 'google_ads')) {
+      try {
+        audit = await loadAudit(organizationId);
+      } catch (error) {
+        logger.warn({ err: error }, 'Could not work out the account audit for the AI');
+      }
+    }
+
     // Only a typed request can name waiting changes by number; a review never rejects.
     const waiting = request === null ? undefined : numberWaiting(pendingPage.data, listed);
 
@@ -263,6 +310,9 @@ export function createAiSuggestionService(
       decided: decidedPage.data,
       periods,
       business,
+      profile,
+      signals,
+      audit,
       today,
     };
     /** `read` trusts the answer only once our own schema accepts it; otherwise it says why not. */

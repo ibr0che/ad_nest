@@ -39,7 +39,9 @@ const get = async (userId: string, path: string) =>
 /** The JSON the model was shown on the most recent call. */
 const shownData = () => {
   const { user } = generate.mock.calls.at(-1)![0];
-  return JSON.parse(user.slice(user.indexOf('{'), user.lastIndexOf('}') + 1));
+  return JSON.parse(
+    user.slice(user.indexOf('<account_data>') + 14, user.indexOf('</account_data>')),
+  );
 };
 
 const post = async (userId: string, path: string, body: unknown = {}) =>

@@ -1,4 +1,5 @@
 import {
+  ClipboardListIcon,
   LayoutTemplateIcon,
   LightbulbIcon,
   MegaphoneIcon,
@@ -15,6 +16,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useCampaigns, useProducts } from '@/hooks/queries';
 import { formatMoney } from '@/lib/money';
 import { AdIdeasPanel } from './AdIdeasPanel';
+import { CampaignPlansPanel } from './CampaignPlansPanel';
 import { CampaignsPanel } from './CampaignsPage';
 import { LandingPagesPanel } from './LandingPagesPanel';
 import { ProductsPanel } from './ProductsPage';
@@ -39,7 +41,10 @@ function Count({ value }: { value: number | undefined }) {
 export function AdsAndProductsPage() {
   const [params, setParams] = useSearchParams();
   const asked = params.get('view');
-  const view = asked === 'products' || asked === 'ideas' || asked === 'pages' ? asked : 'campaigns';
+  const view =
+    asked === 'products' || asked === 'ideas' || asked === 'pages' || asked === 'plans'
+      ? asked
+      : 'campaigns';
   // The same requests the two panels make first, so each is fetched once.
   const campaigns = useCampaigns({ limit: 100, offset: 0 });
   const products = useProducts({ limit: PAGE_SIZE, offset: 0 });
@@ -116,6 +121,10 @@ export function AdsAndProductsPage() {
             <LayoutTemplateIcon aria-hidden />
             Landing pages
           </TabsTrigger>
+          <TabsTrigger value="plans" className="gap-2 rounded-full px-4 py-1.5">
+            <ClipboardListIcon aria-hidden />
+            Campaign plans
+          </TabsTrigger>
         </TabsList>
         <TabsContent value="campaigns" className="text-base">
           <CampaignsPanel />
@@ -128,6 +137,9 @@ export function AdsAndProductsPage() {
         </TabsContent>
         <TabsContent value="pages" className="text-base">
           <LandingPagesPanel />
+        </TabsContent>
+        <TabsContent value="plans" className="text-base">
+          <CampaignPlansPanel />
         </TabsContent>
       </Tabs>
     </>

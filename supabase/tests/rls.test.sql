@@ -97,6 +97,46 @@ insert into public.landing_page_drafts
          'https://shop.example/products/x', 'test-model'
     from public.products;
 
+insert into public.google_ad_groups (campaign_id, organization_id, external_id, name, synced_at)
+  select id, organization_id, '501', 'Group ' || name, now() from public.campaigns;
+
+insert into public.google_keywords
+  (campaign_id, organization_id, ad_group_external_id, criterion_id, text, match_type, negative,
+   status, synced_at)
+  select id, organization_id, '501', '1', 'kw ' || name, 'phrase', false, 'enabled', now()
+    from public.campaigns;
+
+insert into public.keyword_metrics_daily
+  (campaign_id, organization_id, ad_group_external_id, criterion_id, date, clicks, synced_at)
+  select id, organization_id, '501', '1', current_date, 3, now() from public.campaigns;
+
+insert into public.search_term_metrics_daily
+  (campaign_id, organization_id, ad_group_external_id, search_term, date, clicks, synced_at)
+  select id, organization_id, '501', 'term ' || name, current_date, 2, now()
+    from public.campaigns;
+
+insert into public.google_campaign_states (campaign_id, organization_id, primary_status, synced_at)
+  select id, organization_id, 'ELIGIBLE', now() from public.campaigns;
+
+insert into public.google_conversion_actions
+  (connection_id, organization_id, external_id, name, status, synced_at)
+  select id, organization_id, '7', 'Purchase ' || provider || ' ' || organization_id, 'ENABLED', now()
+    from public.connections where provider = 'google_ads';
+
+insert into public.google_recommendations
+  (connection_id, organization_id, resource_name, type, synced_at)
+  select id, organization_id, 'customers/1/recommendations/' || left(organization_id::text, 8),
+         'CAMPAIGN_BUDGET', now()
+    from public.connections where provider = 'google_ads';
+
+insert into public.campaign_plans (organization_id, brief, plan, checks, model) values
+  ('11111111-1111-4111-8111-111111111111', 'Plan A', '{}', '{}', 'test-model'),
+  ('22222222-2222-4222-8222-222222222222', 'Plan B', '{}', '{}', 'test-model');
+
+insert into public.business_profiles (organization_id, business_type, offering) values
+  ('11111111-1111-4111-8111-111111111111', 'local_service', 'Roofs A'),
+  ('22222222-2222-4222-8222-222222222222', 'online_store', 'Shoes B');
+
 insert into public.ad_drafts
   (organization_id, campaign_id, concept, headlines, descriptions, final_url, model)
   select organization_id, id, 'benefit_first', array['a ' || name, 'b', 'c'], array['d', 'e'],
@@ -702,6 +742,88 @@ select results_eq(
 );
 
 select results_eq(
+  $$ select text from public.google_keywords $$,
+  $$ values ('kw Campaign A') $$,
+  'customer A sees only their own organization''s keywords'
+);
+
+select results_eq(
+  $$ select name from public.google_ad_groups $$,
+  $$ values ('Group Campaign A') $$,
+  'customer A sees only their own organization''s ad groups'
+);
+
+select results_eq(
+  $$ select search_term from public.search_term_metrics_daily $$,
+  $$ values ('term Campaign A') $$,
+  'customer A sees only their own organization''s search terms'
+);
+
+select results_eq(
+  $$ select count(*)::int from public.keyword_metrics_daily $$,
+  $$ values (1) $$,
+  'customer A sees only their own organization''s keyword figures'
+);
+
+select throws_ok(
+  $$ delete from public.search_term_metrics_daily $$,
+  '42501',
+  null,
+  'customers cannot change search terms directly'
+);
+
+select results_eq(
+  $$ select count(*)::int from public.google_campaign_states $$,
+  $$ values (1) $$,
+  'customer A sees only their own organization''s campaign statuses'
+);
+
+select results_eq(
+  $$ select organization_id from public.google_conversion_actions $$,
+  $$ values ('11111111-1111-4111-8111-111111111111'::uuid) $$,
+  'customer A sees only their own organization''s conversion actions'
+);
+
+select results_eq(
+  $$ select resource_name from public.google_recommendations $$,
+  $$ values ('customers/1/recommendations/11111111') $$,
+  'customer A sees only their own organization''s recommendations'
+);
+
+select throws_ok(
+  $$ delete from public.google_recommendations $$,
+  '42501',
+  null,
+  'customers cannot change recommendations directly'
+);
+
+select results_eq(
+  $$ select brief from public.campaign_plans $$,
+  $$ values ('Plan A') $$,
+  'customer A sees only their own organization''s campaign plans'
+);
+
+select throws_ok(
+  $$ update public.campaign_plans set brief = 'forged' $$,
+  '42501',
+  null,
+  'customers cannot change campaign plans directly'
+);
+
+select results_eq(
+  $$ select offering from public.business_profiles $$,
+  $$ values ('Roofs A') $$,
+  'customer A sees only their own organization''s business profile'
+);
+
+select throws_ok(
+  $$ update public.business_profiles set offering = 'forged' $$,
+  '42501',
+  null,
+  'customers cannot change the business profile directly'
+);
+
+select results_eq(
   $$ select headlines[1] from public.ad_drafts $$,
   $$ values ('a Campaign A') $$,
   'customer A sees only their own organization''s ad drafts'
@@ -1051,6 +1173,34 @@ select throws_ok(
   '42501',
   null,
   'anonymous visitors cannot read product links'
+);
+
+select throws_ok(
+  $$ select 1 from public.business_profiles $$,
+  '42501',
+  null,
+  'anonymous visitors cannot read business profiles'
+);
+
+select throws_ok(
+  $$ select 1 from public.google_keywords $$,
+  '42501',
+  null,
+  'anonymous visitors cannot read keywords'
+);
+
+select throws_ok(
+  $$ select 1 from public.search_term_metrics_daily $$,
+  '42501',
+  null,
+  'anonymous visitors cannot read search terms'
+);
+
+select throws_ok(
+  $$ select 1 from public.google_conversion_actions $$,
+  '42501',
+  null,
+  'anonymous visitors cannot read conversion actions'
 );
 
 reset role;

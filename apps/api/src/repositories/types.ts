@@ -7,7 +7,12 @@ import type {
   ApprovalRequest,
   AuditLogEntry,
   BudgetSettings,
+  BusinessProfile,
   Campaign,
+  CampaignPlan,
+  PlanChecks,
+  SearchCampaignPlan,
+  KeywordMatchType,
   ChangeAttempt,
   CampaignStatus,
   Connection,
@@ -20,6 +25,7 @@ import type {
   Product,
   SyncRun,
   UpdateBudgetSettingsInput,
+  UpdateBusinessProfileInput,
 } from '@adnest/shared';
 import type { OrderFacts, VariantFacts } from '../metrics/business';
 import type { CatalogProduct, ProductDay, ProductLink } from '../metrics/productMapping';
@@ -331,6 +337,17 @@ export interface OrderRepository {
   ): Promise<OrderFacts[]>;
 }
 
+export interface BusinessProfileRepository {
+  /** Null until an owner saves the profile for the first time. */
+  findByOrganization(organizationId: string): Promise<BusinessProfile | null>;
+  /** Creates or replaces the organization's profile. */
+  upsert(
+    organizationId: string,
+    profile: UpdateBusinessProfileInput,
+    updatedBy: string,
+  ): Promise<BusinessProfile>;
+}
+
 export interface BudgetRepository {
   /** Null until the organization saves budget settings for the first time. */
   findByOrganization(organizationId: string): Promise<BudgetSettings | null>;
@@ -485,6 +502,190 @@ export interface ProductMetricsDailyRepository {
   listSince(organizationId: string, from: string): Promise<ProductDay[]>;
 }
 
+/** An ad group as copied from Google Ads. */
+export type StoredAdGroup = { campaign_id: string; external_id: string; name: string };
+
+/**
+ * A keyword in an ad group, or a negative keyword on an ad group or a campaign (then
+ * `ad_group_external_id` is ''). Copied from Google Ads by the sync.
+ */
+export type StoredKeyword = {
+  campaign_id: string;
+  ad_group_external_id: string;
+  criterion_id: string;
+  text: string;
+  match_type: KeywordMatchType;
+  negative: boolean;
+  status: 'enabled' | 'paused';
+  cpc_bid_micros: number | null;
+  manual_bidding: boolean;
+};
+
+type DayFigures = {
+  date: string;
+  impressions: number;
+  clicks: number;
+  cost_micros: number;
+  conversions: number;
+  conversion_value_micros: number;
+};
+
+/** One keyword's figures on one day. */
+export type KeywordDay = DayFigures & {
+  campaign_id: string;
+  ad_group_external_id: string;
+  criterion_id: string;
+};
+
+export type SearchTermStatus = 'added' | 'excluded' | 'added_excluded' | 'none';
+
+/** One search's figures in one ad group on one day. The term is text people typed. */
+export type SearchTermDay = DayFigures & {
+  campaign_id: string;
+  ad_group_external_id: string;
+  search_term: string;
+  status: SearchTermStatus;
+};
+
+export interface KeywordDataRepository {
+  /** Makes the organization's stored ad groups and keywords exactly these. */
+  replaceSnapshot(
+    organizationId: string,
+    snapshot: { adGroups: StoredAdGroup[]; keywords: StoredKeyword[] },
+    syncedAt: string,
+  ): Promise<void>;
+  /** The stored ad groups and keywords, and when they were copied (null: never). */
+  snapshot(organizationId: string): Promise<{
+    adGroups: StoredAdGroup[];
+    keywords: StoredKeyword[];
+    syncedAt: string | null;
+  }>;
+  hasKeywordDays(organizationId: string): Promise<boolean>;
+  /**
+   * Makes the stored days from `from` to `to` exactly `rows`, and removes days before
+   * `keepFrom`. Safe to repeat.
+   */
+  replaceKeywordDays(
+    organizationId: string,
+    range: { from: string; to: string; keepFrom: string },
+    rows: KeywordDay[],
+    syncedAt: string,
+  ): Promise<void>;
+  listKeywordDaysSince(organizationId: string, from: string): Promise<KeywordDay[]>;
+  hasSearchTermDays(organizationId: string): Promise<boolean>;
+  /** As `replaceKeywordDays`, for search terms. */
+  replaceSearchTermDays(
+    organizationId: string,
+    range: { from: string; to: string; keepFrom: string },
+    rows: SearchTermDay[],
+    syncedAt: string,
+  ): Promise<void>;
+  listSearchTermDaysSince(organizationId: string, from: string): Promise<SearchTermDay[]>;
+}
+
+/** A campaign's type, bidding strategy and serving status as Google Ads reports them. */
+export type StoredCampaignState = {
+  campaign_id: string;
+  channel_type: string | null;
+  bidding_strategy_type: string | null;
+  primary_status: string | null;
+  primary_status_reasons: string[];
+};
+
+/** A conversion action: something the account counts as a result. */
+export type StoredConversionAction = {
+  external_id: string;
+  name: string;
+  status: string;
+  type: string | null;
+  category: string | null;
+  primary_for_goal: boolean;
+  include_in_conversions: boolean;
+  last_conversion_date: string | null;
+  last_tag_seen_date: string | null;
+};
+
+/** One of Google's open recommendations. Budgets only for budget recommendations. */
+export type StoredRecommendation = {
+  resource_name: string;
+  type: string;
+  campaign_id: string | null;
+  current_budget_micros: number | null;
+  recommended_budget_micros: number | null;
+};
+
+export interface AccountSignalRepository {
+  /** Each replaces the organization's stored rows of that kind with `rows`. */
+  replaceCampaignStates(
+    organizationId: string,
+    rows: StoredCampaignState[],
+    syncedAt: string,
+  ): Promise<void>;
+  replaceConversionActions(
+    organizationId: string,
+    connectionId: string,
+    rows: StoredConversionAction[],
+    syncedAt: string,
+  ): Promise<void>;
+  replaceRecommendations(
+    organizationId: string,
+    connectionId: string,
+    rows: StoredRecommendation[],
+    syncedAt: string,
+  ): Promise<void>;
+  /** Everything stored, and when the conversion actions were last copied (null: never). */
+  list(organizationId: string): Promise<{
+    campaignStates: StoredCampaignState[];
+    conversionActions: StoredConversionAction[];
+    recommendations: StoredRecommendation[];
+    conversionActionsSyncedAt: string | null;
+  }>;
+}
+
+/** A campaign plan as stored; `organization_id` stays in the API. */
+export type StoredCampaignPlan = CampaignPlan & { organization_id: string };
+export type NewCampaignPlan = Pick<
+  StoredCampaignPlan,
+  'organization_id' | 'brief' | 'product_id' | 'plan' | 'checks' | 'model' | 'created_by'
+>;
+
+export interface CampaignPlanRepository {
+  create(plan: NewCampaignPlan): Promise<StoredCampaignPlan>;
+  findById(id: string): Promise<StoredCampaignPlan | null>;
+  /** The organization's plans that are not discarded (drafts, proposed, created), newest first. */
+  listByOrganization(organizationId: string, limit: number): Promise<StoredCampaignPlan[]>;
+  /** Marks a draft discarded; false when it was not a draft. */
+  discard(id: string, at: string): Promise<boolean>;
+  /**
+   * Saves an owner's changes to a draft. `originalPlan` is the plan as AdNest wrote it, kept
+   * on the first edit only (later edits leave the stored original alone). Null when the plan
+   * is no longer a draft.
+   */
+  /**
+   * Moves a plan to `state` if its status is one of `from`; null otherwise (it changed in
+   * the meantime).
+   */
+  setState(
+    id: string,
+    state: {
+      status: CampaignPlan['status'];
+      approval_request_id?: string | null;
+      google_resource_name?: string | null;
+    },
+    from: Array<CampaignPlan['status']>,
+  ): Promise<StoredCampaignPlan | null>;
+  saveEdit(
+    id: string,
+    edit: {
+      plan: SearchCampaignPlan;
+      checks: PlanChecks;
+      originalPlan: SearchCampaignPlan;
+      editedAt: string;
+      editedBy: string;
+    },
+  ): Promise<StoredCampaignPlan | null>;
+}
+
 export type LandingPageRow = { campaign_id: string; url: string };
 
 export interface CampaignLandingPageRepository {
@@ -623,6 +824,7 @@ export type Repositories = {
   organizations: OrganizationRepository;
   auditLog: AuditLogRepository;
   budgets: BudgetRepository;
+  businessProfiles: BusinessProfileRepository;
   campaigns: CampaignRepository;
   approvals: ApprovalRepository;
   connections: ConnectionRepository;
@@ -635,6 +837,9 @@ export type Repositories = {
   productVariants: ProductVariantRepository;
   orders: OrderRepository;
   productMetricsDaily: ProductMetricsDailyRepository;
+  keywordData: KeywordDataRepository;
+  accountSignals: AccountSignalRepository;
+  campaignPlans: CampaignPlanRepository;
   campaignLandingPages: CampaignLandingPageRepository;
   productMappings: ProductMappingRepository;
   adDrafts: AdDraftRepository;

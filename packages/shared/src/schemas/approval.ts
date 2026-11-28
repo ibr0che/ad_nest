@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { amountMicrosSchema, currencyCodeSchema } from './budget';
 import { campaignStatusSchema } from './campaign';
+import { PLAN_BIDDING_STRATEGIES, planKeywordSchema } from './campaignPlan';
 import { paginationQuerySchema, timestampSchema, uuidSchema } from './common';
 
 export const APPROVAL_STATUSES = ['pending', 'approved', 'rejected'] as const;
@@ -10,6 +11,7 @@ export type ApprovalStatus = z.infer<typeof approvalStatusSchema>;
 export const APPROVAL_KINDS = [
   'campaign.set_daily_budget',
   'campaign.set_status',
+  'campaign.create',
   'keyword.set_status',
   'keyword.set_bid',
   'keyword.add',
@@ -75,6 +77,45 @@ export const approvalAdSchema = z.object({
 });
 export type ApprovalAd = z.infer<typeof approvalAdSchema>;
 
+/**
+ * The Search campaign a 'campaign.create' request creates, paused: a copy of the campaign
+ * plan with its locations already resolved to Google's own location ids, so what an owner
+ * approves is exactly what is sent. Approving it also makes the stated EU political
+ * advertising declaration to Google on the owner's behalf.
+ */
+export const approvalCampaignCreateSchema = z.object({
+  plan_id: z.string(),
+  name: z.string(),
+  currency: z.string(),
+  daily_budget_micros: z.number().int(),
+  bidding: z.object({
+    strategy: z.enum(PLAN_BIDDING_STRATEGIES),
+    target_cpa_micros: z.number().int().nullable(),
+  }),
+  /** Google's location ids (geoTargetConstants/…) with their full names. */
+  geo_targets: z.array(z.object({ resource_name: z.string(), name: z.string() })),
+  /** Google's language id (languageConstants/…) and its name. */
+  language: z.object({ resource_name: z.string(), name: z.string() }),
+  final_url: z.string(),
+  ad_groups: z.array(
+    z.object({
+      name: z.string(),
+      keywords: z.array(planKeywordSchema),
+      negative_keywords: z.array(planKeywordSchema),
+      ad: z.object({
+        headlines: z.array(z.string()),
+        descriptions: z.array(z.string()),
+        path1: z.string().nullable(),
+        path2: z.string().nullable(),
+      }),
+    }),
+  ),
+  negative_keywords: z.array(planKeywordSchema),
+  /** Declared to Google with the campaign: it contains no political advertising for the EU. */
+  eu_political_advertising: z.literal('does_not_contain'),
+});
+export type ApprovalCampaignCreate = z.infer<typeof approvalCampaignCreateSchema>;
+
 /** The statuses a change may ask for. Removing a campaign is not something to propose. */
 const proposableStatusSchema = z.enum(['enabled', 'paused']);
 
@@ -100,6 +141,8 @@ export const approvalRequestSchema = z.object({
     keyword: approvalKeywordSchema.optional(),
     /** An ad to create (kind 'ad.create_rsa'), paused. */
     ad: approvalAdSchema.optional(),
+    /** A Search campaign to create (kind 'campaign.create'), paused. */
+    campaign: approvalCampaignCreateSchema.optional(),
   }),
   /** The campaign's values when the change was proposed. */
   previous: z.object({

@@ -13,6 +13,9 @@ export function describeRequest(request: ApprovalRequest): string {
   const { proposed, previous, campaign_name: campaign } = request;
   const money = (micros: number) => formatAmount(micros, previous.currency);
 
+  if (proposed.campaign) {
+    return `Create the campaign ${campaign} in Google Ads, paused, with ${proposed.campaign.ad_groups.length} ad groups and a daily budget of ${money(proposed.campaign.daily_budget_micros)}`;
+  }
   if (proposed.ad) {
     return `Create a new ad, paused, in ${campaign}: "${proposed.ad.headlines[0] ?? ''}"`;
   }

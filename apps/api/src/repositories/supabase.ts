@@ -5,6 +5,7 @@ import type {
   ApprovalRequest,
   AuditLogEntry,
   BudgetSettings,
+  BusinessProfile,
   Campaign,
   ChangeAttempt,
   Connection,
@@ -29,6 +30,17 @@ import {
   type StoredLandingPage,
   type Page,
   type Repositories,
+  type KeywordDataRepository,
+  type AccountSignalRepository,
+  type CampaignPlanRepository,
+  type StoredCampaignPlan,
+  type StoredCampaignState,
+  type StoredConversionAction,
+  type StoredRecommendation,
+  type KeywordDay,
+  type SearchTermDay,
+  type StoredAdGroup,
+  type StoredKeyword,
 } from './types';
 
 const PROFILE_COLUMNS =
@@ -36,6 +48,8 @@ const PROFILE_COLUMNS =
 const ORG_COLUMNS = 'id, name, created_at';
 const AUDIT_COLUMNS =
   'id, organization_id, actor_id, action, target_type, target_id, metadata, created_at';
+const BUSINESS_PROFILE_COLUMNS =
+  'organization_id, business_type, industry, website, offering, target_customer, primary_goal, conversion_definition, locations_served, currency, monthly_ad_budget_micros, average_order_value_micros, gross_margin_pct, customer_lifetime_value_micros, seasonality, competitors, updated_by, updated_at';
 const BUDGET_COLUMNS =
   'organization_id, currency, monthly_budget_micros, daily_cap_micros, alert_thresholds, updated_by, updated_at';
 const CAMPAIGN_COLUMNS =
@@ -730,6 +744,34 @@ export function createSupabaseRepositories(db: SupabaseClient): Repositories {
         return (data ?? []) as AiExchange[];
       },
     },
+    businessProfiles: {
+      async findByOrganization(organizationId) {
+        const { data, error } = await db
+          .from('business_profiles')
+          .select(BUSINESS_PROFILE_COLUMNS)
+          .eq('organization_id', organizationId)
+          .maybeSingle();
+        if (error) fail('business_profiles.findByOrganization', error);
+        return (data as BusinessProfile | null) ?? null;
+      },
+      async upsert(organizationId, profile, updatedBy) {
+        const { data, error } = await db
+          .from('business_profiles')
+          .upsert(
+            {
+              organization_id: organizationId,
+              ...profile,
+              updated_by: updatedBy,
+              updated_at: new Date().toISOString(),
+            },
+            { onConflict: 'organization_id' },
+          )
+          .select(BUSINESS_PROFILE_COLUMNS)
+          .single();
+        if (error) fail('business_profiles.upsert', error);
+        return data as BusinessProfile;
+      },
+    },
     budgets: {
       async findByOrganization(organizationId) {
         const { data, error } = await db
@@ -1012,6 +1054,343 @@ export function createSupabaseRepositories(db: SupabaseClient): Repositories {
         }
       },
     },
+    campaignPlans: (() => {
+      const COLUMNS =
+        'id, organization_id, status, brief, product_id, plan, checks, model, created_by, created_at, edited_at, edited_by';
+      const repo: CampaignPlanRepository = {
+        async create(plan) {
+          const { data, error } = await db
+            .from('campaign_plans')
+            .insert(plan)
+            .select(COLUMNS)
+            .single();
+          if (error) fail('campaign_plans.create', error);
+          return data as StoredCampaignPlan;
+        },
+        async findById(id) {
+          const { data, error } = await db
+            .from('campaign_plans')
+            .select(COLUMNS)
+            .eq('id', id)
+            .maybeSingle();
+          if (error) fail('campaign_plans.findById', error);
+          return (data as StoredCampaignPlan | null) ?? null;
+        },
+        async listByOrganization(organizationId, limit) {
+          const { data, error } = await db
+            .from('campaign_plans')
+            .select(COLUMNS)
+            .eq('organization_id', organizationId)
+            .eq('status', 'draft')
+            .order('created_at', { ascending: false })
+            .limit(limit);
+          if (error) fail('campaign_plans.list', error);
+          return (data ?? []) as StoredCampaignPlan[];
+        },
+        async discard(id, at) {
+          const { data, error } = await db
+            .from('campaign_plans')
+            .update({ status: 'discarded', discarded_at: at })
+            .eq('id', id)
+            .eq('status', 'draft')
+            .select('id');
+          if (error) fail('campaign_plans.discard', error);
+          return (data ?? []).length > 0;
+        },
+        async setState(id, state, from) {
+          const { data, error } = await db
+            .from('campaign_plans')
+            .update(state)
+            .eq('id', id)
+            .in('status', from)
+            .select(COLUMNS);
+          if (error) fail('campaign_plans.setState', error);
+          return ((data ?? [])[0] as StoredCampaignPlan | undefined) ?? null;
+        },
+        async saveEdit(id, { plan, checks, originalPlan, editedAt, editedBy }) {
+          const update = { plan, checks, edited_at: editedAt, edited_by: editedBy };
+          // The AI's original is written only when there is none yet (the first edit).
+          const first = await db
+            .from('campaign_plans')
+            .update({ ...update, original_plan: originalPlan })
+            .eq('id', id)
+            .eq('status', 'draft')
+            .is('original_plan', null)
+            .select(COLUMNS);
+          if (first.error) fail('campaign_plans.saveEdit', first.error);
+          if ((first.data ?? []).length > 0) return first.data![0] as StoredCampaignPlan;
+          const later = await db
+            .from('campaign_plans')
+            .update(update)
+            .eq('id', id)
+            .eq('status', 'draft')
+            .select(COLUMNS);
+          if (later.error) fail('campaign_plans.saveEdit', later.error);
+          return ((later.data ?? [])[0] as StoredCampaignPlan | undefined) ?? null;
+        },
+      };
+      return repo;
+    })(),
+    accountSignals: (() => {
+      async function replace(
+        table: string,
+        conflict: string,
+        organizationId: string,
+        rows: object[],
+        syncedAt: string,
+      ) {
+        for (let start = 0; start < rows.length; start += WRITE_CHUNK) {
+          const { error } = await db.from(table).upsert(
+            rows.slice(start, start + WRITE_CHUNK).map((row) => ({
+              ...row,
+              organization_id: organizationId,
+              synced_at: syncedAt,
+            })),
+            { onConflict: conflict },
+          );
+          if (error) fail(`${table}.replace`, error);
+        }
+        const { error } = await db
+          .from(table)
+          .delete()
+          .eq('organization_id', organizationId)
+          .lt('synced_at', syncedAt);
+        if (error) fail(`${table}.replace`, error);
+      }
+      async function list<T>(table: string, columns: string, organizationId: string) {
+        const { data, error } = await db
+          .from(table)
+          .select(columns)
+          .eq('organization_id', organizationId)
+          .limit(1000);
+        if (error) fail(`${table}.list`, error);
+        return (data ?? []) as T[];
+      }
+      const repo: AccountSignalRepository = {
+        replaceCampaignStates: (organizationId, rows, syncedAt) =>
+          replace('google_campaign_states', 'campaign_id', organizationId, rows, syncedAt),
+        replaceConversionActions: (organizationId, connectionId, rows, syncedAt) =>
+          replace(
+            'google_conversion_actions',
+            'connection_id,external_id',
+            organizationId,
+            rows.map((row) => ({ ...row, connection_id: connectionId })),
+            syncedAt,
+          ),
+        replaceRecommendations: (organizationId, connectionId, rows, syncedAt) =>
+          replace(
+            'google_recommendations',
+            'connection_id,resource_name',
+            organizationId,
+            rows.map((row) => ({ ...row, connection_id: connectionId })),
+            syncedAt,
+          ),
+        async list(organizationId) {
+          const [campaignStates, conversionActions, recommendations] = await Promise.all([
+            list<StoredCampaignState>(
+              'google_campaign_states',
+              'campaign_id, channel_type, bidding_strategy_type, primary_status, primary_status_reasons',
+              organizationId,
+            ),
+            list<StoredConversionAction & { synced_at: string }>(
+              'google_conversion_actions',
+              'external_id, name, status, type, category, primary_for_goal, include_in_conversions, last_conversion_date, last_tag_seen_date, synced_at',
+              organizationId,
+            ),
+            list<StoredRecommendation>(
+              'google_recommendations',
+              'resource_name, type, campaign_id, current_budget_micros, recommended_budget_micros',
+              organizationId,
+            ),
+          ]);
+          return {
+            campaignStates,
+            conversionActions: conversionActions.map(({ synced_at: _at, ...row }) => row),
+            recommendations,
+            conversionActionsSyncedAt:
+              conversionActions
+                .map((row) => row.synced_at)
+                .sort()
+                .at(-1) ?? null,
+          };
+        },
+      };
+      return repo;
+    })(),
+    keywordData: (() => {
+      /** Every row of `table` for the organization matching `filter`, page by page. */
+      async function readAll<T>(
+        table: string,
+        columns: string,
+        organizationId: string,
+        order: string[],
+        since?: string,
+      ): Promise<T[]> {
+        const rows: T[] = [];
+        for (let offset = 0; ; offset += READ_PAGE) {
+          let query = db.from(table).select(columns).eq('organization_id', organizationId);
+          if (since) query = query.gte('date', since);
+          for (const column of order) query = query.order(column, { ascending: true });
+          const { data, error } = await query.range(offset, offset + READ_PAGE - 1);
+          if (error) fail(`${table}.list`, error);
+          rows.push(...((data ?? []) as T[]));
+          if ((data ?? []).length < READ_PAGE) return rows;
+        }
+      }
+      async function upsertAll(
+        table: string,
+        conflict: string,
+        organizationId: string,
+        rows: object[],
+        syncedAt: string,
+      ) {
+        for (let start = 0; start < rows.length; start += WRITE_CHUNK) {
+          const { error } = await db.from(table).upsert(
+            rows.slice(start, start + WRITE_CHUNK).map((row) => ({
+              ...row,
+              organization_id: organizationId,
+              synced_at: syncedAt,
+            })),
+            { onConflict: conflict },
+          );
+          if (error) fail(`${table}.upsert`, error);
+        }
+      }
+      async function hasAny(table: string, organizationId: string) {
+        const { data, error } = await db
+          .from(table)
+          .select('campaign_id')
+          .eq('organization_id', organizationId)
+          .limit(1);
+        if (error) fail(`${table}.hasAny`, error);
+        return (data ?? []).length > 0;
+      }
+      async function replaceDays(
+        table: string,
+        conflict: string,
+        organizationId: string,
+        range: { from: string; to: string; keepFrom: string },
+        rows: object[],
+        syncedAt: string,
+      ) {
+        await upsertAll(table, conflict, organizationId, rows, syncedAt);
+        // Days in the range this sync did not write: Google no longer reports them.
+        const stale = await db
+          .from(table)
+          .delete()
+          .eq('organization_id', organizationId)
+          .gte('date', range.from)
+          .lte('date', range.to)
+          .lt('synced_at', syncedAt);
+        if (stale.error) fail(`${table}.replaceDays`, stale.error);
+        const old = await db
+          .from(table)
+          .delete()
+          .eq('organization_id', organizationId)
+          .lt('date', range.keepFrom);
+        if (old.error) fail(`${table}.replaceDays`, old.error);
+      }
+      const KEYWORD_COLUMNS =
+        'campaign_id, ad_group_external_id, criterion_id, text, match_type, negative, status, cpc_bid_micros, manual_bidding';
+      const FIGURES =
+        'date, impressions, clicks, cost_micros, conversions, conversion_value_micros';
+      const numeric = <T extends { conversions: unknown }>(row: T): T => ({
+        ...row,
+        conversions: Number(row.conversions),
+      });
+
+      const repo: KeywordDataRepository = {
+        async replaceSnapshot(organizationId, { adGroups, keywords }, syncedAt) {
+          await upsertAll(
+            'google_ad_groups',
+            'campaign_id,external_id',
+            organizationId,
+            adGroups,
+            syncedAt,
+          );
+          await upsertAll(
+            'google_keywords',
+            'campaign_id,ad_group_external_id,criterion_id',
+            organizationId,
+            keywords,
+            syncedAt,
+          );
+          for (const table of ['google_ad_groups', 'google_keywords']) {
+            const { error } = await db
+              .from(table)
+              .delete()
+              .eq('organization_id', organizationId)
+              .lt('synced_at', syncedAt);
+            if (error) fail(`${table}.replaceSnapshot`, error);
+          }
+        },
+        async snapshot(organizationId) {
+          const [adGroups, keywords, latest] = await Promise.all([
+            readAll<StoredAdGroup>(
+              'google_ad_groups',
+              'campaign_id, external_id, name',
+              organizationId,
+              ['campaign_id', 'external_id'],
+            ),
+            readAll<StoredKeyword>('google_keywords', KEYWORD_COLUMNS, organizationId, [
+              'campaign_id',
+              'ad_group_external_id',
+              'criterion_id',
+            ]),
+            db
+              .from('google_keywords')
+              .select('synced_at')
+              .eq('organization_id', organizationId)
+              .order('synced_at', { ascending: false })
+              .limit(1),
+          ]);
+          if (latest.error) fail('google_keywords.snapshot', latest.error);
+          const syncedAt = (latest.data?.[0] as { synced_at?: string } | undefined)?.synced_at;
+          return { adGroups, keywords, syncedAt: syncedAt ?? null };
+        },
+        hasKeywordDays: (organizationId) => hasAny('keyword_metrics_daily', organizationId),
+        replaceKeywordDays: (organizationId, range, rows, syncedAt) =>
+          replaceDays(
+            'keyword_metrics_daily',
+            'campaign_id,ad_group_external_id,criterion_id,date',
+            organizationId,
+            range,
+            rows,
+            syncedAt,
+          ),
+        async listKeywordDaysSince(organizationId, from) {
+          const rows = await readAll<KeywordDay>(
+            'keyword_metrics_daily',
+            `campaign_id, ad_group_external_id, criterion_id, ${FIGURES}`,
+            organizationId,
+            ['date', 'campaign_id', 'ad_group_external_id', 'criterion_id'],
+            from,
+          );
+          return rows.map(numeric);
+        },
+        hasSearchTermDays: (organizationId) => hasAny('search_term_metrics_daily', organizationId),
+        replaceSearchTermDays: (organizationId, range, rows, syncedAt) =>
+          replaceDays(
+            'search_term_metrics_daily',
+            'campaign_id,ad_group_external_id,search_term,date',
+            organizationId,
+            range,
+            rows,
+            syncedAt,
+          ),
+        async listSearchTermDaysSince(organizationId, from) {
+          const rows = await readAll<SearchTermDay>(
+            'search_term_metrics_daily',
+            `campaign_id, ad_group_external_id, search_term, status, ${FIGURES}`,
+            organizationId,
+            ['date', 'campaign_id', 'ad_group_external_id', 'search_term'],
+            from,
+          );
+          return rows.map(numeric);
+        },
+      };
+      return repo;
+    })(),
     campaignLandingPages: {
       async replaceAll(organizationId, rows, syncedAt) {
         for (let start = 0; start < rows.length; start += WRITE_CHUNK) {

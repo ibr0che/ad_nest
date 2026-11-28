@@ -43,6 +43,11 @@ export type CampaignChangePusher = (
 ) => Promise<PushOutcome>;
 /** Creates an approved ad where the campaign lives. */
 export type AdChangePusher = (campaign: Campaign, request: ApprovalRequest) => Promise<PushOutcome>;
+/** Creates an approved campaign in the organization's ad account. */
+export type CampaignCreatePusher = (
+  organizationId: string,
+  request: ApprovalRequest,
+) => Promise<PushOutcome>;
 /** Applies an approved keyword change where the campaign lives. */
 export type KeywordChangePusher = (
   campaign: Campaign,
@@ -50,7 +55,10 @@ export type KeywordChangePusher = (
 ) => Promise<PushOutcome>;
 
 export function createApprovalService(
-  repos: Pick<Repositories, 'approvals' | 'campaigns' | 'auditLog' | 'changeActions' | 'adDrafts'>,
+  repos: Pick<
+    Repositories,
+    'approvals' | 'campaigns' | 'auditLog' | 'changeActions' | 'adDrafts' | 'campaignPlans'
+  >,
   /** One per campaign source. Sample campaigns have none: they exist only in AdNest. */
   pushers: Partial<Record<string, CampaignChangePusher>> = {},
   /** One per campaign source that has keywords. Keywords exist only in the ad platform. */
@@ -59,11 +67,14 @@ export function createApprovalService(
     logger,
     now = Date.now,
     adPushers = {},
+    createCampaign,
   }: {
     logger?: Pick<Logger, 'error'>;
     now?: () => number;
     /** One per campaign source that can hold ads made in AdNest. */
     adPushers?: Partial<Record<string, AdChangePusher>>;
+    /** Creates campaigns in Google Ads; absent on a server without Google Ads. */
+    createCampaign?: CampaignCreatePusher;
   } = {},
 ) {
   /**
@@ -75,8 +86,9 @@ export function createApprovalService(
   async function applyRecorded(
     actor: AuthUser,
     request: ApprovalRequest,
-    campaign: Campaign,
-    push: CampaignChangePusher,
+    /** The campaign changed; null for a campaign being created. */
+    campaign: Campaign | null,
+    push: () => Promise<PushOutcome>,
   ): Promise<PushOutcome> {
     const started = now();
     let attemptId: string | null;
@@ -85,7 +97,7 @@ export function createApprovalService(
         {
           organization_id: request.organization_id,
           approval_request_id: request.id,
-          campaign_id: campaign.id,
+          campaign_id: campaign?.id ?? null,
           kind: request.kind,
           provider: 'google_ads',
           executed_by: actor.id,
@@ -138,7 +150,7 @@ export function createApprovalService(
 
     let outcome: PushOutcome;
     try {
-      outcome = await push(campaign, request);
+      outcome = await push();
     } catch (error) {
       await failed(
         error instanceof AppError
@@ -279,8 +291,9 @@ export function createApprovalService(
       // patched for a campaign change. (A keyword's `status` is not the campaign's.)
       const isKeywordChange = request.kind.startsWith('keyword.');
       const isAdChange = request.kind.startsWith('ad.');
+      const isCreate = request.kind === 'campaign.create';
       const patch: CampaignPatch = {};
-      if (!isKeywordChange) {
+      if (!isKeywordChange && !isCreate) {
         if (request.proposed.daily_budget_micros !== undefined) {
           patch.daily_budget_micros = request.proposed.daily_budget_micros;
         }
@@ -297,31 +310,41 @@ export function createApprovalService(
             `This change is outside the rules (${problem}), so it can only be rejected.`,
           );
         }
-        const campaign = request.campaign_id
-          ? await repos.campaigns.findById(request.campaign_id)
-          : null;
-        if (!campaign || campaign.status === 'removed') {
-          throw conflict('The campaign no longer exists, so this can only be rejected');
-        }
+        const campaign =
+          !isCreate && request.campaign_id
+            ? await repos.campaigns.findById(request.campaign_id)
+            : null;
         // A campaign that lives in an ad platform is changed there first, checked against
         // the values the proposal was made from and read back afterwards. If anything
         // fails, this throws and the request stays pending.
-        if (isAdChange) {
+        if (isCreate) {
+          // A new campaign: there is nothing in AdNest yet; the next sync copies it.
+          if (!createCampaign) {
+            throw conflict('Campaigns cannot be created from AdNest on this server');
+          }
+          outcome = await applyRecorded(actor, request, null, () =>
+            createCampaign(organizationId, request),
+          );
+        } else if (!campaign || campaign.status === 'removed') {
+          throw conflict('The campaign no longer exists, so this can only be rejected');
+        } else if (isAdChange) {
           const pushAd = adPushers[campaign.source];
           if (!pushAd) throw conflict('Ads cannot be created from AdNest for this campaign');
-          outcome = await applyRecorded(actor, request, campaign, pushAd);
+          outcome = await applyRecorded(actor, request, campaign, () => pushAd(campaign, request));
         } else if (isKeywordChange) {
           const pushKeyword = keywordPushers[campaign.source];
           if (!pushKeyword) {
             throw conflict('Keywords cannot be changed from AdNest for this campaign');
           }
-          outcome = await applyRecorded(actor, request, campaign, pushKeyword);
+          outcome = await applyRecorded(actor, request, campaign, () =>
+            pushKeyword(campaign, request),
+          );
         } else if (campaign.source !== SAMPLE_CAMPAIGN_SOURCE) {
           const push = pushers[campaign.source];
           if (!push) {
             throw conflict('This campaign cannot be changed from AdNest on this server');
           }
-          outcome = await applyRecorded(actor, request, campaign, push);
+          outcome = await applyRecorded(actor, request, campaign, () => push(campaign, request));
         }
       }
 
@@ -347,7 +370,7 @@ export function createApprovalService(
         throw conflict('This request has already been decided');
       }
 
-      if (approving && request.campaign_id && !isKeywordChange && !isAdChange) {
+      if (approving && request.campaign_id && !isKeywordChange && !isAdChange && !isCreate) {
         await repos.campaigns.update(request.campaign_id, patch);
       }
       // The draft follows its request: live with its ad once created, a draft again if rejected.
@@ -363,6 +386,21 @@ export function createApprovalService(
           );
         } catch (error) {
           logger?.error({ err: error, approval: request.id }, 'Could not update the ad draft');
+        }
+      }
+
+      const planId = request.proposed.campaign?.plan_id;
+      if (isCreate && planId) {
+        try {
+          await repos.campaignPlans.setState(
+            planId,
+            approving
+              ? { status: 'created', google_resource_name: outcome?.created ?? null }
+              : { status: 'draft', approval_request_id: null },
+            ['proposed'],
+          );
+        } catch (error) {
+          logger?.error({ err: error, approval: request.id }, 'Could not update the campaign plan');
         }
       }
 

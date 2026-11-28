@@ -4,6 +4,10 @@ import { formatMoney } from './money';
 /** The proposed change in plain language, e.g. "Change daily budget from $50.00 to $80.00". */
 export function describeApproval(request: ApprovalRequest): string {
   const { proposed, previous } = request;
+  if (proposed.campaign) {
+    const c = proposed.campaign;
+    return `Create this Search campaign in Google Ads (paused): ${c.ad_groups.length} ad group${c.ad_groups.length === 1 ? '' : 's'}, ${formatMoney(c.daily_budget_micros, c.currency)} a day, in ${c.geo_targets.map((g) => g.name).join('; ')}`;
+  }
   if (proposed.ad) {
     return `Create a new ad (paused): “${proposed.ad.headlines[0] ?? ''}”${
       proposed.ad.ad_group_name ? ` in ad group ${proposed.ad.ad_group_name}` : ''

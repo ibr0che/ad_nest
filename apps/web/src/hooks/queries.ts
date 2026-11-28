@@ -19,6 +19,9 @@ import type {
   UpdateUserInput,
   GenerateAdDraftsInput,
   GenerateLandingPagesInput,
+  GenerateCampaignPlanInput,
+  UpdateCampaignPlanInput,
+  UpdateBusinessProfileInput,
 } from '@adnest/shared';
 import { PAGE_SIZE } from '@/components/Pagination';
 import { api, type ApprovalListParams, type PageParams } from '@/lib/api';
@@ -35,9 +38,12 @@ export const queryKeys = {
   orgConnections: ['org', 'connections'] as const,
   orgProducts: (page: PageParams) => ['org', 'products', page] as const,
   orgBusiness: ['org', 'business'] as const,
+  orgBusinessProfile: ['org', 'business-profile'] as const,
   orgAttention: ['org', 'attention'] as const,
+  orgAudit: ['org', 'audit'] as const,
   orgAdDrafts: ['org', 'ad-drafts'] as const,
   orgLandingPages: ['org', 'landing-pages'] as const,
+  orgCampaignPlans: ['org', 'campaign-plans'] as const,
   adminOrganizations: (page: PageParams) => ['admin', 'organizations', page] as const,
   adminUsers: (page: PageParams) => ['admin', 'users', page] as const,
   adminAuditLog: (page: PageParams) => ['admin', 'audit-log', page] as const,
@@ -399,6 +405,88 @@ export function useDisconnectShopify() {
 /** The store's sales, costs and stock, and ad spend, over the last 30 days (from AdNest's copies). */
 export function useBusinessSummary() {
   return useQuery({ queryKey: queryKeys.orgBusiness, queryFn: () => api.org.getBusiness() });
+}
+
+/** The account audit: what most affects the business in Google Ads, most important first. */
+export function useAccountAudit() {
+  return useQuery({ queryKey: queryKeys.orgAudit, queryFn: () => api.org.getAudit() });
+}
+
+/** What the owner told AdNest about the business, what the store shows, and what is missing. */
+export function useBusinessProfile() {
+  return useQuery({
+    queryKey: queryKeys.orgBusinessProfile,
+    queryFn: () => api.org.getBusinessProfile(),
+  });
+}
+
+export function useUpdateBusinessProfile() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (input: UpdateBusinessProfileInput) => api.org.updateBusinessProfile(input),
+    onSuccess: (saved) => {
+      client.setQueryData(queryKeys.orgBusinessProfile, saved);
+      return client.invalidateQueries({ queryKey: ['org', 'activity'] });
+    },
+  });
+}
+
+/** The organization's campaign plans that are not discarded, newest first. */
+export function useCampaignPlans() {
+  return useQuery({
+    queryKey: queryKeys.orgCampaignPlans,
+    queryFn: () => api.org.listCampaignPlans(),
+  });
+}
+
+export function useGenerateCampaignPlan() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (input: GenerateCampaignPlanInput) => api.org.generateCampaignPlan(input),
+    onSuccess: () =>
+      Promise.all([
+        client.invalidateQueries({ queryKey: queryKeys.orgCampaignPlans }),
+        client.invalidateQueries({ queryKey: ['org', 'activity'] }),
+      ]),
+  });
+}
+
+export function useEditCampaignPlan() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, input }: { id: string; input: UpdateCampaignPlanInput }) =>
+      api.org.editCampaignPlan(id, input),
+    onSuccess: () =>
+      Promise.all([
+        client.invalidateQueries({ queryKey: queryKeys.orgCampaignPlans }),
+        client.invalidateQueries({ queryKey: ['org', 'activity'] }),
+      ]),
+  });
+}
+
+/** Asks for the plan to be created in Google Ads, paused: a request waiting for approval. */
+export function useProposeCampaignPlan() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.org.proposeCampaignPlan(id),
+    onSuccess: () =>
+      Promise.all([
+        client.invalidateQueries({ queryKey: queryKeys.orgCampaignPlans }),
+        refreshOrg(client),
+      ]),
+  });
+}
+
+export function useDiscardCampaignPlan() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.org.discardCampaignPlan(id),
+    onSuccess: () =>
+      Promise.all([
+        client.invalidateQueries({ queryKey: queryKeys.orgCampaignPlans }),
+        client.invalidateQueries({ queryKey: ['org', 'activity'] }),
+      ]),
+  });
 }
 
 /** The organization's landing page ideas, each built for preview. */

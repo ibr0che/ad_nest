@@ -15,6 +15,20 @@
  */
 import { MAX_CHANGE_PCT, RSA_LIMITS, type ApprovalRequest, type Campaign } from '@adnest/shared';
 import { adTextLength } from '../ai/adCopyRules';
+import { keywordTextProblem, negativeBlocks, normalizeKeywordText } from '../ai/keywords';
+
+/**
+ * Hard ceilings for a campaign AdNest creates. The daily budget limit is a backstop in the
+ * account's own currency, far above any small business's plan: a request beyond it is never
+ * sent, whatever was approved. A new campaign is always created paused.
+ */
+export const NEW_CAMPAIGN_LIMITS = {
+  maxDailyBudgetMicros: 10_000 * 1_000_000,
+  maxAdGroups: 5,
+  maxKeywordsPerGroup: 20,
+  maxNegatives: 30,
+  maxLocations: 20,
+} as const;
 
 export const CHANGE_LIMITS = {
   /** How far a new daily budget may be from the current one, in percent. */
@@ -132,8 +146,23 @@ export function checkProposal(
  * draft was written (ai/adCopyRules.ts).
  */
 export function adProblem(ad: NonNullable<ApprovalRequest['proposed']['ad']>): string | null {
-  const unique = (lines: string[]) => new Set(lines.map((l) => l.trim().toLowerCase())).size;
   if (!/^\d{1,20}$/.test(ad.ad_group_id)) return 'it names no valid ad group';
+  const lines = rsaProblem(ad);
+  if (lines) return lines;
+  if (!/^https?:\/\/[^\s]+$/.test(ad.final_url) || ad.final_url.length > 2048) {
+    return 'it has no valid final URL';
+  }
+  return null;
+}
+
+/** Google's requirements for a responsive search ad's lines and display paths. */
+function rsaProblem(ad: {
+  headlines: string[];
+  descriptions: string[];
+  path1: string | null;
+  path2: string | null;
+}): string | null {
+  const unique = (lines: string[]) => new Set(lines.map((l) => l.trim().toLowerCase())).size;
   if (
     ad.headlines.length < RSA_LIMITS.minHeadlines ||
     ad.headlines.length > RSA_LIMITS.maxHeadlines
@@ -170,8 +199,90 @@ export function adProblem(ad: NonNullable<ApprovalRequest['proposed']['ad']>): s
   for (const path of [ad.path1, ad.path2]) {
     if (path && adTextLength(path) > RSA_LIMITS.pathLength) return 'a display path is too long';
   }
-  if (!/^https?:\/\/[^\s]+$/.test(ad.final_url) || ad.final_url.length > 2048) {
-    return 'it has no valid final URL';
+  return null;
+}
+
+/**
+ * Why a campaign may not be created, or null when it may: AdNest's ceilings and Google's
+ * requirements, checked when it is proposed and again on the copy that is about to be sent.
+ */
+export function campaignCreateProblem(
+  campaign: NonNullable<ApprovalRequest['proposed']['campaign']>,
+): string | null {
+  const L = NEW_CAMPAIGN_LIMITS;
+  if (!campaign.name.trim() || campaign.name.length > 255 || /[\r\n]/.test(campaign.name)) {
+    return 'it has no valid campaign name';
+  }
+  const budget = campaign.daily_budget_micros;
+  if (!Number.isInteger(budget) || budget <= 0 || budget % 10_000 !== 0) {
+    return 'it has no valid daily budget';
+  }
+  if (budget > L.maxDailyBudgetMicros) {
+    return `its daily budget is above AdNest's ceiling of ${L.maxDailyBudgetMicros / 1_000_000} for a new campaign`;
+  }
+  const { strategy, target_cpa_micros: target } = campaign.bidding;
+  if (strategy === 'target_cpa' ? !(target !== null && target > 0) : target !== null) {
+    return 'its target cost per conversion does not fit its bid strategy';
+  }
+  if (
+    campaign.geo_targets.length === 0 ||
+    campaign.geo_targets.length > L.maxLocations ||
+    campaign.geo_targets.some((g) => !/^geoTargetConstants\/\d{1,20}$/.test(g.resource_name))
+  ) {
+    return 'it has no valid locations';
+  }
+  if (!/^languageConstants\/\d{1,20}$/.test(campaign.language.resource_name)) {
+    return 'it has no valid language';
+  }
+  if (!/^https?:\/\/[^\s]+$/.test(campaign.final_url) || campaign.final_url.length > 2048) {
+    return 'it has no valid page for the ads';
+  }
+  if (campaign.ad_groups.length === 0 || campaign.ad_groups.length > L.maxAdGroups) {
+    return `it needs 1 to ${L.maxAdGroups} ad groups`;
+  }
+  const names = new Set<string>();
+  const keywords = new Set<string>();
+  const allKeywords: string[] = [];
+  for (const group of campaign.ad_groups) {
+    const name = group.name.trim().toLowerCase();
+    if (!name || group.name.length > 255 || names.has(name)) {
+      return 'an ad group has no name, or two share one';
+    }
+    names.add(name);
+    if (group.keywords.length === 0 || group.keywords.length > L.maxKeywordsPerGroup) {
+      return `ad group "${group.name}" needs 1 to ${L.maxKeywordsPerGroup} keywords`;
+    }
+    for (const keyword of [...group.keywords, ...group.negative_keywords]) {
+      if (keywordTextProblem(keyword.text) || !['exact', 'phrase'].includes(keyword.match_type)) {
+        return `ad group "${group.name}" has a keyword AdNest does not allow`;
+      }
+    }
+    for (const keyword of group.keywords) {
+      const key = `${keyword.match_type}|${normalizeKeywordText(keyword.text)}`;
+      if (keywords.has(key)) return `the keyword "${keyword.text}" is in two ad groups`;
+      keywords.add(key);
+      allKeywords.push(keyword.text);
+    }
+    for (const negative of group.negative_keywords) {
+      if (group.keywords.some((k) => negativeBlocks(negative, k.text))) {
+        return `in "${group.name}", a negative keyword would block one of its keywords`;
+      }
+    }
+    const ad = rsaProblem(group.ad);
+    if (ad) return `the ad for "${group.name}": ${ad}`;
+  }
+  if (campaign.negative_keywords.length > L.maxNegatives)
+    return 'it has too many negative keywords';
+  for (const negative of campaign.negative_keywords) {
+    if (keywordTextProblem(negative.text) || !['exact', 'phrase'].includes(negative.match_type)) {
+      return 'it has a negative keyword AdNest does not allow';
+    }
+    if (allKeywords.some((text) => negativeBlocks(negative, text))) {
+      return `the negative keyword "${negative.text}" would block one of its keywords`;
+    }
+  }
+  if (campaign.eu_political_advertising !== 'does_not_contain') {
+    return 'it has no EU political advertising declaration';
   }
   return null;
 }
@@ -185,6 +296,9 @@ export function checkApproval(request: ApprovalRequest): string | null {
   const { proposed, previous } = request;
   if (request.kind === 'ad.create_rsa') {
     return proposed.ad ? adProblem(proposed.ad) : 'it has no ad';
+  }
+  if (request.kind === 'campaign.create') {
+    return proposed.campaign ? campaignCreateProblem(proposed.campaign) : 'it has no campaign';
   }
   if (request.kind === 'campaign.set_daily_budget') {
     if (proposed.daily_budget_micros === undefined) return 'it has no new daily budget';
