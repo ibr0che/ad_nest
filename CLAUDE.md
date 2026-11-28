@@ -128,6 +128,12 @@ API layering is **routes → controllers → services → repositories**.
 - **RLS** is the second layer: signed-in users can only `SELECT` their own organization's rows;
   all writes go through the API with the service role. New tables follow the same pattern
   (revoke all, grant select, enable RLS, one select policy).
+- **The sign-in check remembers a profile for 5 seconds** (`lib/profileCache.ts`, set in
+  `server.ts`; the owner's choice, 2026-11-27, to halve each request's database reads). The
+  token is still verified every time, and only that check uses the cache. A profile change
+  made through the API applies at once (`profiles.update` forgets the person); one made
+  outside this process (SQL, a second API instance) takes up to 5 seconds. **Any new way of
+  changing a profile must go through `repos.profiles.update`.**
 - **Connection credentials** are encrypted by the API before storage. Signed-in users have no
   column permission on `connections.credentials_encrypted`; new columns on `connections` need
   their own `grant select (column)`.
@@ -297,6 +303,15 @@ claim changes were "done"; `ai/outcome.ts` now writes that reply instead.
   stay; Settings lives under the account button; the AI chat is on the Approvals page only;
   the "You can decide" tile on Approvals is removed.
 - The AI may propose all four keyword changes (pause/resume, bid, add, add negative).
+- Colour themes (2026-11-27): **Basic** (the original teal), **Sunset** and **Rainforest**,
+  each working in light and in dark mode, chosen in Settings or from the rail's theme menu.
+  Every colour in `index.css` is computed from five "dials" (`--theme-neutral-h/-c`,
+  `--theme-primary-h/-c`, `--theme-accent-h`); a theme is one small block that resets them,
+  applied as `data-theme` on `<html>` (none for Basic). Lightness never changes between
+  themes, so contrast holds. A new theme is a block in `index.css` plus a name in
+  `COLOR_THEMES` (`components/theme-provider.tsx`) and in the start-up script in
+  `index.html`. Do not hard-code a colour in a component; red (`--destructive`) is the same
+  in every theme.
 - No descriptive line under a page title or a card title (2026-11-27). `PageHeader` takes no
   description and `CardDescription` no longer exists. Text a person needs in order to act
   (why a link failed, which account a new password is for, what an empty list needs) stays,

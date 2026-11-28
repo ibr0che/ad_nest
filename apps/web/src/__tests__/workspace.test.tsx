@@ -18,7 +18,7 @@ import type * as ApiModule from '@/lib/api';
 import { describeApproval } from '@/lib/approvals';
 import { ApprovalsPage } from '@/pages/customer/ApprovalsPage';
 import { CampaignsPage } from '@/pages/customer/CampaignsPage';
-import { usePrefetchWorkspace } from '@/hooks/queries';
+import { usePrefetchAdmin, usePrefetchWorkspace } from '@/hooks/queries';
 import { ProductsPage } from '@/pages/customer/ProductsPage';
 import { CONNECTION_OPTIONS, ConnectionsPage } from '@/pages/customer/ConnectionsPage';
 import { OrganizationCard } from '@/pages/customer/SettingsPage';
@@ -47,6 +47,11 @@ const mocks = vi.hoisted(() => ({
     syncShopify: vi.fn(),
     disconnectShopify: vi.fn(),
     listProducts: vi.fn(),
+  },
+  admin: {
+    listOrganizations: vi.fn(),
+    listUsers: vi.fn(),
+    listAuditLog: vi.fn(),
   },
   updateMe: vi.fn(),
   updateOrg: vi.fn(),
@@ -1397,5 +1402,21 @@ describe('loading the other pages ahead of the click', () => {
     await waitFor(() => expect(org.listCampaigns).toHaveBeenCalled());
     expect(await screen.findByText('No products yet')).toBeInTheDocument();
     expect(org.listProducts).toHaveBeenCalledTimes(1);
+  });
+
+  it('does the same for the admin area, and nothing from a workspace', async () => {
+    const { admin } = mocks;
+    function PrefetchAdmin() {
+      usePrefetchAdmin();
+      return null;
+    }
+    renderAs(owner, <PrefetchAdmin />);
+
+    await waitFor(() => expect(admin.listAuditLog).toHaveBeenCalledWith({ limit: 25, offset: 0 }));
+    for (const list of [admin.listOrganizations, admin.listUsers]) {
+      expect(list).toHaveBeenCalledWith({ limit: 25, offset: 0 });
+      expect(list).toHaveBeenCalledWith({ limit: 100, offset: 0 });
+    }
+    expect(org.listCampaigns).not.toHaveBeenCalled();
   });
 });

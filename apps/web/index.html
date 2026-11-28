@@ -23,6 +23,13 @@
           theme === 'dark' ||
           (theme === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
         document.documentElement.classList.toggle('dark', dark);
+        // The colour theme, likewise. Basic needs nothing set.
+        try {
+          var color = localStorage.getItem('adnest-color-theme');
+          if (color === 'sunset' || color === 'rainforest') {
+            document.documentElement.dataset.theme = color;
+          }
+        } catch (e) {}
       })();
     </script>
   </head>

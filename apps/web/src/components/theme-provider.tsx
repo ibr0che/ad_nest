@@ -1,25 +1,53 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 
+/** Light or dark, or whatever the device says. */
 export type Theme = 'light' | 'dark' | 'system';
 
-/** Must match the key used by the inline script in index.html. */
+/**
+ * The colour themes. Each one is a block of "dials" in index.css and works in light and in
+ * dark mode. `basic` is the app's original colours and applies when nothing is chosen.
+ */
+export const COLOR_THEMES = [
+  { value: 'basic', label: 'Basic' },
+  { value: 'sunset', label: 'Sunset' },
+  { value: 'rainforest', label: 'Rainforest' },
+] as const;
+export type ColorTheme = (typeof COLOR_THEMES)[number]['value'];
+
+/** Must match the keys used by the inline script in index.html. */
 const STORAGE_KEY = 'adnest-theme';
+const COLOR_STORAGE_KEY = 'adnest-color-theme';
 const DARK_QUERY = '(prefers-color-scheme: dark)';
 
-type ThemeContextValue = { theme: Theme; setTheme: (theme: string) => void };
+type ThemeContextValue = {
+  theme: Theme;
+  setTheme: (theme: string) => void;
+  colorTheme: ColorTheme;
+  setColorTheme: (colorTheme: string) => void;
+};
 
 const ThemeContext = createContext<ThemeContextValue | null>(null);
 
 const isTheme = (value: unknown): value is Theme =>
   value === 'light' || value === 'dark' || value === 'system';
+const isColorTheme = (value: unknown): value is ColorTheme =>
+  COLOR_THEMES.some((option) => option.value === value);
 
-function readStoredTheme(): Theme {
+/** Reads a saved choice. Storage can be unavailable (private mode, blocked site data). */
+function readStored<T>(key: string, isValid: (value: unknown) => value is T, fallback: T): T {
   try {
-    const stored = window.localStorage.getItem(STORAGE_KEY);
-    return isTheme(stored) ? stored : 'system';
+    const stored = window.localStorage.getItem(key);
+    return isValid(stored) ? stored : fallback;
   } catch {
-    // Storage can be unavailable (private mode, blocked site data).
-    return 'system';
+    return fallback;
+  }
+}
+
+function store(key: string, value: string) {
+  try {
+    window.localStorage.setItem(key, value);
+  } catch {
+    // The choice still applies for this visit.
   }
 }
 
@@ -28,8 +56,17 @@ function applyTheme(theme: Theme) {
   document.documentElement.classList.toggle('dark', dark);
 }
 
+/** The colours hang off `data-theme` on <html>; Basic is simply the absence of it. */
+function applyColorTheme(colorTheme: ColorTheme) {
+  if (colorTheme === 'basic') delete document.documentElement.dataset.theme;
+  else document.documentElement.dataset.theme = colorTheme;
+}
+
 export function ThemeProvider({ children }: { children: ReactNode }) {
-  const [theme, setThemeState] = useState<Theme>(readStoredTheme);
+  const [theme, setThemeState] = useState<Theme>(() => readStored(STORAGE_KEY, isTheme, 'system'));
+  const [colorTheme, setColorThemeState] = useState<ColorTheme>(() =>
+    readStored(COLOR_STORAGE_KEY, isColorTheme, 'basic'),
+  );
 
   useEffect(() => {
     applyTheme(theme);
@@ -41,20 +78,26 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     return () => media.removeEventListener('change', onChange);
   }, [theme]);
 
+  useEffect(() => {
+    applyColorTheme(colorTheme);
+  }, [colorTheme]);
+
   const value = useMemo<ThemeContextValue>(
     () => ({
       theme,
       setTheme: (next) => {
         if (!isTheme(next)) return;
-        try {
-          window.localStorage.setItem(STORAGE_KEY, next);
-        } catch {
-          // The choice still applies for this visit.
-        }
+        store(STORAGE_KEY, next);
         setThemeState(next);
       },
+      colorTheme,
+      setColorTheme: (next) => {
+        if (!isColorTheme(next)) return;
+        store(COLOR_STORAGE_KEY, next);
+        setColorThemeState(next);
+      },
     }),
-    [theme],
+    [theme, colorTheme],
   );
 
   return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;

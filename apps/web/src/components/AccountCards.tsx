@@ -7,7 +7,7 @@ import { Detail } from '@/components/Detail';
 import { FormError, FormField } from '@/components/FormField';
 import { NewPasswordForm } from '@/components/NewPasswordForm';
 import { useTheme } from '@/components/theme-provider';
-import { THEME_OPTIONS } from '@/components/ThemeToggle';
+import { ColorThemePicker, THEME_OPTIONS } from '@/components/ThemeToggle';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import {
@@ -103,19 +103,26 @@ export function AppearanceCard() {
       <CardHeader>
         <CardTitle>Appearance</CardTitle>
       </CardHeader>
-      <CardContent>
-        <Select value={theme} onValueChange={setTheme}>
-          <SelectTrigger className="w-48" aria-label="Theme">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {THEME_OPTIONS.map(({ value, label }) => (
-              <SelectItem key={value} value={value}>
-                {label}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+      <CardContent className="space-y-5">
+        <div className="space-y-2">
+          <p className="text-sm font-medium">Mode</p>
+          <Select value={theme} onValueChange={setTheme}>
+            <SelectTrigger className="w-48" aria-label="Mode">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {THEME_OPTIONS.map(({ value, label }) => (
+                <SelectItem key={value} value={value}>
+                  {label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+        <div className="space-y-2">
+          <p className="text-sm font-medium">Theme</p>
+          <ColorThemePicker />
+        </div>
       </CardContent>
     </Card>
   );

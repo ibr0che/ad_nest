@@ -122,6 +122,38 @@ export function usePrefetchWorkspace() {
   }, [client]);
 }
 
+/**
+ * The same for the admin area: what its three pages open with, fetched in the background.
+ * Each entry must match its page's first request exactly, as above.
+ */
+export function usePrefetchAdmin() {
+  const client = useQueryClient();
+  useEffect(() => {
+    const firstPage = { limit: PAGE_SIZE, offset: 0 };
+    const everything = { limit: 100, offset: 0 };
+    const timer = setTimeout(() => {
+      for (const page of [firstPage, everything]) {
+        void client.prefetchQuery({
+          queryKey: queryKeys.adminOrganizations(page),
+          queryFn: () => api.admin.listOrganizations(page),
+          staleTime: PREFETCH_FRESH_MS,
+        });
+        void client.prefetchQuery({
+          queryKey: queryKeys.adminUsers(page),
+          queryFn: () => api.admin.listUsers(page),
+          staleTime: PREFETCH_FRESH_MS,
+        });
+      }
+      void client.prefetchQuery({
+        queryKey: queryKeys.adminAuditLog(firstPage),
+        queryFn: () => api.admin.listAuditLog(firstPage),
+        staleTime: PREFETCH_FRESH_MS,
+      });
+    }, PREFETCH_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [client]);
+}
+
 export function useMe(userId: string | undefined) {
   return useQuery({
     queryKey: queryKeys.me(userId ?? 'anonymous'),

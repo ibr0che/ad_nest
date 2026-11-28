@@ -7,6 +7,7 @@ import type { AiClient } from './lib/ai';
 import type { GoogleAdsConnectDeps } from './services/googleAdsConnectService';
 import { createShopifyService, type ShopifyDeps } from './services/shopifyService';
 import { createRequestLogger } from './lib/logger';
+import { createProfileCache } from './lib/profileCache';
 import type { TokenVerifier } from './lib/tokenVerifier';
 import { createAuthMiddleware } from './middleware/auth';
 import { createErrorHandler, notFoundHandler } from './middleware/errorHandler';
@@ -20,6 +21,13 @@ export type AppDeps = {
   repos: Repositories;
   verifyToken: TokenVerifier;
   rateLimit?: RateLimitOptions;
+  /**
+   * How long the sign-in check may reuse a caller's profile, in milliseconds (see
+   * lib/profileCache.ts). Absent or 0: the profile is read on every request.
+   */
+  profileCacheMs?: number;
+  /** The clock the profile cache uses; tests replace it. */
+  now?: () => number;
   /** Present only when the server is configured to link Google Ads accounts. */
   googleAds?: Omit<GoogleAdsConnectDeps, 'logger'>;
   /** Present only when the server is configured to link Shopify stores. */
@@ -73,14 +81,20 @@ export function startBackgroundJobs(
 export function createApp({
   env,
   logger,
-  repos,
+  repos: givenRepos,
   verifyToken,
   rateLimit,
+  profileCacheMs = 0,
+  now,
   googleAds,
   shopify,
   ai,
 }: AppDeps): Express {
   const app = express();
+  const profileCache =
+    profileCacheMs > 0 ? createProfileCache(givenRepos, profileCacheMs, now) : null;
+  // With the cache on, everything writes through repositories that keep it correct.
+  const repos = profileCache?.repos ?? givenRepos;
 
   // Behind a host's proxy every request arrives from the proxy's address. Trusting exactly
   // the number of proxies in front gives the visitor's own address to the rate limiter.
@@ -98,7 +112,11 @@ export function createApp({
   app.use(createRequestLogger(logger));
   app.use(express.json({ limit: '100kb' }));
 
-  const authenticate = createAuthMiddleware({ verifyToken, profiles: repos.profiles });
+  // Only this check reads through the cache; services always read the database.
+  const authenticate = createAuthMiddleware({
+    verifyToken,
+    profiles: profileCache ?? repos.profiles,
+  });
   app.use(
     '/api/v1',
     createV1Router({

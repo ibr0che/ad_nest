@@ -478,6 +478,8 @@ type TokenOptions = {
 export async function createTestContext(
   options: {
     rateLimit?: { limit: number };
+    profileCacheMs?: number;
+    now?: () => number;
     googleAds?: AppDeps['googleAds'];
     shopify?: AppDeps['shopify'];
     ai?: AppDeps['ai'];
@@ -494,6 +496,8 @@ export async function createTestContext(
     repos: fakes.repos,
     verifyToken: createTokenVerifier({ issuer: ISSUER, keys: createLocalJWKSet({ keys: [jwk] }) }),
     rateLimit: options.rateLimit,
+    profileCacheMs: options.profileCacheMs,
+    now: options.now,
     googleAds: options.googleAds,
     shopify: options.shopify,
     ai: options.ai,

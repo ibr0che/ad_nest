@@ -5,7 +5,7 @@ import type { ProfileRepository } from '../repositories/types';
 
 type Deps = {
   verifyToken: TokenVerifier;
-  profiles: ProfileRepository;
+  profiles: Pick<ProfileRepository, 'findById'>;
 };
 
 function readBearerToken(header: string | undefined): string | null {

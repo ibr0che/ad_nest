@@ -62,6 +62,9 @@ const app = createApp({
   logger,
   repos,
   verifyToken: createSupabaseTokenVerifier(env.SUPABASE_URL),
+  // Five seconds: a page's burst of requests shares one profile read. The owner's choice
+  // (2026-11-27), knowing a change made outside this process takes that long to apply.
+  profileCacheMs: 5000,
   googleAds,
   shopify,
   ai,

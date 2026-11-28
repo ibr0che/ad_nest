@@ -8,12 +8,21 @@ export function createMeService(
 ) {
   return {
     async getMe(user: AuthUser): Promise<MeResponse> {
-      const profile = await repos.profiles.findById(user.id);
+      // The whole web app waits for this answer, so the two reads go out together. The
+      // sign-in check read the profile a moment ago and already knows its organization.
+      const [profile, expected] = await Promise.all([
+        repos.profiles.findById(user.id),
+        user.organizationId ? repos.organizations.findById(user.organizationId) : null,
+      ]);
       if (!profile) throw unauthorized('No profile exists for this user');
 
-      const organization = profile.organization_id
-        ? await repos.organizations.findById(profile.organization_id)
-        : null;
+      // The profile read here is the one that counts: if it changed in between, ask again.
+      const organization =
+        profile.organization_id === user.organizationId
+          ? expected
+          : profile.organization_id
+            ? await repos.organizations.findById(profile.organization_id)
+            : null;
       return { user: profile, organization };
     },
 

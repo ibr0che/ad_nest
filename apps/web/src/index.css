@@ -48,78 +48,153 @@
   --radius-4xl: calc(var(--radius) * 2.6);
 }
 
-:root {
-  /* Native controls and scrollbars follow the chosen theme, not the system one. */
-  color-scheme: light;
-  /* Monochrome + Ocean Teal: neutral cool grays as the base, teal as the one accent hue.
-     Every surface is a solid colour: the page is a shade darker than the cards on it. */
-  --background: oklch(0.965 0.006 235);
-  --foreground: oklch(0.22 0.012 240);
-  --card: oklch(0.995 0.002 240);
-  --card-foreground: oklch(0.22 0.012 240);
-  --popover: oklch(0.995 0.002 240);
-  --popover-foreground: oklch(0.22 0.012 240);
-  --primary: oklch(0.52 0.1 200);
-  --primary-foreground: oklch(0.98 0.004 240);
-  --secondary: oklch(0.92 0.008 235);
-  --secondary-foreground: oklch(0.28 0.012 235);
-  --muted: oklch(0.94 0.006 235);
-  --muted-foreground: oklch(0.5 0.012 235);
-  --accent: oklch(0.86 0.05 200);
-  --accent-foreground: oklch(0.24 0.02 220);
+/* ---------------------------------------------------------------------------------------
+   COLOUR THEMES
+
+   Every colour in the app is worked out from five "dials". A theme is nothing but a
+   different setting of those dials, so it is a few lines long and works in light and dark
+   mode alike: the lightness of every colour stays where it is, only its hue and strength
+   move, which is also why text stays readable in every theme.
+
+     --theme-neutral-h   hue of the greys: page, cards, borders, text
+     --theme-neutral-c   how strongly the greys are tinted (1 = as in Basic)
+     --theme-primary-h   hue of the main colour: buttons, links, focus rings, bars
+     --theme-primary-c   how vivid the main colour is (1 = as in Basic)
+     --theme-accent-h    hue of the soft highlight surfaces and the lighter chart colour
+
+   To add a theme: add one block below with its dials, an optional `.dark` block if it should
+   differ at night, and its name in `COLOR_THEMES` in components/theme-provider.tsx.
+   The chosen theme is the `data-theme` attribute on <html>; Basic is used when there is none.
+   --------------------------------------------------------------------------------------- */
+
+/* Basic: cool greys with ocean teal. These are the values the app has always had. */
+:root,
+[data-theme='basic'] {
+  --theme-neutral-h: 235;
+  --theme-neutral-c: 1;
+  --theme-primary-h: 200;
+  --theme-primary-c: 1;
+  --theme-accent-h: 200;
+}
+
+/* Sunset: warm sand by day, plum dusk by night, with a burnt-orange main colour. */
+[data-theme='sunset'] {
+  --theme-neutral-h: 65;
+  --theme-neutral-c: 2.5;
+  --theme-primary-h: 45;
+  --theme-primary-c: 1.4;
+  --theme-accent-h: 350;
+}
+.dark[data-theme='sunset'],
+.dark [data-theme='sunset'] {
+  --theme-neutral-h: 330;
+  --theme-neutral-c: 2.2;
+}
+
+/* Rainforest: leaf-tinted greys with a deep green main colour and moss highlights. */
+[data-theme='rainforest'] {
+  --theme-neutral-h: 150;
+  --theme-neutral-c: 2.5;
+  --theme-primary-h: 155;
+  --theme-primary-c: 1.2;
+  --theme-accent-h: 115;
+}
+.dark[data-theme='rainforest'],
+.dark [data-theme='rainforest'] {
+  --theme-neutral-h: 165;
+  --theme-neutral-c: 2.2;
+}
+
+/* The colours themselves, light mode. Also set on any element that names a theme, so a
+   small preview of another theme can be shown inside the page (the theme picker). */
+:root,
+[data-theme] {
+  /* Monochrome base with one main colour. Every surface is a solid colour: the page is a
+     shade darker than the cards on it. */
+  --background: oklch(0.965 calc(0.006 * var(--theme-neutral-c)) var(--theme-neutral-h));
+  --foreground: oklch(0.22 calc(0.012 * var(--theme-neutral-c)) calc(var(--theme-neutral-h) + 5));
+  --card: oklch(0.995 calc(0.002 * var(--theme-neutral-c)) calc(var(--theme-neutral-h) + 5));
+  --card-foreground: var(--foreground);
+  --popover: var(--card);
+  --popover-foreground: var(--foreground);
+  --primary: oklch(0.52 calc(0.1 * var(--theme-primary-c)) var(--theme-primary-h));
+  --primary-foreground: oklch(
+    0.98 calc(0.004 * var(--theme-neutral-c)) calc(var(--theme-neutral-h) + 5)
+  );
+  --secondary: oklch(0.92 calc(0.008 * var(--theme-neutral-c)) var(--theme-neutral-h));
+  --secondary-foreground: oklch(0.28 calc(0.012 * var(--theme-neutral-c)) var(--theme-neutral-h));
+  --muted: oklch(0.94 calc(0.006 * var(--theme-neutral-c)) var(--theme-neutral-h));
+  --muted-foreground: oklch(0.5 calc(0.012 * var(--theme-neutral-c)) var(--theme-neutral-h));
+  --accent: oklch(0.86 0.05 var(--theme-accent-h));
+  --accent-foreground: oklch(0.24 0.02 calc(var(--theme-accent-h) + 20));
+  /* Red in every theme: an error must always look like one. */
   --destructive: oklch(0.55 0.18 25);
-  --border: oklch(0.87 0.008 230);
-  --input: oklch(0.87 0.008 230);
-  --ring: oklch(0.58 0.1 200);
-  --chart-1: oklch(0.55 0.1 200);
-  --chart-2: oklch(0.45 0.015 235);
-  --chart-3: oklch(0.7 0.05 205);
-  --chart-4: oklch(0.35 0.012 235);
-  --chart-5: oklch(0.25 0.008 235);
+  --border: oklch(0.87 calc(0.008 * var(--theme-neutral-c)) calc(var(--theme-neutral-h) - 5));
+  --input: var(--border);
+  --ring: oklch(0.58 calc(0.1 * var(--theme-primary-c)) var(--theme-primary-h));
+  --chart-1: oklch(0.55 calc(0.1 * var(--theme-primary-c)) var(--theme-primary-h));
+  --chart-2: oklch(0.45 calc(0.015 * var(--theme-neutral-c)) var(--theme-neutral-h));
+  --chart-3: oklch(0.7 0.05 calc(var(--theme-accent-h) + 5));
+  --chart-4: oklch(0.35 calc(0.012 * var(--theme-neutral-c)) var(--theme-neutral-h));
+  --chart-5: oklch(0.25 calc(0.008 * var(--theme-neutral-c)) var(--theme-neutral-h));
+  --sidebar: oklch(0.955 calc(0.005 * var(--theme-neutral-c)) var(--theme-neutral-h));
+  --sidebar-foreground: var(--foreground);
+  --sidebar-primary: var(--primary);
+  --sidebar-primary-foreground: var(--primary-foreground);
+  --sidebar-accent: oklch(0.89 0.015 calc(var(--theme-accent-h) + 10));
+  --sidebar-accent-foreground: var(--accent-foreground);
+  --sidebar-border: var(--border);
+  --sidebar-ring: var(--ring);
+}
+
+:root {
+  /* Native controls and scrollbars follow the chosen mode, not the system one. */
+  color-scheme: light;
   --radius: 0.625rem;
-  --sidebar: oklch(0.955 0.005 235);
-  --sidebar-foreground: oklch(0.22 0.012 240);
-  --sidebar-primary: oklch(0.52 0.1 200);
-  --sidebar-primary-foreground: oklch(0.98 0.004 240);
-  --sidebar-accent: oklch(0.89 0.015 210);
-  --sidebar-accent-foreground: oklch(0.24 0.02 220);
-  --sidebar-border: oklch(0.87 0.008 230);
-  --sidebar-ring: oklch(0.58 0.1 200);
+}
+
+/* The same colours for dark mode. */
+.dark,
+.dark [data-theme] {
+  --background: oklch(0.16 calc(0.006 * var(--theme-neutral-c)) calc(var(--theme-neutral-h) + 5));
+  --foreground: oklch(0.95 calc(0.004 * var(--theme-neutral-c)) var(--theme-neutral-h));
+  --card: oklch(0.21 calc(0.01 * var(--theme-neutral-c)) var(--theme-neutral-h));
+  --card-foreground: var(--foreground);
+  --popover: oklch(0.2 calc(0.01 * var(--theme-neutral-c)) var(--theme-neutral-h));
+  --popover-foreground: var(--foreground);
+  --primary: oklch(0.68 calc(0.11 * var(--theme-primary-c)) var(--theme-primary-h));
+  --primary-foreground: oklch(
+    0.14 calc(0.012 * var(--theme-neutral-c)) calc(var(--theme-neutral-h) - 5)
+  );
+  --secondary: oklch(0.28 calc(0.012 * var(--theme-neutral-c)) var(--theme-neutral-h));
+  --secondary-foreground: var(--foreground);
+  --muted: oklch(0.26 calc(0.012 * var(--theme-neutral-c)) var(--theme-neutral-h));
+  --muted-foreground: oklch(
+    0.68 calc(0.012 * var(--theme-neutral-c)) calc(var(--theme-neutral-h) - 5)
+  );
+  --accent: oklch(0.32 0.035 calc(var(--theme-accent-h) + 5));
+  --accent-foreground: oklch(0.93 0.015 calc(var(--theme-accent-h) + 10));
+  --destructive: oklch(0.68 0.17 25);
+  --border: oklch(0.92 calc(0.01 * var(--theme-neutral-c)) calc(var(--theme-neutral-h) - 5) / 12%);
+  --input: oklch(0.92 calc(0.01 * var(--theme-neutral-c)) calc(var(--theme-neutral-h) - 5) / 16%);
+  --ring: oklch(0.64 calc(0.1 * var(--theme-primary-c)) var(--theme-primary-h));
+  --chart-1: oklch(0.66 calc(0.11 * var(--theme-primary-c)) var(--theme-primary-h));
+  --chart-2: oklch(0.6 calc(0.012 * var(--theme-neutral-c)) var(--theme-neutral-h));
+  --chart-3: oklch(0.75 0.06 calc(var(--theme-accent-h) + 5));
+  --chart-4: oklch(0.5 calc(0.015 * var(--theme-neutral-c)) var(--theme-neutral-h));
+  --chart-5: oklch(0.38 calc(0.01 * var(--theme-neutral-c)) var(--theme-neutral-h));
+  --sidebar: oklch(0.19 calc(0.01 * var(--theme-neutral-c)) var(--theme-neutral-h));
+  --sidebar-foreground: var(--foreground);
+  --sidebar-primary: var(--primary);
+  --sidebar-primary-foreground: var(--primary-foreground);
+  --sidebar-accent: var(--accent);
+  --sidebar-accent-foreground: var(--accent-foreground);
+  --sidebar-border: var(--border);
+  --sidebar-ring: var(--ring);
 }
 
 .dark {
   color-scheme: dark;
-  --background: oklch(0.16 0.006 240);
-  --foreground: oklch(0.95 0.004 235);
-  --card: oklch(0.21 0.01 235);
-  --card-foreground: oklch(0.95 0.004 235);
-  --popover: oklch(0.2 0.01 235);
-  --popover-foreground: oklch(0.95 0.004 235);
-  --primary: oklch(0.68 0.11 200);
-  --primary-foreground: oklch(0.14 0.012 230);
-  --secondary: oklch(0.28 0.012 235);
-  --secondary-foreground: oklch(0.95 0.004 235);
-  --muted: oklch(0.26 0.012 235);
-  --muted-foreground: oklch(0.68 0.012 230);
-  --accent: oklch(0.32 0.035 205);
-  --accent-foreground: oklch(0.93 0.015 210);
-  --destructive: oklch(0.68 0.17 25);
-  --border: oklch(0.92 0.01 230 / 12%);
-  --input: oklch(0.92 0.01 230 / 16%);
-  --ring: oklch(0.64 0.1 200);
-  --chart-1: oklch(0.66 0.11 200);
-  --chart-2: oklch(0.6 0.012 235);
-  --chart-3: oklch(0.75 0.06 205);
-  --chart-4: oklch(0.5 0.015 235);
-  --chart-5: oklch(0.38 0.01 235);
-  --sidebar: oklch(0.19 0.01 235);
-  --sidebar-foreground: oklch(0.95 0.004 235);
-  --sidebar-primary: oklch(0.68 0.11 200);
-  --sidebar-primary-foreground: oklch(0.14 0.012 230);
-  --sidebar-accent: oklch(0.32 0.035 205);
-  --sidebar-accent-foreground: oklch(0.93 0.015 210);
-  --sidebar-border: oklch(0.92 0.01 230 / 12%);
-  --sidebar-ring: oklch(0.64 0.1 200);
 }
 
 @layer base {
