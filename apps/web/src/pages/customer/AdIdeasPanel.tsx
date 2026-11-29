@@ -1,4 +1,6 @@
 import { useState } from 'react';
+import { UsageNote } from '@/components/UsageNote';
+import { UpgradePrompt } from '@/components/UpgradePrompt';
 import type { AdDraft } from '@adnest/shared';
 import { RSA_LIMITS } from '@adnest/shared';
 import { LightbulbIcon } from 'lucide-react';
@@ -18,6 +20,8 @@ import {
   useGenerateAdDrafts,
   useProposeAdDraft,
   useProducts,
+  usePlanAllows,
+  useUsageLeft,
 } from '@/hooks/queries';
 import { errorMessage, formatDateTime } from '@/lib/format';
 
@@ -111,6 +115,7 @@ function WriteIdeas({
   campaignId: string;
   setCampaignId: (id: string) => void;
 }) {
+  const ideasLeft = useUsageLeft('maxCreativeGenerations');
   const campaigns = useCampaigns({ limit: 100, offset: 0 });
   const products = useProducts({ limit: 100, offset: 0 });
   const google = (campaigns.data?.data ?? []).filter(
@@ -228,12 +233,17 @@ function WriteIdeas({
               />
             </label>
             <div className="flex flex-wrap items-center gap-3 md:col-span-2">
-              <Button type="submit" disabled={!campaignId || generate.isPending}>
+              <Button type="submit" disabled={!campaignId || generate.isPending || ideasLeft === 0}>
                 {generate.isPending ? 'Writing… (up to a minute)' : 'Write ad ideas'}
               </Button>
               <p className="text-xs text-muted-foreground">
                 Drafts only. An idea you propose goes live only after approval, and paused.
               </p>
+              <UsageNote
+                limit="maxCreativeGenerations"
+                label="ad idea batches"
+                className="w-full"
+              />
             </div>
           </form>
         )}
@@ -263,6 +273,7 @@ const STATE_LABEL = {
 } as const;
 
 function DraftCard({ draft, canDiscard }: { draft: AdDraft; canDiscard: boolean }) {
+  const canPutLive = usePlanAllows('GOOGLE_ADS_WRITE', 'CREATIVE_STUDIO');
   const discard = useDiscardAdDraft();
   const propose = useProposeAdDraft();
   const busy = discard.isPending || propose.isPending;
@@ -291,19 +302,25 @@ function DraftCard({ draft, canDiscard }: { draft: AdDraft; canDiscard: boolean 
           </Badge>
         ) : canDiscard ? (
           <div className="flex gap-2">
-            <Button
-              size="sm"
-              disabled={busy || !draft.ad_group_id}
-              title={draft.ad_group_id ? undefined : 'This draft has no ad group'}
-              onClick={() =>
-                propose.mutate(draft.id, {
-                  onSuccess: () => toast.success('Waiting for approval on the Approvals page'),
-                  onError: (error) => toast.error(errorMessage(error)),
-                })
-              }
-            >
-              Propose to put live
-            </Button>
+            {canPutLive === false ? (
+              <UpgradePrompt compact capabilities={['GOOGLE_ADS_WRITE', 'CREATIVE_STUDIO']}>
+                Put an idea live in Google Ads, paused, after your approval.
+              </UpgradePrompt>
+            ) : (
+              <Button
+                size="sm"
+                disabled={busy || !draft.ad_group_id}
+                title={draft.ad_group_id ? undefined : 'This draft has no ad group'}
+                onClick={() =>
+                  propose.mutate(draft.id, {
+                    onSuccess: () => toast.success('Waiting for approval on the Approvals page'),
+                    onError: (error) => toast.error(errorMessage(error)),
+                  })
+                }
+              >
+                Propose to put live
+              </Button>
+            )}
             <Button
               size="sm"
               variant="outline"

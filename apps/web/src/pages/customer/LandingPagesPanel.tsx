@@ -1,4 +1,6 @@
 import { useState } from 'react';
+import { UsageNote } from '@/components/UsageNote';
+import { UpgradePrompt } from '@/components/UpgradePrompt';
 import type { LandingPageDraft } from '@adnest/shared';
 import { LayoutTemplateIcon } from 'lucide-react';
 import { toast } from 'sonner';
@@ -13,6 +15,8 @@ import {
   useGenerateLandingPages,
   useLandingPages,
   useProducts,
+  usePlanAllows,
+  useUsageLeft,
 } from '@/hooks/queries';
 import { errorMessage, formatDateTime } from '@/lib/format';
 
@@ -56,6 +60,8 @@ export function LandingPagesPanel() {
 }
 
 function WritePages() {
+  const canBuild = usePlanAllows('LANDING_PAGE_BUILDER');
+  const pagesLeft = useUsageLeft('maxLandingPageBuilds');
   const products = useProducts({ limit: 100, offset: 0 });
   const [productId, setProductId] = useState('');
   const [note, setNote] = useState('');
@@ -91,7 +97,12 @@ function WritePages() {
         </CardTitle>
       </CardHeader>
       <CardContent className="px-0">
-        {(products.data?.data.length ?? 0) === 0 ? (
+        {canBuild === false ? (
+          <UpgradePrompt capabilities={['LANDING_PAGE_BUILDER']}>
+            AdNest writes landing page variants for a product from its own description, each checked
+            against the same copy rules as your ads.
+          </UpgradePrompt>
+        ) : (products.data?.data.length ?? 0) === 0 ? (
           <p className="text-sm text-muted-foreground">
             Connect and sync Shopify to write landing pages for its products.
           </p>
@@ -123,12 +134,17 @@ function WritePages() {
               />
             </label>
             <div className="flex flex-wrap items-center gap-3 md:col-span-2">
-              <Button type="submit" disabled={!productId || generate.isPending}>
+              <Button type="submit" disabled={!productId || generate.isPending || pagesLeft === 0}>
                 {generate.isPending ? 'Writing… (up to a minute)' : 'Write page ideas'}
               </Button>
               <p className="text-xs text-muted-foreground">
                 Previews only: nothing is published to your store.
               </p>
+              <UsageNote
+                limit="maxLandingPageBuilds"
+                label="landing page builds"
+                className="w-full"
+              />
             </div>
           </form>
         )}

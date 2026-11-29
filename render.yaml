@@ -63,6 +63,14 @@ services:
         sync: false
       - key: SHOPIFY_CLIENT_SECRET
         sync: false
+      - key: STRIPE_SECRET_KEY
+        sync: false
+      - key: STRIPE_WEBHOOK_SECRET
+        sync: false
+      - key: STRIPE_PRICE_PLANS
+        sync: false
+      - key: AI_PRICES
+        sync: false
       - key: OPENROUTER_API_KEY
         sync: false
 

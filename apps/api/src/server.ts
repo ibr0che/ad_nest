@@ -7,7 +7,7 @@ import { startBackgroundWorker } from './worker/jobs';
 
 const env = loadEnv();
 const logger = createLogger(env);
-const { repos, googleAds, shopify } = createDepsFromEnv(env, logger);
+const { repos, googleAds, shopify, stripe } = createDepsFromEnv(env, logger);
 
 const app = createApp({
   env,
@@ -17,8 +17,11 @@ const app = createApp({
   // Five seconds: a page's burst of requests shares one profile read. The owner's choice
   // (2026-11-27), knowing a change made outside this process takes that long to apply.
   profileCacheMs: 5000,
+  entitlementCacheMs: 5000,
   googleAds,
   shopify,
+  stripe,
+  aiPrices: env.AI_PRICES,
   ai: createAiFromEnv(env, logger),
 });
 

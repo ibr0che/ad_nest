@@ -23,3 +23,8 @@ export const notFound = (message = 'Resource not found') =>
   new AppError(404, ERROR_CODES.notFound, message);
 export const rateLimited = (message: string) => new AppError(429, ERROR_CODES.rateLimited, message);
 export const conflict = (message: string) => new AppError(409, ERROR_CODES.conflict, message);
+/** The organization's plan does not include this feature. */
+export const notEntitled = (message: string) => new AppError(403, ERROR_CODES.notEntitled, message);
+/** A limit of the organization's plan is used up for now. */
+export const limitReached = (message: string) =>
+  new AppError(403, ERROR_CODES.limitReached, message);

@@ -1,5 +1,8 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type {
+  AutopilotSettings,
+  LimitKey,
+  UsageFeature,
   AiExchange,
   AiReview,
   ApprovalRequest,
@@ -14,6 +17,8 @@ import type {
   PaginationQuery,
   Profile,
   SyncRun,
+  EntitlementOverride,
+  Subscription,
 } from '@adnest/shared';
 import type { OrderFacts, VariantFacts } from '../metrics/business';
 import type { CatalogProduct, ProductDay, ProductLink } from '../metrics/productMapping';
@@ -41,6 +46,11 @@ import {
   type SearchTermDay,
   type StoredAdGroup,
   type StoredKeyword,
+  type StripeCustomerLink,
+  type AiCostFacts,
+  type BillingEventRow,
+  type LimitEvent,
+  type SubscriptionChange,
 } from './types';
 
 const PROFILE_COLUMNS =
@@ -55,7 +65,7 @@ const BUDGET_COLUMNS =
 const CAMPAIGN_COLUMNS =
   'id, organization_id, source, external_id, name, status, currency, daily_budget_micros, spend_month_micros, clicks_month, conversions_month, synced_at, created_at';
 const APPROVAL_COLUMNS =
-  'id, organization_id, campaign_id, campaign_name, kind, proposed, previous, note, source, reason, evidence, status, requested_by, decided_by, decided_at, decision_note, created_at';
+  'id, organization_id, campaign_id, campaign_name, kind, proposed, previous, note, source, reason, evidence, status, requested_by, decided_by, decided_at, decision_note, decided_mode, autopilot, created_at';
 /** Deliberately without credentials_encrypted. */
 const CONNECTION_COLUMNS =
   'id, organization_id, provider, status, external_account_id, account_name, pending_account_ids, account_options, login_account_id, connected_by, last_synced_at, connected_at, updated_at';
@@ -65,6 +75,11 @@ const PRODUCT_COLUMNS =
 const WRITE_CHUNK = 500;
 /** Rows per read when reading everything: Supabase answers at most 1,000 rows a request. */
 const READ_PAGE = 1000;
+
+const SUBSCRIPTION_COLUMNS =
+  'organization_id, plan_id, status, current_period_start, current_period_end, scheduled_plan_id, scheduled_change_at, updated_by, updated_at';
+const OVERRIDE_COLUMNS =
+  'id, organization_id, kind, capability, limit_key, limit_value, starts_at, ends_at, reason, created_by, created_at';
 const SYNC_RUN_COLUMNS =
   'connection_id, provider, automatic, status, records, error, started_at, finished_at';
 const METRICS_COLUMNS =
@@ -77,6 +92,10 @@ const PRODUCT_METRICS_COLUMNS = `item_id, ${METRICS_COLUMNS}`;
 
 /** ~100 years: Supabase has no "forever" ban, so use a duration that is effectively permanent. */
 const BAN_FOREVER = '876000h';
+
+const AUTOPILOT_COLUMNS =
+  'enabled, allow_budget_decrease, allow_budget_increase, max_increase_pct, max_decrease_pct, max_daily_spend_micros, updated_by, updated_at';
+const STRIPE_CUSTOMER_COLUMNS = 'organization_id, stripe_customer_id, stripe_subscription_id';
 
 function fail(operation: string, error: { message: string }): never {
   throw new Error(`Database error during ${operation}: ${error.message}`);
@@ -691,6 +710,19 @@ export function createSupabaseRepositories(db: SupabaseClient): Repositories {
       async insert(run) {
         const { error } = await db.from('ai_runs').insert(run);
         if (!error) return;
+        // Before migration 20261216000001 the metering columns do not exist: keep the run.
+        if (/provider|feature|failure|estimated_cost_micros/.test(error.message)) {
+          const {
+            provider: _p,
+            feature: _f,
+            failure: _x,
+            estimated_cost_micros: _c,
+            ...withoutMetering
+          } = run;
+          const { error: retryError } = await db.from('ai_runs').insert(withoutMetering);
+          if (retryError) fail('ai_runs.insert', retryError);
+          return;
+        }
         // Before migration 20261204000001 the column does not exist: keep the run anyway.
         if (run.duration_ms !== undefined && error.message.includes('duration_ms')) {
           const { duration_ms: _duration, ...withoutDuration } = run;
@@ -742,6 +774,35 @@ export function createSupabaseRepositories(db: SupabaseClient): Repositories {
           .limit(limit);
         if (error) fail('ai_runs.listRequests', error);
         return (data ?? []) as AiExchange[];
+      },
+      async countSucceededSince(organizationId, from, purposes) {
+        let query = db
+          .from('ai_runs')
+          .select('id', { count: 'exact', head: true })
+          .eq('organization_id', organizationId)
+          .eq('status', 'succeeded')
+          .gte('created_at', from);
+        if (purposes) query = query.in('purpose', [...purposes]);
+        const { count, error } = await query;
+        if (error) fail('ai_runs.countSucceededSince', error);
+        return count ?? 0;
+      },
+      async costSince(from) {
+        const rows: AiCostFacts[] = [];
+        for (let offset = 0; ; offset += READ_PAGE) {
+          const { data, error } = await db
+            .from('ai_runs')
+            .select(
+              'organization_id, provider, model, feature, status, failure, input_tokens, output_tokens, estimated_cost_micros, duration_ms',
+            )
+            .gte('created_at', from)
+            .order('created_at', { ascending: true })
+            .order('id', { ascending: true })
+            .range(offset, offset + READ_PAGE - 1);
+          if (error) fail('ai_runs.costSince', error);
+          rows.push(...((data ?? []) as AiCostFacts[]));
+          if ((data ?? []).length < READ_PAGE) return rows;
+        }
       },
     },
     businessProfiles: {
@@ -1425,6 +1486,294 @@ export function createSupabaseRepositories(db: SupabaseClient): Repositories {
           rows.push(...((data ?? []) as typeof rows));
           if ((data ?? []).length < READ_PAGE) return rows;
         }
+      },
+    },
+    subscriptions: {
+      async findByOrganization(organizationId) {
+        const { data, error } = await db
+          .from('organization_subscriptions')
+          .select(SUBSCRIPTION_COLUMNS)
+          .eq('organization_id', organizationId)
+          .maybeSingle();
+        if (error) fail('organization_subscriptions.findByOrganization', error);
+        return (data as Subscription | null) ?? null;
+      },
+      async upsert(organizationId, row) {
+        const { data, error } = await db
+          .from('organization_subscriptions')
+          .upsert(
+            { ...row, organization_id: organizationId, updated_at: new Date().toISOString() },
+            { onConflict: 'organization_id' },
+          )
+          .select(SUBSCRIPTION_COLUMNS)
+          .single();
+        if (error) fail('organization_subscriptions.upsert', error);
+        return data as Subscription;
+      },
+      async listAll() {
+        const rows: Subscription[] = [];
+        for (let offset = 0; ; offset += READ_PAGE) {
+          const { data, error } = await db
+            .from('organization_subscriptions')
+            .select(SUBSCRIPTION_COLUMNS)
+            .order('organization_id', { ascending: true })
+            .range(offset, offset + READ_PAGE - 1);
+          if (error) fail('organization_subscriptions.listAll', error);
+          rows.push(...((data ?? []) as Subscription[]));
+          if ((data ?? []).length < READ_PAGE) return rows;
+        }
+      },
+      async listOverrides(organizationId) {
+        const { data, error } = await db
+          .from('entitlement_overrides')
+          .select(OVERRIDE_COLUMNS)
+          .eq('organization_id', organizationId)
+          .order('created_at', { ascending: true })
+          .order('id', { ascending: true })
+          .limit(200);
+        if (error) fail('entitlement_overrides.listOverrides', error);
+        return (data ?? []) as EntitlementOverride[];
+      },
+      async createOverride(override) {
+        const { data, error } = await db
+          .from('entitlement_overrides')
+          .insert(override)
+          .select(OVERRIDE_COLUMNS)
+          .single();
+        if (error) fail('entitlement_overrides.createOverride', error);
+        return data as EntitlementOverride;
+      },
+      async deleteOverride(organizationId, id) {
+        const { data, error } = await db
+          .from('entitlement_overrides')
+          .delete()
+          .eq('organization_id', organizationId)
+          .eq('id', id)
+          .select('id');
+        if (error) fail('entitlement_overrides.deleteOverride', error);
+        return (data ?? []).length > 0;
+      },
+    },
+    autopilotSettings: {
+      async find(organizationId) {
+        const { data, error } = await db
+          .from('autopilot_settings')
+          .select(AUTOPILOT_COLUMNS)
+          .eq('organization_id', organizationId)
+          .maybeSingle();
+        if (error) fail('autopilot_settings.find', error);
+        return (data as AutopilotSettings | null) ?? null;
+      },
+      async upsert(organizationId, settings) {
+        const { data, error } = await db
+          .from('autopilot_settings')
+          .upsert(
+            { ...settings, organization_id: organizationId, updated_at: new Date().toISOString() },
+            { onConflict: 'organization_id' },
+          )
+          .select(AUTOPILOT_COLUMNS)
+          .single();
+        if (error) fail('autopilot_settings.upsert', error);
+        return data as AutopilotSettings;
+      },
+    },
+    usage: {
+      async reserve(input) {
+        const { data, error } = await db.rpc('reserve_usage', {
+          p_organization_id: input.organization_id,
+          p_feature: input.feature,
+          p_units: input.units,
+          p_period_start: input.period_start,
+          p_checks: input.checks,
+          p_requested_by: input.requested_by,
+          p_expires_at: input.expires_at,
+        });
+        if (error) fail('usage.reserve', error);
+        const result = data as { id?: string; refused?: string; used?: number; limit?: number };
+        if (typeof result?.id === 'string') return { id: result.id };
+        return {
+          refused: result.refused as LimitKey,
+          used: Number(result.used ?? 0),
+          limit: Number(result.limit ?? 0),
+        };
+      },
+      async settle(id, status) {
+        const { error } = await db
+          .from('usage_events')
+          .update({ status, settled_at: new Date().toISOString() })
+          .eq('id', id)
+          .eq('status', 'reserved');
+        if (error) fail('usage.settle', error);
+      },
+      async countedSince(organizationId, from) {
+        const totals: Partial<Record<UsageFeature, number>> = {};
+        for (let offset = 0; ; offset += READ_PAGE) {
+          const { data, error } = await db
+            .from('usage_events')
+            .select('feature, units')
+            .eq('organization_id', organizationId)
+            .eq('status', 'counted')
+            .gte('created_at', from)
+            .order('id', { ascending: true })
+            .range(offset, offset + READ_PAGE - 1);
+          if (error) fail('usage.countedSince', error);
+          for (const row of (data ?? []) as Array<{ feature: UsageFeature; units: number }>) {
+            totals[row.feature] = (totals[row.feature] ?? 0) + row.units;
+          }
+          if ((data ?? []).length < READ_PAGE) return totals;
+        }
+      },
+      async summarySince(from) {
+        const rows: Array<{
+          feature: string;
+          status: 'reserved' | 'counted' | 'released';
+          units: number;
+        }> = [];
+        for (let offset = 0; ; offset += READ_PAGE) {
+          const { data, error } = await db
+            .from('usage_events')
+            .select('feature, status, units')
+            .gte('created_at', from)
+            .order('id', { ascending: true })
+            .range(offset, offset + READ_PAGE - 1);
+          if (error) fail('usage.summarySince', error);
+          rows.push(...((data ?? []) as typeof rows));
+          if ((data ?? []).length < READ_PAGE) return rows;
+        }
+      },
+    },
+    billingEvents: {
+      async claim(id, type, staleBefore) {
+        const { error } = await db
+          .from('billing_events')
+          .insert({ id, type, status: 'processing' });
+        if (!error) return 'new';
+        if (error.code !== '23505') fail('billing_events.claim', error);
+        const { data: row, error: readError } = await db
+          .from('billing_events')
+          .select('status, attempts, updated_at')
+          .eq('id', id)
+          .single();
+        if (readError) fail('billing_events.claim', readError);
+        const found = row as { status: string; attempts: number; updated_at: string };
+        if (found.status === 'processed' || found.status === 'ignored') return 'duplicate';
+        if (found.status === 'processing' && found.updated_at > staleBefore) return 'in_progress';
+        // Taken again only if nobody else took it since it was read.
+        const { data: taken, error: takeError } = await db
+          .from('billing_events')
+          .update({
+            status: 'processing',
+            attempts: found.attempts + 1,
+            updated_at: new Date().toISOString(),
+          })
+          .eq('id', id)
+          .eq('attempts', found.attempts)
+          .select('id');
+        if (takeError) fail('billing_events.claim', takeError);
+        return (taken ?? []).length > 0 ? 'retry' : 'in_progress';
+      },
+      async finish(id, result) {
+        const { error } = await db
+          .from('billing_events')
+          .update({
+            ...result,
+            outcome: result.outcome?.slice(0, 300) ?? null,
+            error: result.error?.slice(0, 500) ?? null,
+            updated_at: new Date().toISOString(),
+          })
+          .eq('id', id);
+        if (error) fail('billing_events.finish', error);
+      },
+      async listSince(from) {
+        const rows: BillingEventRow[] = [];
+        for (let offset = 0; ; offset += READ_PAGE) {
+          const { data, error } = await db
+            .from('billing_events')
+            .select(
+              'id, type, status, organization_id, outcome, error, attempts, received_at, updated_at',
+            )
+            .gte('received_at', from)
+            .order('received_at', { ascending: false })
+            .order('id', { ascending: true })
+            .range(offset, offset + READ_PAGE - 1);
+          if (error) fail('billing_events.listSince', error);
+          rows.push(...((data ?? []) as BillingEventRow[]));
+          if ((data ?? []).length < READ_PAGE) return rows;
+        }
+      },
+    },
+    subscriptionChanges: {
+      async insert(change) {
+        const { error } = await db.from('subscription_changes').insert(change);
+        if (error) fail('subscription_changes.insert', error);
+      },
+      async listSince(from) {
+        const { data, error } = await db
+          .from('subscription_changes')
+          .select(
+            'organization_id, source, from_plan, to_plan, from_status, to_status, direction, billing_event_id, changed_by, created_at',
+          )
+          .gte('created_at', from)
+          .order('created_at', { ascending: false })
+          .limit(READ_PAGE);
+        if (error) fail('subscription_changes.listSince', error);
+        return (data ?? []) as Array<SubscriptionChange & { created_at: string }>;
+      },
+    },
+    limitEvents: {
+      async insert(event) {
+        const { error } = await db.from('limit_events').insert(event);
+        if (error) fail('limit_events.insert', error);
+      },
+      async insertOnce(event) {
+        const { error } = await db.from('limit_events').insert(event);
+        if (!error) return true;
+        if (error.code === '23505') return false;
+        fail('limit_events.insertOnce', error);
+      },
+      async listSince(from) {
+        const rows: Array<LimitEvent & { created_at: string }> = [];
+        for (let offset = 0; ; offset += READ_PAGE) {
+          const { data, error } = await db
+            .from('limit_events')
+            .select('organization_id, kind, limit_key, used, limit_value, period_start, created_at')
+            .gte('created_at', from)
+            .order('created_at', { ascending: false })
+            .order('id', { ascending: true })
+            .range(offset, offset + READ_PAGE - 1);
+          if (error) fail('limit_events.listSince', error);
+          rows.push(...((data ?? []) as typeof rows));
+          if ((data ?? []).length < READ_PAGE) return rows;
+        }
+      },
+    },
+    stripeCustomers: {
+      async findByCustomer(stripeCustomerId) {
+        const { data, error } = await db
+          .from('stripe_customers')
+          .select(STRIPE_CUSTOMER_COLUMNS)
+          .eq('stripe_customer_id', stripeCustomerId)
+          .maybeSingle();
+        if (error) fail('stripe_customers.findByCustomer', error);
+        return (data as StripeCustomerLink | null) ?? null;
+      },
+      async findByOrganization(organizationId) {
+        const { data, error } = await db
+          .from('stripe_customers')
+          .select(STRIPE_CUSTOMER_COLUMNS)
+          .eq('organization_id', organizationId)
+          .maybeSingle();
+        if (error) fail('stripe_customers.findByOrganization', error);
+        return (data as StripeCustomerLink | null) ?? null;
+      },
+      async save(link) {
+        const { error } = await db
+          .from('stripe_customers')
+          .upsert(
+            { ...link, updated_at: new Date().toISOString() },
+            { onConflict: 'organization_id' },
+          );
+        if (error) fail('stripe_customers.save', error);
       },
     },
     landingPages: {

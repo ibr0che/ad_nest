@@ -62,12 +62,16 @@ export type AiSuggestionDeps = {
    * Absent, or failing: the model works from the account data alone.
    */
   audit?: (organizationId: string) => Promise<AccountAudit>;
+  /** After the AI queued changes: Autopilot applies what it may (in the background). */
+  onProposed?: (organizationId: string) => Promise<unknown>;
 };
 
 /** The most rows read per list; also the API's own page limit. */
 const PAGE = { limit: 100, offset: 0 };
-const REVIEW = 'suggest_changes';
-const OWNER_REQUEST = 'owner_request';
+export const REVIEW_PURPOSE = 'suggest_changes';
+export const OWNER_REQUEST_PURPOSE = 'owner_request';
+const REVIEW = REVIEW_PURPOSE;
+const OWNER_REQUEST = OWNER_REQUEST_PURPOSE;
 const MAX_SUMMARY_LENGTH = 2000;
 /** How many past typed requests the Approvals page shows. */
 const MAX_EXCHANGES = 10;
@@ -194,6 +198,7 @@ export function createAiSuggestionService(
     rejectApproval,
     business: loadBusiness,
     audit: loadAudit,
+    onProposed,
   }: AiSuggestionDeps,
 ) {
   /** A failed record must never hide the real outcome from the caller. */
@@ -519,6 +524,8 @@ export function createAiSuggestionService(
       },
     });
 
+    // Not awaited: the owner gets the answer now; Autopilot's changes show in History.
+    if (created.length > 0 && onProposed) void onProposed(organizationId);
     return { text, created, skipped, rejected: rejected.map((item) => item.request) };
   }
 

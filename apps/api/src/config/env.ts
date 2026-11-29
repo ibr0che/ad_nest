@@ -1,3 +1,4 @@
+import { planIdSchema, type PlanId } from '@adnest/shared';
 import { z } from 'zod';
 import { decodeEncryptionKey } from '../lib/secretBox';
 
@@ -46,6 +47,88 @@ const providerList = z.preprocess(
         )
         .min(1, 'lists no provider'),
     )
+    .optional(),
+);
+
+/**
+ * Stripe price ids and the plan each one buys: `price_123=<plan>,price_456=<plan>`. Plan ids
+ * are checked against the shared list, so a typo stops the API at start-up.
+ */
+const pricePlans = z.preprocess(
+  emptyAsUnset,
+  z
+    .string()
+    .transform((value, context) => {
+      const map = new Map<string, PlanId>();
+      for (const entry of value
+        .split(',')
+        .map((e) => e.trim())
+        .filter(Boolean)) {
+        const [price, plan, extra] = entry.split('=').map((part) => part.trim());
+        const parsedPlan = planIdSchema.safeParse(plan);
+        if (
+          extra !== undefined ||
+          plan === undefined ||
+          !price ||
+          !/^price_[A-Za-z0-9]{1,250}$/.test(price)
+        ) {
+          context.addIssue({
+            code: 'custom',
+            message: `has an entry that is not price_...=plan: ${entry}`,
+          });
+          return z.NEVER;
+        }
+        if (!parsedPlan.success) {
+          context.addIssue({ code: 'custom', message: `names an unknown plan: ${entry}` });
+          return z.NEVER;
+        }
+        map.set(price, parsedPlan.data);
+      }
+      if (map.size === 0) {
+        context.addIssue({ code: 'custom', message: 'lists no price' });
+        return z.NEVER;
+      }
+      return map as ReadonlyMap<string, PlanId>;
+    })
+    .optional(),
+);
+
+/**
+ * Model prices for AdNest's own AI cost estimate, in US dollars per million tokens:
+ * `<model>=<input>:<output>`, comma separated, the model as the provider reports it
+ * (e.g. `openai/gpt-oss-120b=0.10:0.50`). Split at the last `=`, so model names may hold
+ * `:` or `/`. Internal only; a model without a price has an unknown cost.
+ */
+const aiPrices = z.preprocess(
+  emptyAsUnset,
+  z
+    .string()
+    .transform((value, context) => {
+      const map = new Map<string, { input: number; output: number }>();
+      for (const entry of value
+        .split(',')
+        .map((e) => e.trim())
+        .filter(Boolean)) {
+        const at = entry.lastIndexOf('=');
+        const model = at > 0 ? entry.slice(0, at).trim() : '';
+        const [input, output, extra] = (at > 0 ? entry.slice(at + 1) : '').split(':');
+        const numbers = [input, output].map((n) => Number(n?.trim()));
+        if (
+          !model ||
+          extra !== undefined ||
+          numbers.some((n) => !Number.isFinite(n) || n < 0 || n > 10_000) ||
+          [input, output].some((n) => !n?.trim())
+        ) {
+          context.addIssue({
+            code: 'custom',
+            message: `has an entry that is not model=input:output: ${entry}`,
+          });
+          return z.NEVER;
+        }
+        map.set(model, { input: numbers[0]!, output: numbers[1]! });
+      }
+      return map as ReadonlyMap<string, { input: number; output: number }>;
+    })
     .optional(),
 );
 
@@ -205,6 +288,17 @@ const envSchema = z
     API_PUBLIC_URL: optionalString.refine((value) => value === undefined || URL.canParse(value), {
       error: 'must be a valid URL, e.g. https://api.example.com',
     }),
+    /**
+     * Stripe billing (billing/stripeWebhooks.ts). Switched on when all three are set; setting
+     * only some is a mistake. STRIPE_SECRET_KEY reads subscriptions (a restricted key with
+     * read access to subscriptions is enough); STRIPE_WEBHOOK_SECRET (whsec_...) checks
+     * webhook signatures; STRIPE_PRICE_PLANS maps each price to a plan.
+     */
+    /** Prices for the internal AI cost estimate (see `aiPrices` above). Optional. */
+    AI_PRICES: aiPrices,
+    STRIPE_SECRET_KEY: optionalString,
+    STRIPE_WEBHOOK_SECRET: optionalString,
+    STRIPE_PRICE_PLANS: pricePlans,
     CONNECTIONS_ENCRYPTION_KEY: z
       .string()
       .optional()
@@ -216,6 +310,17 @@ const envSchema = z
   // OpenRouter does not document how `order` and `only` combine, so only the case that
   // cannot be read two ways is allowed: the preferred order stays inside the allowlist.
   .superRefine((env, context) => {
+    const stripe = ['STRIPE_SECRET_KEY', 'STRIPE_WEBHOOK_SECRET', 'STRIPE_PRICE_PLANS'] as const;
+    const set = stripe.filter((name) => env[name] !== undefined);
+    if (set.length > 0 && set.length < stripe.length) {
+      for (const name of stripe.filter((n) => env[n] === undefined)) {
+        context.addIssue({
+          code: 'custom',
+          path: [name],
+          message: `is needed with ${set.join(' and ')}`,
+        });
+      }
+    }
     const only = env.OPENROUTER_PROVIDER_ONLY;
     const outside = only
       ? (env.OPENROUTER_PROVIDER_ORDER ?? []).filter((slug) => !only.includes(slug))

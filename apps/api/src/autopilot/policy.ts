@@ -1,0 +1,134 @@
+import {
+  AUTOPILOT_MAX_CHANGE_PCT,
+  MAX_CHANGE_PCT,
+  type ApprovalRequest,
+  type AutopilotRecord,
+  type AutopilotSettings,
+  type Campaign,
+} from '@adnest/shared';
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** What Autopilot may do when the owner allows it. Everything else needs an owner. */
+export const AUTOMATIC_ACTIONS = [
+  'Lower a campaign’s daily budget that AdNest’s rules or the AI proposed, within your limit',
+  'Raise a campaign’s daily budget that the AI proposed, within your limit and your daily spend ceiling',
+] as const;
+
+/** Always decided by a person, whatever the settings. */
+export const ALWAYS_NEED_APPROVAL = [
+  'Changes a person proposed',
+  'Budget changes larger than your limits, or over your daily spend ceiling',
+  'More than one automatic change to the same campaign in a day',
+  'Anything judged on figures more than a day old',
+  'Pausing or switching on campaigns',
+  'Creating or launching campaigns',
+  'Keyword changes, negatives and bids',
+  'New ads',
+  'Bidding strategy, conversion tracking and targeting',
+  'Shared budgets (AdNest never changes them)',
+] as const;
+
+/** Owner settings before any are saved: off. */
+export const DEFAULT_SETTINGS: AutopilotSettings = {
+  enabled: false,
+  allow_budget_decrease: true,
+  allow_budget_increase: false,
+  max_increase_pct: 10,
+  max_decrease_pct: 15,
+  max_daily_spend_micros: null,
+  updated_by: null,
+  updated_at: null,
+};
+
+export type AutopilotContext = {
+  /** The campaign as AdNest's synced copy has it now. */
+  campaign: Campaign | null;
+  /** Every switched-on campaign of the organization, for the daily spend ceiling. */
+  enabledCampaigns: readonly Campaign[];
+  /** When Autopilot last changed this campaign itself, if ever (ISO). */
+  lastAutomaticChangeAt: string | null;
+  now: number;
+};
+
+export type AutopilotDecision =
+  { automatic: true; record: AutopilotRecord } | { automatic: false; reason: string };
+
+const no = (reason: string): AutopilotDecision => ({ automatic: false, reason });
+
+/**
+ * Pure and deterministic: whether Autopilot may apply this pending request by itself. The
+ * model's words never reach here: only the request's kind, source and amounts, the owner's
+ * settings and AdNest's synced copy. Whatever this allows still goes through the change
+ * policy, the live-value check, a dry run and a read-back when it is applied.
+ */
+export function autopilotDecision(
+  settings: AutopilotSettings,
+  request: ApprovalRequest,
+  context: AutopilotContext,
+): AutopilotDecision {
+  if (!settings.enabled) return no('Autopilot is off');
+  if (request.status !== 'pending') return no('already decided');
+  if (request.kind !== 'campaign.set_daily_budget') return no('only budget changes are automatic');
+  if (request.source === 'person') return no('a person proposed it');
+
+  const campaign = context.campaign;
+  if (!campaign || campaign.status === 'removed') return no('the campaign is gone');
+  if (context.now - Date.parse(campaign.synced_at) > DAY_MS) {
+    return no('the campaign’s figures are more than a day old');
+  }
+  if (
+    context.lastAutomaticChangeAt &&
+    context.now - Date.parse(context.lastAutomaticChangeAt) < DAY_MS
+  ) {
+    return no('Autopilot already changed this campaign today');
+  }
+
+  const before = request.previous.daily_budget_micros;
+  const after = request.proposed.daily_budget_micros;
+  if (before === null || before <= 0 || after === undefined) return no('no budget to compare');
+  // The campaign changed since the proposal: an owner should look again.
+  if (campaign.daily_budget_micros !== before)
+    return no('the budget changed since it was proposed');
+  if (after === before) return no('nothing would change');
+
+  const changePct = Math.round(((after - before) / before) * 1000) / 10;
+  const direction = after > before ? 'increase' : 'decrease';
+  const hardCap = Math.min(AUTOPILOT_MAX_CHANGE_PCT, MAX_CHANGE_PCT);
+  const limitPct = Math.min(
+    direction === 'increase' ? settings.max_increase_pct : settings.max_decrease_pct,
+    hardCap,
+  );
+  if (direction === 'decrease' && !settings.allow_budget_decrease) {
+    return no('automatic budget cuts are not allowed');
+  }
+  if (direction === 'increase' && !settings.allow_budget_increase) {
+    return no('automatic budget raises are not allowed');
+  }
+  if (Math.abs(changePct) > limitPct) {
+    return no(`a ${Math.abs(changePct)}% change is over the ${limitPct}% limit`);
+  }
+
+  let spendAfter: number | null = null;
+  if (direction === 'increase') {
+    if (settings.max_daily_spend_micros === null) return no('no daily spend ceiling is set');
+    spendAfter =
+      context.enabledCampaigns
+        .filter((c) => c.id !== campaign.id)
+        .reduce((sum, c) => sum + (c.daily_budget_micros ?? 0), 0) + after;
+    if (spendAfter > settings.max_daily_spend_micros) {
+      return no('it would take daily budgets over your daily spend ceiling');
+    }
+  }
+
+  return {
+    automatic: true,
+    record: {
+      direction,
+      change_pct: changePct,
+      limit_pct: limitPct,
+      max_daily_spend_micros: settings.max_daily_spend_micros,
+      daily_spend_after_micros: spendAfter,
+    },
+  };
+}

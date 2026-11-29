@@ -15,7 +15,6 @@ import { ApprovalsPage } from '@/pages/customer/ApprovalsPage';
 import { AdsAndProductsPage } from '@/pages/customer/AdsAndProductsPage';
 import { ConnectionsPage } from '@/pages/customer/ConnectionsPage';
 import { OverviewPage } from '@/pages/customer/OverviewPage';
-import { SettingsPage } from '@/pages/customer/SettingsPage';
 import { NotFoundPage } from '@/pages/NotFoundPage';
 import { AuthCallbackPage } from '@/pages/public/AuthCallbackPage';
 import { ForgotPasswordPage } from '@/pages/public/ForgotPasswordPage';
@@ -61,6 +60,10 @@ export const routes: RouteObject[] = [
       },
       // Open to everyone, signed in or not.
       { path: '/about', lazy: page(() => import('@/pages/public/AboutPage'), 'AboutPage') },
+      {
+        path: '/pricing',
+        lazy: page(() => import('@/pages/public/PricingPage'), 'PricingPage'),
+      },
       { path: '/privacy', lazy: page(() => import('@/pages/public/PrivacyPage'), 'PrivacyPage') },
       { path: '/terms', lazy: page(() => import('@/pages/public/TermsPage'), 'TermsPage') },
       { path: '/contact', lazy: page(() => import('@/pages/public/ContactPage'), 'ContactPage') },
@@ -88,7 +91,11 @@ export const routes: RouteObject[] = [
               { path: 'connections', element: <ConnectionsPage /> },
               { path: 'approvals', element: <ApprovalsPage /> },
               { path: 'activity', element: <ActivityPage /> },
-              { path: 'settings', element: <SettingsPage /> },
+              // On demand: the plan, billing and Autopilot cards are only needed here.
+              {
+                path: 'settings',
+                lazy: page(() => import('@/pages/customer/SettingsPage'), 'SettingsPage'),
+              },
             ],
           },
         ],
@@ -105,10 +112,21 @@ export const routes: RouteObject[] = [
                 path: 'organizations',
                 lazy: page(() => import('@/pages/admin/OrganizationsPage'), 'OrganizationsPage'),
               },
+              {
+                path: 'organizations/:id/plan',
+                lazy: page(
+                  () => import('@/pages/admin/OrganizationPlanPage'),
+                  'OrganizationPlanPage',
+                ),
+              },
               { path: 'users', lazy: page(() => import('@/pages/admin/UsersPage'), 'UsersPage') },
               {
                 path: 'audit-log',
                 lazy: page(() => import('@/pages/admin/AuditLogPage'), 'AuditLogPage'),
+              },
+              {
+                path: 'billing',
+                lazy: page(() => import('@/pages/admin/BillingPage'), 'BillingPage'),
               },
               {
                 path: 'ai-usage',

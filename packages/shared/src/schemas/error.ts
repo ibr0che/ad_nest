@@ -17,6 +17,9 @@ export const ERROR_CODES = {
   validation: 'validation_error',
   conflict: 'conflict',
   rateLimited: 'rate_limited',
+  // The organization's plan does not include this, or a plan limit is used up.
+  notEntitled: 'not_entitled',
+  limitReached: 'limit_reached',
   internal: 'internal_error',
 } as const;
 export type ErrorCode = (typeof ERROR_CODES)[keyof typeof ERROR_CODES];

@@ -17,3 +17,6 @@ export * from './schemas/attention';
 export * from './schemas/aiUsage';
 export * from './schemas/adDrafts';
 export * from './schemas/landingPages';
+export * from './schemas/entitlements';
+export * from './schemas/billing';
+export * from './schemas/autopilot';

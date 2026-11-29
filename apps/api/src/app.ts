@@ -15,6 +15,10 @@ import { createRateLimiter, type RateLimitOptions } from './middleware/rateLimit
 import type { Repositories } from './repositories/types';
 import { createV1Router } from './routes';
 import { createShopifyWebhookHandler } from './services/shopifyWebhooks';
+import { createEntitlementService } from './entitlements/service';
+import { createStripeWebhookHandler, type PricePlans } from './billing/stripeWebhooks';
+import type { StripeClient } from './lib/stripe';
+import type { AiPrices } from './billing/aiMetering';
 
 export type AppDeps = {
   env: Pick<Env, 'NODE_ENV' | 'CORS_ORIGIN'> & Partial<Pick<Env, 'TRUST_PROXY'>>;
@@ -27,12 +31,27 @@ export type AppDeps = {
    * lib/profileCache.ts). Absent or 0: the profile is read on every request.
    */
   profileCacheMs?: number;
+  /**
+   * How long a plan and its overrides may be reused per organization, in milliseconds (see
+   * entitlements/service.ts). Absent or 0: read on every check.
+   */
+  entitlementCacheMs?: number;
   /** The clock the profile cache uses; tests replace it. */
   now?: () => number;
   /** Present only when the server is configured to link Google Ads accounts. */
   googleAds?: Omit<GoogleAdsConnectDeps, 'logger'>;
   /** Present only when the server is configured to link Shopify stores. */
   shopify?: Omit<ShopifyDeps, 'logger'>;
+  /** Present only when Stripe billing is configured. */
+  stripe?: {
+    client: Pick<
+      StripeClient,
+      'verifyWebhook' | 'getSubscription' | 'createCheckoutSession' | 'createPortalSession'
+    >;
+    pricePlans: PricePlans;
+  };
+  /** Model prices for the internal AI cost estimate (AI_PRICES). */
+  aiPrices?: AiPrices;
   /** Present only when the server has an AI model configured. */
   ai?: { ai: AiClient; now?: () => Date };
 };
@@ -45,10 +64,13 @@ export function createApp({
   verifyToken,
   rateLimit,
   profileCacheMs = 0,
+  entitlementCacheMs = 0,
   now,
   googleAds,
   shopify,
+  stripe,
   ai,
+  aiPrices,
 }: AppDeps): Express {
   const app = express();
   const profileCache =
@@ -61,6 +83,26 @@ export function createApp({
   if (env.TRUST_PROXY) app.set('trust proxy', env.TRUST_PROXY);
 
   app.use(helmet());
+  // Only this check reads through the cache; services always read the database.
+  const entitlements = createEntitlementService(repos, {
+    ttlMs: entitlementCacheMs,
+    now,
+    logger,
+  });
+  // Stripe's webhooks: before the rate limiter and the JSON parser, like Shopify's.
+  if (stripe) {
+    app.post(
+      '/api/v1/webhooks/stripe',
+      express.raw({ type: () => true, limit: '1mb' }),
+      createStripeWebhookHandler(repos, {
+        stripe: stripe.client,
+        pricePlans: stripe.pricePlans,
+        onPlanChanged: (organizationId) => entitlements.invalidate(organizationId),
+        logger,
+        now,
+      }),
+    );
+  }
   // Shopify's webhooks: before the rate limiter (Shopify sends bursts from shared
   // addresses) and before the JSON parser (the signature covers the raw body).
   if (shopify) {
@@ -81,7 +123,6 @@ export function createApp({
   app.use(createRequestLogger(logger));
   app.use(express.json({ limit: '100kb' }));
 
-  // Only this check reads through the cache; services always read the database.
   const authenticate = createAuthMiddleware({
     verifyToken,
     profiles: profileCache ?? repos.profiles,
@@ -92,9 +133,12 @@ export function createApp({
       repos,
       logger,
       authenticate,
+      entitlements,
       googleAds: googleAds ? { ...googleAds, logger } : undefined,
       shopify: shopify ? { ...shopify, logger } : undefined,
       ai: { ai: ai?.ai ?? null, now: ai?.now, logger },
+      aiPrices,
+      stripe: stripe ? { stripe: stripe.client, pricePlans: stripe.pricePlans } : undefined,
       // Invitation links point at the web app, which is the first allowed origin.
       webOrigin: env.CORS_ORIGIN[0] ?? 'http://localhost:5173',
     }),

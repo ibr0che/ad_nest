@@ -112,6 +112,7 @@ describe('the public site', () => {
         .map((link) => [link.textContent, link.getAttribute('href')]),
     ).toEqual([
       ['About', '/about'],
+      ['Pricing', '/pricing'],
       ['Privacy', '/privacy'],
       ['Terms', '/terms'],
       ['Contact', '/contact'],

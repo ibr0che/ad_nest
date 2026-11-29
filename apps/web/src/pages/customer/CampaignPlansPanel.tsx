@@ -1,4 +1,6 @@
 import { useState } from 'react';
+import { UsageNote } from '@/components/UsageNote';
+import { UpgradePrompt } from '@/components/UpgradePrompt';
 import type { CampaignPlan, PlanBiddingStrategy } from '@adnest/shared';
 import { CircleCheck, CircleDashed, ClipboardList } from 'lucide-react';
 import { Link } from 'react-router';
@@ -14,6 +16,7 @@ import {
   useProposeCampaignPlan,
   useGenerateCampaignPlan,
   useProducts,
+  usePlanAllows,
 } from '@/hooks/queries';
 import { errorMessage, formatDateTime } from '@/lib/format';
 import { formatMoney } from '@/lib/money';
@@ -129,6 +132,7 @@ function WritePlan() {
             <p className="text-xs text-muted-foreground">
               A plan to review: nothing is created in Google Ads.
             </p>
+            <UsageNote limit="maxAIUsage" label="AI requests" className="w-full" />
           </div>
         </form>
       </CardContent>
@@ -160,6 +164,7 @@ function Keywords({ list }: { list: CampaignPlan['plan']['negative_keywords'] })
 }
 
 function PlanCard({ plan: record, canDiscard }: { plan: CampaignPlan; canDiscard: boolean }) {
+  const canCreateInGoogle = usePlanAllows('CAMPAIGN_CREATION', 'GOOGLE_ADS_WRITE');
   const discard = useDiscardCampaignPlan();
   const [editing, setEditing] = useState(false);
   const propose = useProposeCampaignPlan();
@@ -358,20 +363,26 @@ function PlanCard({ plan: record, canDiscard }: { plan: CampaignPlan; canDiscard
                 <Button size="sm" onClick={() => setEditing(true)}>
                   Edit plan
                 </Button>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={propose.isPending}
-                  onClick={() =>
-                    propose.mutate(record.id, {
-                      onSuccess: () =>
-                        toast.success('Sent for approval: approve it on the Approvals page'),
-                      onError: (error) => toast.error(errorMessage(error)),
-                    })
-                  }
-                >
-                  {propose.isPending ? 'Checking with Google…' : 'Create in Google Ads (paused)'}
-                </Button>
+                {canCreateInGoogle === false ? (
+                  <UpgradePrompt compact capabilities={['CAMPAIGN_CREATION', 'GOOGLE_ADS_WRITE']}>
+                    Create the plan in Google Ads, paused, after your approval.
+                  </UpgradePrompt>
+                ) : (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={propose.isPending}
+                    onClick={() =>
+                      propose.mutate(record.id, {
+                        onSuccess: () =>
+                          toast.success('Sent for approval: approve it on the Approvals page'),
+                        onError: (error) => toast.error(errorMessage(error)),
+                      })
+                    }
+                  >
+                    {propose.isPending ? 'Checking with Google…' : 'Create in Google Ads (paused)'}
+                  </Button>
+                )}
                 <Button
                   variant="outline"
                   size="sm"

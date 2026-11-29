@@ -1,4 +1,6 @@
 import { z } from 'zod';
+import { autopilotRecordSchema } from './autopilot';
+import { capabilitySchema } from './entitlements';
 import { amountMicrosSchema, currencyCodeSchema } from './budget';
 import { campaignStatusSchema } from './campaign';
 import { PLAN_BIDDING_STRATEGIES, planKeywordSchema } from './campaignPlan';
@@ -166,6 +168,10 @@ export const approvalRequestSchema = z.object({
   decided_by: uuidSchema.nullable(),
   decided_at: timestampSchema.nullable(),
   decision_note: z.string().nullable(),
+  /** How it was decided: by an owner, or applied by Autopilot within the owner's limits. */
+  decided_mode: z.enum(['person', 'autopilot']).nullable().optional(),
+  /** What Autopilot checked, when it applied the change itself. */
+  autopilot: autopilotRecordSchema.nullable().optional(),
   created_at: timestampSchema,
 });
 export type ApprovalRequest = z.infer<typeof approvalRequestSchema>;
@@ -190,6 +196,8 @@ export type ChangeAttempt = z.infer<typeof changeAttemptSchema>;
 /** A request as GET /org/approvals lists it: with its attempts to apply it, newest first. */
 export const approvalListItemSchema = approvalRequestSchema.extend({
   attempts: z.array(changeAttemptSchema),
+  /** What approving it needs (worked out by the API); the API checks it again on approval. */
+  required_capabilities: z.array(capabilitySchema).optional(),
 });
 export type ApprovalListItem = z.infer<typeof approvalListItemSchema>;
 

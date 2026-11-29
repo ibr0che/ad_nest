@@ -14,7 +14,19 @@ import {
   generateAdDraftsResponseSchema,
   type GenerateAdDraftsInput,
   aiUsageSchema,
+  billingOverviewSchema,
+  billingStatusSchema,
+  billingSessionSchema,
+  planCatalogSchema,
+  autopilotStatusSchema,
+  type UpdateAutopilotInput,
+  type PlanId,
   attentionSchema,
+  entitlementsSchema,
+  adminEntitlementsSchema,
+  entitlementOverrideSchema,
+  type UpdateSubscriptionInput,
+  type CreateEntitlementOverrideInput,
   accountAuditSchema,
   businessSummarySchema,
   businessProfileResponseSchema,
@@ -212,6 +224,18 @@ export function createApiClient(options: {
         }),
       getAttention: () => request('/org/attention', attentionSchema),
       getAudit: () => request('/org/audit', accountAuditSchema),
+      getEntitlements: () => request('/org/entitlements', entitlementsSchema),
+      getBilling: () => request('/org/billing', billingStatusSchema),
+      startCheckout: (plan: PlanId, returnTo?: string) =>
+        request('/org/billing/checkout', billingSessionSchema, {
+          method: 'POST',
+          body: returnTo ? { plan, return_to: returnTo } : { plan },
+        }),
+      getAutopilot: () => request('/org/autopilot', autopilotStatusSchema),
+      updateAutopilot: (input: UpdateAutopilotInput) =>
+        request('/org/autopilot', autopilotStatusSchema, { method: 'PUT', body: input }),
+      openBillingPortal: () =>
+        request('/org/billing/portal', billingSessionSchema, { method: 'POST' }),
       listAdDrafts: () => request('/org/ad-drafts', adDraftListSchema),
       generateAdDrafts: (input: GenerateAdDraftsInput) =>
         request('/org/ad-drafts/generate', generateAdDraftsResponseSchema, {
@@ -262,6 +286,8 @@ export function createApiClient(options: {
         request('/org/connections/google_ads/sync', syncResponseSchema, { method: 'POST' }),
       disconnectGoogleAds: () => requestEmpty('/org/connections/google_ads', { method: 'DELETE' }),
     },
+    /** The plan catalog (public): the pricing page and upgrade prompts. */
+    getPlans: () => request('/plans', planCatalogSchema),
     admin: {
       listOrganizations: (page: PageParams) =>
         request('/admin/organizations', listResponseSchema(organizationSchema), { query: page }),
@@ -287,6 +313,30 @@ export function createApiClient(options: {
       listAuditLog: (page: PageParams) =>
         request('/admin/audit-log', listResponseSchema(auditLogEntrySchema), { query: page }),
       getAiUsage: (days: number) => request('/admin/ai-usage', aiUsageSchema, { query: { days } }),
+      getBilling: (days: number) =>
+        request('/admin/billing', billingOverviewSchema, { query: { days } }),
+      getEntitlements: (organizationId: string) =>
+        request(
+          `/admin/organizations/${encodeURIComponent(organizationId)}/entitlements`,
+          adminEntitlementsSchema,
+        ),
+      setSubscription: (organizationId: string, input: UpdateSubscriptionInput) =>
+        request(
+          `/admin/organizations/${encodeURIComponent(organizationId)}/subscription`,
+          adminEntitlementsSchema,
+          { method: 'PUT', body: input },
+        ),
+      addEntitlementOverride: (organizationId: string, input: CreateEntitlementOverrideInput) =>
+        request(
+          `/admin/organizations/${encodeURIComponent(organizationId)}/entitlement-overrides`,
+          entitlementOverrideSchema,
+          { method: 'POST', body: input },
+        ),
+      removeEntitlementOverride: (organizationId: string, overrideId: string) =>
+        requestEmpty(
+          `/admin/organizations/${encodeURIComponent(organizationId)}/entitlement-overrides/${encodeURIComponent(overrideId)}`,
+          { method: 'DELETE' },
+        ),
     },
   };
 }

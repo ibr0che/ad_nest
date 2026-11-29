@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { UsageNote } from '@/components/UsageNote';
 import { ArrowUpIcon, SparklesIcon } from 'lucide-react';
 import { Link } from 'react-router';
 import { toast } from 'sonner';
@@ -378,6 +379,7 @@ function Assistant() {
           Works from this month’s totals. Each request is read on its own. Waiting changes can be
           named by number: “reject 2”, “reject all”, “which should I approve?”
         </p>
+        <UsageNote limit="maxAIUsage" label="AI requests" className="text-xs" />
       </form>
     </section>
   );

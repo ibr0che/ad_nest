@@ -12,6 +12,10 @@ import type {
   Organization,
   Profile,
   SyncRun,
+  EntitlementOverride,
+  Subscription,
+  UsageFeature,
+  AutopilotSettings,
 } from '@adnest/shared';
 import { createApp, type AppDeps } from '../app';
 import { createTokenVerifier } from '../lib/tokenVerifier';
@@ -39,6 +43,10 @@ import {
   type SearchTermDay,
   type StoredAdGroup,
   type StoredKeyword,
+  type StripeCustomerLink,
+  type BillingEventRow,
+  type LimitEvent,
+  type SubscriptionChange,
 } from '../repositories/types';
 import type { ProductDay, ProductLink } from '../metrics/productMapping';
 import type { AiRunFacts } from '../metrics/aiUsage';
@@ -130,6 +138,45 @@ export function createFakeRepos() {
   >();
   /** As recorded; `created_at` is set by the database (here: the fake clock). */
   const aiRuns: Array<NewAiRun & { created_at?: string }> = [];
+  /**
+   * Subscriptions by organization. Both test organizations start on Agency, so tests of
+   * other features are not limited by a plan; plan tests set or delete rows themselves.
+   */
+  const subscriptions = new Map<string, Subscription>(
+    [ORG_A, ORG_B].map((o) => [
+      o.id,
+      {
+        organization_id: o.id,
+        plan_id: 'agency',
+        status: 'active',
+        current_period_start: '2026-01-01T00:00:00.000Z',
+        current_period_end: null,
+        scheduled_plan_id: null,
+        scheduled_change_at: null,
+        updated_by: null,
+        updated_at: '2026-01-01T00:00:00.000Z',
+      },
+    ]),
+  );
+  const entitlementOverrides: EntitlementOverride[] = [];
+  /** Stripe customer links by organization. */
+  const stripeCustomers = new Map<string, StripeCustomerLink>();
+  /** The usage ledger, oldest first. */
+  const usageEvents: Array<{
+    id: string;
+    organization_id: string;
+    feature: UsageFeature;
+    units: number;
+    status: 'reserved' | 'counted' | 'released';
+    expires_at: string | null;
+    created_at: string;
+  }> = [];
+  const billingEvents = new Map<string, BillingEventRow>();
+  const subscriptionChanges: Array<SubscriptionChange & { created_at: string }> = [];
+  const limitEvents: Array<LimitEvent & { created_at: string }> = [];
+  const autopilotSettings = new Map<string, AutopilotSettings>();
+  /** Every subscription read, by organization, to check caching. */
+  const subscriptionReads: string[] = [];
   /** The job queue, with the lock the database keeps. */
   const jobs: Array<Job & { locked_until: string | null }> = [];
   /** The time the fake job queue uses to decide what is due; tests move it. */
@@ -612,6 +659,29 @@ export function createFakeRepos() {
             error: run.error,
             duration_ms: run.duration_ms ?? null,
           })),
+      costSince: async (from) =>
+        aiRuns
+          .filter((run) => (run.created_at ?? '') >= from)
+          .map((run) => ({
+            organization_id: run.organization_id,
+            provider: run.provider ?? null,
+            model: run.model,
+            feature: run.feature ?? null,
+            status: run.status,
+            failure: run.failure ?? null,
+            input_tokens: run.input_tokens,
+            output_tokens: run.output_tokens,
+            estimated_cost_micros: run.estimated_cost_micros ?? null,
+            duration_ms: run.duration_ms ?? null,
+          })),
+      countSucceededSince: async (organizationId, from, purposes) =>
+        aiRuns.filter(
+          (run) =>
+            run.organization_id === organizationId &&
+            run.status === 'succeeded' &&
+            (run.created_at ?? '') >= from &&
+            (purposes === null || purposes.includes(run.purpose)),
+        ).length,
       listRequests: async (organizationId, purpose, limit) =>
         [...aiRuns]
           .reverse()
@@ -649,6 +719,177 @@ export function createFakeRepos() {
               proposals_created: run.proposals_created,
             }
           : null;
+      },
+    },
+    subscriptions: {
+      findByOrganization: async (organizationId) => {
+        subscriptionReads.push(organizationId);
+        return subscriptions.get(organizationId) ?? null;
+      },
+      listAll: async () => [...subscriptions.values()],
+      upsert: async (organizationId, row) => {
+        const stored: Subscription = {
+          ...row,
+          organization_id: organizationId,
+          updated_at: new Date(clock.now()).toISOString(),
+        };
+        subscriptions.set(organizationId, stored);
+        return stored;
+      },
+      listOverrides: async (organizationId) =>
+        entitlementOverrides.filter((o) => o.organization_id === organizationId),
+      createOverride: async (override) => {
+        const created: EntitlementOverride = {
+          ...override,
+          id: newId(),
+          created_at: new Date(clock.now()).toISOString(),
+        };
+        entitlementOverrides.push(created);
+        return created;
+      },
+      deleteOverride: async (organizationId, id) => {
+        const index = entitlementOverrides.findIndex(
+          (o) => o.id === id && o.organization_id === organizationId,
+        );
+        if (index < 0) return false;
+        entitlementOverrides.splice(index, 1);
+        return true;
+      },
+    },
+    autopilotSettings: {
+      find: async (organizationId) => autopilotSettings.get(organizationId) ?? null,
+      upsert: async (organizationId, settings) => {
+        const stored = { ...settings, updated_at: new Date(clock.now()).toISOString() };
+        autopilotSettings.set(organizationId, stored);
+        return stored;
+      },
+    },
+    usage: {
+      // No await between the check and the insert: atomic, like the database function.
+      reserve: async (input) => {
+        const nowIso = new Date(clock.now()).toISOString();
+        for (const check of input.checks) {
+          const used = usageEvents
+            .filter(
+              (e) =>
+                e.organization_id === input.organization_id &&
+                e.created_at >= input.period_start &&
+                (e.status === 'counted' ||
+                  (e.status === 'reserved' && (e.expires_at ?? '') > nowIso)) &&
+                (check.features === null || check.features.includes(e.feature)),
+            )
+            .reduce((sum, e) => sum + e.units, 0);
+          if (used + input.units > check.limit) {
+            return { refused: check.key, used, limit: check.limit };
+          }
+        }
+        const id = newId();
+        usageEvents.push({
+          id,
+          organization_id: input.organization_id,
+          feature: input.feature,
+          units: input.units,
+          status: 'reserved',
+          expires_at: input.expires_at,
+          created_at: nowIso,
+        });
+        return { id };
+      },
+      settle: async (id, status) => {
+        const event = usageEvents.find((e) => e.id === id && e.status === 'reserved');
+        if (event) event.status = status;
+      },
+      countedSince: async (organizationId, from) => {
+        const totals: Partial<Record<UsageFeature, number>> = {};
+        for (const e of usageEvents) {
+          if (
+            e.organization_id === organizationId &&
+            e.status === 'counted' &&
+            e.created_at >= from
+          ) {
+            totals[e.feature] = (totals[e.feature] ?? 0) + e.units;
+          }
+        }
+        return totals;
+      },
+      summarySince: async (from) =>
+        usageEvents
+          .filter((e) => e.created_at >= from)
+          .map((e) => ({ feature: e.feature, status: e.status, units: e.units })),
+    },
+    billingEvents: {
+      claim: async (id, type, staleBefore) => {
+        const found = billingEvents.get(id);
+        const nowIso = new Date(clock.now()).toISOString();
+        if (!found) {
+          billingEvents.set(id, {
+            id,
+            type,
+            status: 'processing',
+            organization_id: null,
+            outcome: null,
+            error: null,
+            attempts: 1,
+            received_at: nowIso,
+            updated_at: nowIso,
+          });
+          return 'new';
+        }
+        if (found.status === 'processed' || found.status === 'ignored') return 'duplicate';
+        if (found.status === 'processing' && found.updated_at > staleBefore) return 'in_progress';
+        found.status = 'processing';
+        found.attempts += 1;
+        found.updated_at = nowIso;
+        return 'retry';
+      },
+      finish: async (id, result) => {
+        const found = billingEvents.get(id);
+        if (found)
+          Object.assign(found, result, { updated_at: new Date(clock.now()).toISOString() });
+      },
+      listSince: async (from) =>
+        [...billingEvents.values()].filter((e) => e.received_at >= from).reverse(),
+    },
+    subscriptionChanges: {
+      insert: async (change) => {
+        subscriptionChanges.push({ ...change, created_at: new Date(clock.now()).toISOString() });
+      },
+      listSince: async (from) => subscriptionChanges.filter((c) => c.created_at >= from).reverse(),
+    },
+    limitEvents: {
+      insert: async (event) => {
+        limitEvents.push({ ...event, created_at: new Date(clock.now()).toISOString() });
+      },
+      insertOnce: async (event) => {
+        const exists = limitEvents.some(
+          (e) =>
+            e.kind === event.kind &&
+            e.organization_id === event.organization_id &&
+            e.limit_key === event.limit_key &&
+            e.period_start === event.period_start,
+        );
+        if (exists) return false;
+        limitEvents.push({ ...event, created_at: new Date(clock.now()).toISOString() });
+        return true;
+      },
+      listSince: async (from) => limitEvents.filter((e) => e.created_at >= from).reverse(),
+    },
+    stripeCustomers: {
+      findByCustomer: async (stripeCustomerId) =>
+        [...stripeCustomers.values()].find((l) => l.stripe_customer_id === stripeCustomerId) ??
+        null,
+      findByOrganization: async (organizationId) => stripeCustomers.get(organizationId) ?? null,
+      save: async (link) => {
+        const clash = [...stripeCustomers.values()].find(
+          (l) =>
+            l.organization_id !== link.organization_id &&
+            (l.stripe_customer_id === link.stripe_customer_id ||
+              (link.stripe_subscription_id !== null &&
+                l.stripe_subscription_id === link.stripe_subscription_id)),
+        );
+        // Like the table's unique constraints.
+        if (clash) throw new Error('duplicate key value violates unique constraint');
+        stripeCustomers.set(link.organization_id, { ...link });
       },
     },
     jobs: {
@@ -1236,6 +1477,15 @@ export function createFakeRepos() {
     connectionCredentials,
     products,
     aiRuns,
+    subscriptions,
+    entitlementOverrides,
+    stripeCustomers,
+    usageEvents,
+    billingEvents,
+    subscriptionChanges,
+    limitEvents,
+    autopilotSettings,
+    subscriptionReads,
     jobs,
     clock,
     syncRuns,
@@ -1274,10 +1524,13 @@ export async function createTestContext(
   options: {
     rateLimit?: { limit: number };
     profileCacheMs?: number;
+    entitlementCacheMs?: number;
     now?: () => number;
     googleAds?: AppDeps['googleAds'];
     shopify?: AppDeps['shopify'];
+    stripe?: AppDeps['stripe'];
     ai?: AppDeps['ai'];
+    aiPrices?: AppDeps['aiPrices'];
   } = {},
 ) {
   const trusted = await generateKeyPair('ES256');
@@ -1292,10 +1545,13 @@ export async function createTestContext(
     verifyToken: createTokenVerifier({ issuer: ISSUER, keys: createLocalJWKSet({ keys: [jwk] }) }),
     rateLimit: options.rateLimit,
     profileCacheMs: options.profileCacheMs,
+    entitlementCacheMs: options.entitlementCacheMs,
     now: options.now,
     googleAds: options.googleAds,
     shopify: options.shopify,
+    stripe: options.stripe,
     ai: options.ai,
+    aiPrices: options.aiPrices,
   });
 
   async function tokenFor(userId: string, token: TokenOptions = {}): Promise<string> {

@@ -1,4 +1,9 @@
 import type {
+  AutopilotRecord,
+  AutopilotSettings,
+  LimitKey,
+  PlanId,
+  UsageFeature,
   AdDraft,
   AiExchange,
   AiReview,
@@ -26,6 +31,8 @@ import type {
   SyncRun,
   UpdateBudgetSettingsInput,
   UpdateBusinessProfileInput,
+  EntitlementOverride,
+  Subscription,
 } from '@adnest/shared';
 import type { OrderFacts, VariantFacts } from '../metrics/business';
 import type { CatalogProduct, ProductDay, ProductLink } from '../metrics/productMapping';
@@ -148,8 +155,11 @@ export type NewApprovalRequest = Pick<
 
 export type ApprovalDecision = {
   status: 'approved' | 'rejected';
-  decided_by: string;
+  /** Null when Autopilot applied it. */
+  decided_by: string | null;
   decision_note: string | null;
+  decided_mode?: 'person' | 'autopilot';
+  autopilot?: AutopilotRecord | null;
 };
 
 export interface ApprovalRepository {
@@ -381,6 +391,27 @@ export type NewAiRun = {
   error: string | null;
   /** How long the call to the model took, in milliseconds. */
   duration_ms?: number;
+  /** Filled in centrally (lib/ai/metering.ts), not by the services. */
+  provider?: string | null;
+  feature?: UsageFeature | null;
+  /** The kind of failure (AiError's failure, or why AdNest dropped the answer). */
+  failure?: string | null;
+  /** US dollars in micros, from AI_PRICES; null when the model has no price. Internal. */
+  estimated_cost_micros?: number | null;
+};
+
+/** One run's cost facts, for the admin's billing view. */
+export type AiCostFacts = {
+  organization_id: string;
+  provider: string | null;
+  model: string;
+  feature: string | null;
+  status: 'succeeded' | 'failed';
+  failure: string | null;
+  input_tokens: number;
+  output_tokens: number;
+  estimated_cost_micros: number | null;
+  duration_ms: number | null;
 };
 
 export interface AiRunRepository {
@@ -391,6 +422,17 @@ export interface AiRunRepository {
   listRequests(organizationId: string, purpose: string, limit: number): Promise<AiExchange[]>;
   /** Every organization's runs since `from`. For the admin's usage page only. */
   listSince(from: string): Promise<AiRunFacts[]>;
+  /**
+   * How many successful runs the organization made since `from` (inclusive), for these
+   * purposes only, or for every purpose when `purposes` is null. Plan usage limits use it.
+   */
+  countSucceededSince(
+    organizationId: string,
+    from: string,
+    purposes: readonly string[] | null,
+  ): Promise<number>;
+  /** Every organization's runs since `from`, with cost facts. Admin only. */
+  costSince(from: string): Promise<AiCostFacts[]>;
 }
 
 export const JOB_KINDS = ['google_ads.sync', 'shopify.sync'] as const;
@@ -770,7 +812,7 @@ export type NewChangeAction = {
   campaign_id: string | null;
   kind: string;
   provider: 'google_ads';
-  executed_by: string;
+  executed_by: string | null;
   started_at: string;
 };
 
@@ -819,6 +861,159 @@ export interface AuthAdmin {
   inviteUser(input: { email: string; fullName?: string; redirectTo: string }): Promise<string>;
 }
 
+/** What is written to an organization's subscription row. */
+export type SubscriptionWrite = Omit<Subscription, 'organization_id' | 'updated_at'>;
+export type NewEntitlementOverride = Omit<EntitlementOverride, 'id' | 'created_at'>;
+
+/**
+ * Plans and admin exceptions (`organization_subscriptions`, `entitlement_overrides`).
+ * Written by admins through the API today, by billing later; read by the entitlement check.
+ */
+export interface SubscriptionRepository {
+  findByOrganization(organizationId: string): Promise<Subscription | null>;
+  upsert(organizationId: string, row: SubscriptionWrite): Promise<Subscription>;
+  /** Every organization's subscription row. Admin only. */
+  listAll(): Promise<Subscription[]>;
+  /** The organization's overrides, oldest first (at most 200). */
+  listOverrides(organizationId: string): Promise<EntitlementOverride[]>;
+  createOverride(override: NewEntitlementOverride): Promise<EntitlementOverride>;
+  /** Removes one of the organization's overrides; false when it has no such override. */
+  deleteOverride(organizationId: string, id: string): Promise<boolean>;
+}
+
+/** Which Stripe customer pays for which organization (`stripe_customers`). */
+export type StripeCustomerLink = {
+  organization_id: string;
+  stripe_customer_id: string;
+  /** The subscription that controls the plan, once one is known. */
+  stripe_subscription_id: string | null;
+};
+
+/** Written only by Stripe's webhooks; nobody else reads it. */
+export interface StripeCustomerRepository {
+  findByCustomer(stripeCustomerId: string): Promise<StripeCustomerLink | null>;
+  findByOrganization(organizationId: string): Promise<StripeCustomerLink | null>;
+  /** Creates or replaces the organization's link. */
+  save(link: StripeCustomerLink): Promise<void>;
+}
+
+/** One limit a reservation must stay within. `features` null: every feature counts. */
+export type UsageCheck = {
+  key: LimitKey;
+  limit: number;
+  features: readonly UsageFeature[] | null;
+};
+
+export type UsageReservation = { id: string } | { refused: LimitKey; used: number; limit: number };
+
+/** The usage ledger (`usage_events`). */
+export interface UsageRepository {
+  /**
+   * Atomically checks every limit and, when all allow it, reserves `units`. Usage is what
+   * was counted or is still reserved since `period_start`. One organization's
+   * reservations wait for each other, so simultaneous requests cannot pass a limit.
+   */
+  reserve(input: {
+    organization_id: string;
+    feature: UsageFeature;
+    units: number;
+    period_start: string;
+    checks: UsageCheck[];
+    requested_by: string | null;
+    expires_at: string;
+  }): Promise<UsageReservation>;
+  /** Settles a reservation; a reservation already settled is left as it is. */
+  settle(id: string, status: 'counted' | 'released'): Promise<void>;
+  /** Units counted since `from`, by feature. */
+  countedSince(
+    organizationId: string,
+    from: string,
+  ): Promise<Partial<Record<UsageFeature, number>>>;
+  /** Every organization's settled units since `from`. Admin only. */
+  summarySince(
+    from: string,
+  ): Promise<
+    Array<{ feature: string; status: 'reserved' | 'counted' | 'released'; units: number }>
+  >;
+}
+
+export type BillingEventClaim = 'new' | 'retry' | 'duplicate' | 'in_progress';
+
+export type BillingEventRow = {
+  id: string;
+  type: string;
+  status: 'processing' | 'processed' | 'ignored' | 'failed';
+  organization_id: string | null;
+  outcome: string | null;
+  error: string | null;
+  attempts: number;
+  received_at: string;
+  updated_at: string;
+};
+
+/** Every billing webhook event received (`billing_events`). */
+export interface BillingEventRepository {
+  /**
+   * Takes an event for processing. `duplicate`: already handled; `in_progress`: another
+   * delivery is handling it (since after `staleBefore`); `retry`: it failed (or a
+   * handler stopped) before and is taken again.
+   */
+  claim(id: string, type: string, staleBefore: string): Promise<BillingEventClaim>;
+  finish(
+    id: string,
+    result: {
+      status: 'processed' | 'ignored' | 'failed';
+      organization_id: string | null;
+      outcome: string | null;
+      error: string | null;
+    },
+  ): Promise<void>;
+  listSince(from: string): Promise<BillingEventRow[]>;
+}
+
+export type SubscriptionChange = {
+  organization_id: string;
+  source: 'stripe' | 'admin';
+  from_plan: PlanId | null;
+  to_plan: PlanId;
+  from_status: string | null;
+  to_status: string;
+  direction: 'new' | 'upgrade' | 'downgrade' | 'status';
+  billing_event_id: string | null;
+  changed_by: string | null;
+  created_at?: string;
+};
+
+export interface SubscriptionChangeRepository {
+  insert(change: SubscriptionChange): Promise<void>;
+  /** Newest first. */
+  listSince(from: string): Promise<Array<SubscriptionChange & { created_at: string }>>;
+}
+
+export type LimitEvent = {
+  organization_id: string;
+  kind: 'limit_refused' | 'ad_spend_over_plan';
+  limit_key: LimitKey;
+  used: number;
+  limit_value: number | null;
+  period_start: string;
+};
+
+export interface LimitEventRepository {
+  insert(event: LimitEvent): Promise<void>;
+  /** Ad spend crossing: recorded once per organization, limit and period. True when new. */
+  insertOnce(event: LimitEvent): Promise<boolean>;
+  listSince(from: string): Promise<Array<LimitEvent & { created_at: string }>>;
+}
+
+export type AutopilotSettingsWrite = Omit<AutopilotSettings, 'updated_at'>;
+
+/** An owner's Autopilot limits (`autopilot_settings`). */
+export interface AutopilotSettingsRepository {
+  find(organizationId: string): Promise<AutopilotSettings | null>;
+  upsert(organizationId: string, settings: AutopilotSettingsWrite): Promise<AutopilotSettings>;
+}
+
 export type Repositories = {
   profiles: ProfileRepository;
   organizations: OrganizationRepository;
@@ -844,5 +1039,12 @@ export type Repositories = {
   productMappings: ProductMappingRepository;
   adDrafts: AdDraftRepository;
   landingPages: LandingPageRepository;
+  subscriptions: SubscriptionRepository;
+  stripeCustomers: StripeCustomerRepository;
+  usage: UsageRepository;
+  billingEvents: BillingEventRepository;
+  subscriptionChanges: SubscriptionChangeRepository;
+  limitEvents: LimitEventRepository;
+  autopilotSettings: AutopilotSettingsRepository;
   authAdmin: AuthAdmin;
 };

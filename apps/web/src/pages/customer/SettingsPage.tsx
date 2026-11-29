@@ -6,9 +6,11 @@ import {
   ProfileCard,
   SessionCard,
 } from '@/components/AccountCards';
+import { AutopilotCard } from '@/components/AutopilotCard';
 import { BusinessProfileCard } from '@/components/BusinessProfileCard';
 import { Detail } from '@/components/Detail';
 import { PageHeader } from '@/components/PageHeader';
+import { PlanUsageCard } from '@/components/PlanUsageCard';
 import { TeamCard } from '@/components/TeamCard';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { useRenameOrganization } from '@/hooks/queries';
@@ -62,6 +64,8 @@ export function SettingsPage() {
         <OrganizationCard />
         {organization ? <BusinessProfileCard /> : null}
         {organization ? <TeamCard /> : null}
+        {organization ? <PlanUsageCard /> : null}
+        {organization ? <AutopilotCard /> : null}
         <AppearanceCard />
         <PasswordCard />
         <SessionCard />

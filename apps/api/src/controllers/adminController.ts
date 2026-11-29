@@ -7,7 +7,12 @@ import {
   paginationQuerySchema,
   updateUserSchema,
   userIdParamsSchema,
+  createEntitlementOverrideSchema,
+  overrideIdParamsSchema,
+  updateSubscriptionSchema,
 } from '@adnest/shared';
+import type { createEntitlementAdminService } from '../entitlements/adminService';
+import type { createBillingOverviewService } from '../billing/overview';
 import type { CampaignService } from '../services/campaignService';
 import type { AdminService } from '../services/adminService';
 import type { InviteService } from '../services/inviteService';
@@ -22,7 +27,12 @@ type AdminController = Record<
   | 'updateUser'
   | 'listAuditLog'
   | 'getAiUsage'
-  | 'loadSampleCampaigns',
+  | 'loadSampleCampaigns'
+  | 'getEntitlements'
+  | 'setSubscription'
+  | 'addEntitlementOverride'
+  | 'removeEntitlementOverride'
+  | 'getBillingOverview',
   RequestHandler
 >;
 
@@ -30,8 +40,33 @@ export function createAdminController(
   admin: AdminService,
   invites: InviteService,
   campaigns: CampaignService,
+  plans: ReturnType<typeof createEntitlementAdminService>,
+  billing: ReturnType<typeof createBillingOverviewService>,
 ): AdminController {
   return {
+    async getBillingOverview(req, res) {
+      const { days } = aiUsageQuerySchema.parse(req.query);
+      res.json(await billing.overview(days));
+    },
+    async getEntitlements(req, res) {
+      const { id } = organizationIdParamsSchema.parse(req.params);
+      res.json(await plans.get(id));
+    },
+    async setSubscription(req, res) {
+      const { id } = organizationIdParamsSchema.parse(req.params);
+      const input = updateSubscriptionSchema.parse(req.body);
+      res.json(await plans.setSubscription(currentUser(req), id, input));
+    },
+    async addEntitlementOverride(req, res) {
+      const { id } = organizationIdParamsSchema.parse(req.params);
+      const input = createEntitlementOverrideSchema.parse(req.body);
+      res.status(201).json(await plans.addOverride(currentUser(req), id, input));
+    },
+    async removeEntitlementOverride(req, res) {
+      const { id, overrideId } = overrideIdParamsSchema.parse(req.params);
+      await plans.removeOverride(currentUser(req), id, overrideId);
+      res.status(204).end();
+    },
     async getAiUsage(req, res) {
       const { days } = aiUsageQuerySchema.parse(req.query);
       res.json(await admin.aiUsage(days));

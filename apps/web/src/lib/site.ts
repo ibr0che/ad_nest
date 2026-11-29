@@ -12,6 +12,7 @@ export const LEGAL_UPDATED = 'November 28, 2026';
 /** The pages every header and footer links to. */
 export const SITE_LINKS = [
   { to: '/about', label: 'About' },
+  { to: '/pricing', label: 'Pricing' },
   { to: '/privacy', label: 'Privacy' },
   { to: '/terms', label: 'Terms' },
   { to: '/contact', label: 'Contact' },

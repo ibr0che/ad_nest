@@ -31,6 +31,12 @@ export const AUDIT_ACTIONS = [
   'campaign_plan.generated',
   'campaign_plan.discarded',
   'campaign_plan.edited',
+  'subscription.updated',
+  'billing.checkout_started',
+  'billing.portal_opened',
+  'autopilot.updated',
+  'entitlement_override.added',
+  'entitlement_override.removed',
 ] as const;
 export const auditActionSchema = z.enum(AUDIT_ACTIONS);
 export type AuditAction = z.infer<typeof auditActionSchema>;

@@ -4,6 +4,16 @@ import { createAdminController } from '../controllers/adminController';
 import { getHealth } from '../controllers/healthController';
 import { createMeController } from '../controllers/meController';
 import { requireRole } from '../middleware/requireRole';
+import { createEntitlementAdminService } from '../entitlements/adminService';
+import { meteredAiRuns, type AiPrices } from '../billing/aiMetering';
+import { adSpendSince, overPlan } from '../billing/adSpend';
+import { createBillingOverviewService } from '../billing/overview';
+import { createBillingService, type BillingDeps } from '../billing/billingService';
+import { createAutopilotService, type AutopilotRunner } from '../autopilot/service';
+import { planCatalog } from '../entitlements/catalog';
+import { updateAutopilotSchema } from '@adnest/shared';
+import { currentUser } from '../controllers/currentUser';
+import type { EntitlementService } from '../entitlements/service';
 import type { Repositories } from '../repositories/types';
 import { createAdminService } from '../services/adminService';
 import { createAiSuggestionService, type AiSuggestionDeps } from '../services/aiSuggestionService';
@@ -36,11 +46,17 @@ type Deps = {
   repos: Repositories;
   logger: Logger;
   authenticate: RequestHandler;
+  /** The plan check every protected feature goes through. */
+  entitlements: EntitlementService;
   /** Where invitation emails send people, e.g. http://localhost:5173 */
   webOrigin: string;
   googleAds?: GoogleAdsConnectDeps;
   shopify?: ShopifyDeps;
   ai: AiSuggestionDeps;
+  /** Model prices for the AI cost estimate (AI_PRICES); empty: costs unknown. */
+  aiPrices?: AiPrices;
+  /** Present only when Stripe billing is configured. */
+  stripe?: Omit<BillingDeps, 'webOrigin'>;
 };
 
 /** All `/api/v1` routes. Routes only wire middleware to controllers. */
@@ -48,15 +64,31 @@ export function createV1Router({
   repos,
   logger,
   authenticate,
+  entitlements,
   webOrigin,
   googleAds,
   shopify,
   ai,
+  aiPrices = new Map(),
+  stripe,
 }: Deps): Router {
   const shopifyService = shopify ? createShopifyService(repos, shopify) : null;
+  // Autopilot runs after proposals appear; bound once the approval service exists below.
+  let runAutopilot: AutopilotRunner = async () => 0;
+  const autopilot = createAutopilotService(repos);
   const googleAdsConnect = googleAds ? createGoogleAdsConnectService(repos, googleAds) : null;
-  const googleAdsSync = googleAds ? createGoogleAdsSyncService(repos, googleAds) : null;
+  const googleAdsSync = googleAds
+    ? createGoogleAdsSyncService(repos, {
+        ...googleAds,
+        afterRules: (organizationId) => runAutopilot(organizationId),
+      })
+    : null;
   const invites = createInviteService(repos, { webOrigin });
+  // Every AI run is recorded with its provider, feature, failure and estimated cost.
+  const aiRepos = {
+    ...repos,
+    aiRuns: meteredAiRuns(repos.aiRuns, { provider: ai.ai?.provider ?? null, prices: aiPrices }),
+  };
   const campaigns = createCampaignService(repos);
   const business = createBusinessService(repos);
   const audit = createAuditService(repos, { business: business.summaryFor });
@@ -71,8 +103,10 @@ export function createV1Router({
       logger,
       adPushers: googleAdsSync ? { google_ads: googleAdsSync.pushAdCreate } : {},
       createCampaign: googleAdsSync?.pushCampaignCreate,
+      entitlements,
     },
   );
+  runAutopilot = autopilot.createRunner(approvals, logger);
   const me = createMeController({
     me: createMeService(repos),
     organizations: createOrganizationService(repos),
@@ -81,7 +115,7 @@ export function createV1Router({
     businessProfiles,
     campaigns,
     approvals,
-    aiSuggestions: createAiSuggestionService(repos, {
+    aiSuggestions: createAiSuggestionService(aiRepos, {
       ...ai,
       keywords: googleAdsSync?.keywordContext,
       // The chat rejects through the same service as the Reject button: owners only, and
@@ -92,6 +126,7 @@ export function createV1Router({
       business: business.summaryFor,
       // AdNest's own audit, the same the Overview shows.
       audit: audit.auditFor,
+      onProposed: (organizationId) => runAutopilot(organizationId),
     }),
     googleAdsSync,
     connections: createConnectionService(
@@ -105,28 +140,54 @@ export function createV1Router({
     shopify: shopifyService,
     products: createProductService(repos),
     business,
-    attention: createAttentionService(repos, { business: business.summaryFor }),
+    attention: createAttentionService(repos, {
+      business: business.summaryFor,
+      // Ad spend against the plan's threshold: a notice only, never a change in Google Ads.
+      adSpend: async (organizationId) => {
+        const plan = await entitlements.forOrganization(organizationId);
+        const limit = plan.limits.maxMonthlyAdSpend;
+        const spend = await adSpendSince(repos, organizationId, plan.usagePeriod.start);
+        return {
+          ...spend,
+          limit,
+          over: plan.active && overPlan(spend, limit) === true,
+          planName: plan.planName,
+        };
+      },
+    }),
     audit,
-    campaignPlans: createCampaignPlanService(repos, {
+    campaignPlans: createCampaignPlanService(aiRepos, {
       ai: ai.ai,
       business: business.summaryFor,
       logger,
       resolveLocations: googleAdsSync?.resolveLocations,
     }),
-    landingPages: createLandingPageService(repos, {
+    landingPages: createLandingPageService(aiRepos, {
       ai: ai.ai,
       business: business.summaryFor,
       logger,
     }),
-    adDrafts: createAdDraftService(repos, {
+    adDrafts: createAdDraftService(aiRepos, {
       ai: ai.ai,
       keywords: googleAdsSync?.keywordContext,
       business: business.summaryFor,
       logger,
     }),
     googleAds: googleAdsConnect,
+    entitlements,
+    billing: createBillingService(repos, stripe ? { ...stripe, webOrigin } : null),
   });
-  const admin = createAdminController(createAdminService(repos), invites, campaigns);
+  const admin = createAdminController(
+    createAdminService(repos),
+    invites,
+    campaigns,
+    createEntitlementAdminService(repos, entitlements),
+    createBillingOverviewService(repos),
+  );
+  // Plan checks, by capability or limit. Owner checks and the organization stay in services.
+  const can = entitlements.capability;
+  const quota = entitlements.quota;
+  const meter = entitlements.meter;
 
   const router = Router();
 
@@ -160,6 +221,12 @@ export function createV1Router({
     res.redirect(303, `${webOrigin}/app/connections?shopify=${outcome}`);
   });
 
+  // The plan catalog for the pricing page: public, from the plan module, no customer data.
+  router.get('/plans', (_req, res) => {
+    res.set('Cache-Control', 'public, max-age=300');
+    res.json(planCatalog());
+  });
+
   // Everything below requires a valid token.
   router.use(authenticate);
   router.get('/me', me.getMe);
@@ -167,7 +234,19 @@ export function createV1Router({
   router.get('/org', me.getOrg);
   router.patch('/org', me.updateOrg);
   router.get('/org/members', me.listMembers);
-  router.post('/org/members/invite', me.inviteMember);
+  router.get('/org/entitlements', me.getEntitlements);
+  // Billing: the plan changes only through Stripe's webhook, never from these.
+  router.get('/org/billing', me.getBilling);
+  // Autopilot: anyone in the organization reads; owners save (turning it on needs the plan).
+  router.get('/org/autopilot', async (req, res) => {
+    res.json(await autopilot.status(currentUser(req)));
+  });
+  router.put('/org/autopilot', async (req, res) => {
+    res.json(await autopilot.update(currentUser(req), updateAutopilotSchema.parse(req.body)));
+  });
+  router.post('/org/billing/checkout', me.startCheckout);
+  router.post('/org/billing/portal', me.openBillingPortal);
+  router.post('/org/members/invite', quota('maxTeamMembers'), me.inviteMember);
   router.patch('/org/members/:id', me.updateMember);
   router.delete('/org/members/:id', me.removeMember);
   router.get('/org/activity', me.listActivity);
@@ -181,34 +260,66 @@ export function createV1Router({
   router.get('/org/approvals', me.listApprovals);
   router.post('/org/approvals', me.createApproval);
   router.get('/org/approvals/suggest', me.getSuggestionStatus);
-  router.post('/org/approvals/suggest', me.suggestApprovals);
+  router.post(
+    '/org/approvals/suggest',
+    can('AI_ADVISOR'),
+    meter('ai_analysis'),
+    me.suggestApprovals,
+  );
   router.get('/org/approvals/ask', me.listAiRequests);
-  router.post('/org/approvals/ask', me.askAi);
+  router.post('/org/approvals/ask', can('AI_ADVISOR'), meter('ai_question'), me.askAi);
   router.post('/org/approvals/:id/decision', me.decideApproval);
   router.get('/org/connections', me.listConnections);
-  router.post('/org/connections/google_ads/start', me.startGoogleAds);
+  router.post(
+    '/org/connections/google_ads/start',
+    quota('maxGoogleAdsAccounts'),
+    me.startGoogleAds,
+  );
   router.put('/org/connections/google_ads/account', me.selectGoogleAdsAccount);
   router.delete('/org/connections/google_ads', me.disconnectGoogleAds);
   router.post('/org/connections/google_ads/sync', me.syncGoogleAds);
-  router.post('/org/connections/shopify/start', me.startShopify);
+  router.post('/org/connections/shopify/start', quota('maxShopifyStores'), me.startShopify);
   router.post('/org/connections/shopify/sync', me.syncShopify);
   router.delete('/org/connections/shopify', me.disconnectShopify);
   router.get('/org/products', me.listProducts);
-  router.get('/org/business', me.getBusiness);
-  router.get('/org/attention', me.getAttention);
-  router.get('/org/audit', me.getAudit);
+  router.get('/org/business', can('SHOPIFY_INTELLIGENCE'), me.getBusiness);
+  router.get('/org/attention', can('RECOMMENDATIONS'), me.getAttention);
+  router.get('/org/audit', can('GOOGLE_ADS_ANALYSIS'), me.getAudit);
   router.get('/org/ad-drafts', me.listAdDrafts);
-  router.post('/org/ad-drafts/generate', me.generateAdDrafts);
+  router.post(
+    '/org/ad-drafts/generate',
+    can('CREATIVE_STUDIO'),
+    meter('creative_generation'),
+    me.generateAdDrafts,
+  );
   router.post('/org/ad-drafts/:id/discard', me.discardAdDraft);
-  router.post('/org/ad-drafts/:id/propose', me.proposeAdDraft);
+  router.post(
+    '/org/ad-drafts/:id/propose',
+    can('CREATIVE_STUDIO', 'GOOGLE_ADS_WRITE'),
+    me.proposeAdDraft,
+  );
   router.get('/org/landing-pages', me.listLandingPages);
-  router.post('/org/landing-pages/generate', me.generateLandingPages);
+  router.post(
+    '/org/landing-pages/generate',
+    can('LANDING_PAGE_BUILDER'),
+    meter('landing_page_generation'),
+    me.generateLandingPages,
+  );
   router.post('/org/landing-pages/:id/discard', me.discardLandingPage);
   router.get('/org/campaign-plans', me.listCampaignPlans);
-  router.post('/org/campaign-plans/generate', me.generateCampaignPlan);
+  router.post(
+    '/org/campaign-plans/generate',
+    can('CAMPAIGN_PLANNING'),
+    meter('campaign_plan_generation'),
+    me.generateCampaignPlan,
+  );
   router.post('/org/campaign-plans/:id/discard', me.discardCampaignPlan);
-  router.put('/org/campaign-plans/:id', me.editCampaignPlan);
-  router.post('/org/campaign-plans/:id/propose', me.proposeCampaignPlan);
+  router.put('/org/campaign-plans/:id', can('CAMPAIGN_PLANNING'), me.editCampaignPlan);
+  router.post(
+    '/org/campaign-plans/:id/propose',
+    can('CAMPAIGN_CREATION', 'GOOGLE_ADS_WRITE'),
+    me.proposeCampaignPlan,
+  );
 
   const adminRouter = Router();
   adminRouter.use(requireRole('admin'));
@@ -221,6 +332,14 @@ export function createV1Router({
   adminRouter.patch('/users/:id', admin.updateUser);
   adminRouter.get('/audit-log', admin.listAuditLog);
   adminRouter.get('/ai-usage', admin.getAiUsage);
+  adminRouter.get('/billing', admin.getBillingOverview);
+  adminRouter.get('/organizations/:id/entitlements', admin.getEntitlements);
+  adminRouter.put('/organizations/:id/subscription', admin.setSubscription);
+  adminRouter.post('/organizations/:id/entitlement-overrides', admin.addEntitlementOverride);
+  adminRouter.delete(
+    '/organizations/:id/entitlement-overrides/:overrideId',
+    admin.removeEntitlementOverride,
+  );
   router.use('/admin', adminRouter);
 
   return router;

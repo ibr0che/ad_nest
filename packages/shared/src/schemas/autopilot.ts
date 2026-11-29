@@ -1,0 +1,85 @@
+import { z } from 'zod';
+import {
+  capabilitySchema,
+  limitKeySchema,
+  operatingModeSchema,
+  planIdSchema,
+} from './entitlements';
+import { timestampSchema, uuidSchema } from './common';
+
+/**
+ * The most an automatic budget change may move a budget, in percent. Autopilot's own limits
+ * can only be lower: AdNest's change policy allows 20% per change for everyone.
+ */
+export const AUTOPILOT_MAX_CHANGE_PCT = 20;
+
+/** What an owner chooses for Autopilot. Amounts in the ad account's currency (micros). */
+export const autopilotSettingsSchema = z.object({
+  enabled: z.boolean(),
+  /** Budget cuts AdNest's rules or the AI propose may be applied automatically. */
+  allow_budget_decrease: z.boolean(),
+  /** Budget raises may be applied automatically (needs a daily spend ceiling). */
+  allow_budget_increase: z.boolean(),
+  max_increase_pct: z.number().int().min(1).max(AUTOPILOT_MAX_CHANGE_PCT),
+  max_decrease_pct: z.number().int().min(1).max(AUTOPILOT_MAX_CHANGE_PCT),
+  /** The switched-on campaigns' daily budgets together may not pass this after a raise. */
+  max_daily_spend_micros: z.number().int().positive().max(100_000_000_000).nullable(),
+  updated_by: uuidSchema.nullable(),
+  updated_at: timestampSchema.nullable(),
+});
+export type AutopilotSettings = z.infer<typeof autopilotSettingsSchema>;
+
+/** PUT /org/autopilot. Owners only; turning Autopilot on needs a plan that includes it. */
+export const updateAutopilotSchema = autopilotSettingsSchema
+  .omit({ updated_by: true, updated_at: true })
+  .strict()
+  .refine((s) => !s.allow_budget_increase || s.max_daily_spend_micros !== null, {
+    message: 'Automatic budget raises need a maximum daily spend',
+    path: ['max_daily_spend_micros'],
+  });
+export type UpdateAutopilotInput = z.infer<typeof updateAutopilotSchema>;
+
+/** GET /org/autopilot. Any member. */
+export const autopilotStatusSchema = z.object({
+  settings: autopilotSettingsSchema,
+  /** The plan includes Autopilot now. */
+  available: z.boolean(),
+  /** Autopilot is on and the plan includes it: it acts after the next proposals. */
+  active: z.boolean(),
+  /** The ad account's currency for the amounts (null without Google Ads campaigns). */
+  currency: z.string().nullable(),
+  /** Kinds of change Autopilot may make when allowed; everything else needs an owner. */
+  automatic_actions: z.array(z.string()),
+  /** Always decided by a person, whatever the settings. */
+  always_need_approval: z.array(z.string()),
+});
+export type AutopilotStatus = z.infer<typeof autopilotStatusSchema>;
+
+/** What Autopilot checked when it applied a change itself, kept with the request. */
+export const autopilotRecordSchema = z.object({
+  direction: z.enum(['increase', 'decrease']),
+  change_pct: z.number(),
+  limit_pct: z.number().int(),
+  max_daily_spend_micros: z.number().int().nullable(),
+  daily_spend_after_micros: z.number().int().nullable(),
+});
+export type AutopilotRecord = z.infer<typeof autopilotRecordSchema>;
+
+/** GET /api/v1/plans: the plan catalog for the pricing page, from the API's plan module. */
+export const planCatalogSchema = z.object({
+  plans: z.array(
+    z.object({
+      id: planIdSchema,
+      name: z.string(),
+      tagline: z.string(),
+      /** A display price ("$29 a month", "Custom"); what is charged is set in Stripe. */
+      price_label: z.string(),
+      highlight: z.boolean(),
+      mode: operatingModeSchema,
+      capabilities: z.array(capabilitySchema),
+      limits: z.record(limitKeySchema, z.number().int().nonnegative().nullable()),
+    }),
+  ),
+  ad_spend_limit_currency: z.string(),
+});
+export type PlanCatalog = z.infer<typeof planCatalogSchema>;

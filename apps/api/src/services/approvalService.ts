@@ -6,12 +6,15 @@ import {
   type ApprovalRequest,
   type CreateApprovalInput,
   type DecideApprovalInput,
+  type AutopilotRecord,
 } from '@adnest/shared';
 import type { Logger } from 'pino';
 import { AppError, conflict, notFound } from '../lib/errors';
 import { requireOrganizationId, requireOrgOwner } from '../lib/orgScope';
 import { checkApproval, checkProposal, type CampaignChange } from '../policy/changePolicy';
 import type { CampaignPatch, ChangeActionResult, Page, Repositories } from '../repositories/types';
+import { APPROVAL_CAPABILITIES } from '../entitlements/plans';
+import type { EntitlementService } from '../entitlements/service';
 import type { AuthUser } from '../types/auth';
 
 /**
@@ -68,6 +71,7 @@ export function createApprovalService(
     now = Date.now,
     adPushers = {},
     createCampaign,
+    entitlements,
   }: {
     logger?: Pick<Logger, 'error'>;
     now?: () => number;
@@ -75,6 +79,11 @@ export function createApprovalService(
     adPushers?: Partial<Record<string, AdChangePusher>>;
     /** Creates campaigns in Google Ads; absent on a server without Google Ads. */
     createCampaign?: CampaignCreatePusher;
+    /**
+     * The plan check. Approving needs the capabilities `APPROVAL_CAPABILITIES` names for the
+     * kind of change; rejecting needs none.
+     */
+    entitlements?: Pick<EntitlementService, 'requireCapabilities'>;
   } = {},
 ) {
   /**
@@ -84,7 +93,8 @@ export function createApprovalService(
    * twice. Its outcome is recorded either way; a failure throws on.
    */
   async function applyRecorded(
-    actor: AuthUser,
+    /** The owner who approved it; null when Autopilot applied it. */
+    actorId: string | null,
     request: ApprovalRequest,
     /** The campaign changed; null for a campaign being created. */
     campaign: Campaign | null,
@@ -100,7 +110,7 @@ export function createApprovalService(
           campaign_id: campaign?.id ?? null,
           kind: request.kind,
           provider: 'google_ads',
-          executed_by: actor.id,
+          executed_by: actorId,
           started_at: new Date(started).toISOString(),
         },
         new Date(started - STALE_ATTEMPT_MS).toISOString(),
@@ -170,7 +180,7 @@ export function createApprovalService(
     return outcome;
   }
 
-  return {
+  const service = {
     /** The caller's own organization's requests, newest first. */
     /** The organization's requests, each with its attempts to apply it (newest first). */
     async listApprovals(user: AuthUser, query: ApprovalListQuery): Promise<Page<ApprovalListItem>> {
@@ -184,6 +194,8 @@ export function createApprovalService(
         total: page.total,
         data: page.data.map((request) => ({
           ...request,
+          // What approving it needs; the web shows an upgrade note instead of Approve.
+          required_capabilities: [...APPROVAL_CAPABILITIES[request.kind]],
           attempts: attempts
             .filter((attempt) => attempt.approval_request_id === request.id)
             .map(({ approval_request_id: _id, ...attempt }) => attempt),
@@ -264,149 +276,211 @@ export function createApprovalService(
       if (request.status !== 'pending') {
         throw conflict(`This request has already been ${request.status}`);
       }
-
-      const approving = input.decision === 'approve';
-      // A rejection waits while the change is being applied: it may already be made in the
-      // ad platform.
-      if (!approving) {
-        let running = false;
-        try {
-          running = await repos.changeActions.hasRunning(
-            request.id,
-            new Date(now() - STALE_ATTEMPT_MS).toISOString(),
-          );
-        } catch (error) {
-          // Rejecting sends nothing to the ad platform, so it is not blocked by a record
-          // that cannot be read.
-          logger?.error(
-            { err: error, approval: request.id },
-            'Could not check for a running change',
-          );
-        }
-        if (running) {
-          throw conflict('This change is being applied right now. Wait a moment and look again.');
-        }
-      }
-      // A keyword change touches nothing AdNest stores: the campaign's own record is only
-      // patched for a campaign change. (A keyword's `status` is not the campaign's.)
-      const isKeywordChange = request.kind.startsWith('keyword.');
-      const isAdChange = request.kind.startsWith('ad.');
-      const isCreate = request.kind === 'campaign.create';
-      const patch: CampaignPatch = {};
-      if (!isKeywordChange && !isCreate) {
-        if (request.proposed.daily_budget_micros !== undefined) {
-          patch.daily_budget_micros = request.proposed.daily_budget_micros;
-        }
-        if (request.proposed.status !== undefined) patch.status = request.proposed.status;
-      }
-
-      let outcome: PushOutcome | null = null;
-      if (approving) {
-        // The policy again, on what is about to be applied: a request written before a rule,
-        // or altered since, is never applied.
-        const problem = checkApproval(request);
-        if (problem) {
-          throw conflict(
-            `This change is outside the rules (${problem}), so it can only be rejected.`,
-          );
-        }
-        const campaign =
-          !isCreate && request.campaign_id
-            ? await repos.campaigns.findById(request.campaign_id)
-            : null;
-        // A campaign that lives in an ad platform is changed there first, checked against
-        // the values the proposal was made from and read back afterwards. If anything
-        // fails, this throws and the request stays pending.
-        if (isCreate) {
-          // A new campaign: there is nothing in AdNest yet; the next sync copies it.
-          if (!createCampaign) {
-            throw conflict('Campaigns cannot be created from AdNest on this server');
-          }
-          outcome = await applyRecorded(actor, request, null, () =>
-            createCampaign(organizationId, request),
-          );
-        } else if (!campaign || campaign.status === 'removed') {
-          throw conflict('The campaign no longer exists, so this can only be rejected');
-        } else if (isAdChange) {
-          const pushAd = adPushers[campaign.source];
-          if (!pushAd) throw conflict('Ads cannot be created from AdNest for this campaign');
-          outcome = await applyRecorded(actor, request, campaign, () => pushAd(campaign, request));
-        } else if (isKeywordChange) {
-          const pushKeyword = keywordPushers[campaign.source];
-          if (!pushKeyword) {
-            throw conflict('Keywords cannot be changed from AdNest for this campaign');
-          }
-          outcome = await applyRecorded(actor, request, campaign, () =>
-            pushKeyword(campaign, request),
-          );
-        } else if (campaign.source !== SAMPLE_CAMPAIGN_SOURCE) {
-          const push = pushers[campaign.source];
-          if (!push) {
-            throw conflict('This campaign cannot be changed from AdNest on this server');
-          }
-          outcome = await applyRecorded(actor, request, campaign, () => push(campaign, request));
-        }
-      }
-
-      // The repository only updates a request that is still pending, so two
-      // owners deciding at the same moment cannot both win.
-      const decided = await repos.approvals.decide(request.id, {
-        status: approving ? 'approved' : 'rejected',
-        decided_by: actor.id,
-        decision_note: input.note ?? null,
+      return decide(organizationId, request, {
+        approving: input.decision === 'approve',
+        note: input.note ?? null,
+        actorId: actor.id,
+        mode: 'person',
+        autopilot: null,
+        // Judged now, not when it was proposed: a change queued before a downgrade is not
+        // applied after it.
+        requireCapabilities: async () => {
+          await entitlements?.requireCapabilities(actor, APPROVAL_CAPABILITIES[request.kind]);
+        },
       });
-      if (!decided) {
-        if (outcome) {
-          // Only possible if someone decided it in the instant between our check and the
-          // change: the change is made in the ad platform, but the request says otherwise.
-          logger?.error(
-            { approval: request.id },
-            'A change was applied but the request was decided by someone else',
-          );
-          throw conflict(
-            'The change was made in Google Ads, but someone else decided this request at the same moment. Check History and the campaign in Google Ads.',
-          );
-        }
-        throw conflict('This request has already been decided');
-      }
+    },
 
-      if (approving && request.campaign_id && !isKeywordChange && !isAdChange && !isCreate) {
-        await repos.campaigns.update(request.campaign_id, patch);
+    /**
+     * Autopilot applies a pending request itself (autopilot/service.ts decided it is within
+     * the owner's limits). The same path as an owner's approval: the plan check, the change
+     * policy, one recorded attempt, the live value, a dry run, the change and a read-back.
+     * Recorded as decided by Autopilot, with what it checked; not audited (no person acted).
+     */
+    async approveAutomatically(
+      organizationId: string,
+      approvalId: string,
+      record: AutopilotRecord,
+      requireCapabilities: (request: ApprovalRequest) => Promise<void>,
+    ): Promise<ApprovalRequest> {
+      const request = await repos.approvals.findById(approvalId);
+      if (!request || request.organization_id !== organizationId) {
+        throw notFound('Approval request not found');
       }
-      // The draft follows its request: live with its ad once created, a draft again if rejected.
-      const draftId = request.proposed.ad?.ad_draft_id;
-      if (isAdChange && draftId) {
-        try {
-          await repos.adDrafts.setState(
-            draftId,
-            approving
-              ? { status: 'live', google_resource_name: outcome?.created ?? null }
-              : { status: 'draft', approval_request_id: null },
-            ['proposed'],
-          );
-        } catch (error) {
-          logger?.error({ err: error, approval: request.id }, 'Could not update the ad draft');
-        }
+      if (request.status !== 'pending') {
+        throw conflict(`This request has already been ${request.status}`);
       }
+      return decide(organizationId, request, {
+        approving: true,
+        note: `Applied by Autopilot: a ${Math.abs(record.change_pct)}% budget ${record.direction}, within your ${record.limit_pct}% limit.`,
+        actorId: null,
+        mode: 'autopilot',
+        autopilot: record,
+        requireCapabilities: () => requireCapabilities(request),
+      });
+    },
+  };
 
-      const planId = request.proposed.campaign?.plan_id;
-      if (isCreate && planId) {
-        try {
-          await repos.campaignPlans.setState(
-            planId,
-            approving
-              ? { status: 'created', google_resource_name: outcome?.created ?? null }
-              : { status: 'draft', approval_request_id: null },
-            ['proposed'],
-          );
-        } catch (error) {
-          logger?.error({ err: error, approval: request.id }, 'Could not update the campaign plan');
-        }
+  /** The decision itself, for an owner or for Autopilot. */
+  async function decide(
+    organizationId: string,
+    request: ApprovalRequest,
+    decider: {
+      approving: boolean;
+      note: string | null;
+      actorId: string | null;
+      mode: 'person' | 'autopilot';
+      autopilot: AutopilotRecord | null;
+      requireCapabilities: () => Promise<void>;
+    },
+  ): Promise<ApprovalRequest> {
+    const approving = decider.approving;
+    // A rejection waits while the change is being applied: it may already be made in the
+    // ad platform.
+    if (!approving) {
+      let running = false;
+      try {
+        running = await repos.changeActions.hasRunning(
+          request.id,
+          new Date(now() - STALE_ATTEMPT_MS).toISOString(),
+        );
+      } catch (error) {
+        // Rejecting sends nothing to the ad platform, so it is not blocked by a record
+        // that cannot be read.
+        logger?.error({ err: error, approval: request.id }, 'Could not check for a running change');
       }
+      if (running) {
+        throw conflict('This change is being applied right now. Wait a moment and look again.');
+      }
+    }
+    // A keyword change touches nothing AdNest stores: the campaign's own record is only
+    // patched for a campaign change. (A keyword's `status` is not the campaign's.)
+    const isKeywordChange = request.kind.startsWith('keyword.');
+    const isAdChange = request.kind.startsWith('ad.');
+    const isCreate = request.kind === 'campaign.create';
+    const patch: CampaignPatch = {};
+    if (!isKeywordChange && !isCreate) {
+      if (request.proposed.daily_budget_micros !== undefined) {
+        patch.daily_budget_micros = request.proposed.daily_budget_micros;
+      }
+      if (request.proposed.status !== undefined) patch.status = request.proposed.status;
+    }
 
+    let outcome: PushOutcome | null = null;
+    if (approving) {
+      await decider.requireCapabilities();
+      // The policy again, on what is about to be applied: a request written before a rule,
+      // or altered since, is never applied.
+      const problem = checkApproval(request);
+      if (problem) {
+        throw conflict(
+          `This change is outside the rules (${problem}), so it can only be rejected.`,
+        );
+      }
+      const campaign =
+        !isCreate && request.campaign_id
+          ? await repos.campaigns.findById(request.campaign_id)
+          : null;
+      // A campaign that lives in an ad platform is changed there first, checked against
+      // the values the proposal was made from and read back afterwards. If anything
+      // fails, this throws and the request stays pending.
+      if (isCreate) {
+        // A new campaign: there is nothing in AdNest yet; the next sync copies it.
+        if (!createCampaign) {
+          throw conflict('Campaigns cannot be created from AdNest on this server');
+        }
+        outcome = await applyRecorded(decider.actorId, request, null, () =>
+          createCampaign(organizationId, request),
+        );
+      } else if (!campaign || campaign.status === 'removed') {
+        throw conflict('The campaign no longer exists, so this can only be rejected');
+      } else if (isAdChange) {
+        const pushAd = adPushers[campaign.source];
+        if (!pushAd) throw conflict('Ads cannot be created from AdNest for this campaign');
+        outcome = await applyRecorded(decider.actorId, request, campaign, () =>
+          pushAd(campaign, request),
+        );
+      } else if (isKeywordChange) {
+        const pushKeyword = keywordPushers[campaign.source];
+        if (!pushKeyword) {
+          throw conflict('Keywords cannot be changed from AdNest for this campaign');
+        }
+        outcome = await applyRecorded(decider.actorId, request, campaign, () =>
+          pushKeyword(campaign, request),
+        );
+      } else if (campaign.source !== SAMPLE_CAMPAIGN_SOURCE) {
+        const push = pushers[campaign.source];
+        if (!push) {
+          throw conflict('This campaign cannot be changed from AdNest on this server');
+        }
+        outcome = await applyRecorded(decider.actorId, request, campaign, () =>
+          push(campaign, request),
+        );
+      }
+    }
+
+    // The repository only updates a request that is still pending, so two
+    // owners deciding at the same moment cannot both win.
+    const decided = await repos.approvals.decide(request.id, {
+      status: approving ? 'approved' : 'rejected',
+      decided_by: decider.actorId,
+      decision_note: decider.note,
+      decided_mode: decider.mode,
+      autopilot: decider.autopilot,
+    });
+    if (!decided) {
+      if (outcome) {
+        // Only possible if someone decided it in the instant between our check and the
+        // change: the change is made in the ad platform, but the request says otherwise.
+        logger?.error(
+          { approval: request.id },
+          'A change was applied but the request was decided by someone else',
+        );
+        throw conflict(
+          'The change was made in Google Ads, but someone else decided this request at the same moment. Check History and the campaign in Google Ads.',
+        );
+      }
+      throw conflict('This request has already been decided');
+    }
+
+    if (approving && request.campaign_id && !isKeywordChange && !isAdChange && !isCreate) {
+      await repos.campaigns.update(request.campaign_id, patch);
+    }
+    // The draft follows its request: live with its ad once created, a draft again if rejected.
+    const draftId = request.proposed.ad?.ad_draft_id;
+    if (isAdChange && draftId) {
+      try {
+        await repos.adDrafts.setState(
+          draftId,
+          approving
+            ? { status: 'live', google_resource_name: outcome?.created ?? null }
+            : { status: 'draft', approval_request_id: null },
+          ['proposed'],
+        );
+      } catch (error) {
+        logger?.error({ err: error, approval: request.id }, 'Could not update the ad draft');
+      }
+    }
+
+    const planId = request.proposed.campaign?.plan_id;
+    if (isCreate && planId) {
+      try {
+        await repos.campaignPlans.setState(
+          planId,
+          approving
+            ? { status: 'created', google_resource_name: outcome?.created ?? null }
+            : { status: 'draft', approval_request_id: null },
+          ['proposed'],
+        );
+      } catch (error) {
+        logger?.error({ err: error, approval: request.id }, 'Could not update the campaign plan');
+      }
+    }
+
+    // Automatic work is logged, not audited: the request itself shows Autopilot decided it.
+    if (decider.mode === 'person' && decider.actorId)
       await repos.auditLog.insert({
         organization_id: organizationId,
-        actor_id: actor.id,
+        actor_id: decider.actorId,
         action: approving ? 'approval.approved' : 'approval.rejected',
         target_type: 'approval',
         target_id: request.id,
@@ -414,16 +488,17 @@ export function createApprovalService(
           kind: request.kind,
           campaign: request.campaign_name,
           proposed: request.proposed,
-          ...(input.note ? { note: input.note } : {}),
+          ...(decider.note ? { note: decider.note } : {}),
           // Present when the change was applied in an ad platform: it was read back and
           // shows there. `already_applied`: nothing had to be sent.
           ...(outcome ? { verified: true, already_applied: outcome.already_applied } : {}),
           ...(outcome?.created ? { created: outcome.created } : {}),
         },
       });
-      return decided;
-    },
-  };
+    return decided;
+  }
+
+  return service;
 }
 
 export type ApprovalService = ReturnType<typeof createApprovalService>;

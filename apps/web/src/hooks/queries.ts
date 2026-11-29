@@ -8,6 +8,12 @@ import {
 import { useEffect } from 'react';
 import { MAX_WAITING_LISTED } from '@adnest/shared';
 import type {
+  Capability,
+  LimitKey,
+  PlanId,
+  UpdateAutopilotInput,
+  UpdateSubscriptionInput,
+  CreateEntitlementOverrideInput,
   AdminInviteUserInput,
   CreateApprovalInput,
   DecideApprovalInput,
@@ -41,6 +47,10 @@ export const queryKeys = {
   orgBusinessProfile: ['org', 'business-profile'] as const,
   orgAttention: ['org', 'attention'] as const,
   orgAudit: ['org', 'audit'] as const,
+  orgEntitlements: ['org', 'entitlements'] as const,
+  orgBilling: ['org', 'billing'] as const,
+  orgAutopilot: ['org', 'autopilot'] as const,
+  plans: ['plans'] as const,
   orgAdDrafts: ['org', 'ad-drafts'] as const,
   orgLandingPages: ['org', 'landing-pages'] as const,
   orgCampaignPlans: ['org', 'campaign-plans'] as const,
@@ -48,6 +58,8 @@ export const queryKeys = {
   adminUsers: (page: PageParams) => ['admin', 'users', page] as const,
   adminAuditLog: (page: PageParams) => ['admin', 'audit-log', page] as const,
   adminAiUsage: (days: number) => ['admin', 'ai-usage', days] as const,
+  adminBilling: (days: number) => ['admin', 'billing', days] as const,
+  adminEntitlements: (organizationId: string) => ['admin', 'entitlements', organizationId] as const,
 };
 
 /** Queries under ['org'] that are costly or unrelated to most changes. */
@@ -204,6 +216,49 @@ export function useAdminAiUsage(days: number) {
   return useQuery({
     queryKey: queryKeys.adminAiUsage(days),
     queryFn: () => api.admin.getAiUsage(days),
+  });
+}
+
+/** One organization's subscription row, its exceptions and what they add up to. */
+export function useAdminEntitlements(organizationId: string) {
+  return useQuery({
+    queryKey: queryKeys.adminEntitlements(organizationId),
+    queryFn: () => api.admin.getEntitlements(organizationId),
+  });
+}
+
+export function useSetSubscription(organizationId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (input: UpdateSubscriptionInput) =>
+      api.admin.setSubscription(organizationId, input),
+    onSuccess: () => client.invalidateQueries({ queryKey: ['admin'] }),
+  });
+}
+
+export function useAddEntitlementOverride(organizationId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (input: CreateEntitlementOverrideInput) =>
+      api.admin.addEntitlementOverride(organizationId, input),
+    onSuccess: () => client.invalidateQueries({ queryKey: ['admin'] }),
+  });
+}
+
+export function useRemoveEntitlementOverride(organizationId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (overrideId: string) =>
+      api.admin.removeEntitlementOverride(organizationId, overrideId),
+    onSuccess: () => client.invalidateQueries({ queryKey: ['admin'] }),
+  });
+}
+
+/** Admin: billing, usage and AI cost over the last `days`. */
+export function useAdminBilling(days: number) {
+  return useQuery({
+    queryKey: queryKeys.adminBilling(days),
+    queryFn: () => api.admin.getBilling(days),
   });
 }
 
@@ -410,6 +465,93 @@ export function useBusinessSummary() {
 /** The account audit: what most affects the business in Google Ads, most important first. */
 export function useAccountAudit() {
   return useQuery({ queryKey: queryKeys.orgAudit, queryFn: () => api.org.getAudit() });
+}
+
+/**
+ * Whether the organization's plan includes every capability (undefined while loading). For
+ * what to show only: the API checks every action itself.
+ */
+export function usePlanAllows(...capabilities: Capability[]): boolean | undefined {
+  const plan = useEntitlements();
+  if (!plan.data) return undefined;
+  return capabilities.every((c) => plan.data.capabilities.includes(c));
+}
+
+/** How many are left of a usage limit this period: null for no limit, undefined while loading. */
+export function useUsageLeft(key: LimitKey): number | null | undefined {
+  const plan = useEntitlements();
+  if (!plan.data) return undefined;
+  const limit = plan.data.limits[key] ?? null;
+  return limit === null ? null : Math.max(0, limit - (plan.data.usage[key] ?? 0));
+}
+
+/** Whether the organization can buy or manage its plan online. */
+export function useBillingStatus() {
+  return useQuery({
+    queryKey: queryKeys.orgBilling,
+    queryFn: () => api.org.getBilling(),
+    // AdNest's own record, not Stripe: no call to Stripe while moving between pages.
+    staleTime: 60_000,
+  });
+}
+
+/** The plan catalog from the API's plan module. Rarely changes. */
+export function usePlanCatalog() {
+  return useQuery({
+    queryKey: queryKeys.plans,
+    queryFn: () => api.getPlans(),
+    staleTime: 3_600_000,
+  });
+}
+
+/** The organization's Autopilot limits and whether its plan includes Autopilot. */
+export function useAutopilot() {
+  return useQuery({ queryKey: queryKeys.orgAutopilot, queryFn: () => api.org.getAutopilot() });
+}
+
+export function useUpdateAutopilot() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (input: UpdateAutopilotInput) => api.org.updateAutopilot(input),
+    onSuccess: (status) => client.setQueryData(queryKeys.orgAutopilot, status),
+  });
+}
+
+/** A Stripe Checkout page for a plan; the caller sends the browser there. */
+export function useStartCheckout() {
+  return useMutation({
+    mutationFn: ({ plan, returnTo }: { plan: PlanId; returnTo?: string }) =>
+      api.org.startCheckout(plan, returnTo),
+  });
+}
+
+/** Stripe's billing portal; the caller sends the browser there. */
+export function useOpenBillingPortal() {
+  return useMutation({ mutationFn: () => api.org.openBillingPortal() });
+}
+
+/** The organization's plan, what it includes and how much of each limit is used. */
+export function useEntitlements() {
+  return useQuery({
+    queryKey: queryKeys.orgEntitlements,
+    queryFn: () => api.org.getEntitlements(),
+    // Shared by every component that asks: one request per minute at most while moving
+    // between pages. Changes the app makes refresh it at once (refreshOrg).
+    staleTime: 60_000,
+    // Back from paying: look again every few seconds until Stripe's webhook has arrived.
+    refetchInterval: () => (paymentReturnPending() ? 3_000 : false),
+  });
+}
+
+const paymentReturnedAt =
+  typeof window !== 'undefined' &&
+  new URLSearchParams(window.location.search).get('billing') === 'success'
+    ? Date.now()
+    : null;
+
+/** True for a minute after coming back from Stripe Checkout with "?billing=success". */
+export function paymentReturnPending(): boolean {
+  return paymentReturnedAt !== null && Date.now() - paymentReturnedAt < 60_000;
 }
 
 /** What the owner told AdNest about the business, what the store shows, and what is missing. */

@@ -4,6 +4,7 @@ import { createAiClientFromEnv } from './lib/ai';
 import { createGoogleAdsClient } from './lib/googleAds';
 import { createSecretBox } from './lib/secretBox';
 import { createShopifyClient } from './lib/shopify';
+import { createStripeClient } from './lib/stripe';
 import { createSupabaseAdmin } from './lib/supabase';
 import { createSupabaseRepositories } from './repositories/supabase';
 
@@ -55,8 +56,25 @@ export function createDepsFromEnv(env: Env, logger: Logger) {
     );
   }
 
+  // Billing: Stripe's webhooks set each organization's plan.
+  const stripe =
+    env.STRIPE_SECRET_KEY && env.STRIPE_WEBHOOK_SECRET && env.STRIPE_PRICE_PLANS
+      ? {
+          client: createStripeClient({
+            secretKey: env.STRIPE_SECRET_KEY,
+            webhookSecret: env.STRIPE_WEBHOOK_SECRET,
+          }),
+          pricePlans: env.STRIPE_PRICE_PLANS,
+        }
+      : undefined;
+  logger.info(
+    stripe
+      ? `Stripe billing is enabled (${stripe.pricePlans.size} prices); webhooks go to /api/v1/webhooks/stripe`
+      : 'Stripe billing is not configured',
+  );
+
   const repos = createSupabaseRepositories(createSupabaseAdmin(env));
-  return { repos, googleAds, shopify };
+  return { repos, googleAds, shopify, stripe };
 }
 
 /**

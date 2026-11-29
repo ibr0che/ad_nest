@@ -1,4 +1,10 @@
-import { Building2Icon, ScrollTextIcon, SparklesIcon, UsersIcon } from 'lucide-react';
+import {
+  Building2Icon,
+  CreditCardIcon,
+  ScrollTextIcon,
+  SparklesIcon,
+  UsersIcon,
+} from 'lucide-react';
 import { AppShell, type NavItem } from '@/components/AppShell';
 import { usePrefetchAdmin } from '@/hooks/queries';
 
@@ -7,6 +13,7 @@ const ITEMS: NavItem[] = [
   { to: '/admin/users', label: 'Users', icon: UsersIcon },
   { to: '/admin/audit-log', label: 'Audit log', icon: ScrollTextIcon },
   { to: '/admin/ai-usage', label: 'AI usage', icon: SparklesIcon },
+  { to: '/admin/billing', label: 'Billing', icon: CreditCardIcon },
 ];
 
 export function AdminLayout() {

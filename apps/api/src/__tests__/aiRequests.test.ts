@@ -220,6 +220,10 @@ describe('POST /org/approvals/ask', () => {
         error: null,
         // How long the model took, and when (set by the database).
         duration_ms: expect.any(Number),
+        provider: 'ollama',
+        feature: 'ai_question',
+        failure: null,
+        estimated_cost_micros: null,
         created_at: expect.any(String),
       },
     ]);

@@ -4,6 +4,8 @@ import { toast } from 'sonner';
 import type { ApprovalListItem } from '@adnest/shared';
 import { useCurrentUser } from '@/auth/AuthContext';
 import { AiAssistant } from '@/components/AiAssistant';
+import { BusinessContext } from '@/components/BusinessContext';
+import { UpgradePrompt } from '@/components/UpgradePrompt';
 import { CollapsibleSection } from '@/components/CollapsibleSection';
 import { Metric } from '@/components/glass/Metric';
 import { PageHeader } from '@/components/PageHeader';
@@ -21,8 +23,10 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import {
+  paymentReturnPending,
   useApprovals,
   useDecideApproval,
+  useEntitlements,
   useMemberNames,
   useWaitingApprovals,
 } from '@/hooks/queries';
@@ -41,6 +45,7 @@ function PendingRequest({
   proposer,
   deciding,
   disabled,
+  canApply,
   onDecide,
 }: {
   /** Its place in the waiting list, which the owner can name to the AI ("reject 2"). */
@@ -50,6 +55,11 @@ function PendingRequest({
   /** The decision being sent for this request right now, if any. */
   deciding: 'approve' | 'reject' | null;
   disabled: boolean;
+  /**
+   * The plan includes applying this kind of change (as the API reports). When it does not,
+   * the recommendation still shows, with Reject, and the page shows one upgrade note.
+   */
+  canApply: boolean;
   /** Absent for members, who cannot decide. */
   onDecide?: (decision: 'approve' | 'reject', note: string | undefined) => void;
 }) {
@@ -97,14 +107,20 @@ function PendingRequest({
         </div>
         {onDecide ? (
           <div className="flex shrink-0 gap-2">
-            <Button
-              size="sm"
-              disabled={disabled}
-              aria-label={`Approve: ${title} (${request.campaign_name})`}
-              onClick={() => decide('approve')}
-            >
-              {deciding === 'approve' ? 'Approving…' : 'Approve'}
-            </Button>
+            {canApply ? (
+              <Button
+                size="sm"
+                disabled={disabled}
+                aria-label={`Approve: ${title} (${request.campaign_name})`}
+                onClick={() => decide('approve')}
+              >
+                {deciding === 'approve' ? 'Approving…' : 'Approve'}
+              </Button>
+            ) : (
+              <span className="self-center text-xs text-muted-foreground">
+                Recommendation only on your plan
+              </span>
+            )}
             <Button
               size="sm"
               variant="outline"
@@ -190,6 +206,27 @@ function PendingRequest({
   );
 }
 
+/**
+ * How a change was decided: Copilot (an owner approved it) or Autopilot (applied by itself
+ * within the owner's limits, with the limit and the actual change).
+ */
+function DecisionMode({ request }: { request: ApprovalListItem }) {
+  if (request.status !== 'approved') return <span className="text-muted-foreground">—</span>;
+  if (request.decided_mode !== 'autopilot') return <span>Copilot</span>;
+  const record = request.autopilot;
+  return (
+    <span>
+      <Badge className="mb-1">Autopilot</Badge>
+      {record ? (
+        <span className="block max-w-56 text-xs text-muted-foreground">
+          Budget {record.direction} of {Math.abs(record.change_pct)}%; your limit is{' '}
+          {record.limit_pct}%.
+        </span>
+      ) : null}
+    </span>
+  );
+}
+
 /** The History's "In Google Ads" column: what the latest attempt did, and how many there were. */
 function AttemptSummary({ request }: { request: ApprovalListItem }) {
   const [latest] = request.attempts;
@@ -223,6 +260,12 @@ export function ApprovalsPage() {
   const decided = useApprovals({ state: 'decided', limit: PAGE_SIZE, offset });
   const { nameOf } = useMemberNames();
   const decide = useDecideApproval();
+  const plan = useEntitlements();
+  // While the plan loads, nothing is hidden: the API decides either way.
+  const canApply = (request: ApprovalListItem) =>
+    !plan.data ||
+    (request.required_capabilities ?? []).every((c) => plan.data.capabilities.includes(c));
+  const someNeedUpgrade = (pending.data?.data ?? []).some((request) => !canApply(request));
 
   function decideRequest(
     request: ApprovalListItem,
@@ -242,6 +285,19 @@ export function ApprovalsPage() {
   return (
     <>
       <PageHeader title="Approvals" />
+      <BusinessContext className="-mt-2 mb-4" />
+      {paymentReturnPending() ? (
+        <p className="mb-4 rounded-lg bg-muted px-3 py-2 text-sm" role="status">
+          Thank you. Your plan updates as soon as Stripe confirms the payment, and Approve appears
+          here then.
+        </p>
+      ) : null}
+      {isOwner && someNeedUpgrade ? (
+        <UpgradePrompt capabilities={['GOOGLE_ADS_WRITE']} className="mb-4">
+          Your plan gets AdNest’s full analysis and recommendations. With an upgrade you approve
+          them here and AdNest applies them in Google Ads, checked first and read back after.
+        </UpgradePrompt>
+      ) : null}
 
       <div className="mb-6 grid gap-3 sm:grid-cols-2">
         <Metric
@@ -302,6 +358,7 @@ export function ApprovalsPage() {
                         request={request}
                         proposer={nameOf(request.requested_by)}
                         disabled={decide.isPending}
+                        canApply={canApply(request)}
                         deciding={
                           decide.isPending && decide.variables?.id === request.id
                             ? decide.variables.input.decision
@@ -357,6 +414,7 @@ export function ApprovalsPage() {
                       <TableHead>Proposed by</TableHead>
                       <TableHead>Decision</TableHead>
                       <TableHead>Decided by</TableHead>
+                      <TableHead>Mode</TableHead>
                       <TableHead>In Google Ads</TableHead>
                     </TableRow>
                   </TableHeader>
@@ -389,7 +447,14 @@ export function ApprovalsPage() {
                             </p>
                           ) : null}
                         </TableCell>
-                        <TableCell>{nameOf(request.decided_by)}</TableCell>
+                        <TableCell>
+                          {request.decided_mode === 'autopilot'
+                            ? 'Autopilot'
+                            : nameOf(request.decided_by)}
+                        </TableCell>
+                        <TableCell className="whitespace-normal">
+                          <DecisionMode request={request} />
+                        </TableCell>
                         <TableCell className="max-w-xs whitespace-normal text-sm">
                           <AttemptSummary request={request} />
                         </TableCell>

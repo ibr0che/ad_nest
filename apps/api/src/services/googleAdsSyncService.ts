@@ -25,6 +25,7 @@ import type { AuthUser } from '../types/auth';
 import type { PushOutcome } from './approvalService';
 import { refreshProductMappingsQuietly, type ProductMappingRepos } from './productMappingService';
 import { proposeFromRulesQuietly, type RuleProposalRepos } from './ruleProposalService';
+import { checkAdSpendThreshold } from '../billing/adSpend';
 import { withSyncRun } from './syncHistory';
 import {
   AD_GROUPS_QUERY,
@@ -302,6 +303,8 @@ export type GoogleAdsSyncDeps = {
   box: SecretBox;
   logger: Pick<Logger, 'warn'>;
   now?: () => number;
+  /** After AdNest's rules proposed changes: Autopilot applies what it may. Never throws. */
+  afterRules?: (organizationId: string) => Promise<unknown>;
 };
 
 type Row = Record<string, Record<string, unknown> | undefined>;
@@ -361,10 +364,12 @@ export function createGoogleAdsSyncService(
     | 'metricsDaily'
     | 'keywordData'
     | 'accountSignals'
+    | 'subscriptions'
+    | 'limitEvents'
   > &
     ProductMappingRepos &
     RuleProposalRepos,
-  { client, box, logger, now = Date.now }: GoogleAdsSyncDeps,
+  { client, box, logger, now = Date.now, afterRules }: GoogleAdsSyncDeps,
 ) {
   /** The organization's Google Ads connection, once an account has been chosen. */
   async function connectionFor(organizationId: string) {
@@ -893,6 +898,8 @@ export function createGoogleAdsSyncService(
       const { connection, count } = await recordedSync(organizationId, false);
       // After the sync is recorded, so the figures the rules read count as current.
       await proposeFromRulesQuietly(repos, organizationId, logger, now);
+      await checkAdSpendThreshold(repos, organizationId, logger, now);
+      await afterRules?.(organizationId);
       await repos.auditLog.insert({
         organization_id: organizationId,
         actor_id: actor.id,
@@ -914,6 +921,9 @@ export function createGoogleAdsSyncService(
     ): Promise<{ count: number; partialError: string | null }> {
       const { count, partialError } = await recordedSync(organizationId, true);
       await proposeFromRulesQuietly(repos, organizationId, logger, now);
+      // Ad spend over the plan is noted; nothing in Google Ads is ever paused for it.
+      await checkAdSpendThreshold(repos, organizationId, logger, now);
+      await afterRules?.(organizationId);
       return { count, partialError };
     },
 

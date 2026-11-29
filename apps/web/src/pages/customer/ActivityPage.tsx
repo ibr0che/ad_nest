@@ -46,6 +46,12 @@ const ACTION_LABELS: Record<AuditAction, string> = {
   'campaign_plan.discarded': 'Campaign plan discarded',
   'campaign_plan.edited': 'Campaign plan edited',
   'ai.request_sent': 'Request sent to the AI',
+  'subscription.updated': 'Plan changed',
+  'billing.checkout_started': 'Plan checkout started',
+  'billing.portal_opened': 'Billing portal opened',
+  'autopilot.updated': 'Autopilot settings changed',
+  'entitlement_override.added': 'Plan exception added',
+  'entitlement_override.removed': 'Plan exception removed',
 };
 
 /** The label for an action, or the raw name for one this version does not know yet. */

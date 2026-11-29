@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { Building2Icon } from 'lucide-react';
 import { useForm } from 'react-hook-form';
+import { Link } from 'react-router';
 import { toast } from 'sonner';
 import type { Organization } from '@adnest/shared';
 import { FormError, FormField } from '@/components/FormField';
@@ -149,6 +150,15 @@ export function OrganizationsPage() {
                         {formatDate(organization.created_at)}
                       </TableCell>
                       <TableCell className="space-x-2 text-right whitespace-nowrap">
+                        <Button variant="outline" size="sm" asChild>
+                          <Link
+                            to={`/admin/organizations/${organization.id}/plan`}
+                            state={{ name: organization.name }}
+                            aria-label={`Plan for ${organization.name}`}
+                          >
+                            Plan
+                          </Link>
+                        </Button>
                         <Button
                           variant="outline"
                           size="sm"

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { AccountLimitNotice } from '@/components/AccountLimitNotice';
 import { MegaphoneIcon, PlugIcon, ShoppingBagIcon } from 'lucide-react';
 import { useSearchParams } from 'react-router';
 import { toast } from 'sonner';
@@ -31,6 +32,7 @@ import {
   useSyncGoogleAds,
   useSelectGoogleAdsAccount,
   useStartGoogleAds,
+  useEntitlements,
 } from '@/hooks/queries';
 import { errorMessage, formatDate, formatDateTime } from '@/lib/format';
 import { cn } from '@/lib/utils';
@@ -280,6 +282,14 @@ export function ConnectionsPage() {
   const isOwner = user.org_role === 'owner';
   const connections = useConnections();
   const startGoogleAds = useStartGoogleAds();
+  const plan = useEntitlements();
+  // Checked before a connection starts, so nothing is half connected. The API checks again.
+  const atLimit = (provider: 'google_ads' | 'shopify') => {
+    if (!plan.data) return false;
+    const key = provider === 'google_ads' ? 'maxGoogleAdsAccounts' : 'maxShopifyStores';
+    const limit = plan.data.limits[key] ?? null;
+    return limit !== null && (plan.data.usage[key] ?? 0) >= limit;
+  };
   const outcome = useConnectOutcome();
 
   function connectGoogleAds() {
@@ -378,7 +388,22 @@ export function ConnectionsPage() {
                           ) : (
                             <>
                               <Benefits items={benefits} />
-                              {provider === 'shopify' && canConnect ? (
+                              {atLimit(provider) ? (
+                                <div className="mt-auto">
+                                  <AccountLimitNotice
+                                    limit={
+                                      provider === 'google_ads'
+                                        ? 'maxGoogleAdsAccounts'
+                                        : 'maxShopifyStores'
+                                    }
+                                    label={
+                                      provider === 'google_ads'
+                                        ? 'Google Ads accounts'
+                                        : 'Shopify stores'
+                                    }
+                                  />
+                                </div>
+                              ) : provider === 'shopify' && canConnect ? (
                                 <div className="mt-auto">
                                   <ShopifyConnect />
                                 </div>

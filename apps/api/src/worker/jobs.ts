@@ -12,6 +12,8 @@ import {
   type ShopifyDeps,
 } from '../services/shopifyService';
 import { createWorker, type JobHandler } from './runner';
+import { createApprovalService } from '../services/approvalService';
+import { createAutopilotService, type AutopilotRunner } from '../autopilot/service';
 
 const MINUTE_MS = 60_000;
 
@@ -39,7 +41,24 @@ export function createJobHandlers({
   const handlers: Partial<Record<JobKind, JobHandler>> = {};
 
   if (googleAds && env.GOOGLE_ADS_SYNC_INTERVAL_MINUTES > 0) {
-    const sync = createGoogleAdsSyncService(repos, { ...googleAds, logger });
+    // Autopilot after the rules, through the same approval path as an owner's approval.
+    let runAutopilot: AutopilotRunner = async () => 0;
+    const sync = createGoogleAdsSyncService(repos, {
+      ...googleAds,
+      logger,
+      afterRules: (organizationId) => runAutopilot(organizationId),
+    });
+    const approvals = createApprovalService(
+      repos,
+      { google_ads: sync.pushCampaignChange },
+      { google_ads: sync.pushKeywordChange },
+      {
+        logger,
+        adPushers: { google_ads: sync.pushAdCreate },
+        createCampaign: sync.pushCampaignCreate,
+      },
+    );
+    runAutopilot = createAutopilotService(repos).createRunner(approvals, logger);
     handlers['google_ads.sync'] = {
       provider: 'google_ads',
       intervalMs: env.GOOGLE_ADS_SYNC_INTERVAL_MINUTES * MINUTE_MS,

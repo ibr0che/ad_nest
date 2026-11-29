@@ -137,6 +137,15 @@ insert into public.business_profiles (organization_id, business_type, offering) 
   ('11111111-1111-4111-8111-111111111111', 'local_service', 'Roofs A'),
   ('22222222-2222-4222-8222-222222222222', 'online_store', 'Shoes B');
 
+-- The migration gave every existing organization Pro; make B different to tell them apart.
+insert into public.organization_subscriptions (organization_id, plan_id, status) values
+  ('11111111-1111-4111-8111-111111111111', 'pro', 'active'),
+  ('22222222-2222-4222-8222-222222222222', 'growth', 'active')
+  on conflict (organization_id) do update set plan_id = excluded.plan_id;
+
+insert into public.entitlement_overrides (organization_id, kind, capability, reason) values
+  ('11111111-1111-4111-8111-111111111111', 'grant_capability', 'API_ACCESS', 'internal note');
+
 insert into public.ad_drafts
   (organization_id, campaign_id, concept, headlines, descriptions, final_url, model)
   select organization_id, id, 'benefit_first', array['a ' || name, 'b', 'c'], array['d', 'e'],
@@ -824,6 +833,120 @@ select throws_ok(
 );
 
 select results_eq(
+  $$ select plan_id from public.organization_subscriptions $$,
+  $$ values ('pro') $$,
+  'customer A sees only their own organization''s subscription'
+);
+
+select throws_ok(
+  $$ update public.organization_subscriptions set plan_id = 'agency' $$,
+  '42501',
+  null,
+  'customers cannot change their plan directly'
+);
+
+select throws_ok(
+  $$ insert into public.organization_subscriptions (organization_id, plan_id, status)
+     values ('11111111-1111-4111-8111-111111111111', 'agency', 'active') $$,
+  '42501',
+  null,
+  'customers cannot give themselves a plan'
+);
+
+select throws_ok(
+  $$ select 1 from public.entitlement_overrides $$,
+  '42501',
+  null,
+  'customers cannot read admin overrides'
+);
+
+select throws_ok(
+  $$ insert into public.entitlement_overrides (organization_id, kind, capability, reason)
+     values ('11111111-1111-4111-8111-111111111111', 'grant_capability', 'AUTOPILOT', 'x') $$,
+  '42501',
+  null,
+  'customers cannot grant themselves capabilities'
+);
+
+select throws_ok(
+  $$ select 1 from public.stripe_customers $$,
+  '42501',
+  null,
+  'customers cannot read Stripe customer links'
+);
+
+select throws_ok(
+  $$ insert into public.stripe_customers (organization_id, stripe_customer_id)
+     values ('11111111-1111-4111-8111-111111111111', 'cus_mine') $$,
+  '42501',
+  null,
+  'customers cannot link a Stripe customer themselves'
+);
+
+select throws_ok(
+  $$ select 1 from public.usage_events $$,
+  '42501',
+  null,
+  'customers cannot read the usage ledger'
+);
+
+select throws_ok(
+  $$ insert into public.usage_events (organization_id, feature, status) values ('11111111-1111-4111-8111-111111111111', 'ai_question', 'counted') $$,
+  '42501',
+  null,
+  'customers cannot write usage'
+);
+
+select throws_ok(
+  $$ select 1 from public.billing_events $$,
+  '42501',
+  null,
+  'customers cannot read billing events'
+);
+
+select throws_ok(
+  $$ select 1 from public.subscription_changes $$,
+  '42501',
+  null,
+  'customers cannot read plan change history'
+);
+
+select throws_ok(
+  $$ select 1 from public.limit_events $$,
+  '42501',
+  null,
+  'customers cannot read limit events'
+);
+
+select throws_ok(
+  $$ select estimated_cost_micros from public.ai_runs $$,
+  '42501',
+  null,
+  'customers cannot read the AI cost estimate'
+);
+
+select throws_ok(
+  $$ select public.reserve_usage('11111111-1111-4111-8111-111111111111', 'ai_question', 1, now(), '[]', null, now()) $$,
+  '42501',
+  null,
+  'customers cannot reserve usage themselves'
+);
+
+select throws_ok(
+  $$ insert into public.autopilot_settings (organization_id, enabled) values ('11111111-1111-4111-8111-111111111111', true) $$,
+  '42501',
+  null,
+  'customers cannot turn Autopilot on directly'
+);
+
+select throws_ok(
+  $$ update public.approval_requests set decided_mode = 'autopilot' $$,
+  '42501',
+  null,
+  'customers cannot mark a request as decided by Autopilot'
+);
+
+select results_eq(
   $$ select headlines[1] from public.ad_drafts $$,
   $$ values ('a Campaign A') $$,
   'customer A sees only their own organization''s ad drafts'
@@ -1201,6 +1324,13 @@ select throws_ok(
   '42501',
   null,
   'anonymous visitors cannot read conversion actions'
+);
+
+select throws_ok(
+  $$ select 1 from public.organization_subscriptions $$,
+  '42501',
+  null,
+  'anonymous visitors cannot read subscriptions'
 );
 
 reset role;
