@@ -175,7 +175,7 @@ export function PricingPage() {
       </DataState>
       <p className="mt-8 text-sm text-muted-foreground">
         Already a customer? Change your plan in{' '}
-        <Link className="font-medium underline underline-offset-4" to="/app/settings#plan">
+        <Link className="font-medium underline underline-offset-4" to="/settings/plan">
           Settings
         </Link>
         . Prices are per business, before tax.

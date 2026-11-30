@@ -28,6 +28,7 @@ function meAs(role: Role): MeResponse {
       role,
       org_role: 'member',
       disabled_at: null,
+      avatar_path: null,
       created_at: '2026-01-01T00:00:00.000Z',
     },
     organization: null,

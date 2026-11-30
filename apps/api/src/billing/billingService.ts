@@ -32,7 +32,7 @@ export function createBillingService(
     if (!priceFor.has(plan)) priceFor.set(plan, price);
   }
   const settingsUrl = (query: string) =>
-    deps ? new URL(`/app/settings${query}`, deps.webOrigin).toString() : '';
+    deps ? new URL(`/settings/plan${query}`, deps.webOrigin).toString() : '';
 
   /** Stripe failing is said plainly (its message, never the key), not as a server error. */
   async function fromStripe<T>(call: () => Promise<T>): Promise<T> {

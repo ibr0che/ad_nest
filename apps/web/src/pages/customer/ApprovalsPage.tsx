@@ -7,7 +7,7 @@ import { AiAssistant } from '@/components/AiAssistant';
 import { BusinessContext } from '@/components/BusinessContext';
 import { UpgradePrompt } from '@/components/UpgradePrompt';
 import { CollapsibleSection } from '@/components/CollapsibleSection';
-import { Metric } from '@/components/glass/Metric';
+import { Metric } from '@/components/Metric';
 import { PageHeader } from '@/components/PageHeader';
 import { PAGE_SIZE, Pagination } from '@/components/Pagination';
 import { DataState } from '@/components/states';
@@ -305,15 +305,12 @@ export function ApprovalsPage() {
           icon={<ClockIcon className="size-4" />}
           value={pending.data?.total ?? 0}
           display={pending.data ? undefined : '—'}
-          tone={pending.data && pending.data.total > 0 ? 'coral' : 'primary'}
-          animate={false}
         />
         <Metric
           title="Decided"
           icon={<ListChecksIcon className="size-4" />}
           value={decided.data?.total ?? 0}
           display={decided.data ? undefined : '—'}
-          animate={false}
         />
       </div>
 

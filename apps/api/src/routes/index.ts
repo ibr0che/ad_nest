@@ -11,7 +11,12 @@ import { createBillingOverviewService } from '../billing/overview';
 import { createBillingService, type BillingDeps } from '../billing/billingService';
 import { createAutopilotService, type AutopilotRunner } from '../autopilot/service';
 import { planCatalog } from '../entitlements/catalog';
-import { updateAutopilotSchema } from '@adnest/shared';
+import {
+  adReportPlatformParamsSchema,
+  updateAutopilotSchema,
+  uploadAdReportSchema,
+} from '@adnest/shared';
+import { createAdReportService } from '../services/adReportService';
 import { currentUser } from '../controllers/currentUser';
 import type { EntitlementService } from '../entitlements/service';
 import type { Repositories } from '../repositories/types';
@@ -90,6 +95,7 @@ export function createV1Router({
     aiRuns: meteredAiRuns(repos.aiRuns, { provider: ai.ai?.provider ?? null, prices: aiPrices }),
   };
   const campaigns = createCampaignService(repos);
+  const adReports = createAdReportService(repos);
   const business = createBusinessService(repos);
   const audit = createAuditService(repos, { business: business.summaryFor });
   const businessProfiles = createBusinessProfileService(repos, {
@@ -231,6 +237,8 @@ export function createV1Router({
   router.use(authenticate);
   router.get('/me', me.getMe);
   router.patch('/me', me.updateMe);
+  router.put('/me/avatar', me.setAvatar);
+  router.delete('/me/avatar', me.removeAvatar);
   router.get('/org', me.getOrg);
   router.patch('/org', me.updateOrg);
   router.get('/org/members', me.listMembers);
@@ -243,6 +251,24 @@ export function createV1Router({
   });
   router.put('/org/autopilot', async (req, res) => {
     res.json(await autopilot.update(currentUser(req), updateAutopilotSchema.parse(req.body)));
+  });
+  // Meta and TikTok figures from uploaded reports: anyone in the organization reads; owners
+  // upload and remove. Read-only figures, never a way to change those platforms.
+  router.get('/org/ad-reports', async (req, res) => {
+    res.json(await adReports.list(currentUser(req)));
+  });
+  router.post('/org/ad-reports/preview', async (req, res) => {
+    res.json(await adReports.preview(currentUser(req), uploadAdReportSchema.parse(req.body)));
+  });
+  router.post('/org/ad-reports', async (req, res) => {
+    res
+      .status(201)
+      .json(await adReports.upload(currentUser(req), uploadAdReportSchema.parse(req.body)));
+  });
+  router.delete('/org/ad-reports/:platform', async (req, res) => {
+    const { platform } = adReportPlatformParamsSchema.parse(req.params);
+    await adReports.remove(currentUser(req), platform);
+    res.status(204).end();
   });
   router.post('/org/billing/checkout', me.startCheckout);
   router.post('/org/billing/portal', me.openBillingPortal);

@@ -6,7 +6,7 @@ import { Link } from 'react-router';
 import { toast } from 'sonner';
 import type { Organization } from '@adnest/shared';
 import { FormError, FormField } from '@/components/FormField';
-import { Metric } from '@/components/glass/Metric';
+import { Metric } from '@/components/Metric';
 import { PageHeader } from '@/components/PageHeader';
 import { PAGE_SIZE, Pagination } from '@/components/Pagination';
 import { DataState } from '@/components/states';

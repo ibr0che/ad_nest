@@ -947,6 +947,20 @@ select throws_ok(
 );
 
 select throws_ok(
+  $$ insert into public.ad_report_days (organization_id, platform, campaign_name, date, currency, cost_micros) values ('11111111-1111-4111-8111-111111111111', 'meta_ads', 'X', '2026-11-01', 'USD', 1) $$,
+  '42501',
+  null,
+  'customers cannot write ad report figures directly'
+);
+
+select throws_ok(
+  $$ select public.replace_ad_report('11111111-1111-4111-8111-111111111111', '{}', '[]') $$,
+  '42501',
+  null,
+  'customers cannot replace ad report figures themselves'
+);
+
+select throws_ok(
   $$ update public.approval_requests set decided_mode = 'autopilot' $$,
   '42501',
   null,
@@ -1341,6 +1355,29 @@ select throws_ok(
 );
 
 reset role;
+
+-- Profile pictures: a profile keeps only a well-formed path; the bucket takes small images.
+select throws_ok(
+  $$ update public.profiles set avatar_path = '../secret.png'
+     where id = 'aaaaaaaa-0000-4000-8000-000000000001' $$,
+  '23514',
+  null,
+  'a profile picture path must be <user id>/<file id>.<png|jpg|webp>'
+);
+
+select lives_ok(
+  $$ update public.profiles
+     set avatar_path = 'aaaaaaaa-0000-4000-8000-000000000001/bbbbbbbb-0000-4000-8000-000000000002.webp'
+     where id = 'aaaaaaaa-0000-4000-8000-000000000001' $$,
+  'a well-formed profile picture path is accepted'
+);
+
+select results_eq(
+  $$ select public, file_size_limit::bigint, allowed_mime_types
+     from storage.buckets where id = 'avatars' $$,
+  $$ values (true, 1000000::bigint, array['image/png', 'image/jpeg', 'image/webp']) $$,
+  'the avatars bucket is public to read, at most 1 MB, PNG, JPEG or WebP only'
+);
 
 select * from finish();
 

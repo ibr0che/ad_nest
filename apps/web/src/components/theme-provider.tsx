@@ -13,14 +13,19 @@ export type Theme = 'light' | 'dark' | 'system';
 
 /**
  * The colour themes. Each one is a block of "dials" in index.css and works in light and in
- * dark mode. `basic` is the app's original colours and applies when nothing is chosen.
+ * dark mode. They all share Basic's greys and differ only in the main colour. `basic` is
+ * the app's original teal and applies when nothing is chosen.
  */
 export const COLOR_THEMES = [
   { value: 'basic', label: 'Basic' },
-  { value: 'sunset', label: 'Sunset' },
-  { value: 'rainforest', label: 'Rainforest' },
-  // Translucent panes over a sunset; the only theme that is not solid colours.
-  { value: 'glass', label: 'Sunset glass' },
+  { value: 'blue', label: 'Blue' },
+  { value: 'indigo', label: 'Indigo' },
+  { value: 'violet', label: 'Violet' },
+  { value: 'pink', label: 'Pink' },
+  { value: 'green', label: 'Green' },
+  { value: 'graphite', label: 'Graphite' },
+  // Indigo fills inside Graphite borders.
+  { value: 'indigo-graphite', label: 'Indigo & Graphite' },
 ] as const;
 export type ColorTheme = (typeof COLOR_THEMES)[number]['value'];
 

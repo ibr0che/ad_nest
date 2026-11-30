@@ -52,6 +52,7 @@ const owner: MeResponse = {
     role: 'customer',
     org_role: 'owner',
     disabled_at: null,
+    avatar_path: null,
     created_at: '2026-01-01T00:00:00.000Z',
   },
   organization: { id: ORG_ID, name: 'Shoes Ltd', created_at: '2026-01-01T00:00:00.000Z' },
@@ -231,7 +232,7 @@ describe('Advisor and Copilot on the Approvals page', () => {
     expect(await screen.findByText('Available on Growth.')).toBeInTheDocument();
     const upgrade = screen.getByRole('link', { name: 'Upgrade to Growth' });
     expect(upgrade.getAttribute('href')).toBe(
-      '/app/settings?upgrade=growth&return=%2Fapp%2Fapprovals#plan',
+      '/settings/plan?upgrade=growth&return=%2Fapp%2Fapprovals',
     );
     // Which business the changes apply to.
     expect(screen.getByLabelText('Business these changes apply to')).toHaveTextContent('Shoes Ltd');
@@ -309,7 +310,7 @@ const autopilotStatus = (over: Partial<AutopilotStatus> = {}): AutopilotStatus =
 describe('AutopilotCard', () => {
   it('explains Autopilot and how to get it on plans without it', async () => {
     org.getAutopilot.mockResolvedValue(autopilotStatus());
-    renderAs(owner, <AutopilotCard />, '/app/settings');
+    renderAs(owner, <AutopilotCard />, '/settings/autopilot');
     expect(await screen.findByText('Available on Pro.')).toBeInTheDocument();
     expect(screen.getByText('Creating or launching campaigns')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Save Autopilot settings' })).toBeNull();
@@ -324,7 +325,7 @@ describe('AutopilotCard', () => {
         settings: { ...autopilotStatus().settings, ...input, updated_at: 'x' },
       }),
     );
-    renderAs(owner, <AutopilotCard />, '/app/settings');
+    renderAs(owner, <AutopilotCard />, '/settings/autopilot');
     fireEvent.click(await screen.findByLabelText(/Let Autopilot apply allowed changes/));
     fireEvent.change(screen.getByLabelText(/Largest automatic decrease/), {
       target: { value: '30' },
@@ -351,7 +352,7 @@ describe('AutopilotCard', () => {
 
   it('shows members the settings without letting them change anything', async () => {
     org.getAutopilot.mockResolvedValue(autopilotStatus({ available: true }));
-    renderAs(member, <AutopilotCard />, '/app/settings');
+    renderAs(member, <AutopilotCard />, '/settings/autopilot');
     expect(await screen.findByText('Only an owner can change these settings.')).toBeInTheDocument();
     expect(screen.getByLabelText(/Let Autopilot apply allowed changes/)).toBeDisabled();
   });

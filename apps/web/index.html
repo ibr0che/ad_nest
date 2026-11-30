@@ -23,10 +23,20 @@
           theme === 'dark' ||
           (theme === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
         document.documentElement.classList.toggle('dark', dark);
-        // The colour theme, likewise. Basic needs nothing set.
+        // The colour theme, likewise. Basic needs nothing set. Keep this list the same as
+        // COLOR_THEMES in src/components/theme-provider.tsx (a test checks it).
+        var colorThemes = [
+          'blue',
+          'indigo',
+          'violet',
+          'pink',
+          'green',
+          'graphite',
+          'indigo-graphite',
+        ];
         try {
           var color = localStorage.getItem('adnest-color-theme');
-          if (color === 'sunset' || color === 'rainforest' || color === 'glass') {
+          if (colorThemes.indexOf(color) !== -1) {
             document.documentElement.dataset.theme = color;
           }
         } catch (e) {}

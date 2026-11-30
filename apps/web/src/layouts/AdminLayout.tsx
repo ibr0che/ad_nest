@@ -2,6 +2,7 @@ import {
   Building2Icon,
   CreditCardIcon,
   ScrollTextIcon,
+  SettingsIcon,
   StoreIcon,
   SparklesIcon,
   UsersIcon,
@@ -16,10 +17,12 @@ const ITEMS: NavItem[] = [
   { to: '/admin/shopify-stores', label: 'Shopify stores', icon: StoreIcon },
   { to: '/admin/ai-usage', label: 'AI usage', icon: SparklesIcon },
   { to: '/admin/billing', label: 'Billing', icon: CreditCardIcon },
+  // Settings is a page of its own, outside the admin frame.
+  { to: '/settings', label: 'Settings', icon: SettingsIcon },
 ];
 
 export function AdminLayout() {
   // Loads the other pages' data in the background, so moving between them is instant.
   usePrefetchAdmin();
-  return <AppShell items={ITEMS} title="Platform" badge="Admin" settingsTo="/admin/settings" />;
+  return <AppShell items={ITEMS} title="Platform" badge="Admin" />;
 }

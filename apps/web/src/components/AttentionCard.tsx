@@ -12,7 +12,7 @@ const REVIEW_PATH: Record<AttentionItem['review'], string> = {
   approvals: '/app/approvals',
   campaigns: '/app/campaigns',
   ideas: '/app/campaigns?view=ideas',
-  plan: '/app/settings',
+  plan: '/settings/plan',
 };
 
 /** Items shown before "Show all". */
@@ -56,7 +56,7 @@ export function AttentionCard() {
                       >
                         {item.severity === 'urgent' ? (
                           <TriangleAlert
-                            className="mt-0.5 size-4 shrink-0 text-destructive"
+                            className="warning-icon mt-0.5 size-4 shrink-0"
                             aria-label="Urgent"
                           />
                         ) : (

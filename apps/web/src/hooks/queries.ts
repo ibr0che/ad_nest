@@ -12,6 +12,8 @@ import type {
   LimitKey,
   PlanId,
   UpdateAutopilotInput,
+  ReportPlatform,
+  UploadAdReportInput,
   UpdateSubscriptionInput,
   CreateEntitlementOverrideInput,
   AdminInviteUserInput,
@@ -50,6 +52,7 @@ export const queryKeys = {
   orgEntitlements: ['org', 'entitlements'] as const,
   orgBilling: ['org', 'billing'] as const,
   orgAutopilot: ['org', 'autopilot'] as const,
+  orgAdReports: ['org', 'ad-reports'] as const,
   plans: ['plans'] as const,
   orgAdDrafts: ['org', 'ad-drafts'] as const,
   orgLandingPages: ['org', 'landing-pages'] as const,
@@ -514,6 +517,34 @@ export function usePlanCatalog() {
   });
 }
 
+/** Meta and TikTok figures from uploaded reports, per platform. */
+export function useAdReports() {
+  return useQuery({ queryKey: queryKeys.orgAdReports, queryFn: () => api.org.getAdReports() });
+}
+
+/** What AdNest would read from a report, without saving it. */
+export function usePreviewAdReport() {
+  return useMutation({
+    mutationFn: (input: UploadAdReportInput) => api.org.previewAdReport(input),
+  });
+}
+
+export function useUploadAdReport() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (input: UploadAdReportInput) => api.org.uploadAdReport(input),
+    onSuccess: () => refreshOrg(client),
+  });
+}
+
+export function useRemoveAdReports() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (platform: ReportPlatform) => api.org.removeAdReports(platform),
+    onSuccess: () => refreshOrg(client),
+  });
+}
+
 /** The organization's Autopilot limits and whether its plan includes Autopilot. */
 export function useAutopilot() {
   return useQuery({ queryKey: queryKeys.orgAutopilot, queryFn: () => api.org.getAutopilot() });
@@ -742,6 +773,26 @@ export function useUpdateProfile() {
       Promise.all(
         ['me', 'org', 'admin'].map((key) => client.invalidateQueries({ queryKey: [key] })),
       ),
+  });
+}
+
+/** Everywhere a profile shows: the signed-in person, their team, the admin lists. */
+const refreshProfiles = (client: QueryClient) =>
+  Promise.all(['me', 'org', 'admin'].map((key) => client.invalidateQueries({ queryKey: [key] })));
+
+export function useSetAvatar() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (picture: Blob) => api.setAvatar(picture),
+    onSuccess: () => refreshProfiles(client),
+  });
+}
+
+export function useRemoveAvatar() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: () => api.removeAvatar(),
+    onSuccess: () => refreshProfiles(client),
   });
 }
 

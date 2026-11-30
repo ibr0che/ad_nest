@@ -4,6 +4,7 @@ import {
   LayoutDashboardIcon,
   MegaphoneIcon,
   PlugIcon,
+  SettingsIcon,
 } from 'lucide-react';
 import { useCurrentUser } from '@/auth/AuthContext';
 import { AppShell, type NavItem } from '@/components/AppShell';
@@ -17,6 +18,8 @@ const ITEMS: NavItem[] = [
   { to: '/app/connections', label: 'Connections', icon: PlugIcon },
   { to: '/app/approvals', label: 'Approvals', icon: CircleCheckIcon },
   { to: '/app/activity', label: 'Activity', icon: ActivityIcon },
+  // Settings is a page of its own, outside the app frame.
+  { to: '/settings', label: 'Settings', icon: SettingsIcon },
 ];
 
 export function CustomerLayout() {
@@ -27,7 +30,6 @@ export function CustomerLayout() {
     <AppShell
       items={ITEMS}
       title={organization?.name ?? 'Your workspace'}
-      settingsTo="/app/settings"
       notifications={<NotificationsButton />}
     />
   );

@@ -1,9 +1,11 @@
+import type { ReactNode } from 'react';
 import { useCurrentUser } from '@/auth/AuthContext';
 import {
   AppearanceCard,
   NameForm,
   PasswordCard,
   ProfileCard,
+  ProfilePictureCard,
   SessionCard,
 } from '@/components/AccountCards';
 import { AutopilotCard } from '@/components/AutopilotCard';
@@ -14,6 +16,7 @@ import { PlanUsageCard } from '@/components/PlanUsageCard';
 import { TeamCard } from '@/components/TeamCard';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { useRenameOrganization } from '@/hooks/queries';
+import { RequireOrganization } from './SettingsLayout';
 
 /** The organization's name: owners can change it, members only see it. */
 export function OrganizationCard() {
@@ -53,23 +56,78 @@ export function OrganizationCard() {
   );
 }
 
-export function SettingsPage() {
-  const { organization } = useCurrentUser();
-
+function SettingsPage({ title, children }: { title: string; children: ReactNode }) {
   return (
     <>
-      <PageHeader title="Settings" />
-      <div className="grid max-w-2xl gap-4">
-        <ProfileCard />
-        <OrganizationCard />
-        {organization ? <BusinessProfileCard /> : null}
-        {organization ? <TeamCard /> : null}
-        {organization ? <PlanUsageCard /> : null}
-        {organization ? <AutopilotCard /> : null}
-        <AppearanceCard />
-        <PasswordCard />
-        <SessionCard />
-      </div>
+      <PageHeader title={title} />
+      <div className="grid gap-4">{children}</div>
     </>
+  );
+}
+
+export function ProfileSettingsPage() {
+  return (
+    <SettingsPage title="Profile">
+      <ProfilePictureCard />
+      <ProfileCard />
+    </SettingsPage>
+  );
+}
+
+export function AppearanceSettingsPage() {
+  return (
+    <SettingsPage title="Appearance">
+      <AppearanceCard />
+    </SettingsPage>
+  );
+}
+
+export function SecuritySettingsPage() {
+  return (
+    <SettingsPage title="Security">
+      <PasswordCard />
+      <SessionCard />
+    </SettingsPage>
+  );
+}
+
+export function OrganizationSettingsPage() {
+  return (
+    <RequireOrganization>
+      <SettingsPage title="Organization & team">
+        <OrganizationCard />
+        <TeamCard />
+      </SettingsPage>
+    </RequireOrganization>
+  );
+}
+
+export function BusinessSettingsPage() {
+  return (
+    <RequireOrganization>
+      <SettingsPage title="Business">
+        <BusinessProfileCard />
+      </SettingsPage>
+    </RequireOrganization>
+  );
+}
+
+export function PlanSettingsPage() {
+  return (
+    <RequireOrganization>
+      <SettingsPage title="Plan & billing">
+        <PlanUsageCard />
+      </SettingsPage>
+    </RequireOrganization>
+  );
+}
+
+export function AutopilotSettingsPage() {
+  return (
+    <RequireOrganization>
+      <SettingsPage title="Autopilot">
+        <AutopilotCard />
+      </SettingsPage>
+    </RequireOrganization>
   );
 }

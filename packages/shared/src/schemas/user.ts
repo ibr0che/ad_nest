@@ -11,6 +11,16 @@ export const ORG_ROLES = ['owner', 'member'] as const;
 export const orgRoleSchema = z.enum(ORG_ROLES);
 export type OrgRole = z.infer<typeof orgRoleSchema>;
 
+/**
+ * Profile pictures. The web app shrinks a picture to a small square before sending it; the
+ * API accepts only these types (checked from the file's own bytes) up to this size, and
+ * keeps the file in this Supabase Storage bucket. A profile holds only the file's path.
+ */
+export const AVATAR_CONTENT_TYPES = ['image/png', 'image/jpeg', 'image/webp'] as const;
+export type AvatarContentType = (typeof AVATAR_CONTENT_TYPES)[number];
+export const AVATAR_MAX_BYTES = 1_000_000;
+export const AVATAR_BUCKET = 'avatars';
+
 export const profileSchema = z.object({
   id: uuidSchema,
   organization_id: uuidSchema.nullable(),
@@ -19,6 +29,8 @@ export const profileSchema = z.object({
   role: roleSchema,
   org_role: orgRoleSchema,
   disabled_at: timestampSchema.nullable(),
+  /** The picture's path in the avatars bucket (`<user id>/<file id>.<ext>`); null for none. */
+  avatar_path: z.string().nullable(),
   created_at: timestampSchema,
 });
 export type Profile = z.infer<typeof profileSchema>;

@@ -30,6 +30,7 @@ const owner: MeResponse = {
     role: 'customer',
     org_role: 'owner',
     disabled_at: null,
+    avatar_path: null,
     created_at: '2026-01-01T00:00:00.000Z',
   },
   organization: {
@@ -67,11 +68,10 @@ function renderShell(as: MeResponse) {
       {
         path: '/app',
         element: <CustomerLayout />,
-        children: [
-          { index: true, element: <p>page</p> },
-          { path: 'settings', element: <p>settings page</p> },
-        ],
+        children: [{ index: true, element: <p>page</p> }],
       },
+      { path: '/settings', element: <p>settings page</p> },
+      { path: '/settings/profile', element: <p>profile settings</p> },
     ],
     { initialEntries: ['/app'] },
   );
@@ -104,7 +104,7 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('the customer shell', () => {
-  it('has a navigation rail without Budget or Settings entries', async () => {
+  it('has a navigation rail with the pages and Settings, and no Budget', async () => {
     setWide(true);
     renderShell(owner);
 
@@ -113,7 +113,11 @@ describe('the customer shell', () => {
       within(nav)
         .getAllByRole('link')
         .map((link) => link.textContent),
-    ).toEqual(['Overview', 'Ads & products', 'Connections', 'Approvals', 'Activity']);
+    ).toEqual(['Overview', 'Ads & products', 'Connections', 'Approvals', 'Activity', 'Settings']);
+    expect(within(nav).getByRole('link', { name: 'Settings' })).toHaveAttribute(
+      'href',
+      '/settings',
+    );
     expect(within(nav).getByRole('link', { name: 'Overview' })).toHaveAttribute(
       'aria-current',
       'page',
@@ -121,14 +125,14 @@ describe('the customer shell', () => {
     expect(screen.getByText('page')).toBeInTheDocument();
   });
 
-  it('goes to Settings from the account button, with no menu in between', async () => {
+  it('goes to the profile in Settings from the account button, with no menu in between', async () => {
     setWide(true);
     renderShell(owner);
 
-    const account = screen.getByRole('link', { name: 'Account and settings' });
-    expect(account).toHaveAttribute('href', '/app/settings');
+    const account = screen.getByRole('link', { name: 'Your profile' });
+    expect(account).toHaveAttribute('href', '/settings/profile');
     fireEvent.click(account);
-    expect(await screen.findByText('settings page')).toBeInTheDocument();
+    expect(await screen.findByText('profile settings')).toBeInTheDocument();
     expect(screen.queryByRole('menu')).not.toBeInTheDocument();
   });
 
@@ -174,7 +178,7 @@ describe('the customer shell', () => {
     expect(org.listApprovals).toHaveBeenCalledWith({ state: 'pending', limit: 5, offset: 0 });
     // Before the account button.
     expect(
-      bell.compareDocumentPosition(screen.getByRole('link', { name: 'Account and settings' })) &
+      bell.compareDocumentPosition(screen.getByRole('link', { name: 'Your profile' })) &
         Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
 
@@ -219,7 +223,7 @@ describe('the customer shell', () => {
     expect(
       await within(header).findByRole('button', { name: 'Notifications' }),
     ).toBeInTheDocument();
-    expect(within(header).getByRole('link', { name: 'Account and settings' })).toBeInTheDocument();
+    expect(within(header).getByRole('link', { name: 'Your profile' })).toBeInTheDocument();
     expect(within(header).getByRole('button', { name: 'Sign out' })).toBeInTheDocument();
 
     const nav = screen.getByRole('navigation', { name: 'Main' });

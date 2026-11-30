@@ -4,8 +4,8 @@ import { useCurrentUser } from '@/auth/AuthContext';
 import { AccountAuditCard } from '@/components/AccountAuditCard';
 import { AttentionCard } from '@/components/AttentionCard';
 import { BusinessSummaryCard } from '@/components/BusinessSummaryCard';
-import { GrowBar } from '@/components/glass/GrowBar';
-import { Metric } from '@/components/glass/Metric';
+import { GrowBar } from '@/components/GrowBar';
+import { Metric } from '@/components/Metric';
 import { ErrorState, LoadingState } from '@/components/states';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -74,7 +74,6 @@ export function OverviewPage() {
           value={totalSpend}
           format={(n) => formatMoney(Math.round(n), currency)}
           caption="across all campaigns"
-          tone="teal"
         />
         <Metric
           title="Active campaigns"
@@ -87,7 +86,6 @@ export function OverviewPage() {
           icon={<ListChecks className="size-4" />}
           value={waiting}
           caption="waiting for an owner"
-          tone={waiting > 0 ? 'coral' : 'primary'}
         />
         <Metric
           title="Connected systems"

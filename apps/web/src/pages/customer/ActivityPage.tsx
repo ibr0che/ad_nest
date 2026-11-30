@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { ActivityIcon } from 'lucide-react';
 import type { AuditAction, AuditLogEntry, Profile } from '@adnest/shared';
-import { Metric } from '@/components/glass/Metric';
+import { Metric } from '@/components/Metric';
 import { PageHeader } from '@/components/PageHeader';
 import { PAGE_SIZE, Pagination } from '@/components/Pagination';
 import { DataState } from '@/components/states';
@@ -28,6 +28,8 @@ const ACTION_LABELS: Record<AuditAction, string> = {
   'organization.renamed': 'Organization renamed',
   'user.removed_from_org': 'Team member removed',
   'user.profile_updated': 'Name changed',
+  'user.avatar_updated': 'Profile picture changed',
+  'user.avatar_removed': 'Profile picture removed',
   'campaigns.sample_loaded': 'Sample campaigns loaded',
   'approval.requested': 'Change proposed',
   'approval.approved': 'Change approved',
@@ -52,6 +54,8 @@ const ACTION_LABELS: Record<AuditAction, string> = {
   'autopilot.updated': 'Autopilot settings changed',
   'entitlement_override.added': 'Plan exception added',
   'entitlement_override.removed': 'Plan exception removed',
+  'ad_report.uploaded': 'Ad report uploaded',
+  'ad_report.removed': 'Ad report figures removed',
 };
 
 /** The label for an action, or the raw name for one this version does not know yet. */
@@ -141,7 +145,6 @@ export function ActivityPage() {
           icon={<ActivityIcon className="size-4" />}
           value={activity.data?.total ?? 0}
           display={activity.data ? undefined : '—'}
-          animate={false}
         />
       </div>
       <DataState

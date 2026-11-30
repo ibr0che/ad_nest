@@ -51,25 +51,28 @@
 /* ---------------------------------------------------------------------------------------
    COLOUR THEMES
 
-   Every colour in the app is worked out from five "dials". A theme is nothing but a
-   different setting of those dials, so it is a few lines long and works in light and dark
-   mode alike: the lightness of every colour stays where it is, only its hue and strength
-   move, which is also why text stays readable in every theme.
+   Every colour in the app is worked out from a few "dials". Every theme keeps Basic's cool
+   greys (page, cards, borders, text) and changes only the main colour and its highlight, so
+   each one works in light and dark mode alike and text stays readable in all of them. No
+   theme uses a red or orange main colour: red is kept for warnings.
 
-     --theme-neutral-h   hue of the greys: page, cards, borders, text
-     --theme-neutral-c   how strongly the greys are tinted (1 = as in Basic)
+     --theme-neutral-h   hue of the greys (the same in every theme)
+     --theme-neutral-c   how strongly the greys are tinted (the same in every theme)
      --theme-primary-h   hue of the main colour: buttons, links, focus rings, bars
      --theme-primary-c   how vivid the main colour is (1 = as in Basic)
      --theme-accent-h    hue of the soft highlight surfaces and the lighter chart colour
 
-   To add a theme: add one block below with its dials, an optional `.dark` block if it should
-   differ at night, and its name in `COLOR_THEMES` in components/theme-provider.tsx.
+   To add a theme: add one block below, its name in `COLOR_THEMES` in
+   components/theme-provider.tsx, and its value in the start-up script's list in index.html
+   (a test fails if that list and `COLOR_THEMES` differ). A theme may also set its own edge
+   colours (borders, input outlines, focus rings) after the colour blocks, as Indigo &
+   Graphite does.
    The chosen theme is the `data-theme` attribute on <html>; Basic is used when there is none.
    --------------------------------------------------------------------------------------- */
 
-/* Basic: cool greys with ocean teal. These are the values the app has always had. */
+/* Basic: ocean teal. These are the values the app has always had. */
 :root,
-[data-theme='basic'] {
+[data-theme] {
   --theme-neutral-h: 235;
   --theme-neutral-c: 1;
   --theme-primary-h: 200;
@@ -77,48 +80,43 @@
   --theme-accent-h: 200;
 }
 
-/* Sunset: warm sand by day, plum dusk by night, with a burnt-orange main colour. */
-[data-theme='sunset'] {
-  --theme-neutral-h: 65;
-  --theme-neutral-c: 2.5;
-  --theme-primary-h: 45;
-  --theme-primary-c: 1.4;
+[data-theme='blue'] {
+  --theme-primary-h: 255;
+  --theme-accent-h: 250;
+}
+
+[data-theme='indigo'] {
+  --theme-primary-h: 278;
+  --theme-accent-h: 275;
+}
+
+[data-theme='violet'] {
+  --theme-primary-h: 305;
+  --theme-accent-h: 305;
+}
+
+[data-theme='pink'] {
+  --theme-primary-h: 350;
+  --theme-primary-c: 1.2;
   --theme-accent-h: 350;
 }
-.dark[data-theme='sunset'],
-.dark [data-theme='sunset'] {
-  --theme-neutral-h: 330;
-  --theme-neutral-c: 2.2;
-}
 
-/* Rainforest: leaf-tinted greys with a deep green main colour and moss highlights. */
-[data-theme='rainforest'] {
-  --theme-neutral-h: 150;
-  --theme-neutral-c: 2.5;
+[data-theme='green'] {
   --theme-primary-h: 155;
-  --theme-primary-c: 1.2;
-  --theme-accent-h: 115;
-}
-.dark[data-theme='rainforest'],
-.dark [data-theme='rainforest'] {
-  --theme-neutral-h: 165;
-  --theme-neutral-c: 2.2;
+  --theme-accent-h: 150;
 }
 
-/* Sunset glass: the app as a window onto a sunset. Soft warm greys by day, cool dusk greys
-   at night, and a muted amber main colour; the surfaces themselves are clear panes, set
-   further down ("SUNSET GLASS"). */
-[data-theme='glass'] {
-  --theme-neutral-h: 50;
-  --theme-neutral-c: 1.2;
-  --theme-primary-h: 55;
-  --theme-primary-c: 0.85;
-  --theme-accent-h: 50;
+/* Indigo & Graphite: Indigo for the soft highlights; its fills (a darker grey) and edges
+   (Graphite's grey) are set further down ("EDGES AND FILLS"). */
+[data-theme='indigo-graphite'] {
+  --theme-accent-h: 275;
 }
-.dark[data-theme='glass'],
-.dark [data-theme='glass'] {
-  --theme-neutral-h: 290;
-  --theme-neutral-c: 1.2;
+
+/* Graphite: no colour at all, the main colour a dark grey (light grey at night). */
+[data-theme='graphite'] {
+  --theme-primary-h: 235;
+  --theme-primary-c: 0.15;
+  --theme-accent-h: 235;
 }
 
 /* The colours themselves, light mode. Also set on any element that names a theme, so a
@@ -214,146 +212,79 @@
 }
 
 /* ---------------------------------------------------------------------------------------
-   SUNSET GLASS
+   EDGES AND FILLS
 
-   The one theme that is not solid (the owner asked for it, 2026-11-29). The page is a window
-   onto a sunset over the sea, and every surface is a clear, lightly frosted pane over it.
-   The scene is a picture in public/: golden hour by day (glass-sunset-day.svg), the last
-   light at dusk in dark mode (glass-sunset-dusk.svg). Edges catch the light softly.
-
-   The pane colours replace the solid ones worked out from the dials above. They are also set
-   on any element that names the theme, so the picker's preview dots use them, but the scene,
-   the frosting and the glow belong to the page only (`:root[data-theme='glass']`).
+   Indigo & Graphite: borders, input outlines and focus rings in Graphite's main colour (a
+   mid grey by day, a light grey at night), around fills in a darker grey (main buttons, the
+   chosen navigation item, the account circle, bars) with white text on them. After the
+   colour blocks above, so these win in light and dark mode.
    --------------------------------------------------------------------------------------- */
-
-[data-theme='glass'] {
-  --background: oklch(1 0.01 70 / 12%);
-  --card: oklch(0.99 0.012 70 / 46%);
-  --popover: oklch(0.99 0.006 70 / 74%);
-  --sidebar: var(--card);
-  --secondary: oklch(1 0 0 / 30%);
-  --muted: oklch(1 0 0 / 24%);
-  --border: oklch(1 0 0 / 50%);
-  --input: oklch(0.4 0.02 50 / 30%);
-  /* Clear panes over a bright sky: quieter text is a little darker than in the solid themes. */
-  --muted-foreground: oklch(0.42 0.012 50);
-
-  --glass-glow-color: oklch(0.97 0.04 75 / 55%);
-  --glass-edge: oklch(1 0 0 / 45%);
-  --glass-sheen: oklch(1 0 0 / 22%);
-  /* Sunlight through the panes: warmest where a pane is in front of the sun. */
-  --glass-sunlight: oklch(0.98 0.08 80 / 42%);
-  /* The colour underneath shows while the picture loads. */
-  --glass-sky:
-    url('/glass-sunset-day.svg') center / cover no-repeat, linear-gradient(#a9adc4, #e6c8ae);
+[data-theme='indigo-graphite'] {
+  --primary: oklch(0.3 0.012 235);
+  --primary-foreground: oklch(0.98 0.004 240);
+  --chart-1: var(--primary);
+  --sidebar-primary: var(--primary);
+  --sidebar-primary-foreground: var(--primary-foreground);
+  --border: oklch(0.52 0.015 235);
+  --input: var(--border);
+  --ring: var(--border);
+  --sidebar-border: var(--border);
+  --sidebar-ring: var(--ring);
+}
+.dark[data-theme='indigo-graphite'],
+.dark [data-theme='indigo-graphite'] {
+  --primary: oklch(0.42 0.012 235);
+  --primary-foreground: oklch(0.98 0.004 240);
+  --chart-1: var(--primary);
+  --sidebar-primary: var(--primary);
+  --sidebar-primary-foreground: var(--primary-foreground);
+  --border: oklch(0.68 0.0165 235);
+  --input: var(--border);
+  --ring: var(--border);
+  --sidebar-border: var(--border);
+  --sidebar-ring: var(--ring);
 }
 
-.dark[data-theme='glass'],
-.dark [data-theme='glass'] {
-  --background: oklch(0.12 0.015 285 / 16%);
-  --card: oklch(0.18 0.02 290 / 50%);
-  --popover: oklch(0.17 0.015 285 / 80%);
-  --sidebar: var(--card);
-  --secondary: oklch(1 0 0 / 8%);
-  --muted: oklch(1 0 0 / 6%);
-  --border: oklch(1 0 0 / 16%);
-  --input: oklch(1 0 0 / 20%);
-  --muted-foreground: oklch(0.76 0.012 290);
+/* ---------------------------------------------------------------------------------------
+   ICONS
 
-  --glass-glow-color: oklch(0.85 0.08 60 / 32%);
-  --glass-edge: oklch(0.85 0.06 60 / 22%);
-  --glass-sheen: oklch(1 0 0 / 7%);
-  --glass-sunlight: oklch(0.8 0.13 60 / 28%);
-  --glass-sky:
-    url('/glass-sunset-dusk.svg') center / cover no-repeat, linear-gradient(#22243c, #9a6458);
+   Every icon is one colour, the text colour (black in light mode, near-white in dark mode),
+   drawn with bolder lines (the owner's choice, 2026-11-30). Outside any layer, so it wins
+   over colour classes put on single icons. On a solid coloured fill (main buttons, the
+   chosen navigation item, default badges) an icon takes that fill's own text colour instead,
+   or it would disappear into it. Brand artwork is images and is not affected.
+   --------------------------------------------------------------------------------------- */
+svg.lucide {
+  color: var(--foreground);
+  stroke-width: 2.5;
+}
+:is(.bg-primary, .bg-destructive) svg.lucide {
+  color: inherit;
 }
 
-/* The scene behind the window. */
-:root[data-theme='glass'] body {
-  background: transparent;
+/* A warning icon (class `warning-icon`: urgent items, errors, failures) stays red in every
+   theme and pulses with a soft red glow, once every 2 seconds. People who ask their device
+   for less motion get the red without the pulse. */
+svg.lucide.warning-icon {
+  color: var(--destructive);
+  animation: warning-pulse 2s ease-in-out infinite;
 }
-:root[data-theme='glass'] body::before {
-  content: '';
-  position: fixed;
-  inset: 0;
-  z-index: -1;
-  pointer-events: none;
-  background: var(--glass-sky);
-  /* Slightly frosted, and a little larger than the screen so the blur has no soft edge. */
-  margin: -24px;
-  filter: blur(3px);
-}
-
-/* Frosted panes: cards, the navigation rail, menus, dialogs. The sun's light falls on them
-   from where it is on the screen (a fixed layer, so it lines up across panes), with a faint
-   sheen across the top left corner, as light catches glass. */
-:root[data-theme='glass']
-  :is(
-    [data-slot='card'],
-    .bg-card,
-    .bg-popover,
-    [data-slot='dropdown-menu-content'],
-    [data-slot='dropdown-menu-sub-content'],
-    [data-slot='select-content'],
-    [data-slot='popover-content'],
-    [data-slot='dialog-content'],
-    [data-slot='sheet-content']
-  ) {
-  backdrop-filter: blur(44px) saturate(1.2);
-  background-image:
-    radial-gradient(ellipse 75% 60% at 50% 62%, var(--glass-sunlight), transparent 70%),
-    linear-gradient(135deg, var(--glass-sheen), transparent 40%);
-  background-attachment: fixed, scroll;
-}
-
-/* A soft glow on every edge that has a border all round. Focus and other rings still show:
-   they are kept in front of the glow. */
-:root[data-theme='glass']
-  :is(
-    [data-slot='card'],
-    .border,
-    [data-slot='input'],
-    [data-slot='textarea'],
-    [data-slot='select-trigger'],
-    [data-slot='dropdown-menu-content'],
-    [data-slot='dropdown-menu-sub-content'],
-    [data-slot='select-content'],
-    [data-slot='popover-content'],
-    [data-slot='dialog-content'],
-    [data-slot='tabs-list']
-  ) {
-  box-shadow:
-    var(--tw-inset-shadow, 0 0 #0000),
-    var(--tw-inset-ring-shadow, 0 0 #0000),
-    var(--tw-ring-offset-shadow, 0 0 #0000),
-    var(--tw-ring-shadow, 0 0 #0000),
-    inset 0 1px 0 0 var(--glass-sheen),
-    0 0 1px 0 var(--glass-glow-color),
-    0 0 12px -3px var(--glass-glow-color);
-}
-
-/* Lines on one side only (table rows, headers, dividers) catch the light in the line. */
-:root[data-theme='glass'] :is(.border-t, .border-b, .border-l, .border-r, .border-x, .border-y) {
-  border-color: var(--glass-edge);
-}
-
-/* People who ask their device for less transparency get nearly solid panes. */
-@media (prefers-reduced-transparency: reduce) {
-  :root[data-theme='glass'] {
-    --card: oklch(0.99 0.006 70 / 94%);
-    --popover: oklch(0.99 0.006 70 / 97%);
-    --background: oklch(0.97 0.01 60 / 80%);
+@keyframes warning-pulse {
+  /* Both ends have the same two shadows, so the browser can blend between them; the glow
+     fades from an invisible red rather than from black. */
+  0%,
+  100% {
+    filter: drop-shadow(0 0 0 color-mix(in srgb, var(--destructive) 0%, transparent))
+      drop-shadow(0 0 0 color-mix(in srgb, var(--destructive) 0%, transparent));
   }
-  :root.dark[data-theme='glass'] {
-    --card: oklch(0.2 0.015 285 / 94%);
-    --popover: oklch(0.2 0.015 285 / 97%);
-    --background: oklch(0.15 0.012 285 / 85%);
+  50% {
+    filter: drop-shadow(0 0 3px var(--destructive)) drop-shadow(0 0 6px var(--destructive));
   }
 }
-
-/* The picker's preview: its first dot shows the sunset rather than a clear pane. */
-[data-slot='theme-swatch'][data-theme='glass'] > :first-child {
-  background: linear-gradient(to bottom, #94a7c0, #ddbfb0 55%, #f3d9b3);
+@media (prefers-reduced-motion: reduce) {
+  svg.lucide.warning-icon {
+    animation: none;
+  }
 }
 
 @layer base {

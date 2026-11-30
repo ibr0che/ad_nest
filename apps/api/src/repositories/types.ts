@@ -33,7 +33,10 @@ import type {
   UpdateBusinessProfileInput,
   EntitlementOverride,
   Subscription,
+  AdReportUpload,
+  ReportPlatform,
 } from '@adnest/shared';
+import type { ReportDay } from '../reports/adReportCsv';
 import type { OrderFacts, VariantFacts } from '../metrics/business';
 import type { CatalogProduct, ProductDay, ProductLink } from '../metrics/productMapping';
 import type { AiRunFacts, MachineProposalFacts } from '../metrics/aiUsage';
@@ -47,6 +50,7 @@ export type ProfilePatch = {
   organization_id?: string | null;
   org_role?: OrgRole;
   full_name?: string;
+  avatar_path?: string | null;
 };
 
 /** Thrown by AuthAdmin.inviteUser when the email already belongs to an account. */
@@ -852,6 +856,13 @@ export interface ChangeActionRepository {
   ): Promise<Array<ChangeAttempt & { approval_request_id: string }>>;
 }
 
+/** Profile picture files (Supabase Storage, the avatars bucket). */
+export interface AvatarFileStore {
+  /** Stores a new file. Never overwrites: every picture gets a new path. */
+  upload(path: string, bytes: Uint8Array, contentType: string): Promise<void>;
+  remove(path: string): Promise<void>;
+}
+
 /** Supabase Auth admin operations the API needs. */
 export interface AuthAdmin {
   /** Blocks or restores sign-in and token refresh for a user. */
@@ -1038,6 +1049,43 @@ export interface ShopifyStoreLogRepository {
   list(page: PaginationQuery): Promise<Page<ShopifyStoreLogRow>>;
 }
 
+/** A stored day of an uploaded ad report. */
+export type AdReportDayRow = ReportDay & { platform: ReportPlatform; currency: string };
+
+export type NewAdReportUpload = Omit<AdReportUpload, 'id' | 'uploaded_at'>;
+
+/** Figures from uploaded Meta / TikTok reports (`ad_report_uploads`, `ad_report_days`). */
+export interface AdReportRepository {
+  /**
+   * Records the upload and makes the platform's stored days from `date_from` to `date_to`
+   * exactly `days`, all or nothing. Refuses (throws) when stored days use another currency.
+   */
+  replace(
+    organizationId: string,
+    upload: NewAdReportUpload,
+    days: ReportDay[],
+  ): Promise<AdReportUpload>;
+  /** The platform's latest uploads, newest first. */
+  listUploads(
+    organizationId: string,
+    platform: ReportPlatform,
+    limit: number,
+  ): Promise<AdReportUpload[]>;
+  /** The platform's stored days from `from` (inclusive), oldest first. */
+  listDays(
+    organizationId: string,
+    platform: ReportPlatform,
+    from: string,
+  ): Promise<AdReportDayRow[]>;
+  /** The first and last stored day and their currency; null when nothing is stored. */
+  storedRange(
+    organizationId: string,
+    platform: ReportPlatform,
+  ): Promise<{ from: string; to: string; currency: string } | null>;
+  /** Removes the platform's stored days and uploads. */
+  deletePlatform(organizationId: string, platform: ReportPlatform): Promise<void>;
+}
+
 export type AutopilotSettingsWrite = Omit<AutopilotSettings, 'updated_at'>;
 
 /** An owner's Autopilot limits (`autopilot_settings`). */
@@ -1079,5 +1127,7 @@ export type Repositories = {
   limitEvents: LimitEventRepository;
   autopilotSettings: AutopilotSettingsRepository;
   shopifyStores: ShopifyStoreLogRepository;
+  adReports: AdReportRepository;
+  avatarFiles: AvatarFileStore;
   authAdmin: AuthAdmin;
 };

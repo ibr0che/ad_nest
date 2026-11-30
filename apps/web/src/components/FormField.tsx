@@ -34,7 +34,7 @@ export function FormError({ message }: { message: string | null }) {
   if (!message) return null;
   return (
     <Alert variant="destructive">
-      <CircleAlertIcon aria-hidden />
+      <CircleAlertIcon className="warning-icon" aria-hidden />
       <AlertDescription>{message}</AlertDescription>
     </Alert>
   );

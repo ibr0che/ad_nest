@@ -1,10 +1,12 @@
 import { useState } from 'react';
-import { ScrollTextIcon } from 'lucide-react';
-import { Metric } from '@/components/glass/Metric';
+import { InfoIcon, ScrollTextIcon } from 'lucide-react';
+import { Metric } from '@/components/Metric';
 import { PageHeader } from '@/components/PageHeader';
 import { PAGE_SIZE, Pagination } from '@/components/Pagination';
 import { DataState } from '@/components/states';
 import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import {
   Table,
   TableBody,
@@ -16,10 +18,50 @@ import {
 import { useAdminAuditLog, useAdminUsers } from '@/hooks/queries';
 import { formatDateTime } from '@/lib/format';
 
-function formatMetadata(metadata: Record<string, unknown>): string {
-  const entries = Object.entries(metadata);
-  if (entries.length === 0) return '—';
-  return entries.map(([key, value]) => `${key}: ${String(value)}`).join(', ');
+/**
+ * What an entry was about and its details, behind the info button at the end of its row, so
+ * the table stays narrow enough to read without scrolling sideways.
+ */
+function EntryInfo({ target, metadata }: { target: string; metadata: Record<string, unknown> }) {
+  const details = Object.entries(metadata);
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <Button
+          variant="ghost"
+          size="icon"
+          className="size-8 rounded-full"
+          aria-label="Entry details"
+        >
+          <InfoIcon aria-hidden />
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent aria-label="Entry details">
+        <dl className="grid gap-3">
+          <div>
+            <dt className="text-xs font-medium text-muted-foreground">Target</dt>
+            <dd className="mt-0.5 break-all">{target}</dd>
+          </div>
+          <div>
+            <dt className="text-xs font-medium text-muted-foreground">Details</dt>
+            <dd className="mt-0.5">
+              {details.length === 0 ? (
+                '—'
+              ) : (
+                <ul className="grid gap-0.5">
+                  {details.map(([key, value]) => (
+                    <li key={key} className="break-all">
+                      <span className="text-muted-foreground">{key}:</span> {String(value)}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </dd>
+          </div>
+        </dl>
+      </PopoverContent>
+    </Popover>
+  );
 }
 
 export function AuditLogPage() {
@@ -62,8 +104,9 @@ export function AuditLogPage() {
                     <TableHead>When</TableHead>
                     <TableHead>Action</TableHead>
                     <TableHead>By</TableHead>
-                    <TableHead>Target</TableHead>
-                    <TableHead>Details</TableHead>
+                    <TableHead className="w-12">
+                      <span className="sr-only">Details</span>
+                    </TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -77,14 +120,20 @@ export function AuditLogPage() {
                           {entry.action}
                         </Badge>
                       </TableCell>
-                      <TableCell>{userLabel(entry.actor_id)}</TableCell>
                       <TableCell>
-                        {entry.target_type === 'user'
-                          ? userLabel(entry.target_id)
-                          : `${entry.target_type} ${entry.target_id ?? ''}`.trim()}
+                        <span className="block max-w-64 truncate" title={userLabel(entry.actor_id)}>
+                          {userLabel(entry.actor_id)}
+                        </span>
                       </TableCell>
-                      <TableCell className="text-muted-foreground">
-                        {formatMetadata(entry.metadata)}
+                      <TableCell className="text-right">
+                        <EntryInfo
+                          target={
+                            entry.target_type === 'user'
+                              ? userLabel(entry.target_id)
+                              : `${entry.target_type} ${entry.target_id ?? ''}`.trim()
+                          }
+                          metadata={entry.metadata}
+                        />
                       </TableCell>
                     </TableRow>
                   ))}

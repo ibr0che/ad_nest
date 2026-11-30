@@ -9,7 +9,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { useSearchParams } from 'react-router';
-import { Metric } from '@/components/glass/Metric';
+import { Metric } from '@/components/Metric';
 import { PageHeader } from '@/components/PageHeader';
 import { PAGE_SIZE } from '@/components/Pagination';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
@@ -67,7 +67,6 @@ export function AdsAndProductsPage() {
           value={running}
           display={unknown}
           caption={campaigns.data ? `of ${live.length} in total` : undefined}
-          tone="teal"
         />
         <Metric
           title="Spend this month"
@@ -91,7 +90,6 @@ export function AdsAndProductsPage() {
           value={products.data?.total ?? 0}
           display={products.data ? undefined : '—'}
           caption="from your store"
-          tone="ochre"
         />
       </div>
 

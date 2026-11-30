@@ -16,6 +16,7 @@ import type {
   Subscription,
   UsageFeature,
   AutopilotSettings,
+  AdReportUpload,
 } from '@adnest/shared';
 import { createApp, type AppDeps } from '../app';
 import { createTokenVerifier } from '../lib/tokenVerifier';
@@ -48,6 +49,7 @@ import {
   type LimitEvent,
   type ShopifyStoreLogRow,
   type SubscriptionChange,
+  type AdReportDayRow,
 } from '../repositories/types';
 import type { ProductDay, ProductLink } from '../metrics/productMapping';
 import type { AiRunFacts } from '../metrics/aiUsage';
@@ -72,6 +74,7 @@ function profile(overrides: Partial<Profile> & Pick<Profile, 'id' | 'email'>): P
     role: 'customer',
     org_role: 'member',
     disabled_at: null,
+    avatar_path: null,
     created_at: '2026-01-01T00:00:00.000Z',
     ...overrides,
   };
@@ -177,6 +180,9 @@ export function createFakeRepos() {
   const limitEvents: Array<LimitEvent & { created_at: string }> = [];
   const autopilotSettings = new Map<string, AutopilotSettings>();
   const shopifyStoreLog: ShopifyStoreLogRow[] = [];
+  /** Uploaded ad reports and their stored days. */
+  const adReportUploads: Array<AdReportUpload & { organization_id: string }> = [];
+  const adReportDays: Array<AdReportDayRow & { organization_id: string; upload_id: string }> = [];
   /** Every subscription read, by organization, to check caching. */
   const subscriptionReads: string[] = [];
   /** The job queue, with the lock the database keeps. */
@@ -258,6 +264,9 @@ export function createFakeRepos() {
     created_at: '2026-03-01T00:00:00.000Z',
   });
   const banCalls: Array<{ userId: string; banned: boolean }> = [];
+  /** Stored profile pictures, by path. */
+  const avatarFiles = new Map<string, { contentType: string; size: number }>();
+  const avatarFileBehaviour = { failUpload: false };
   /** Every organization id the API asked the database for. */
   const organizationReads: string[] = [];
 
@@ -756,6 +765,81 @@ export function createFakeRepos() {
         if (index < 0) return false;
         entitlementOverrides.splice(index, 1);
         return true;
+      },
+    },
+    adReports: {
+      replace: async (organizationId, upload, days) => {
+        const stored = adReportDays.filter(
+          (d) => d.organization_id === organizationId && d.platform === upload.platform,
+        );
+        if (stored.some((d) => d.currency !== upload.currency)) {
+          throw new Error('ad_report_currency_mismatch');
+        }
+        for (let i = adReportDays.length - 1; i >= 0; i -= 1) {
+          const d = adReportDays[i]!;
+          if (
+            d.organization_id === organizationId &&
+            d.platform === upload.platform &&
+            d.date >= upload.date_from &&
+            d.date <= upload.date_to
+          ) {
+            adReportDays.splice(i, 1);
+          }
+        }
+        const created = {
+          ...upload,
+          id: newId(),
+          organization_id: organizationId,
+          uploaded_at: new Date(clock.now()).toISOString(),
+        };
+        adReportUploads.push(created);
+        for (const day of days) {
+          adReportDays.push({
+            ...day,
+            platform: upload.platform,
+            currency: upload.currency,
+            organization_id: organizationId,
+            upload_id: created.id,
+          });
+        }
+        const { organization_id: _org, ...row } = created;
+        return row;
+      },
+      listUploads: async (organizationId, platform, limit) =>
+        adReportUploads
+          .filter((u) => u.organization_id === organizationId && u.platform === platform)
+          .sort((a, b) => b.uploaded_at.localeCompare(a.uploaded_at) || b.id.localeCompare(a.id))
+          .slice(0, limit)
+          .map(({ organization_id: _org, ...row }) => row),
+      listDays: async (organizationId, platform, from) =>
+        adReportDays
+          .filter(
+            (d) =>
+              d.organization_id === organizationId && d.platform === platform && d.date >= from,
+          )
+          .sort(
+            (a, b) =>
+              a.date.localeCompare(b.date) || a.campaign_name.localeCompare(b.campaign_name),
+          )
+          .map(({ organization_id: _org, upload_id: _upload, ...row }) => row),
+      storedRange: async (organizationId, platform) => {
+        const days = adReportDays
+          .filter((d) => d.organization_id === organizationId && d.platform === platform)
+          .sort((a, b) => a.date.localeCompare(b.date));
+        return days.length
+          ? { from: days[0]!.date, to: days[days.length - 1]!.date, currency: days[0]!.currency }
+          : null;
+      },
+      deletePlatform: async (organizationId, platform) => {
+        for (const list of [adReportDays, adReportUploads] as Array<
+          Array<{ organization_id: string; platform: string }>
+        >) {
+          for (let i = list.length - 1; i >= 0; i -= 1) {
+            if (list[i]!.organization_id === organizationId && list[i]!.platform === platform) {
+              list.splice(i, 1);
+            }
+          }
+        }
       },
     },
     shopifyStores: {
@@ -1500,6 +1584,16 @@ export function createFakeRepos() {
         return saved;
       },
     },
+    avatarFiles: {
+      upload: async (path, bytes, contentType) => {
+        if (avatarFileBehaviour.failUpload) throw new Error('storage is down');
+        if (avatarFiles.has(path)) throw new Error(`avatars: ${path} already exists`);
+        avatarFiles.set(path, { contentType, size: bytes.byteLength });
+      },
+      remove: async (path) => {
+        avatarFiles.delete(path);
+      },
+    },
     authAdmin: {
       setBanned: async (userId, banned) => {
         banCalls.push({ userId, banned });
@@ -1525,6 +1619,8 @@ export function createFakeRepos() {
 
   return {
     repos,
+    avatarFiles,
+    avatarFileBehaviour,
     profiles,
     organizations,
     auditEntries,
@@ -1545,6 +1641,8 @@ export function createFakeRepos() {
     limitEvents,
     autopilotSettings,
     shopifyStoreLog,
+    adReportUploads,
+    adReportDays,
     subscriptionReads,
     jobs,
     clock,

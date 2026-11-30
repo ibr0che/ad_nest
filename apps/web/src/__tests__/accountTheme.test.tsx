@@ -50,41 +50,41 @@ afterEach(() => vi.unstubAllGlobals());
 
 describe('themes that follow the account', () => {
   it('applies the account’s theme and mode on a device that had others', async () => {
-    window.localStorage.setItem('adnest-color-theme', 'sunset');
-    account({ color_theme: 'rainforest', theme_mode: 'dark' });
-    render(tree(signedIn({ color_theme: 'rainforest', theme_mode: 'dark' })));
+    window.localStorage.setItem('adnest-color-theme', 'blue');
+    account({ color_theme: 'green', theme_mode: 'dark' });
+    render(tree(signedIn({ color_theme: 'green', theme_mode: 'dark' })));
 
-    await waitFor(() => expect(root.dataset.theme).toBe('rainforest'));
+    await waitFor(() => expect(root.dataset.theme).toBe('green'));
     expect(root.classList.contains('dark')).toBe(true);
     // Remembered here too, so the next visit starts in it before anyone has signed in.
-    expect(window.localStorage.getItem('adnest-color-theme')).toBe('rainforest');
+    expect(window.localStorage.getItem('adnest-color-theme')).toBe('green');
     expect(window.localStorage.getItem('adnest-theme')).toBe('dark');
     expect(supabaseAuth.updateUser).not.toHaveBeenCalled();
   });
 
   it('picks up a change made on another device since this one last signed in', async () => {
-    account({ color_theme: 'sunset' });
-    render(tree(signedIn({ color_theme: 'rainforest' })));
+    account({ color_theme: 'blue' });
+    render(tree(signedIn({ color_theme: 'green' })));
 
-    await waitFor(() => expect(root.dataset.theme).toBe('sunset'));
+    await waitFor(() => expect(root.dataset.theme).toBe('blue'));
   });
 
   it('saves a pick to the account, and applies it at once', async () => {
     render(tree(signedIn({})));
     await waitFor(() => expect(supabaseAuth.getUser).toHaveBeenCalled());
 
-    fireEvent.click(screen.getByRole('radio', { name: 'Sunset' }));
-    expect(root.dataset.theme).toBe('sunset');
-    expect(supabaseAuth.updateUser).toHaveBeenCalledWith({ data: { color_theme: 'sunset' } });
+    fireEvent.click(screen.getByRole('radio', { name: 'Blue' }));
+    expect(root.dataset.theme).toBe('blue');
+    expect(supabaseAuth.updateUser).toHaveBeenCalledWith({ data: { color_theme: 'blue' } });
   });
 
   it('keeps the device’s theme for an account that has never picked one', async () => {
-    window.localStorage.setItem('adnest-color-theme', 'sunset');
+    window.localStorage.setItem('adnest-color-theme', 'blue');
     render(tree(signedIn({})));
 
     await waitFor(() => expect(supabaseAuth.getUser).toHaveBeenCalled());
     await act(async () => {});
-    expect(root.dataset.theme).toBe('sunset');
+    expect(root.dataset.theme).toBe('blue');
     expect(supabaseAuth.updateUser).not.toHaveBeenCalled();
   });
 
@@ -93,11 +93,11 @@ describe('themes that follow the account', () => {
     supabaseAuth.getUser.mockReturnValue(new Promise((resolve) => (answer = resolve)));
     render(tree(signedIn({})));
 
-    fireEvent.click(screen.getByRole('radio', { name: 'Sunset' }));
+    fireEvent.click(screen.getByRole('radio', { name: 'Blue' }));
     await act(async () => {
-      answer({ data: { user: { id: USER, user_metadata: { color_theme: 'rainforest' } } } });
+      answer({ data: { user: { id: USER, user_metadata: { color_theme: 'green' } } } });
     });
-    expect(root.dataset.theme).toBe('sunset');
+    expect(root.dataset.theme).toBe('blue');
   });
 
   it('ignores a value it does not know', async () => {
@@ -112,30 +112,30 @@ describe('themes that follow the account', () => {
 
   it('asks and saves nothing while signed out', () => {
     render(tree(signedOut));
-    fireEvent.click(screen.getByRole('radio', { name: 'Sunset' }));
+    fireEvent.click(screen.getByRole('radio', { name: 'Blue' }));
 
-    expect(root.dataset.theme).toBe('sunset');
+    expect(root.dataset.theme).toBe('blue');
     expect(supabaseAuth.getUser).not.toHaveBeenCalled();
     expect(supabaseAuth.updateUser).not.toHaveBeenCalled();
   });
 
   it('switches to the next person’s theme when another account signs in', async () => {
-    account({ color_theme: 'sunset' });
-    const view = render(tree(signedIn({ color_theme: 'sunset' })));
-    await waitFor(() => expect(root.dataset.theme).toBe('sunset'));
+    account({ color_theme: 'blue' });
+    const view = render(tree(signedIn({ color_theme: 'blue' })));
+    await waitFor(() => expect(root.dataset.theme).toBe('blue'));
 
     const other = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
-    account({ color_theme: 'rainforest' }, other);
-    view.rerender(tree(signedIn({ color_theme: 'rainforest' }, other)));
-    await waitFor(() => expect(root.dataset.theme).toBe('rainforest'));
+    account({ color_theme: 'green' }, other);
+    view.rerender(tree(signedIn({ color_theme: 'green' }, other)));
+    await waitFor(() => expect(root.dataset.theme).toBe('green'));
   });
 
   it('says so when the pick could not be saved, and keeps it on this device', async () => {
     supabaseAuth.updateUser.mockResolvedValue({ data: {}, error: new Error('offline') });
     render(tree(signedIn({})));
 
-    fireEvent.click(screen.getByRole('radio', { name: 'Rainforest' }));
+    fireEvent.click(screen.getByRole('radio', { name: 'Green' }));
     await waitFor(() => expect(toastError).toHaveBeenCalledTimes(1));
-    expect(root.dataset.theme).toBe('rainforest');
+    expect(root.dataset.theme).toBe('green');
   });
 });

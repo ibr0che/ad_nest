@@ -21,3 +21,4 @@ export * from './schemas/landingPages';
 export * from './schemas/entitlements';
 export * from './schemas/billing';
 export * from './schemas/autopilot';
+export * from './schemas/adReports';

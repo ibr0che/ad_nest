@@ -4,7 +4,7 @@ import { toast } from 'sonner';
 import { ORG_ROLES, ROLES, type OrgRole, type Profile, type Role } from '@adnest/shared';
 import { useCurrentUser } from '@/auth/AuthContext';
 import { InviteUserForm } from '@/components/InviteUserForm';
-import { Metric } from '@/components/glass/Metric';
+import { Metric } from '@/components/Metric';
 import { PageHeader } from '@/components/PageHeader';
 import { PAGE_SIZE, Pagination } from '@/components/Pagination';
 import { DataState } from '@/components/states';
@@ -140,7 +140,6 @@ export function UsersPage() {
           icon={<ShieldCheckIcon className="size-4" />}
           value={userStats.data?.data.filter((u) => u.role === 'admin').length ?? 0}
           display={userStats.data ? undefined : '—'}
-          tone="teal"
         />
       </div>
       <Card className="mb-6">
@@ -168,7 +167,7 @@ export function UsersPage() {
                 <TableHeader>
                   <TableRow>
                     <TableHead>User</TableHead>
-                    <TableHead>Organization</TableHead>
+                    <TableHead>Team role</TableHead>
                     <TableHead>Role</TableHead>
                     <TableHead>Status</TableHead>
                     <TableHead className="text-right">Access</TableHead>
@@ -183,6 +182,11 @@ export function UsersPage() {
                         <TableCell>
                           <div className="font-medium">
                             {user.full_name ?? '—'}
+                            {user.organization_id ? (
+                              <span className="ml-1.5 font-normal text-muted-foreground">
+                                ({organizationName(user.organization_id)})
+                              </span>
+                            ) : null}
                             {isSelf ? (
                               <span className="ml-2 text-xs font-normal text-muted-foreground">
                                 (you)
@@ -192,7 +196,6 @@ export function UsersPage() {
                           <div className="text-xs text-muted-foreground">{user.email}</div>
                         </TableCell>
                         <TableCell>
-                          <div>{organizationName(user.organization_id)}</div>
                           {user.organization_id ? (
                             <Select
                               value={user.org_role}
@@ -209,7 +212,7 @@ export function UsersPage() {
                             >
                               <SelectTrigger
                                 size="sm"
-                                className="mt-1 w-28"
+                                className="w-28"
                                 aria-label={`Team role for ${user.email}`}
                               >
                                 <SelectValue />
@@ -222,7 +225,9 @@ export function UsersPage() {
                                 ))}
                               </SelectContent>
                             </Select>
-                          ) : null}
+                          ) : (
+                            <span className="text-muted-foreground">—</span>
+                          )}
                         </TableCell>
                         <TableCell>
                           <Select

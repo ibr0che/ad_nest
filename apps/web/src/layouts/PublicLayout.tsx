@@ -14,12 +14,14 @@ const HEADER_LINKS = [
 /**
  * The frame for every page outside the app: sign-in pages, the policies, About, Contact and
  * "page not found". A header with the way in, the page, and the footer with the policies.
+ * The frame is at least as tall as the visible screen and the page fills what is left, so
+ * the footer is at the bottom even on a short page.
  */
 export function PublicLayout() {
   const { status } = useAuth();
 
   return (
-    <div className="flex min-h-svh flex-col bg-background">
+    <div className="flex min-h-dvh flex-col bg-background">
       <header className="flex flex-wrap items-center gap-x-6 gap-y-2 border-b bg-card px-4 py-3 sm:px-8">
         <Link to="/" className="text-lg font-semibold tracking-tight">
           {SITE_NAME}

@@ -20,6 +20,11 @@ import {
   planCatalogSchema,
   autopilotStatusSchema,
   type UpdateAutopilotInput,
+  adReportsResponseSchema,
+  adReportPreviewSchema,
+  adReportUploadSchema,
+  type ReportPlatform,
+  type UploadAdReportInput,
   type PlanId,
   attentionSchema,
   entitlementsSchema,
@@ -96,6 +101,8 @@ export function createApiClient(options: {
   type Init = {
     method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
     body?: unknown;
+    /** A file sent as it is, with its own type (a profile picture), instead of JSON. */
+    file?: Blob;
     query?: Record<string, string | number>;
   };
 
@@ -115,9 +122,13 @@ export function createApiClient(options: {
         method: init.method ?? 'GET',
         headers: {
           Authorization: `Bearer ${token}`,
-          ...(init.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+          ...(init.file
+            ? { 'Content-Type': init.file.type }
+            : init.body !== undefined
+              ? { 'Content-Type': 'application/json' }
+              : {}),
         },
-        body: init.body !== undefined ? JSON.stringify(init.body) : undefined,
+        body: init.file ?? (init.body !== undefined ? JSON.stringify(init.body) : undefined),
       });
     } catch {
       throw new ApiError(0, 'network_error', 'Could not reach the server. Check your connection.');
@@ -156,6 +167,10 @@ export function createApiClient(options: {
     getMe: () => request('/me', meResponseSchema),
     updateMe: (input: UpdateProfileInput) =>
       request('/me', profileSchema, { method: 'PATCH', body: input }),
+    /** `picture`: a PNG, JPEG or WebP file (see lib/avatar.ts, which makes one). */
+    setAvatar: (picture: Blob) =>
+      request('/me/avatar', profileSchema, { method: 'PUT', file: picture }),
+    removeAvatar: () => request('/me/avatar', profileSchema, { method: 'DELETE' }),
     getOrg: () => request('/org', organizationSchema),
     updateOrg: (input: UpdateOrganizationInput) =>
       request('/org', organizationSchema, { method: 'PATCH', body: input }),
@@ -233,6 +248,17 @@ export function createApiClient(options: {
           body: returnTo ? { plan, return_to: returnTo } : { plan },
         }),
       getAutopilot: () => request('/org/autopilot', autopilotStatusSchema),
+      getAdReports: () => request('/org/ad-reports', adReportsResponseSchema),
+      previewAdReport: (input: UploadAdReportInput) =>
+        request('/org/ad-reports/preview', adReportPreviewSchema, { method: 'POST', body: input }),
+      uploadAdReport: (input: UploadAdReportInput) =>
+        request(
+          '/org/ad-reports',
+          z.object({ upload: adReportUploadSchema, preview: adReportPreviewSchema }),
+          { method: 'POST', body: input },
+        ),
+      removeAdReports: (platform: ReportPlatform) =>
+        requestEmpty(`/org/ad-reports/${platform}`, { method: 'DELETE' }),
       updateAutopilot: (input: UpdateAutopilotInput) =>
         request('/org/autopilot', autopilotStatusSchema, { method: 'PUT', body: input }),
       openBillingPortal: () =>

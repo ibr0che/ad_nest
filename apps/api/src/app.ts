@@ -1,5 +1,6 @@
 import cors from 'cors';
 import express, { type Express } from 'express';
+import { AVATAR_CONTENT_TYPES, AVATAR_MAX_BYTES } from '@adnest/shared';
 import helmet from 'helmet';
 import type { Logger } from 'pino';
 import type { Env } from './config/env';
@@ -121,6 +122,13 @@ export function createApp({
   );
   app.use(createRateLimiter(rateLimit));
   app.use(createRequestLogger(logger));
+  // A profile picture arrives as the image file itself (checked again in the service).
+  app.use(
+    '/api/v1/me/avatar',
+    express.raw({ type: [...AVATAR_CONTENT_TYPES], limit: AVATAR_MAX_BYTES }),
+  );
+  // Uploaded ad reports carry a CSV file's text (MAX_REPORT_CHARS); every other body is small.
+  app.use('/api/v1/org/ad-reports', express.json({ limit: '4mb' }));
   app.use(express.json({ limit: '100kb' }));
 
   const authenticate = createAuthMiddleware({

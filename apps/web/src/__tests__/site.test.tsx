@@ -192,9 +192,20 @@ describe('the landing page', () => {
         .map((link) => link.getAttribute('href')),
     ).toEqual(['/signup', '/signup']);
     expect(within(main).getByRole('link', { name: 'Sign in' })).toHaveAttribute('href', '/login');
-    for (const section of ['How it works', 'You stay in control', 'Common questions']) {
+    for (const section of [
+      'How it works',
+      'What it does for you',
+      'You stay in control',
+      'Grow into it',
+      'Coming later: more places to advertise',
+      'Common questions',
+    ]) {
       expect(screen.getByRole('heading', { level: 2, name: section })).toBeInTheDocument();
     }
+    expect(within(main).getByRole('link', { name: 'Compare plans and prices' })).toHaveAttribute(
+      'href',
+      '/pricing',
+    );
     expect(document.title).toBe('AI-assisted Google Ads for small businesses · AdNest');
   });
 
@@ -204,6 +215,19 @@ describe('the landing page', () => {
     const example = screen.getByLabelText('Example of a suggestion');
     expect(within(example).getByText('Example')).toBeInTheDocument();
     expect(within(example).queryByRole('button')).not.toBeInTheDocument();
+  });
+
+  it('marks the other ad channels as planned, not available', () => {
+    renderSite('/');
+
+    const coming = screen
+      .getByRole('heading', { level: 2, name: 'Coming later: more places to advertise' })
+      .closest('section')!;
+    for (const channel of ['YouTube ads', 'TikTok ads', 'Instagram ads']) {
+      expect(within(coming).getByRole('heading', { level: 3, name: channel })).toBeInTheDocument();
+    }
+    expect(within(coming).getAllByText('Planned')).toHaveLength(3);
+    expect(within(coming).getByText(/not yet available/)).toBeInTheDocument();
   });
 
   it('sends someone who is signed in straight to their app', async () => {

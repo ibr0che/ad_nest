@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { AccountLimitNotice } from '@/components/AccountLimitNotice';
+import { AdReportsSection } from '@/components/AdReportsCard';
 import { MegaphoneIcon, PlugIcon, ShoppingBagIcon } from 'lucide-react';
 import { useSearchParams } from 'react-router';
 import { toast } from 'sonner';
@@ -8,7 +9,7 @@ import { useCurrentUser } from '@/auth/AuthContext';
 import { GoogleSignInButton, ProviderLogo } from '@/components/BrandLogos';
 import { Benefits, SyncButton, SyncedPageLink } from '@/components/ConnectionParts';
 import { FormError, FormSuccess } from '@/components/FormField';
-import { Metric } from '@/components/glass/Metric';
+import { Metric } from '@/components/Metric';
 import { PageHeader } from '@/components/PageHeader';
 import { ShopifyConnect, ShopifyDetails } from '@/components/ShopifyConnection';
 import { DataState } from '@/components/states';
@@ -324,21 +325,18 @@ export function ConnectionsPage() {
                     value={page.data.length}
                     format={(n) => `${Math.round(n)}/${CONNECTION_OPTIONS.length}`}
                     caption="Google Ads and Shopify"
-                    animate={false}
                   />
                   <Metric
                     title="Campaigns synced"
                     icon={<MegaphoneIcon className="size-4" />}
                     display={<span className="text-lg">{lastSynced(find('google_ads'))}</span>}
                     caption="from Google Ads"
-                    tone="teal"
                   />
                   <Metric
                     title="Products synced"
                     icon={<ShoppingBagIcon className="size-4" />}
                     display={<span className="text-lg">{lastSynced(find('shopify'))}</span>}
                     caption="from Shopify"
-                    tone="ochre"
                   />
                 </div>
 
@@ -440,8 +438,10 @@ export function ConnectionsPage() {
             );
           }}
         </DataState>
+        <AdReportsSection isOwner={isOwner} />
         <p className="text-sm text-muted-foreground">
-          Only owners can connect, change or disconnect accounts. Stored sign-ins are encrypted.
+          Only owners can connect, change or disconnect accounts, or upload reports. Stored sign-ins
+          are encrypted.
         </p>
       </div>
     </>

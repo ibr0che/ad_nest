@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { AiUsage, ProposalOutcomes } from '@adnest/shared';
-import { ActivityIcon, AlertTriangleIcon, CoinsIcon, TimerIcon } from 'lucide-react';
-import { Metric } from '@/components/glass/Metric';
+import { ActivityIcon, CoinsIcon, TimerIcon, TriangleAlertIcon } from 'lucide-react';
+import { Metric } from '@/components/Metric';
 import { PageHeader } from '@/components/PageHeader';
 import { DataState } from '@/components/states';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -79,15 +79,16 @@ function Usage({ data }: { data: AiUsage }) {
           icon={<ActivityIcon className="size-4" />}
           value={data.runs.total}
           caption={`${data.period.from} to ${data.period.to}`}
-          animate={false}
         />
         <Metric
           title="Failed"
-          icon={<AlertTriangleIcon className="size-4" />}
+          icon={
+            <TriangleAlertIcon
+              className={data.runs.failed > 0 ? 'warning-icon size-4' : 'size-4'}
+            />
+          }
           value={data.runs.failed}
           caption={`${percent(data.runs.failure_rate_pct)} of runs`}
-          tone={data.runs.failed > 0 ? 'coral' : 'primary'}
-          animate={false}
         />
         <Metric
           title="Typical response time"
@@ -99,14 +100,12 @@ function Usage({ data }: { data: AiUsage }) {
               ? `95% within ${seconds(data.duration_ms.p95)} · slowest ${seconds(data.duration_ms.max)}`
               : 'No timed runs yet'
           }
-          animate={false}
         />
         <Metric
           title="Tokens"
           icon={<CoinsIcon className="size-4" />}
           value={data.tokens.input + data.tokens.output}
           caption={`${number.format(data.tokens.input)} in · ${number.format(data.tokens.output)} out`}
-          animate={false}
         />
       </div>
 

@@ -27,7 +27,7 @@ export function upgradeHref(plan: PlanId, returnTo?: string): string {
   if (returnTo && isAppPath(returnTo)) {
     query.set('return', returnTo);
   }
-  return `/app/settings?${query.toString()}#plan`;
+  return `/settings/plan?${query.toString()}`;
 }
 
 export type UsageLevel = 'ok' | 'high' | 'very_high' | 'full';

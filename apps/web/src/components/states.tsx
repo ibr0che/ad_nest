@@ -71,7 +71,7 @@ export function ErrorState({
       <Message
         title={title}
         description={errorMessage(error)}
-        icon={<CircleAlertIcon className="size-8 text-destructive" aria-hidden />}
+        icon={<CircleAlertIcon className="warning-icon size-8" aria-hidden />}
         action={
           onRetry ? (
             <Button variant="outline" size="sm" onClick={onRetry}>

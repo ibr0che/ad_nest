@@ -27,7 +27,7 @@ import {
   updateProfileSchema,
   userIdParamsSchema,
 } from '@adnest/shared';
-import { conflict } from '../lib/errors';
+import { badRequest, conflict } from '../lib/errors';
 import { requireOrganizationId } from '../lib/orgScope';
 import type { EntitlementService } from '../entitlements/service';
 import type { AiSuggestionService } from '../services/aiSuggestionService';
@@ -53,6 +53,8 @@ import { currentUser } from './currentUser';
 type MeController = Record<
   | 'getMe'
   | 'updateMe'
+  | 'setAvatar'
+  | 'removeAvatar'
   | 'getOrg'
   | 'updateOrg'
   | 'listMembers'
@@ -162,6 +164,16 @@ export function createMeController(services: {
     async updateMe(req, res) {
       const input = updateProfileSchema.parse(req.body);
       res.json(await services.me.updateProfile(currentUser(req), input));
+    },
+    async setAvatar(req, res) {
+      // The raw file (app.ts parses this path's image bodies as bytes); anything else is not.
+      if (!Buffer.isBuffer(req.body)) {
+        throw badRequest('The picture must be a PNG, JPEG or WebP image');
+      }
+      res.json(await services.me.setAvatar(currentUser(req), new Uint8Array(req.body)));
+    },
+    async removeAvatar(req, res) {
+      res.json(await services.me.removeAvatar(currentUser(req)));
     },
     async getOrg(req, res) {
       res.json(await services.organizations.getCurrentOrganization(currentUser(req)));

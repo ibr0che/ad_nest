@@ -14,7 +14,7 @@ const REVIEW_PATH: Record<AuditFinding['review'], string> = {
   ideas: '/app/campaigns?view=ideas',
   approvals: '/app/approvals',
   connections: '/app/connections',
-  settings: '/app/settings',
+  settings: '/settings/business',
 };
 
 const SEVERITY_LABEL: Record<AuditFinding['severity'], string> = {
@@ -29,7 +29,7 @@ function FindingIcon({ finding }: { finding: AuditFinding }) {
   }
   if (finding.severity === 'high') {
     return (
-      <TriangleAlert className="mt-0.5 size-4 shrink-0 text-destructive" aria-label="High impact" />
+      <TriangleAlert className="warning-icon mt-0.5 size-4 shrink-0" aria-label="High impact" />
     );
   }
   return <CircleAlert className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />;

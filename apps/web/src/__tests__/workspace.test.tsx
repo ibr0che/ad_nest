@@ -26,7 +26,7 @@ import { CampaignsPanel } from '@/pages/customer/CampaignsPage';
 import { usePrefetchAdmin, usePrefetchWorkspace } from '@/hooks/queries';
 import { ProductsPanel } from '@/pages/customer/ProductsPage';
 import { CONNECTION_OPTIONS, ConnectionsPage } from '@/pages/customer/ConnectionsPage';
-import { OrganizationCard } from '@/pages/customer/SettingsPage';
+import { OrganizationCard } from '@/pages/settings/SettingsPages';
 
 const mocks = vi.hoisted(() => ({
   org: {
@@ -85,6 +85,7 @@ const profile = (id: string, email: string, orgRole: Profile['org_role']): Profi
   role: 'customer',
   org_role: orgRole,
   disabled_at: null,
+  avatar_path: null,
   created_at: '2026-01-01T00:00:00.000Z',
 });
 const ME = {

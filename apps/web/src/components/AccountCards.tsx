@@ -1,8 +1,9 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useForm } from 'react-hook-form';
 import { toast } from 'sonner';
 import { useAuth, useCurrentUser } from '@/auth/AuthContext';
+import { Avatar } from '@/components/Avatar';
 import { Detail } from '@/components/Detail';
 import { FormError, FormField } from '@/components/FormField';
 import { NewPasswordForm } from '@/components/NewPasswordForm';
@@ -17,7 +18,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import { useUpdateProfile } from '@/hooks/queries';
+import { useRemoveAvatar, useSetAvatar, useUpdateProfile } from '@/hooks/queries';
+import { AvatarPictureError, shrinkPicture } from '@/lib/avatar';
 import { organizationNameSchema, type OrganizationNameValues } from '@/lib/formSchemas';
 import { errorMessage } from '@/lib/format';
 
@@ -155,6 +157,84 @@ export function SessionCard() {
         <Button variant="outline" onClick={() => void signOut()}>
           Sign out
         </Button>
+      </CardContent>
+    </Card>
+  );
+}
+
+/**
+ * The signed-in person's picture: upload, change or remove. The picture is cropped to the
+ * middle square and shrunk in the browser (lib/avatar.ts) before it is sent.
+ */
+export function ProfilePictureCard() {
+  const { user } = useCurrentUser();
+  const setAvatar = useSetAvatar();
+  const removeAvatar = useRemoveAvatar();
+  const picker = useRef<HTMLInputElement>(null);
+  const [error, setError] = useState<string | null>(null);
+  const busy = setAvatar.isPending || removeAvatar.isPending;
+  const name = user.full_name ?? user.email;
+
+  async function upload(file: File) {
+    setError(null);
+    try {
+      await setAvatar.mutateAsync(await shrinkPicture(file));
+      toast.success('Picture saved');
+    } catch (failure) {
+      setError(failure instanceof AvatarPictureError ? failure.message : errorMessage(failure));
+    }
+  }
+
+  async function remove() {
+    setError(null);
+    try {
+      await removeAvatar.mutateAsync();
+      toast.success('Picture removed');
+    } catch (failure) {
+      setError(errorMessage(failure));
+    }
+  }
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Profile picture</CardTitle>
+      </CardHeader>
+      <CardContent className="flex flex-wrap items-center gap-5">
+        <Avatar name={name} path={user.avatar_path} className="size-20 text-2xl" />
+        <div className="min-w-0 flex-1 space-y-2">
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" disabled={busy} onClick={() => picker.current?.click()}>
+              {setAvatar.isPending
+                ? 'Uploading…'
+                : user.avatar_path
+                  ? 'Change picture'
+                  : 'Upload picture'}
+            </Button>
+            {user.avatar_path ? (
+              <Button type="button" variant="outline" disabled={busy} onClick={() => void remove()}>
+                {removeAvatar.isPending ? 'Removing…' : 'Remove'}
+              </Button>
+            ) : null}
+          </div>
+          <p className="text-xs text-muted-foreground">
+            PNG, JPEG or WebP. The middle of the picture is used, cropped to a square.
+          </p>
+          <FormError message={error} />
+        </div>
+        <input
+          ref={picker}
+          type="file"
+          accept="image/png,image/jpeg,image/webp"
+          aria-label="Profile picture file"
+          className="hidden"
+          onChange={(event) => {
+            const file = event.target.files?.[0];
+            // Cleared so picking the same file again still counts as a change.
+            event.target.value = '';
+            if (file) void upload(file);
+          }}
+        />
       </CardContent>
     </Card>
   );

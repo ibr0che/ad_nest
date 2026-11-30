@@ -141,8 +141,8 @@ describe('POST /org/billing/checkout', () => {
       // The first price listed for the plan.
       'line_items[0][price]': 'price_growth',
       'line_items[0][quantity]': '1',
-      success_url: 'http://localhost:5173/app/settings?billing=success',
-      cancel_url: 'http://localhost:5173/app/settings?billing=canceled',
+      success_url: 'http://localhost:5173/settings/plan?billing=success',
+      cancel_url: 'http://localhost:5173/settings/plan?billing=canceled',
       client_reference_id: ORG_A.id,
       'metadata[organization_id]': ORG_A.id,
       customer_email: CUSTOMER_A.email,
@@ -252,7 +252,7 @@ describe('POST /org/billing/portal', () => {
     expect(res.body).toEqual({ url: 'https://billing.stripe.com/p/session/test_1' });
     expect(Object.fromEntries(calls.at(-1)!.form)).toEqual({
       customer: 'cus_a',
-      return_url: 'http://localhost:5173/app/settings',
+      return_url: 'http://localhost:5173/settings/plan',
     });
     expect(ctx.auditEntries.at(-1)).toMatchObject({ action: 'billing.portal_opened' });
   });

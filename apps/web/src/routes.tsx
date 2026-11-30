@@ -21,6 +21,9 @@ import { ForgotPasswordPage } from '@/pages/public/ForgotPasswordPage';
 import { LoginPage } from '@/pages/public/LoginPage';
 import { ResetPasswordPage } from '@/pages/public/ResetPasswordPage';
 import { SignUpPage } from '@/pages/public/SignUpPage';
+import { OldSettingsRedirect, SettingsLayout } from '@/pages/settings/SettingsLayout';
+// Types only: the pages themselves load on demand.
+import type * as SettingsPages from '@/pages/settings/SettingsPages';
 
 /** Loads a page's code the first time its route is opened. */
 function page<Name extends string>(
@@ -29,6 +32,10 @@ function page<Name extends string>(
 ): () => Promise<{ Component: ComponentType }> {
   return async () => ({ Component: (await load())[name] });
 }
+
+/** One Settings section, from the module that holds them all. */
+const settings = <Name extends keyof typeof SettingsPages>(name: Name) =>
+  page(() => import('@/pages/settings/SettingsPages'), name);
 
 export const routes: RouteObject[] = [
   {
@@ -75,6 +82,23 @@ export const routes: RouteObject[] = [
     children: [
       { path: '/home', element: <RoleHomeRedirect /> },
       {
+        // Settings, for customers and admins: its own page with its own navigation. The
+        // sections load on demand (the plan, billing and Autopilot cards are only needed here).
+        path: '/settings',
+        element: <SettingsLayout />,
+        children: [
+          { index: true, element: <Navigate to="/settings/profile" replace /> },
+          { path: 'profile', lazy: settings('ProfileSettingsPage') },
+          { path: 'appearance', lazy: settings('AppearanceSettingsPage') },
+          { path: 'security', lazy: settings('SecuritySettingsPage') },
+          { path: 'organization', lazy: settings('OrganizationSettingsPage') },
+          { path: 'business', lazy: settings('BusinessSettingsPage') },
+          { path: 'plan', lazy: settings('PlanSettingsPage') },
+          { path: 'autopilot', lazy: settings('AutopilotSettingsPage') },
+          { path: '*', element: <Navigate to="/settings/profile" replace /> },
+        ],
+      },
+      {
         element: <RequireRole role="customer" />,
         children: [
           {
@@ -91,11 +115,8 @@ export const routes: RouteObject[] = [
               { path: 'connections', element: <ConnectionsPage /> },
               { path: 'approvals', element: <ApprovalsPage /> },
               { path: 'activity', element: <ActivityPage /> },
-              // On demand: the plan, billing and Autopilot cards are only needed here.
-              {
-                path: 'settings',
-                lazy: page(() => import('@/pages/customer/SettingsPage'), 'SettingsPage'),
-              },
+              // Settings has its own page now (/settings); old links still arrive.
+              { path: 'settings', element: <OldSettingsRedirect /> },
             ],
           },
         ],
@@ -136,10 +157,7 @@ export const routes: RouteObject[] = [
                 path: 'ai-usage',
                 lazy: page(() => import('@/pages/admin/AiUsagePage'), 'AiUsagePage'),
               },
-              {
-                path: 'settings',
-                lazy: page(() => import('@/pages/admin/AdminSettingsPage'), 'AdminSettingsPage'),
-              },
+              { path: 'settings', element: <OldSettingsRedirect /> },
             ],
           },
         ],

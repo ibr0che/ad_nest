@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { StoreIcon } from 'lucide-react';
 import type { ShopifyStoreLogEntry } from '@adnest/shared';
-import { Metric } from '@/components/glass/Metric';
+import { Metric } from '@/components/Metric';
 import { PageHeader } from '@/components/PageHeader';
 import { PAGE_SIZE, Pagination } from '@/components/Pagination';
 import { DataState } from '@/components/states';
