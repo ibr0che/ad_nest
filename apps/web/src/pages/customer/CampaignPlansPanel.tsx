@@ -12,6 +12,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import {
   useCampaignPlans,
+  useCreateApproval,
   useDiscardCampaignPlan,
   useProposeCampaignPlan,
   useGenerateCampaignPlan,
@@ -178,7 +179,13 @@ function PlanCard({ plan: record, canDiscard }: { plan: CampaignPlan; canDiscard
             {plan.name}
             <Badge variant="outline">Search</Badge>
             {record.status === 'proposed' ? <Badge>Waiting for approval</Badge> : null}
-            {record.status === 'created' ? <Badge>Created in Google Ads, paused</Badge> : null}
+            {record.status === 'created' ? (
+              <Badge>
+                {record.launch?.campaign_status === 'enabled'
+                  ? 'Launched in Google Ads'
+                  : 'Created in Google Ads, paused'}
+              </Badge>
+            ) : null}
             <Badge variant="outline">Confidence: {checks.confidence}</Badge>
             <Badge variant="outline">Risk: {checks.risk_level}</Badge>
           </CardTitle>
@@ -352,12 +359,7 @@ function PlanCard({ plan: record, canDiscard }: { plan: CampaignPlan; canDiscard
                 page. Nothing has been created in Google Ads yet.
               </p>
             ) : null}
-            {record.status === 'created' ? (
-              <p className="text-sm">
-                Created in Google Ads, paused: it spends nothing until it is launched. It appears
-                under Campaigns after the next sync.
-              </p>
-            ) : null}
+            {record.status === 'created' ? <LaunchSection plan={record} /> : null}
             {canDiscard && record.status === 'draft' ? (
               <div className="flex flex-wrap gap-2">
                 <Button size="sm" onClick={() => setEditing(true)}>
@@ -402,5 +404,78 @@ function PlanCard({ plan: record, canDiscard }: { plan: CampaignPlan; canDiscard
         )}
       </Card>
     </li>
+  );
+}
+
+/**
+ * A created campaign: whether it can be launched (switched on in Google Ads), and the button
+ * that asks for it. Launching is a request like any other change, approved by an owner; the
+ * API refuses it until conversion tracking records results.
+ */
+function LaunchSection({ plan }: { plan: CampaignPlan }) {
+  const createApproval = useCreateApproval();
+  const launch = plan.launch;
+  if (!launch || launch.campaign_id === null) {
+    return (
+      <p className="text-sm">
+        Created in Google Ads, paused: it spends nothing until it is launched. It appears under
+        Campaigns after the next sync, and can be launched from here then.
+      </p>
+    );
+  }
+  if (launch.campaign_status === 'enabled') {
+    return (
+      <p className="text-sm">
+        Launched: the campaign is running in Google Ads. Pause it or change its budget from{' '}
+        <Link to="/app/campaigns" className="underline">
+          Campaigns
+        </Link>
+        .
+      </p>
+    );
+  }
+  if (launch.waiting_approval_id) {
+    return (
+      <p className="text-sm">
+        Launching is waiting for an owner's approval on the{' '}
+        <Link to="/app/approvals" className="underline">
+          Approvals
+        </Link>{' '}
+        page. It keeps spending nothing until then.
+      </p>
+    );
+  }
+  const campaignId = launch.campaign_id;
+  return (
+    <div className="space-y-2 text-sm">
+      <p>Created in Google Ads, paused: it spends nothing until it is launched.</p>
+      {launch.blocked_because ? (
+        <p>
+          <strong>Not ready to launch:</strong> {launch.blocked_because}.
+        </p>
+      ) : (
+        <Button
+          size="sm"
+          disabled={createApproval.isPending}
+          onClick={() =>
+            createApproval.mutate(
+              {
+                kind: 'campaign.set_status',
+                campaign_id: campaignId,
+                status: 'enabled',
+                note: 'Launch the campaign AdNest created from this plan.',
+              },
+              {
+                onSuccess: () =>
+                  toast.success('Sent for approval: approve it on the Approvals page'),
+                onError: (error) => toast.error(errorMessage(error)),
+              },
+            )
+          }
+        >
+          {createApproval.isPending ? 'Sending…' : 'Launch campaign'}
+        </Button>
+      )}
+    </div>
   );
 }

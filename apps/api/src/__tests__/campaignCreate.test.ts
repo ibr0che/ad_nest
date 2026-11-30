@@ -7,7 +7,7 @@ import { createGoogleAdsClient } from '../lib/googleAds';
 import { createSecretBox } from '../lib/secretBox';
 import { campaignCreateProblem } from '../policy/changePolicy';
 import { campaignCreateOperations, createdCampaignName } from '../services/googleAdsCampaignCreate';
-import { CUSTOMER_A, MEMBER_A, createTestContext } from './helpers';
+import { CUSTOMER_A, MEMBER_A, ORG_A, createTestContext } from './helpers';
 
 const CLIENT = '1000000001';
 const box = createSecretBox(randomBytes(32).toString('base64'));
@@ -412,6 +412,90 @@ describe('creating a campaign from a plan', () => {
     expect(res.body.error.message).toMatch(/already exists/);
     expect(google.mutates).toEqual([]);
     expect(ctx.campaignPlans[0]!.status).toBe('proposed');
+  });
+
+  it('launches a created campaign only once conversion tracking records, judged again on approval', async () => {
+    await putEdit(edit());
+    await post(CUSTOMER_A.id, `/org/campaign-plans/${planId}/propose`);
+    const [create] = [...ctx.approvals.values()].filter((a) => a.kind === 'campaign.create');
+    await post(CUSTOMER_A.id, `/org/approvals/${create!.id}/decision`, { decision: 'approve' });
+    // The next sync copies the campaign, paused.
+    await ctx.repos.campaigns.upsertMany(ORG_A.id, [
+      {
+        source: 'google_ads',
+        external_id: '777',
+        name: 'Snowboards - US',
+        status: 'paused',
+        currency: 'USD',
+        daily_budget_micros: 15_000_000,
+        spend_month_micros: 0,
+        clicks_month: 0,
+        conversions_month: 0,
+      },
+    ]);
+    const id = [...ctx.campaigns.values()].find((c) => c.external_id === '777')!.id;
+    const list = async () =>
+      (
+        await request(ctx.app)
+          .get('/api/v1/org/campaign-plans')
+          .set(await as(CUSTOMER_A.id))
+      ).body.data as Array<{ launch?: Record<string, unknown> }>;
+    expect((await list())[0]!.launch).toEqual({
+      campaign_id: id,
+      campaign_status: 'paused',
+      blocked_because: expect.stringMatching(/has not read the account’s conversion tracking/),
+      waiting_approval_id: null,
+    });
+
+    const day = (daysAgo: number) =>
+      new Date(Date.now() - daysAgo * 86_400_000).toISOString().slice(0, 10);
+    const tracking = (last: string | null) =>
+      ctx.repos.accountSignals.replaceConversionActions(
+        ORG_A.id,
+        'connection',
+        [
+          {
+            external_id: '1',
+            name: 'Purchase',
+            status: 'ENABLED',
+            type: 'WEBPAGE',
+            category: 'PURCHASE',
+            primary_for_goal: true,
+            include_in_conversions: true,
+            last_conversion_date: last,
+            last_tag_seen_date: null,
+          },
+        ],
+        new Date().toISOString(),
+      );
+    const launch = () =>
+      post(MEMBER_A.id, '/org/approvals', {
+        kind: 'campaign.set_status',
+        campaign_id: id,
+        status: 'enabled',
+      });
+
+    await tracking(null);
+    const refused = await launch();
+    expect(refused.status).toBe(409);
+    expect(refused.body.error.message).toMatch(/never recorded a conversion/);
+
+    await tracking(day(2));
+    expect((await list())[0]!.launch!.blocked_because).toBeNull();
+    const waiting = await launch();
+    expect(waiting.status).toBe(201);
+    expect((await list())[0]!.launch!.waiting_approval_id).toBe(waiting.body.id);
+
+    // Tracking goes quiet before the decision: refused, nothing sent, still waiting.
+    await tracking(day(60));
+    const sent = google.mutates.length;
+    const decided = await post(CUSTOMER_A.id, `/org/approvals/${waiting.body.id}/decision`, {
+      decision: 'approve',
+    });
+    expect(decided.status).toBe(409);
+    expect(decided.body.error.message).toMatch(/no conversion was recorded in the last 30 days/);
+    expect(google.mutates).toHaveLength(sent);
+    expect(ctx.approvals.get(waiting.body.id)!.status).toBe('pending');
   });
 
   it('turns the plan back into a draft when the request is rejected', async () => {

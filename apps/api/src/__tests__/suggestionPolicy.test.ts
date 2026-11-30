@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { ApprovalRequest, Campaign } from '@adnest/shared';
 import { SUGGESTION_LIMITS, reviewProposals } from '../ai/suggestionPolicy';
 import type { ModelProposal } from '../ai/suggestionPrompt';
+import { createdByAdNest, launchProblem } from '../policy/changePolicy';
 
 const ORG = '11111111-1111-4111-8111-111111111111';
 const SYNCED = '2026-06-01T00:00:00.000Z';
@@ -185,5 +186,55 @@ describe('reviewProposals', () => {
         }
       }
     }
+  });
+});
+
+describe('switching on a campaign AdNest created', () => {
+  const plans = [{ status: 'created', google_resource_name: 'customers/1/campaigns/c-1' }];
+  const resume = { kind: 'campaign.set_status', status: 'enabled' } as const;
+
+  it('needs conversion tracking that records; the owner’s own campaigns are not affected', () => {
+    expect(createdByAdNest(campaign(1), plans)).toBe(true);
+    expect(createdByAdNest(campaign(2), plans)).toBe(false);
+    expect(createdByAdNest(campaign(1), [{ ...plans[0]!, status: 'proposed' }])).toBe(false);
+    expect(launchProblem(resume, { createdByAdNest: true, tracking: 'recording' })).toBeNull();
+    expect(launchProblem(resume, { createdByAdNest: false, tracking: null })).toBeNull();
+    expect(
+      launchProblem(
+        { kind: 'campaign.set_status', status: 'paused' },
+        {
+          createdByAdNest: true,
+          tracking: null,
+        },
+      ),
+    ).toBeNull();
+    expect(launchProblem(resume, { createdByAdNest: true, tracking: 'not_set_up' })).toMatch(
+      /no conversion action counts/,
+    );
+    expect(launchProblem(resume, { createdByAdNest: true, tracking: null })).toMatch(
+      /sync Google Ads first/,
+    );
+  });
+
+  it('skips the AI’s resume of a blocked campaign, with the reason', () => {
+    const paused = campaign(1, { status: 'paused' });
+    const { accepted, skipped } = reviewProposals(
+      [
+        {
+          campaign_id: paused.id,
+          action: 'resume',
+          daily_budget: null,
+          reason: 'Turn it back on.',
+        },
+      ],
+      {
+        campaigns: [paused],
+        pending: [],
+        now: NOW,
+        launchBlocked: new Map([[paused.id, 'tracking records nothing']]),
+      },
+    );
+    expect(accepted).toEqual([]);
+    expect(skipped).toEqual([{ campaign_name: 'Campaign 1', why: 'tracking records nothing' }]);
   });
 });

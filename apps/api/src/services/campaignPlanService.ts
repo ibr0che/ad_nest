@@ -19,6 +19,7 @@ import {
   selectKnowledge,
   type KnowledgeSignal,
 } from '../knowledge';
+import { cleanAd } from '../ai/adCopyRules';
 import { AiError, type AiClient } from '../lib/ai';
 import { badRequest, conflict, notFound } from '../lib/errors';
 import { checkApproval } from '../policy/changePolicy';
@@ -30,6 +31,7 @@ import { checkModelPlan, decideBidding, decideBudget, planChecks } from '../plan
 import type { Repositories, StoredCampaignPlan } from '../repositories/types';
 import type { AuthUser } from '../types/auth';
 import { emptyProfile, missingAnswers, storeFigures } from './businessProfileService';
+import { launchBlockers } from './launchReadiness';
 
 /** The `purpose` of these runs in `ai_runs`. */
 export const CAMPAIGN_PLAN_PURPOSE = 'campaign_plan';
@@ -147,7 +149,51 @@ export function createCampaignPlanService(
     /** The caller's organization's plans that are not discarded, newest first. Any member. */
     async list(user: AuthUser): Promise<CampaignPlan[]> {
       const organizationId = requireOrganizationId(user);
-      return (await repos.campaignPlans.listByOrganization(organizationId, MAX_LISTED)).map(toPlan);
+      const stored = await repos.campaignPlans.listByOrganization(organizationId, MAX_LISTED);
+      const plans = stored.map(toPlan);
+      if (!plans.some((plan) => plan.status === 'created')) return plans;
+      // Whether each created campaign can be launched. The list still loads if this fails.
+      try {
+        const [campaignsPage, pending] = await Promise.all([
+          repos.campaigns.listByOrganization(organizationId, { limit: 100, offset: 0 }),
+          repos.approvals.listByOrganization(organizationId, {
+            state: 'pending',
+            limit: 100,
+            offset: 0,
+          }),
+        ]);
+        const google = campaignsPage.data.filter(
+          (c) => c.source === 'google_ads' && c.status !== 'removed',
+        );
+        const blocked = await launchBlockers(repos, organizationId, google, now(), stored);
+        return plans.map((plan) => {
+          if (plan.status !== 'created') return plan;
+          const campaign =
+            google.find((c) =>
+              plan.google_resource_name?.endsWith(`/campaigns/${c.external_id}`),
+            ) ?? null;
+          const waiting = campaign
+            ? pending.data.find(
+                (r) =>
+                  r.campaign_id === campaign.id &&
+                  r.kind === 'campaign.set_status' &&
+                  r.proposed.status === 'enabled',
+              )
+            : undefined;
+          return {
+            ...plan,
+            launch: {
+              campaign_id: campaign?.id ?? null,
+              campaign_status: campaign?.status ?? null,
+              blocked_because: campaign ? (blocked.get(campaign.id) ?? null) : null,
+              waiting_approval_id: waiting?.id ?? null,
+            },
+          };
+        });
+      } catch (error) {
+        logger.warn({ err: error }, 'Could not work out whether created campaigns can launch');
+        return plans;
+      }
     },
 
     /**
@@ -204,7 +250,7 @@ export function createCampaignPlanService(
           name: g.name,
           keywords: g.keywords,
           negative_keywords: g.negative_keywords,
-          ad: g.ad!,
+          ad: cleanAd(g.ad!),
         })),
         negative_keywords: plan.negative_keywords,
         eu_political_advertising: 'does_not_contain',
@@ -277,6 +323,10 @@ export function createCampaignPlanService(
       const found = await repos.campaignPlans.findById(id);
       if (!found || found.organization_id !== organizationId) throw notFound('Plan not found');
       if (found.status !== 'draft') throw conflict('Only a draft plan can be changed');
+      input = {
+        ...input,
+        ad_groups: input.ad_groups.map((g) => ({ ...g, ad: g.ad ? cleanAd(g.ad) : null })),
+      };
 
       const facts = await accountFacts(organizationId);
       const { profile } = facts;

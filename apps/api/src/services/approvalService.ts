@@ -16,6 +16,7 @@ import type { CampaignPatch, ChangeActionResult, Page, Repositories } from '../r
 import { APPROVAL_CAPABILITIES } from '../entitlements/plans';
 import type { EntitlementService } from '../entitlements/service';
 import type { AuthUser } from '../types/auth';
+import { launchBlockers } from './launchReadiness';
 
 /**
  * What applying an approved change found. A pusher only returns once the change has been
@@ -60,7 +61,13 @@ export type KeywordChangePusher = (
 export function createApprovalService(
   repos: Pick<
     Repositories,
-    'approvals' | 'campaigns' | 'auditLog' | 'changeActions' | 'adDrafts' | 'campaignPlans'
+    | 'approvals'
+    | 'campaigns'
+    | 'auditLog'
+    | 'changeActions'
+    | 'adDrafts'
+    | 'campaignPlans'
+    | 'accountSignals'
   >,
   /** One per campaign source. Sample campaigns have none: they exist only in AdNest. */
   pushers: Partial<Record<string, CampaignChangePusher>> = {},
@@ -226,6 +233,12 @@ export function createApprovalService(
       });
       const problem = checkProposal(campaign, change, { pending: pending.data, source: 'person' });
       if (problem) throw conflict(`This change cannot be proposed: ${problem}.`);
+      if (change.kind === 'campaign.set_status' && change.status === 'enabled') {
+        const launch = (await launchBlockers(repos, organizationId, [campaign], now())).get(
+          campaign.id,
+        );
+        if (launch) throw conflict(`This campaign cannot be switched on yet: ${launch}.`);
+      }
       const proposed: ApprovalRequest['proposed'] =
         change.kind === 'campaign.set_daily_budget'
           ? { daily_budget_micros: change.daily_budget_micros }
@@ -380,6 +393,17 @@ export function createApprovalService(
         !isCreate && request.campaign_id
           ? await repos.campaigns.findById(request.campaign_id)
           : null;
+      // A campaign AdNest created is switched on only once tracking records, judged now.
+      if (
+        campaign &&
+        request.kind === 'campaign.set_status' &&
+        request.proposed.status === 'enabled'
+      ) {
+        const launch = (await launchBlockers(repos, organizationId, [campaign], now())).get(
+          campaign.id,
+        );
+        if (launch) throw conflict(`This campaign cannot be switched on yet: ${launch}.`);
+      }
       // A campaign that lives in an ad platform is changed there first, checked against
       // the values the proposal was made from and read back afterwards. If anything
       // fails, this throws and the request stays pending.

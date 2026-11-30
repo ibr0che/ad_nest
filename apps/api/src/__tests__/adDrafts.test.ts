@@ -1,6 +1,13 @@
 import request from 'supertest';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { adTextLength, allowedFrom, checkAd, lineProblem } from '../ai/adCopyRules';
+import {
+  adTextLength,
+  allowedFrom,
+  checkAd,
+  cleanAd,
+  cleanAdText,
+  lineProblem,
+} from '../ai/adCopyRules';
 import { pickConcepts } from '../ai/adConcepts';
 import { adProblem } from '../policy/changePolicy';
 import { AiError, type AiClient } from '../lib/ai';
@@ -71,6 +78,19 @@ describe('ad copy rules (pure)', () => {
         none,
       ),
     ).toEqual({ refused: 'the ad has more than one "!"' });
+  });
+
+  it('replaces look-alike characters with plain ones before checking', () => {
+    expect(cleanAdText('Hand\u2011made\u00a0mugs\u200b ')).toBe('Hand-made mugs');
+    expect(cleanAdText('\u201cWarm\u201d \u2014 it\u2019s ours')).toBe('"Warm" - it\'s ours');
+    expect(cleanAdText('Two\u00a0 spaces')).toBe('Two spaces');
+    const checked = checkAd(
+      { ...good, headlines: ['Hand\u2011Made Blue Mug', ...good.headlines], path1: 'mug\u2011s' },
+      none,
+    );
+    expect(checked).toMatchObject({ headlines: ['Hand-Made Blue Mug', ...good.headlines] });
+    expect(checked).toMatchObject({ path1: 'mug-s' });
+    expect(cleanAd({ ...good, path1: '\u200b' })).toMatchObject({ path1: null });
   });
 
   it('keeps a display path 2 only with a valid path 1', () => {

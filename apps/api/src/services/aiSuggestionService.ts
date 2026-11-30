@@ -20,6 +20,7 @@ import {
   type NumberedRequest,
 } from '../ai/outcome';
 import { reviewProposals } from '../ai/suggestionPolicy';
+import { launchBlockers } from './launchReadiness';
 import {
   REQUEST_SYSTEM_PROMPT,
   SUGGESTION_SYSTEM_PROMPT,
@@ -189,6 +190,7 @@ export function createAiSuggestionService(
     | 'metricsDaily'
     | 'businessProfiles'
     | 'accountSignals'
+    | 'campaignPlans'
   >,
   {
     ai,
@@ -440,8 +442,18 @@ export function createAiSuggestionService(
     const rejectedIds = new Set(rejected.map((item) => item.request.id));
     const stillPending = pendingPage.data.filter((item) => !rejectedIds.has(item.id));
 
+    // Campaigns AdNest created that may not be switched on yet. If this cannot be read, the
+    // approval refuses such a resume anyway.
+    let launchBlocked = new Map<string, string>();
+    try {
+      launchBlocked = await launchBlockers(repos, organizationId, campaigns, today.getTime());
+    } catch (error) {
+      logger.warn({ err: error }, 'Could not check which campaigns may be switched on');
+    }
+
     // A typed request passes exactly the same checks as a review: asking does not widen them.
     const { accepted, skipped } = reviewProposals(answer.proposals, {
+      launchBlocked,
       campaigns,
       pending: stillPending,
       keywords,

@@ -1117,7 +1117,7 @@ export function createSupabaseRepositories(db: SupabaseClient): Repositories {
     },
     campaignPlans: (() => {
       const COLUMNS =
-        'id, organization_id, status, brief, product_id, plan, checks, model, created_by, created_at, edited_at, edited_by';
+        'id, organization_id, status, brief, product_id, plan, checks, model, created_by, created_at, edited_at, edited_by, approval_request_id, google_resource_name';
       const repo: CampaignPlanRepository = {
         async create(plan) {
           const { data, error } = await db
@@ -1142,7 +1142,8 @@ export function createSupabaseRepositories(db: SupabaseClient): Repositories {
             .from('campaign_plans')
             .select(COLUMNS)
             .eq('organization_id', organizationId)
-            .eq('status', 'draft')
+            // Drafts, proposed and created plans: created ones carry their launch state.
+            .neq('status', 'discarded')
             .order('created_at', { ascending: false })
             .limit(limit);
           if (error) fail('campaign_plans.list', error);

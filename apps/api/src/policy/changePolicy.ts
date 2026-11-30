@@ -16,6 +16,7 @@
 import { MAX_CHANGE_PCT, RSA_LIMITS, type ApprovalRequest, type Campaign } from '@adnest/shared';
 import { adTextLength } from '../ai/adCopyRules';
 import { keywordTextProblem, negativeBlocks, normalizeKeywordText } from '../ai/keywords';
+import type { TrackingStatus } from '../metrics/accountSignals';
 
 /**
  * Hard ceilings for a campaign AdNest creates. The daily budget limit is a backstop in the
@@ -285,6 +286,42 @@ export function campaignCreateProblem(
     return 'it has no EU political advertising declaration';
   }
   return null;
+}
+
+/** Whether AdNest created this campaign in Google Ads from one of its campaign plans. */
+export function createdByAdNest(
+  campaign: Pick<Campaign, 'source' | 'external_id'>,
+  plans: ReadonlyArray<{ status: string; google_resource_name: string | null }>,
+): boolean {
+  if (campaign.source !== 'google_ads') return false;
+  const suffix = `/campaigns/${campaign.external_id}`;
+  return plans.some(
+    (plan) => plan.status === 'created' && !!plan.google_resource_name?.endsWith(suffix),
+  );
+}
+
+const TRACKING_NOT_READY: Record<Exclude<TrackingStatus, 'recording'> | 'unknown', string> = {
+  unknown: 'AdNest has not read the account’s conversion tracking yet; sync Google Ads first',
+  not_set_up: 'no conversion action counts towards Conversions in this account',
+  no_conversions_recorded: 'the account’s conversion actions have never recorded a conversion',
+  no_recent_conversions: 'no conversion was recorded in the last 30 days',
+};
+
+/**
+ * Why a campaign AdNest created may not be switched on (launched, or resumed later), or null
+ * when it may. AdNest only lets its own campaigns spend once conversion tracking records
+ * results, so what they spend can be judged. Other campaigns are the owner's own: null.
+ */
+export function launchProblem(
+  change: CampaignChange,
+  {
+    createdByAdNest: ours,
+    tracking,
+  }: { createdByAdNest: boolean; tracking: TrackingStatus | null },
+): string | null {
+  if (change.kind !== 'campaign.set_status' || change.status !== 'enabled' || !ours) return null;
+  if (tracking === 'recording') return null;
+  return `AdNest created this campaign and switches it on only once conversion tracking records results (${TRACKING_NOT_READY[tracking ?? 'unknown']})`;
 }
 
 /**

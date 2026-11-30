@@ -63,6 +63,11 @@ export type PolicyContext = {
    * stored daily figures. A campaign missing from it had none.
    */
   recentClicks?: ReadonlyMap<string, number>;
+  /**
+   * Campaigns AdNest created that may not be switched on yet, with why (AdNest id → reason;
+   * services/launchReadiness.ts). Resuming one is skipped with that reason.
+   */
+  launchBlocked?: ReadonlyMap<string, string>;
 };
 
 const isCampaignKind = (kind: ApprovalRequest['kind']) => kind.startsWith('campaign.');
@@ -400,6 +405,11 @@ export function reviewProposals(
         skip(
           'AdNest shows the campaign as running, not paused, so there is nothing to resume. If it was paused in Google Ads itself, sync Google Ads first',
         );
+        continue;
+      }
+      const launch = context.launchBlocked?.get(campaign.id);
+      if (launch) {
+        skip(launch);
         continue;
       }
       change = { kind: 'campaign.set_status', status: 'enabled' };

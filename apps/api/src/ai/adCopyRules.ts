@@ -37,6 +37,49 @@ export function adTextLength(text: string): number {
   return length;
 }
 
+/**
+ * Typographic look-alikes models (and word processors) write, with the plain character Google
+ * shows the same way: non-breaking and other special spaces, invisible characters, special
+ * hyphens and dashes (a model wrote U+2011 non-breaking hyphens, seen 2026-11-28), curly quotes.
+ */
+const LOOK_ALIKES: Array<[RegExp, string]> = [
+  [/[\u00a0\u2000-\u200a\u202f\u205f\u3000]/g, ' '],
+  [/[\u00ad\u200b-\u200d\u2060\ufeff]/g, ''],
+  [/[\u2010-\u2015\u2212]/g, '-'],
+  [/[\u2018\u2019\u201a\u2032]/g, "'"],
+  [/[\u201c\u201d\u201e\u2033]/g, '"'],
+];
+
+/**
+ * Ad text with look-alike characters replaced by plain ones and spaces tidied. Applied before
+ * a line is checked or stored and again when the copy sent to Google is built, so what Google
+ * receives (and what the read-back compares) is plain text. Changes nothing a person would see.
+ */
+export function cleanAdText(text: string): string {
+  let clean = text;
+  for (const [pattern, plain] of LOOK_ALIKES) clean = clean.replace(pattern, plain);
+  return clean.replace(/ {2,}/g, ' ').trim();
+}
+
+/** The same for every line and display path of an ad. */
+export function cleanAd<
+  T extends {
+    headlines: string[];
+    descriptions: string[];
+    path1: string | null;
+    path2: string | null;
+  },
+>(ad: T): T {
+  const path = (value: string | null) => (value === null ? null : cleanAdText(value) || null);
+  return {
+    ...ad,
+    headlines: ad.headlines.map(cleanAdText),
+    descriptions: ad.descriptions.map(cleanAdText),
+    path1: path(ad.path1),
+    path2: path(ad.path2),
+  };
+}
+
 const EMOJI = /\p{Extended_Pictographic}/u;
 const REPEATED_PUNCTUATION = /([!?.,:;@#$%&*+=~^_-])\1/;
 /** Seven or more digits, allowing spaces, dots, dashes and brackets between them. */
@@ -225,6 +268,7 @@ export function checkAd(
   ad: { headlines: string[]; descriptions: string[]; path1: string | null; path2: string | null },
   allowed: AllowedText,
 ): CheckedAd | { refused: string } {
+  ad = cleanAd(ad);
   const dropped: string[] = [];
   const keep = (lines: string[], kind: 'headline' | 'description', max: number) => {
     const kept: string[] = [];

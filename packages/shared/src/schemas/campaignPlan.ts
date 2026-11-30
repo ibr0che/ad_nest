@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { businessGoalSchema } from './businessProfile';
+import { campaignStatusSchema } from './campaign';
 import { timestampSchema, uuidSchema } from './common';
 
 /*
@@ -112,6 +113,22 @@ export const campaignPlanSchema = z.object({
   approval_request_id: uuidSchema.nullable(),
   /** The campaign in Google Ads once created: customers/{c}/campaigns/{id}. */
   google_resource_name: z.string().nullable(),
+  /**
+   * For a created plan, in the list only: whether its campaign can be switched on (launched),
+   * worked out by the API, which checks it again when it is proposed and approved.
+   */
+  launch: z
+    .object({
+      /** The campaign as AdNest has it; null until a sync has copied it. */
+      campaign_id: uuidSchema.nullable(),
+      campaign_status: campaignStatusSchema.nullable(),
+      /** Why it may not be switched on yet; null when it may. */
+      blocked_because: z.string().nullable(),
+      /** A request to switch it on that is waiting for a decision. */
+      waiting_approval_id: uuidSchema.nullable(),
+    })
+    .nullable()
+    .optional(),
 });
 export type CampaignPlan = z.infer<typeof campaignPlanSchema>;
 export const campaignPlanListSchema = z.array(campaignPlanSchema);

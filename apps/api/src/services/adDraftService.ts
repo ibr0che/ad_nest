@@ -6,7 +6,7 @@ import type {
   GenerateAdDraftsInput,
   GenerateAdDraftsResponse,
 } from '@adnest/shared';
-import { allowedFrom, checkAd } from '../ai/adCopyRules';
+import { allowedFrom, checkAd, cleanAd } from '../ai/adCopyRules';
 import { conceptName, pickConcepts } from '../ai/adConcepts';
 import {
   AD_DRAFT_SYSTEM_PROMPT,
@@ -109,7 +109,7 @@ export function createAdDraftService(
         throw conflict('The campaign no longer exists in Google Ads, so this ad cannot go live');
       }
       const proposed: ApprovalRequest['proposed'] = {
-        ad: {
+        ad: cleanAd({
           ad_draft_id: draft.id,
           ad_group_id: draft.ad_group_id,
           ad_group_name: draft.ad_group_name,
@@ -118,7 +118,7 @@ export function createAdDraftService(
           path1: draft.path1,
           path2: draft.path2,
           final_url: draft.final_url,
-        },
+        }),
       };
       const problem = checkApproval({ kind: 'ad.create_rsa', proposed } as ApprovalRequest);
       if (problem) throw conflict(`This ad cannot be proposed: ${problem}.`);
