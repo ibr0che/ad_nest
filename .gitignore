@@ -12,6 +12,8 @@ coverage/
 # Supabase CLI local state
 supabase/.temp/
 supabase/.branches/
+# Local-only JWT signing key (supabase gen signing-key); never committed.
+supabase/signing_keys.json
 
 .DS_Store
 .vscode/

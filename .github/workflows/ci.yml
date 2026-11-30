@@ -50,6 +50,10 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # config.toml names a local signing key that is never committed: make a throwaway one.
+      - run: >-
+          pnpm exec supabase gen signing-key --algorithm ES256 |
+          node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>require('fs').writeFileSync('supabase/signing_keys.json',JSON.stringify([JSON.parse(s)])))"
       # Starts a throwaway local Postgres in Docker and applies every migration to it.
       - run: pnpm exec supabase db start
       - run: pnpm test:db

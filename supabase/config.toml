@@ -171,7 +171,11 @@ jwt_expiry = 3600
 # JWT issuer URL. If not set, defaults to auth.external_url.
 # jwt_issuer = ""
 # Path to JWT signing key. DO NOT commit your signing keys file to git.
-# signing_keys_path = "./signing_keys.json"
+# An ES256 key, as Supabase's hosted projects use: the API only accepts asymmetric tokens
+# (lib/tokenVerifier.ts), so local sign-ins need it. Make one with
+#   pnpm exec supabase gen signing-key --algorithm ES256
+# saved as a JSON list in supabase/signing_keys.json (gitignored; CI makes its own).
+signing_keys_path = "./signing_keys.json"
 # If disabled, the refresh token will never expire.
 enable_refresh_token_rotation = true
 # Allows refresh tokens to be reused after expiry, up to the specified interval in seconds.
