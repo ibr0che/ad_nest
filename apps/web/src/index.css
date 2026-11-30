@@ -105,6 +105,22 @@
   --theme-neutral-c: 2.2;
 }
 
+/* Sunset glass: the app as a window onto a sunset. Soft warm greys by day, cool dusk greys
+   at night, and a muted amber main colour; the surfaces themselves are clear panes, set
+   further down ("SUNSET GLASS"). */
+[data-theme='glass'] {
+  --theme-neutral-h: 50;
+  --theme-neutral-c: 1.2;
+  --theme-primary-h: 55;
+  --theme-primary-c: 0.85;
+  --theme-accent-h: 50;
+}
+.dark[data-theme='glass'],
+.dark [data-theme='glass'] {
+  --theme-neutral-h: 290;
+  --theme-neutral-c: 1.2;
+}
+
 /* The colours themselves, light mode. Also set on any element that names a theme, so a
    small preview of another theme can be shown inside the page (the theme picker). */
 :root,
@@ -195,6 +211,138 @@
 
 .dark {
   color-scheme: dark;
+}
+
+/* ---------------------------------------------------------------------------------------
+   SUNSET GLASS
+
+   The one theme that is not solid (the owner asked for it, 2026-11-29). The page is a window
+   onto a sunset over the sea, and every surface is a clear, lightly frosted pane over it.
+   The scene is a picture in public/: golden hour by day (glass-sunset-day.svg), the last
+   light at dusk in dark mode (glass-sunset-dusk.svg). Edges catch the light softly.
+
+   The pane colours replace the solid ones worked out from the dials above. They are also set
+   on any element that names the theme, so the picker's preview dots use them, but the scene,
+   the frosting and the glow belong to the page only (`:root[data-theme='glass']`).
+   --------------------------------------------------------------------------------------- */
+
+[data-theme='glass'] {
+  --background: oklch(1 0 0 / 6%);
+  --card: oklch(1 0.005 70 / 30%);
+  --popover: oklch(0.99 0.006 70 / 74%);
+  --sidebar: var(--card);
+  --secondary: oklch(1 0 0 / 30%);
+  --muted: oklch(1 0 0 / 24%);
+  --border: oklch(1 0 0 / 50%);
+  --input: oklch(0.4 0.02 50 / 30%);
+  /* Clear panes over a bright sky: quieter text is a little darker than in the solid themes. */
+  --muted-foreground: oklch(0.42 0.012 50);
+
+  --glass-glow-color: oklch(0.97 0.04 75 / 55%);
+  --glass-edge: oklch(1 0 0 / 45%);
+  --glass-sheen: oklch(1 0 0 / 22%);
+  /* The colour underneath shows while the picture loads. */
+  --glass-sky:
+    url('/glass-sunset-day.svg') center / cover no-repeat, linear-gradient(#a9adc4, #e6c8ae);
+}
+
+.dark[data-theme='glass'],
+.dark [data-theme='glass'] {
+  --background: oklch(0.1 0.01 280 / 10%);
+  --card: oklch(0.16 0.015 285 / 38%);
+  --popover: oklch(0.17 0.015 285 / 80%);
+  --sidebar: var(--card);
+  --secondary: oklch(1 0 0 / 8%);
+  --muted: oklch(1 0 0 / 6%);
+  --border: oklch(1 0 0 / 16%);
+  --input: oklch(1 0 0 / 20%);
+
+  --glass-glow-color: oklch(0.85 0.08 60 / 32%);
+  --glass-edge: oklch(0.85 0.06 60 / 22%);
+  --glass-sheen: oklch(1 0 0 / 7%);
+  --glass-sky:
+    url('/glass-sunset-dusk.svg') center / cover no-repeat, linear-gradient(#22243c, #9a6458);
+}
+
+/* The scene behind the window. */
+:root[data-theme='glass'] body {
+  background: transparent;
+}
+:root[data-theme='glass'] body::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: var(--glass-sky);
+}
+
+/* Frosted panes: cards, the navigation rail, menus, dialogs. A faint sheen across the top
+   left corner, as light catches glass. */
+:root[data-theme='glass']
+  :is(
+    [data-slot='card'],
+    .bg-card,
+    .bg-popover,
+    [data-slot='dropdown-menu-content'],
+    [data-slot='dropdown-menu-sub-content'],
+    [data-slot='select-content'],
+    [data-slot='popover-content'],
+    [data-slot='dialog-content'],
+    [data-slot='sheet-content']
+  ) {
+  backdrop-filter: blur(24px) saturate(1.1);
+  background-image: linear-gradient(135deg, var(--glass-sheen), transparent 40%);
+}
+
+/* A soft glow on every edge that has a border all round. Focus and other rings still show:
+   they are kept in front of the glow. */
+:root[data-theme='glass']
+  :is(
+    [data-slot='card'],
+    .border,
+    [data-slot='input'],
+    [data-slot='textarea'],
+    [data-slot='select-trigger'],
+    [data-slot='dropdown-menu-content'],
+    [data-slot='dropdown-menu-sub-content'],
+    [data-slot='select-content'],
+    [data-slot='popover-content'],
+    [data-slot='dialog-content'],
+    [data-slot='tabs-list']
+  ) {
+  box-shadow:
+    var(--tw-inset-shadow, 0 0 #0000),
+    var(--tw-inset-ring-shadow, 0 0 #0000),
+    var(--tw-ring-offset-shadow, 0 0 #0000),
+    var(--tw-ring-shadow, 0 0 #0000),
+    inset 0 1px 0 0 var(--glass-sheen),
+    0 0 1px 0 var(--glass-glow-color),
+    0 0 12px -3px var(--glass-glow-color);
+}
+
+/* Lines on one side only (table rows, headers, dividers) catch the light in the line. */
+:root[data-theme='glass'] :is(.border-t, .border-b, .border-l, .border-r, .border-x, .border-y) {
+  border-color: var(--glass-edge);
+}
+
+/* People who ask their device for less transparency get nearly solid panes. */
+@media (prefers-reduced-transparency: reduce) {
+  :root[data-theme='glass'] {
+    --card: oklch(0.99 0.006 70 / 94%);
+    --popover: oklch(0.99 0.006 70 / 97%);
+    --background: oklch(0.97 0.01 60 / 80%);
+  }
+  :root.dark[data-theme='glass'] {
+    --card: oklch(0.2 0.015 285 / 94%);
+    --popover: oklch(0.2 0.015 285 / 97%);
+    --background: oklch(0.15 0.012 285 / 85%);
+  }
+}
+
+/* The picker's preview: its first dot shows the sunset rather than a clear pane. */
+[data-slot='theme-swatch'][data-theme='glass'] > :first-child {
+  background: linear-gradient(to bottom, #94a7c0, #ddbfb0 55%, #f3d9b3);
 }
 
 @layer base {

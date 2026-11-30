@@ -1,0 +1,81 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1000" preserveAspectRatio="xMidYMid slice">
+  <!-- Sunset glass theme, light mode: golden hour over the sea. Painted in code, no photo. -->
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#94a7c0"/>
+      <stop offset="0.35" stop-color="#b6b2c4"/>
+      <stop offset="0.62" stop-color="#ddbfb0"/>
+      <stop offset="0.86" stop-color="#eccca4"/>
+      <stop offset="1" stop-color="#f3d9b3"/>
+    </linearGradient>
+    <radialGradient id="bloom">
+      <stop offset="0" stop-color="#fff6e0"/>
+      <stop offset="0.12" stop-color="#fde9c6" stop-opacity="0.85"/>
+      <stop offset="0.45" stop-color="#f1cda4" stop-opacity="0.3"/>
+      <stop offset="1" stop-color="#f1cda4" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="water" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#e6c8ae"/>
+      <stop offset="0.3" stop-color="#bfb0b8"/>
+      <stop offset="1" stop-color="#8794a8"/>
+    </linearGradient>
+    <linearGradient id="glintAcross" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#fff2d8" stop-opacity="0"/>
+      <stop offset="0.5" stop-color="#fff2d8" stop-opacity="0.9"/>
+      <stop offset="1" stop-color="#fff2d8" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="glintDown" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fff"/>
+      <stop offset="1" stop-color="#fff" stop-opacity="0"/>
+    </linearGradient>
+    <mask id="glintFade"><rect x="0" y="620" width="1600" height="380" fill="url(#glintDown)"/></mask>
+    <linearGradient id="cloudBand" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fff" stop-opacity="0.15"/>
+      <stop offset="0.25" stop-color="#fff" stop-opacity="0.9"/>
+      <stop offset="0.6" stop-color="#fff" stop-opacity="0.6"/>
+      <stop offset="0.95" stop-color="#fff" stop-opacity="0"/>
+    </linearGradient>
+    <mask id="cloudMask"><rect width="1600" height="620" fill="url(#cloudBand)"/></mask>
+    <filter id="clouds" x="0" y="0" width="100%" height="100%">
+      <feTurbulence type="fractalNoise" baseFrequency="0.0016 0.0105" numOctaves="5" seed="11"/>
+      <feColorMatrix values="0 0 0 0 0.98  0 0 0 0 0.89  0 0 0 0 0.84  3.2 0 0 0 -1.75"/>
+    </filter>
+    <filter id="ridge" x="-5%" y="-20%" width="110%" height="140%">
+      <feTurbulence type="fractalNoise" baseFrequency="0.012 0.02" numOctaves="4" seed="3"/>
+      <feDisplacementMap in="SourceGraphic" scale="22" yChannelSelector="R"/>
+      <feGaussianBlur stdDeviation="0.8"/>
+    </filter>
+    <filter id="ripple" x="-20%" y="0" width="140%" height="100%">
+      <feTurbulence type="fractalNoise" baseFrequency="0.015 0.22" numOctaves="2" seed="5"/>
+      <feDisplacementMap in="SourceGraphic" scale="46" xChannelSelector="R" yChannelSelector="G"/>
+    </filter>
+    <filter id="waves" x="0" y="0" width="100%" height="100%">
+      <feTurbulence type="fractalNoise" baseFrequency="0.004 0.09" numOctaves="3" seed="9"/>
+      <feColorMatrix values="0 0 0 0 1  0 0 0 0 0.95  0 0 0 0 0.9  2.4 0 0 0 -1.35"/>
+    </filter>
+    <filter id="soft"><feGaussianBlur stdDeviation="2.5"/></filter>
+    <filter id="grain" x="0" y="0" width="100%" height="100%">
+      <feTurbulence type="fractalNoise" baseFrequency="0.85" numOctaves="2" seed="2"/>
+      <feColorMatrix values="0 0 0 0 0.5  0 0 0 0 0.5  0 0 0 0 0.5  0 0 0 0 0.05"/>
+    </filter>
+  </defs>
+
+  <rect width="1600" height="620" fill="url(#sky)"/>
+  <rect width="1600" height="620" filter="url(#clouds)" mask="url(#cloudMask)" opacity="0.75"/>
+  <ellipse cx="800" cy="600" rx="900" ry="360" fill="url(#bloom)"/>
+  <circle cx="800" cy="604" r="34" fill="#fff7e6" filter="url(#soft)"/>
+
+  <g filter="url(#ridge)">
+    <path fill="#b49ca8" opacity="0.85" d="M0 622 L0 548 C60 540 110 556 170 538 C230 520 270 544 330 536 C400 528 430 560 500 574 C560 588 610 606 660 622 Z"/>
+    <path fill="#b39aa7" opacity="0.85" d="M960 622 C1010 606 1070 590 1130 572 C1190 552 1230 562 1290 534 C1350 508 1390 536 1450 518 C1510 502 1560 528 1600 520 L1600 622 Z"/>
+    <path fill="#937d8c" d="M0 622 L0 588 C50 582 100 596 160 586 C220 576 270 600 330 606 C360 610 380 616 400 622 Z"/>
+    <path fill="#927b8b" d="M1180 622 C1240 610 1300 600 1360 592 C1420 584 1480 596 1540 582 C1570 576 1590 580 1600 578 L1600 622 Z"/>
+  </g>
+
+  <rect y="620" width="1600" height="380" fill="url(#water)"/>
+  <rect y="620" width="1600" height="380" filter="url(#waves)" opacity="0.35"/>
+  <g mask="url(#glintFade)" filter="url(#ripple)">
+    <path fill="url(#glintAcross)" d="M760 620 L840 620 L930 1000 L670 1000 Z"/>
+  </g>
+  <rect width="1600" height="1000" filter="url(#grain)"/>
+</svg>

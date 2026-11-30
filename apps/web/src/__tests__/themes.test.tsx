@@ -27,7 +27,12 @@ describe('colour themes', () => {
   it('starts on Basic, which needs nothing set on the page', () => {
     renderPicker();
 
-    expect(COLOR_THEMES.map((theme) => theme.value)).toEqual(['basic', 'sunset', 'rainforest']);
+    expect(COLOR_THEMES.map((theme) => theme.value)).toEqual([
+      'basic',
+      'sunset',
+      'rainforest',
+      'glass',
+    ]);
     expect(screen.getByRole('radio', { name: 'Basic' })).toBeChecked();
     expect(root.dataset.theme).toBeUndefined();
   });
@@ -40,6 +45,14 @@ describe('colour themes', () => {
     expect(window.localStorage.getItem('adnest-color-theme')).toBe('sunset');
     expect(screen.getByRole('radio', { name: 'Sunset' })).toBeChecked();
     expect(screen.getByRole('radio', { name: 'Basic' })).not.toBeChecked();
+  });
+
+  it('applies Sunset glass like any other theme', () => {
+    renderPicker();
+    fireEvent.click(screen.getByRole('radio', { name: 'Sunset glass' }));
+
+    expect(root.dataset.theme).toBe('glass');
+    expect(window.localStorage.getItem('adnest-color-theme')).toBe('glass');
   });
 
   it('goes back to Basic by removing the theme, not by naming one', () => {

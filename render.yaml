@@ -9,12 +9,10 @@ services:
     runtime: docker
     dockerfilePath: ./Dockerfile
     dockerContext: .
-    # Free (the owner's choice, 2026-11-26). Render stops a free service after 15 idle
-    # minutes: the next visitor waits about a minute while it starts, and the automatic
-    # syncs (the background worker, run inside the API here) only run while it happens to be
-    # awake (the Sync buttons always work).
-    # `0.5c-512mb` is the smallest plan that never sleeps ($7 a month when checked).
-    plan: free
+    # The smallest plan that never sleeps: 0.5 CPU, 512 MB, $7 a month (render.com/pricing and
+    # the Blueprint spec, checked 2026-11-29). The owner moved to it from `free` on 2026-11-29 so
+    # the background worker (run inside the API here) and webhooks always have a running server.
+    plan: 0.5c-512mb
     # Cannot be changed later. Pick the one nearest the Supabase project:
     # oregon | ohio | virginia | frankfurt | singapore
     region: oregon

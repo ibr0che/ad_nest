@@ -19,6 +19,8 @@ export const COLOR_THEMES = [
   { value: 'basic', label: 'Basic' },
   { value: 'sunset', label: 'Sunset' },
   { value: 'rainforest', label: 'Rainforest' },
+  // Translucent panes over a sunset; the only theme that is not solid colours.
+  { value: 'glass', label: 'Sunset glass' },
 ] as const;
 export type ColorTheme = (typeof COLOR_THEMES)[number]['value'];
 

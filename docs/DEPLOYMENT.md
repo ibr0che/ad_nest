@@ -8,9 +8,8 @@ Two things are deployed:
 
 - **The API** (`apps/api`): a Node 22 process on Render, which keeps it running all the
   time. `render.yaml` at the repository root describes the service and the `Dockerfile`
-  beside it builds it; see "Render" below. Health check: `GET /api/v1/health`. The image
-  was built with Docker on 2026-11-26 and, started with no settings, refused to start and
-  named the missing ones, as it should. It has never run with real settings.
+  beside it builds it; see "Render" below. Health check: `GET /api/v1/health`. Live at
+  `https://adnest-api.onrender.com` on the always-on `0.5c-512mb` plan since 2026-11-29.
 - **The web app** (`apps/web`): static files, as a free static site on Render, also described
   in `render.yaml`. Any address that is not a real file is answered with `index.html`. The
   build command in `render.yaml` was run in a clean copy on 2026-11-26 and produced the site.

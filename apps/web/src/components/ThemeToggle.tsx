@@ -25,7 +25,12 @@ export const THEME_OPTIONS = [
  */
 export function ThemeSwatch({ theme, className }: { theme: ColorTheme; className?: string }) {
   return (
-    <span data-theme={theme} className={cn('flex shrink-0 items-center', className)} aria-hidden>
+    <span
+      data-slot="theme-swatch"
+      data-theme={theme}
+      className={cn('flex shrink-0 items-center', className)}
+      aria-hidden
+    >
       <span className="size-4 rounded-full bg-background ring-1 ring-border" />
       <span className="-ml-1 size-4 rounded-full bg-primary ring-1 ring-border" />
       <span className="-ml-1 size-4 rounded-full bg-accent ring-1 ring-border" />
@@ -37,7 +42,7 @@ export function ThemeSwatch({ theme, className }: { theme: ColorTheme; className
 export function ColorThemePicker() {
   const { colorTheme, setColorTheme } = useTheme();
   return (
-    <div role="radiogroup" aria-label="Colour theme" className="grid gap-2 sm:grid-cols-3">
+    <div role="radiogroup" aria-label="Colour theme" className="grid gap-2 sm:grid-cols-2">
       {COLOR_THEMES.map(({ value, label }) => {
         const chosen = colorTheme === value;
         return (
