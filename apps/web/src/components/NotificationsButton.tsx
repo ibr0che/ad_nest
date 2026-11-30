@@ -44,7 +44,7 @@ export function NotificationsButton() {
           ) : null}
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" side="right" className="w-72">
+      <DropdownMenuContent align="end" side="bottom" className="w-72 max-w-[calc(100vw-1rem)]">
         <DropdownMenuLabel>Notifications</DropdownMenuLabel>
         <DropdownMenuSeparator />
         {requests.length === 0 ? (

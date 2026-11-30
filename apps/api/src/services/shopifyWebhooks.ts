@@ -13,7 +13,7 @@ const PROVIDER = 'shopify';
 
 export type ShopifyWebhookRepos = Pick<
   Repositories,
-  'connections' | 'jobs' | 'orders' | 'products'
+  'connections' | 'jobs' | 'orders' | 'products' | 'shopifyStores'
 >;
 
 /**
@@ -30,7 +30,8 @@ export type ShopifyWebhookRepos = Pick<
  *   emails, addresses or phones), so there is nothing to send or remove. Acknowledged.
  * - shop/redact (48 hours after the app is uninstalled): the store's copied products,
  *   variants and orders and the connection are deleted, unless the store was connected
- *   again since.
+ *   again since. The store's rows in the admins' store log are deleted too, except the
+ *   organization's that has it connected again.
  *
  * Answers 401 to a bad signature (Shopify's rule), 200 once handled, and 500 when AdNest
  * itself failed, so Shopify retries (8 times over 4 hours). Every action is safe to repeat:
@@ -54,6 +55,12 @@ export function createShopifyWebhookHandler(
     );
     if (topic === 'customers/data_request' || topic === 'customers/redact') {
       return 'no customer data is stored';
+    }
+    if (topic === 'shop/redact') {
+      // The store log keeps a store after it is disconnected, so it is cleared here even
+      // when no organization has the store any more.
+      const keep = connection?.status === 'connected' ? connection.organization_id : undefined;
+      await repos.shopifyStores.deleteByShop(shop, keep);
     }
     if (!connection) return 'no organization has this store';
     const organizationId = connection.organization_id;

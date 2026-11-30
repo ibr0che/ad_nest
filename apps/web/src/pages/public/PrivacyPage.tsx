@@ -109,8 +109,10 @@ const SECTIONS: ContentSection[] = [
         For as long as your account is open. Disconnecting Google Ads or Shopify deletes the stored
         access tokens and our copy of your campaigns or products straight away. Disconnecting Google
         Ads also withdraws our access at Google; to remove the app from a Shopify store, uninstall
-        it in your Shopify admin. When you close your account we delete your data, except the
-        records we are required to keep by law.
+        it in your Shopify admin. We keep a record of the Shopify store addresses you connected, and
+        when, after you disconnect them, until you close your account or Shopify asks us to delete
+        the store’s data. When you close your account we delete your data, except the records we are
+        required to keep by law.
       </p>
     ),
   },

@@ -102,7 +102,8 @@ export function AdsAndProductsPage() {
         }
         className="gap-4"
       >
-        <TabsList className="h-auto rounded-full p-1 group-data-horizontal/tabs:h-auto">
+        {/* Scrolls sideways on its own when the tabs do not fit, instead of widening the page. */}
+        <TabsList className="h-auto max-w-full justify-start overflow-x-auto rounded-full p-1 [scrollbar-width:none] group-data-horizontal/tabs:h-auto *:shrink-0">
           <TabsTrigger value="campaigns" className="gap-2 rounded-full px-4 py-1.5">
             <MegaphoneIcon aria-hidden />
             Campaigns

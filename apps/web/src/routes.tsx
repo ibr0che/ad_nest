@@ -125,6 +125,10 @@ export const routes: RouteObject[] = [
                 lazy: page(() => import('@/pages/admin/AuditLogPage'), 'AuditLogPage'),
               },
               {
+                path: 'shopify-stores',
+                lazy: page(() => import('@/pages/admin/ShopifyStoresPage'), 'ShopifyStoresPage'),
+              },
+              {
                 path: 'billing',
                 lazy: page(() => import('@/pages/admin/BillingPage'), 'BillingPage'),
               },

@@ -46,6 +46,7 @@ import {
   syncResponseSchema,
   sampleCampaignsResponseSchema,
   auditLogEntrySchema,
+  shopifyStoreLogEntrySchema,
   listResponseSchema,
   meResponseSchema,
   organizationSchema,
@@ -312,6 +313,10 @@ export function createApiClient(options: {
         }),
       listAuditLog: (page: PageParams) =>
         request('/admin/audit-log', listResponseSchema(auditLogEntrySchema), { query: page }),
+      listShopifyStores: (page: PageParams) =>
+        request('/admin/shopify-stores', listResponseSchema(shopifyStoreLogEntrySchema), {
+          query: page,
+        }),
       getAiUsage: (days: number) => request('/admin/ai-usage', aiUsageSchema, { query: { days } }),
       getBilling: (days: number) =>
         request('/admin/billing', billingOverviewSchema, { query: { days } }),

@@ -26,6 +26,7 @@ type AdminController = Record<
   | 'inviteUser'
   | 'updateUser'
   | 'listAuditLog'
+  | 'listShopifyStores'
   | 'getAiUsage'
   | 'loadSampleCampaigns'
   | 'getEntitlements'
@@ -103,6 +104,9 @@ export function createAdminController(
     },
     async listAuditLog(req, res) {
       res.json(await admin.listAuditLog(paginationQuerySchema.parse(req.query)));
+    },
+    async listShopifyStores(req, res) {
+      res.json(await admin.listShopifyStores(paginationQuerySchema.parse(req.query)));
     },
   };
 }

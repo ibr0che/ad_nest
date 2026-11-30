@@ -50,12 +50,15 @@ import {
   type AiCostFacts,
   type BillingEventRow,
   type LimitEvent,
+  type ShopifyStoreLogRow,
   type SubscriptionChange,
 } from './types';
 
 const PROFILE_COLUMNS =
   'id, organization_id, email, full_name, role, org_role, disabled_at, created_at';
 const ORG_COLUMNS = 'id, name, created_at';
+const SHOPIFY_STORE_COLUMNS =
+  'id, organization_id, shop, first_connected_at, last_connected_at, times_connected, last_connected_by, disconnected_at';
 const AUDIT_COLUMNS =
   'id, organization_id, actor_id, action, target_type, target_id, metadata, created_at';
 const BUSINESS_PROFILE_COLUMNS =
@@ -1756,6 +1759,68 @@ export function createSupabaseRepositories(db: SupabaseClient): Repositories {
           rows.push(...((data ?? []) as typeof rows));
           if ((data ?? []).length < READ_PAGE) return rows;
         }
+      },
+    },
+    shopifyStores: {
+      async recordConnected({ organization_id, shop, connected_by, at }) {
+        // Read, then update or insert. A store connected twice at the same moment hits the
+        // unique pair; the second attempt then updates the row the first one added.
+        for (let attempt = 0; attempt < 2; attempt += 1) {
+          const { data: existing, error: readError } = await db
+            .from('shopify_store_log')
+            .select('id, times_connected')
+            .eq('organization_id', organization_id)
+            .eq('shop', shop)
+            .maybeSingle();
+          if (readError) fail('shopify_store_log.read', readError);
+          if (existing) {
+            const row = existing as { id: string; times_connected: number };
+            const { error } = await db
+              .from('shopify_store_log')
+              .update({
+                last_connected_at: at,
+                last_connected_by: connected_by,
+                times_connected: row.times_connected + 1,
+                disconnected_at: null,
+              })
+              .eq('id', row.id);
+            if (error) fail('shopify_store_log.update', error);
+            return;
+          }
+          const { error } = await db.from('shopify_store_log').insert({
+            organization_id,
+            shop,
+            first_connected_at: at,
+            last_connected_at: at,
+            last_connected_by: connected_by,
+          });
+          if (!error) return;
+          if (error.code !== '23505' || attempt > 0) fail('shopify_store_log.insert', error);
+        }
+      },
+      async recordDisconnected(organizationId, shop, at) {
+        const { error } = await db
+          .from('shopify_store_log')
+          .update({ disconnected_at: at })
+          .eq('organization_id', organizationId)
+          .eq('shop', shop);
+        if (error) fail('shopify_store_log.recordDisconnected', error);
+      },
+      async deleteByShop(shop, keepOrganizationId) {
+        let query = db.from('shopify_store_log').delete().eq('shop', shop);
+        if (keepOrganizationId) query = query.neq('organization_id', keepOrganizationId);
+        const { error } = await query;
+        if (error) fail('shopify_store_log.deleteByShop', error);
+      },
+      async list({ limit, offset }) {
+        const { data, error, count } = await db
+          .from('shopify_store_log')
+          .select(SHOPIFY_STORE_COLUMNS, { count: 'exact' })
+          .order('last_connected_at', { ascending: false })
+          .order('id', { ascending: true })
+          .range(offset, offset + limit - 1);
+        if (error) fail('shopify_store_log.list', error);
+        return { data: (data ?? []) as ShopifyStoreLogRow[], total: count ?? 0 };
       },
     },
     stripeCustomers: {

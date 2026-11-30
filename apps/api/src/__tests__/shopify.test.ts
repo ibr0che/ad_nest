@@ -894,3 +894,76 @@ describe('products and disconnecting', () => {
     expect(ctx.products.size).toBe(1);
   });
 });
+
+describe('the Shopify store log, for admins', () => {
+  const disconnect = async (userId: string) =>
+    request(ctx.app)
+      .delete('/api/v1/org/connections/shopify')
+      .set(await as(userId));
+  const listStores = async (userId: string) =>
+    request(ctx.app)
+      .get('/api/v1/admin/shopify-stores')
+      .set(await as(userId));
+
+  it('records a store once Shopify confirms it, and keeps it after disconnecting', async () => {
+    await start(CUSTOMER_A.id, 'never-finished');
+    expect(ctx.shopifyStoreLog).toEqual([]);
+
+    await connect(CUSTOMER_A.id);
+    expect(ctx.shopifyStoreLog).toEqual([
+      expect.objectContaining({
+        organization_id: ORG_A.id,
+        shop: SHOP,
+        times_connected: 1,
+        last_connected_by: CUSTOMER_A.id,
+        disconnected_at: null,
+      }),
+    ]);
+
+    clock += 60_000;
+    expect((await disconnect(CUSTOMER_A.id)).status).toBe(204);
+    expect(ctx.shopifyStoreLog[0]!.disconnected_at).toBe(new Date(clock).toISOString());
+
+    let res = await listStores(ADMIN.id);
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({
+      total: 1,
+      data: [
+        expect.objectContaining({
+          shop: SHOP,
+          organization_id: ORG_A.id,
+          organization_name: ORG_A.name,
+          status: 'disconnected',
+        }),
+      ],
+    });
+
+    clock += 60_000;
+    await connect(CUSTOMER_A.id);
+    expect(ctx.shopifyStoreLog).toHaveLength(1);
+    expect(ctx.shopifyStoreLog[0]).toMatchObject({
+      times_connected: 2,
+      disconnected_at: null,
+      last_connected_at: new Date(clock).toISOString(),
+    });
+    res = await listStores(ADMIN.id);
+    expect(res.body.data[0].status).toBe('connected');
+  });
+
+  it('is for admins only', async () => {
+    await connect(CUSTOMER_A.id);
+    expect((await listStores(CUSTOMER_A.id)).status).toBe(403);
+    expect((await listStores(MEMBER_A.id)).status).toBe(403);
+    expect((await request(ctx.app).get('/api/v1/admin/shopify-stores')).status).toBe(401);
+  });
+
+  it('still connects the store when the log cannot be written', async () => {
+    const spy = vi
+      .spyOn(ctx.repos.shopifyStores, 'recordConnected')
+      .mockRejectedValue(new Error('database down'));
+    const res = await connect(CUSTOMER_A.id);
+    expect(res.headers.location).toBe(`${WEB}connected`);
+    expect(ctx.connections).toHaveLength(1);
+    spy.mockRestore();
+  });
+});

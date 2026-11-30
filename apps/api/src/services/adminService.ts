@@ -6,6 +6,7 @@ import type {
   Organization,
   PaginationQuery,
   Profile,
+  ShopifyStoreLogEntry,
   UpdateUserInput,
 } from '@adnest/shared';
 import { conflict, notFound } from '../lib/errors';
@@ -89,6 +90,36 @@ export function createAdminService(
 
     listAuditLog: (page: PaginationQuery): Promise<Page<AuditLogEntry>> =>
       repos.auditLog.list(page),
+
+    /**
+     * Every Shopify store address an organization has connected, kept after it is
+     * disconnected, most recently connected first, with the organization's name and whether
+     * the store is still connected there.
+     */
+    async listShopifyStores(page: PaginationQuery): Promise<Page<ShopifyStoreLogEntry>> {
+      const [log, connections] = await Promise.all([
+        repos.shopifyStores.list(page),
+        repos.connections.listByProvider('shopify'),
+      ]);
+      const ids = [...new Set(log.data.map((row) => row.organization_id))];
+      const organizations = await Promise.all(ids.map((id) => repos.organizations.findById(id)));
+      const names = new Map(ids.map((id, i) => [id, organizations[i]?.name ?? null]));
+      return {
+        total: log.total,
+        data: log.data.map((row) => {
+          const connection = connections.find(
+            (c) =>
+              c.organization_id === row.organization_id &&
+              c.external_account_id?.toLowerCase() === row.shop,
+          );
+          return {
+            ...row,
+            organization_name: names.get(row.organization_id) ?? null,
+            status: connection ? connection.status : 'disconnected',
+          };
+        }),
+      };
+    },
 
     /** Changes a user's role and/or access. Every actual change is written to the audit log. */
     async updateUser(actor: AuthUser, targetId: string, input: UpdateUserInput): Promise<Profile> {

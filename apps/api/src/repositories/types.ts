@@ -1010,6 +1010,34 @@ export interface LimitEventRepository {
   listSince(from: string): Promise<Array<LimitEvent & { created_at: string }>>;
 }
 
+/** A row of `shopify_store_log`: a store address an organization has connected. */
+export type ShopifyStoreLogRow = {
+  id: string;
+  organization_id: string;
+  shop: string;
+  first_connected_at: string;
+  last_connected_at: string;
+  times_connected: number;
+  last_connected_by: string | null;
+  disconnected_at: string | null;
+};
+
+/** The Shopify store log (admins read it; written after Shopify confirms a store). */
+export interface ShopifyStoreLogRepository {
+  /** Adds the store, or counts one more connection and clears its disconnection. */
+  recordConnected(entry: {
+    organization_id: string;
+    shop: string;
+    connected_by: string;
+    at: string;
+  }): Promise<void>;
+  recordDisconnected(organizationId: string, shop: string, at: string): Promise<void>;
+  /** Deletes the store's rows (shop/redact), except the one of `keepOrganizationId`. */
+  deleteByShop(shop: string, keepOrganizationId?: string): Promise<void>;
+  /** Most recently connected first. */
+  list(page: PaginationQuery): Promise<Page<ShopifyStoreLogRow>>;
+}
+
 export type AutopilotSettingsWrite = Omit<AutopilotSettings, 'updated_at'>;
 
 /** An owner's Autopilot limits (`autopilot_settings`). */
@@ -1050,5 +1078,6 @@ export type Repositories = {
   subscriptionChanges: SubscriptionChangeRepository;
   limitEvents: LimitEventRepository;
   autopilotSettings: AutopilotSettingsRepository;
+  shopifyStores: ShopifyStoreLogRepository;
   authAdmin: AuthAdmin;
 };

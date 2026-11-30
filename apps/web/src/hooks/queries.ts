@@ -57,6 +57,7 @@ export const queryKeys = {
   adminOrganizations: (page: PageParams) => ['admin', 'organizations', page] as const,
   adminUsers: (page: PageParams) => ['admin', 'users', page] as const,
   adminAuditLog: (page: PageParams) => ['admin', 'audit-log', page] as const,
+  adminShopifyStores: (page: PageParams) => ['admin', 'shopify-stores', page] as const,
   adminAiUsage: (days: number) => ['admin', 'ai-usage', days] as const,
   adminBilling: (days: number) => ['admin', 'billing', days] as const,
   adminEntitlements: (organizationId: string) => ['admin', 'entitlements', organizationId] as const,
@@ -207,6 +208,15 @@ export function useAdminAuditLog(page: PageParams) {
   return useQuery({
     queryKey: queryKeys.adminAuditLog(page),
     queryFn: () => api.admin.listAuditLog(page),
+    placeholderData: keepPreviousData,
+  });
+}
+
+/** Every Shopify store address an organization has connected. Admins only. */
+export function useAdminShopifyStores(page: PageParams) {
+  return useQuery({
+    queryKey: queryKeys.adminShopifyStores(page),
+    queryFn: () => api.admin.listShopifyStores(page),
     placeholderData: keepPreviousData,
   });
 }

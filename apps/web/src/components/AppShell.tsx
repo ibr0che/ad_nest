@@ -58,11 +58,13 @@ function SignOutButton() {
 }
 
 /**
- * The frame shared by the customer and admin areas, on a solid background: a navigation
- * rail, and the page with its own header and footer. On phones the rail lies along the
- * bottom.
+ * The frame shared by the customer and admin areas: a header across the top (the name, the
+ * workspace, and the bell, account and sign-out buttons), a navigation rail, the page, and
+ * the footer.
  *
- * The shell fills the viewport and never scrolls itself; only the page does.
+ * The shell fills the viewport and never scrolls itself; only the page does. So the header
+ * always stays at the top and the footer at the bottom of the page area. On phones the rail
+ * lies along the bottom, below the footer, and the footer is kept to a compact strip.
  */
 export function AppShell({
   items,
@@ -71,7 +73,7 @@ export function AppShell({
   settingsTo,
   notifications,
 }: {
-  /** The bell, where the area has something to notify about. Sits above the account button. */
+  /** The bell, where the area has something to notify about. Sits before the account button. */
   notifications?: ReactNode;
   items: NavItem[];
   /** Shown in the header: the workspace the person is in. */
@@ -81,36 +83,36 @@ export function AppShell({
   settingsTo: string;
 }) {
   return (
-    <div className="flex h-svh flex-col-reverse gap-3 overflow-hidden bg-background p-3 md:flex-row">
-      <aside className="flex shrink-0 items-center gap-2 rounded-3xl border bg-card px-2 py-2 shadow-xs md:w-24 md:flex-col md:py-4">
-        <Link to="/home" className="hidden text-sm font-semibold tracking-tight md:block">
+    <div className="flex h-svh flex-col gap-2 overflow-hidden bg-background p-2 md:gap-3 md:p-3">
+      <header className="flex h-14 shrink-0 items-center gap-3 rounded-3xl border bg-card pr-2 pl-4 shadow-xs md:pl-5">
+        <Link to="/home" className="shrink-0 text-base font-semibold tracking-tight">
           {SITE_NAME}
         </Link>
-        <Rail items={items} />
-        <div className="flex shrink-0 items-center gap-1 md:flex-col">
+        <span aria-hidden className="h-5 w-px shrink-0 bg-border" />
+        <p className="min-w-0 truncate text-sm font-medium text-muted-foreground">{title}</p>
+        {badge ? (
+          <span className="shrink-0 rounded bg-primary px-1.5 py-0.5 text-[10px] font-medium text-primary-foreground">
+            {badge}
+          </span>
+        ) : null}
+        <div className="ml-auto flex shrink-0 items-center gap-1">
           {notifications}
           <AccountButton settingsTo={settingsTo} />
           <SignOutButton />
         </div>
-      </aside>
+      </header>
 
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <header className="flex h-12 shrink-0 items-center gap-3 px-2 sm:px-6">
-          <Link to="/home" className="text-sm font-semibold tracking-tight md:hidden">
-            {SITE_NAME}
-          </Link>
-          <p className="min-w-0 truncate text-sm font-medium text-muted-foreground">{title}</p>
-          {badge ? (
-            <span className="rounded bg-primary px-1.5 py-0.5 text-[10px] font-medium text-primary-foreground">
-              {badge}
-            </span>
-          ) : null}
-        </header>
-        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-          <main className="mx-auto w-full max-w-5xl flex-1 px-2 py-4 sm:px-6 sm:py-6">
+      <div className="flex min-h-0 flex-1 flex-col-reverse gap-2 md:flex-row md:gap-3">
+        <aside className="flex shrink-0 items-center rounded-3xl border bg-card p-1.5 shadow-xs md:w-24 md:flex-col md:px-2 md:py-6">
+          <Rail items={items} />
+        </aside>
+
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto">
+          <main className="mx-auto w-full max-w-5xl flex-1 px-1 py-3 sm:px-6 sm:py-6">
             <Outlet />
           </main>
-          <SiteFooter className="sm:px-6" />
+          {/* At the end of short pages anyway, and it stays in view on long ones. */}
+          <SiteFooter className="sticky bottom-0 gap-y-1 bg-background px-2 py-2 backdrop-blur-xl sm:px-6 md:py-3" />
         </div>
       </div>
     </div>

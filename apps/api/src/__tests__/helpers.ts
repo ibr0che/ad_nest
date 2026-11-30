@@ -46,6 +46,7 @@ import {
   type StripeCustomerLink,
   type BillingEventRow,
   type LimitEvent,
+  type ShopifyStoreLogRow,
   type SubscriptionChange,
 } from '../repositories/types';
 import type { ProductDay, ProductLink } from '../metrics/productMapping';
@@ -175,6 +176,7 @@ export function createFakeRepos() {
   const subscriptionChanges: Array<SubscriptionChange & { created_at: string }> = [];
   const limitEvents: Array<LimitEvent & { created_at: string }> = [];
   const autopilotSettings = new Map<string, AutopilotSettings>();
+  const shopifyStoreLog: ShopifyStoreLogRow[] = [];
   /** Every subscription read, by organization, to check caching. */
   const subscriptionReads: string[] = [];
   /** The job queue, with the lock the database keeps. */
@@ -755,6 +757,52 @@ export function createFakeRepos() {
         entitlementOverrides.splice(index, 1);
         return true;
       },
+    },
+    shopifyStores: {
+      recordConnected: async ({ organization_id, shop, connected_by, at }) => {
+        const row = shopifyStoreLog.find(
+          (r) => r.organization_id === organization_id && r.shop === shop,
+        );
+        if (row) {
+          row.last_connected_at = at;
+          row.last_connected_by = connected_by;
+          row.times_connected += 1;
+          row.disconnected_at = null;
+          return;
+        }
+        shopifyStoreLog.push({
+          id: newId(),
+          organization_id,
+          shop,
+          first_connected_at: at,
+          last_connected_at: at,
+          times_connected: 1,
+          last_connected_by: connected_by,
+          disconnected_at: null,
+        });
+      },
+      recordDisconnected: async (organizationId, shop, at) => {
+        for (const row of shopifyStoreLog) {
+          if (row.organization_id === organizationId && row.shop === shop) {
+            row.disconnected_at = at;
+          }
+        }
+      },
+      deleteByShop: async (shop, keepOrganizationId) => {
+        for (let i = shopifyStoreLog.length - 1; i >= 0; i -= 1) {
+          const row = shopifyStoreLog[i]!;
+          if (row.shop === shop && row.organization_id !== keepOrganizationId) {
+            shopifyStoreLog.splice(i, 1);
+          }
+        }
+      },
+      list: async (query) =>
+        page(
+          [...shopifyStoreLog].sort((a, b) =>
+            b.last_connected_at.localeCompare(a.last_connected_at),
+          ),
+          query,
+        ),
     },
     autopilotSettings: {
       find: async (organizationId) => autopilotSettings.get(organizationId) ?? null,
@@ -1496,6 +1544,7 @@ export function createFakeRepos() {
     subscriptionChanges,
     limitEvents,
     autopilotSettings,
+    shopifyStoreLog,
     subscriptionReads,
     jobs,
     clock,

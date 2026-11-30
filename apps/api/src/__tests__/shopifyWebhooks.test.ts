@@ -155,6 +155,29 @@ describe('Shopify webhooks', () => {
     expect(ctx.connections).toEqual([]);
   });
 
+  it('clears the store from the admins’ store log on shop/redact, even once disconnected', async () => {
+    const payload = { shop_id: 1, shop_domain: SHOP };
+    const log = (organizationId: string) =>
+      ctx.repos.shopifyStores.recordConnected({
+        organization_id: organizationId,
+        shop: SHOP,
+        connected_by: '99999999-9999-4999-8999-000000000001',
+        at: '2026-11-01T00:00:00.000Z',
+      });
+    const OTHER_ORG = '22222222-2222-4222-8222-222222222222';
+    await log(ORG_A.id);
+    await log(OTHER_ORG);
+
+    // Still connected to organization A: only the other organization's row goes.
+    await deliver('shop/redact', payload);
+    expect(ctx.shopifyStoreLog.map((row) => row.organization_id)).toEqual([ORG_A.id]);
+
+    // No organization has the store any more: its row goes too.
+    ctx.connections.length = 0;
+    expect((await deliver('shop/redact', payload)).status).toBe(200);
+    expect(ctx.shopifyStoreLog).toEqual([]);
+  });
+
   it('acknowledges the customer privacy webhooks: no customer data is stored', async () => {
     for (const topic of ['customers/data_request', 'customers/redact']) {
       const res = await deliver(topic, {

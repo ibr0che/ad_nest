@@ -18,7 +18,7 @@ import {
 } from '@adnest/shared';
 import { FormError } from '@/components/FormField';
 import { PageHeader } from '@/components/PageHeader';
-import { FEATURE_LABELS } from '@/components/PlanUsageCard';
+import { FEATURE_LABELS, RESERVED_LABELS } from '@/components/PlanUsageCard';
 import { DataState } from '@/components/states';
 import {
   AlertDialog,
@@ -79,8 +79,16 @@ function planLabel(id: string): string {
   return id.charAt(0).toUpperCase() + id.slice(1);
 }
 
+/**
+ * A capability in words: built features by their own name, reserved ones by the name the
+ * pricing page uses with "coming later". Copilot is no feature of its own: it is the way of
+ * working that applying approved changes gives.
+ */
 function capabilityLabel(capability: Capability): string {
-  return FEATURE_LABELS[capability] ?? `${capability} (not built yet)`;
+  const built = FEATURE_LABELS[capability];
+  if (built) return built;
+  if (capability === 'COPILOT') return 'Copilot (comes with applying approved changes)';
+  return `${RESERVED_LABELS[capability] ?? capability} (coming later)`;
 }
 
 function formatLimit(key: LimitKey, value: number | null): string {

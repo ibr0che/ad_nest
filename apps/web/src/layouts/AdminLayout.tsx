@@ -2,6 +2,7 @@ import {
   Building2Icon,
   CreditCardIcon,
   ScrollTextIcon,
+  StoreIcon,
   SparklesIcon,
   UsersIcon,
 } from 'lucide-react';
@@ -12,6 +13,7 @@ const ITEMS: NavItem[] = [
   { to: '/admin/organizations', label: 'Organizations', icon: Building2Icon },
   { to: '/admin/users', label: 'Users', icon: UsersIcon },
   { to: '/admin/audit-log', label: 'Audit log', icon: ScrollTextIcon },
+  { to: '/admin/shopify-stores', label: 'Shopify stores', icon: StoreIcon },
   { to: '/admin/ai-usage', label: 'AI usage', icon: SparklesIcon },
   { to: '/admin/billing', label: 'Billing', icon: CreditCardIcon },
 ];

@@ -77,7 +77,14 @@ type State = { organizationId: string; userId: string; shop: string; expiresAt: 
 export function createShopifyService(
   repos: Pick<
     Repositories,
-    'connections' | 'products' | 'profiles' | 'auditLog' | 'syncRuns' | 'productVariants' | 'orders'
+    | 'connections'
+    | 'products'
+    | 'profiles'
+    | 'auditLog'
+    | 'syncRuns'
+    | 'productVariants'
+    | 'orders'
+    | 'shopifyStores'
   > &
     ProductMappingRepos &
     RuleProposalRepos,
@@ -103,6 +110,15 @@ export function createShopifyService(
   }
 
   const seal = (tokens: ShopifyTokens) => box.encrypt(JSON.stringify(tokens));
+
+  /** The store log is for admins: a failure to write it never fails connecting. */
+  async function recordStoreQuietly(write: () => Promise<void>): Promise<void> {
+    try {
+      await write();
+    } catch (error) {
+      logger.warn({ err: error }, 'The Shopify store log could not be written');
+    }
+  }
 
   /** A usable access token for the connection, refreshing (and storing) it when needed. */
   async function accessTokenFor(connectionId: string, shop: string): Promise<string> {
@@ -442,6 +458,14 @@ export function createShopifyService(
           target_id: connection.id,
           metadata: { provider: PROVIDER, shop: state.shop },
         });
+        await recordStoreQuietly(() =>
+          repos.shopifyStores.recordConnected({
+            organization_id: state.organizationId,
+            shop: state.shop,
+            connected_by: profile.id,
+            at: new Date(now()).toISOString(),
+          }),
+        );
         await ensureWebhooksQuietly(state.shop, tokens.accessToken);
         return 'connected';
       } catch (error) {
@@ -515,6 +539,16 @@ export function createShopifyService(
         target_id: connection.id,
         metadata: { provider: PROVIDER },
       });
+      const shop = connection.external_account_id?.toLowerCase();
+      if (shop) {
+        await recordStoreQuietly(() =>
+          repos.shopifyStores.recordDisconnected(
+            organizationId,
+            shop,
+            new Date(now()).toISOString(),
+          ),
+        );
+      }
     },
   };
 }

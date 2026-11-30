@@ -132,7 +132,7 @@ describe('the customer shell', () => {
     expect(screen.queryByRole('menu')).not.toBeInTheDocument();
   });
 
-  it('signs out from the rail, and has no theme switch there', () => {
+  it('signs out from the header, and has no theme switch there', () => {
     setWide(true);
     renderShell(owner);
 
@@ -172,7 +172,7 @@ describe('the customer shell', () => {
 
     const bell = await screen.findByRole('button', { name: 'Notifications: 7 waiting' });
     expect(org.listApprovals).toHaveBeenCalledWith({ state: 'pending', limit: 5, offset: 0 });
-    // Above the account button.
+    // Before the account button.
     expect(
       bell.compareDocumentPosition(screen.getByRole('link', { name: 'Account and settings' })) &
         Node.DOCUMENT_POSITION_FOLLOWING,
@@ -208,6 +208,23 @@ describe('the customer shell', () => {
       '/privacy',
     );
     expect(within(footer).getByRole('link', { name: 'Terms' })).toHaveAttribute('href', '/terms');
+  });
+
+  it('keeps the name, the bell, the account button and sign out in the header, not the rail', async () => {
+    setWide(true);
+    renderShell(owner);
+
+    const header = screen.getByRole('banner');
+    expect(within(header).getByRole('link', { name: 'AdNest' })).toBeInTheDocument();
+    expect(
+      await within(header).findByRole('button', { name: 'Notifications' }),
+    ).toBeInTheDocument();
+    expect(within(header).getByRole('link', { name: 'Account and settings' })).toBeInTheDocument();
+    expect(within(header).getByRole('button', { name: 'Sign out' })).toBeInTheDocument();
+
+    const nav = screen.getByRole('navigation', { name: 'Main' });
+    expect(within(nav).queryByRole('button')).not.toBeInTheDocument();
+    expect(within(nav).queryByRole('link', { name: 'AdNest' })).not.toBeInTheDocument();
   });
 
   it('no longer has a Budget page to go to', () => {

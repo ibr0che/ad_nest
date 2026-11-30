@@ -63,7 +63,13 @@ const VIEW: AdminEntitlements = {
     active: true,
     status: 'active',
     source: 'subscription',
-    capabilities: ['AI_ADVISOR', 'GOOGLE_ADS_WRITE', 'LANDING_PAGE_BUILDER', 'COPILOT'],
+    capabilities: [
+      'AI_ADVISOR',
+      'GOOGLE_ADS_WRITE',
+      'LANDING_PAGE_BUILDER',
+      'COPILOT',
+      'MERCHANT_CENTER',
+    ],
     limits: {
       maxGoogleAdsAccounts: 2,
       maxShopifyStores: 2,
@@ -134,7 +140,11 @@ describe('OrganizationPlanPage', () => {
     expect(within(result).getByText('Growth')).toBeInTheDocument();
     expect(within(result).getByText('Plan applies')).toBeInTheDocument();
     expect(within(result).getByText('$25,000.00')).toBeInTheDocument();
-    expect(within(result).getByText('COPILOT (not built yet)')).toBeInTheDocument();
+    expect(
+      within(result).getByText('Copilot (comes with applying approved changes)'),
+    ).toBeInTheDocument();
+    expect(within(result).getByText('Merchant Center (coming later)')).toBeInTheDocument();
+    expect(within(result).queryByText(/not built yet|[A-Z]{4,}_[A-Z]+/)).toBeNull();
     expect(within(result).getByText('Landing pages')).toBeInTheDocument();
   });
 

@@ -919,6 +919,13 @@ select throws_ok(
 );
 
 select throws_ok(
+  $$ select 1 from public.shopify_store_log $$,
+  '42501',
+  null,
+  'customers cannot read the Shopify store log'
+);
+
+select throws_ok(
   $$ select estimated_cost_micros from public.ai_runs $$,
   '42501',
   null,

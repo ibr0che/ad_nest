@@ -331,6 +331,7 @@ export function createV1Router({
   adminRouter.post('/users/invite', admin.inviteUser);
   adminRouter.patch('/users/:id', admin.updateUser);
   adminRouter.get('/audit-log', admin.listAuditLog);
+  adminRouter.get('/shopify-stores', admin.listShopifyStores);
   adminRouter.get('/ai-usage', admin.getAiUsage);
   adminRouter.get('/billing', admin.getBillingOverview);
   adminRouter.get('/organizations/:id/entitlements', admin.getEntitlements);
