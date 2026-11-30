@@ -159,6 +159,17 @@ export function createAdReportService(
       };
     },
 
+    /**
+     * The platforms with stored figures, for the AI's context: the same 30-day summary the
+     * Connections card shows. Platforms with nothing uploaded are left out.
+     */
+    async forAi(organizationId: string): Promise<AdReportPlatform[]> {
+      const platforms = await Promise.all(
+        REPORT_PLATFORMS.map((platform) => platformSummary(organizationId, platform)),
+      );
+      return platforms.filter((platform) => platform.currency !== null);
+    },
+
     /** Removes a platform's stored figures and uploads. Owners only; audit-logged. */
     async remove(actor: AuthUser, platform: ReportPlatform): Promise<void> {
       const organizationId = requireOrgOwner(actor);

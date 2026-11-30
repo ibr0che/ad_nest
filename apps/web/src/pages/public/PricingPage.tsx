@@ -1,5 +1,5 @@
 import type { Capability, LimitKey, OperatingMode, PlanCatalog } from '@adnest/shared';
-import { CheckIcon } from 'lucide-react';
+import { CheckIcon } from '@/components/icons';
 import { Link } from 'react-router';
 import { FEATURE_LABELS, RESERVED_LABELS } from '@/components/PlanUsageCard';
 import { DataState } from '@/components/states';

@@ -1,4 +1,4 @@
-import { LogOutIcon } from 'lucide-react';
+import { LogOutIcon } from '@/components/icons';
 import { Link, useMatch } from 'react-router';
 import { useAuth, useCurrentUser } from '@/auth/AuthContext';
 import { Avatar } from '@/components/Avatar';
@@ -28,18 +28,25 @@ export function AccountButton() {
   );
 }
 
-export function SignOutButton() {
+export function SignOutButton({
+  className,
+  iconClassName,
+}: {
+  className?: string;
+  /** For the icon itself, e.g. a larger size in the rail to match its other icons. */
+  iconClassName?: string;
+}) {
   const { signOut } = useAuth();
   return (
     <Button
       variant="ghost"
       size="icon"
-      className="rounded-full text-muted-foreground hover:text-foreground"
+      className={cn('rounded-full text-muted-foreground hover:text-foreground', className)}
       aria-label="Sign out"
       title="Sign out"
       onClick={() => void signOut()}
     >
-      <LogOutIcon aria-hidden />
+      <LogOutIcon aria-hidden className={iconClassName} />
     </Button>
   );
 }

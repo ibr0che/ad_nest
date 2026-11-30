@@ -54,6 +54,11 @@ export const auditLogEntrySchema = z.object({
   target_id: z.string().nullable(),
   metadata: z.record(z.string(), z.unknown()),
   created_at: timestampSchema,
+  /**
+   * On an organization's Activity list only: who acted, when it was not someone on the team
+   * now. AdNest staff (an admin) or a former member; nothing else about them is shared.
+   */
+  actor_kind: z.enum(['admin', 'former_member']).nullable().optional(),
 });
 export type AuditLogEntry = z.infer<typeof auditLogEntrySchema>;
 

@@ -3,8 +3,7 @@ import type { Session } from '@supabase/supabase-js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AccountTheme } from '@/auth/AccountTheme';
 import { AuthContext, type AuthContextValue } from '@/auth/AuthContext';
-import { ThemeProvider } from '@/components/theme-provider';
-import { ColorThemePicker } from '@/components/ThemeToggle';
+import { ThemeProvider, useTheme } from '@/components/theme-provider';
 
 const supabaseAuth = vi.hoisted(() => ({ getUser: vi.fn(), updateUser: vi.fn() }));
 vi.mock('@/lib/supabase', () => ({ supabase: { auth: supabaseAuth } }));
@@ -13,6 +12,7 @@ vi.mock('sonner', () => ({ toast: { error: toastError } }));
 
 const root = document.documentElement;
 const USER = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+const isDark = () => root.classList.contains('dark');
 
 const signedOut: AuthContextValue = { status: 'signedOut', session: null, signOut: async () => {} };
 const signedIn = (metadata: Record<string, unknown>, id = USER): AuthContextValue => ({
@@ -24,11 +24,26 @@ const signedIn = (metadata: Record<string, unknown>, id = USER): AuthContextValu
 const account = (metadata: Record<string, unknown>, id = USER) =>
   supabaseAuth.getUser.mockResolvedValue({ data: { user: { id, user_metadata: metadata } } });
 
+/** Stands in for the Mode choice in Settings. */
+function ModeButtons() {
+  const { setTheme } = useTheme();
+  return (
+    <>
+      <button type="button" onClick={() => setTheme('light')}>
+        Light
+      </button>
+      <button type="button" onClick={() => setTheme('dark')}>
+        Dark
+      </button>
+    </>
+  );
+}
+
 const tree = (auth: AuthContextValue) => (
   <ThemeProvider>
     <AuthContext.Provider value={auth}>
       <AccountTheme />
-      <ColorThemePicker />
+      <ModeButtons />
     </AuthContext.Provider>
   </ThemeProvider>
 );
@@ -48,43 +63,41 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
-describe('themes that follow the account', () => {
-  it('applies the account’s theme and mode on a device that had others', async () => {
-    window.localStorage.setItem('adnest-color-theme', 'blue');
-    account({ color_theme: 'green', theme_mode: 'dark' });
-    render(tree(signedIn({ color_theme: 'green', theme_mode: 'dark' })));
+describe('the mode follows the account', () => {
+  it('applies the account’s mode on a device that had another', async () => {
+    window.localStorage.setItem('adnest-theme', 'light');
+    account({ theme_mode: 'dark' });
+    render(tree(signedIn({ theme_mode: 'dark' })));
 
-    await waitFor(() => expect(root.dataset.theme).toBe('green'));
-    expect(root.classList.contains('dark')).toBe(true);
+    await waitFor(() => expect(isDark()).toBe(true));
     // Remembered here too, so the next visit starts in it before anyone has signed in.
-    expect(window.localStorage.getItem('adnest-color-theme')).toBe('green');
     expect(window.localStorage.getItem('adnest-theme')).toBe('dark');
     expect(supabaseAuth.updateUser).not.toHaveBeenCalled();
   });
 
   it('picks up a change made on another device since this one last signed in', async () => {
-    account({ color_theme: 'blue' });
-    render(tree(signedIn({ color_theme: 'green' })));
+    account({ theme_mode: 'dark' });
+    render(tree(signedIn({ theme_mode: 'light' })));
 
-    await waitFor(() => expect(root.dataset.theme).toBe('blue'));
+    await waitFor(() => expect(isDark()).toBe(true));
   });
 
   it('saves a pick to the account, and applies it at once', async () => {
     render(tree(signedIn({})));
     await waitFor(() => expect(supabaseAuth.getUser).toHaveBeenCalled());
 
-    fireEvent.click(screen.getByRole('radio', { name: 'Blue' }));
-    expect(root.dataset.theme).toBe('blue');
-    expect(supabaseAuth.updateUser).toHaveBeenCalledWith({ data: { color_theme: 'blue' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Dark' }));
+    expect(isDark()).toBe(true);
+    expect(supabaseAuth.updateUser).toHaveBeenCalledWith({ data: { theme_mode: 'dark' } });
   });
 
-  it('keeps the device’s theme for an account that has never picked one', async () => {
-    window.localStorage.setItem('adnest-color-theme', 'blue');
+  it('keeps the device’s mode for an account that has never picked one', async () => {
+    window.localStorage.setItem('adnest-theme', 'dark');
     render(tree(signedIn({})));
 
     await waitFor(() => expect(supabaseAuth.getUser).toHaveBeenCalled());
     await act(async () => {});
-    expect(root.dataset.theme).toBe('blue');
+    expect(isDark()).toBe(true);
     expect(supabaseAuth.updateUser).not.toHaveBeenCalled();
   });
 
@@ -93,49 +106,50 @@ describe('themes that follow the account', () => {
     supabaseAuth.getUser.mockReturnValue(new Promise((resolve) => (answer = resolve)));
     render(tree(signedIn({})));
 
-    fireEvent.click(screen.getByRole('radio', { name: 'Blue' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Dark' }));
     await act(async () => {
-      answer({ data: { user: { id: USER, user_metadata: { color_theme: 'green' } } } });
+      answer({ data: { user: { id: USER, user_metadata: { theme_mode: 'light' } } } });
     });
-    expect(root.dataset.theme).toBe('blue');
+    expect(isDark()).toBe(true);
   });
 
-  it('ignores a value it does not know', async () => {
-    account({ color_theme: 'neon', theme_mode: 'sepia' });
-    render(tree(signedIn({ color_theme: 'neon' })));
+  it('ignores values it does not know, including colour themes that no longer exist', async () => {
+    account({ color_theme: 'blue', theme_mode: 'sepia' });
+    render(tree(signedIn({ color_theme: 'blue' })));
 
     await waitFor(() => expect(supabaseAuth.getUser).toHaveBeenCalled());
     await act(async () => {});
     expect(root.dataset.theme).toBeUndefined();
     expect(window.localStorage.getItem('adnest-theme')).toBeNull();
+    expect(window.localStorage.getItem('adnest-color-theme')).toBeNull();
   });
 
   it('asks and saves nothing while signed out', () => {
     render(tree(signedOut));
-    fireEvent.click(screen.getByRole('radio', { name: 'Blue' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Dark' }));
 
-    expect(root.dataset.theme).toBe('blue');
+    expect(isDark()).toBe(true);
     expect(supabaseAuth.getUser).not.toHaveBeenCalled();
     expect(supabaseAuth.updateUser).not.toHaveBeenCalled();
   });
 
-  it('switches to the next person’s theme when another account signs in', async () => {
-    account({ color_theme: 'blue' });
-    const view = render(tree(signedIn({ color_theme: 'blue' })));
-    await waitFor(() => expect(root.dataset.theme).toBe('blue'));
+  it('switches to the next person’s mode when another account signs in', async () => {
+    account({ theme_mode: 'dark' });
+    const view = render(tree(signedIn({ theme_mode: 'dark' })));
+    await waitFor(() => expect(isDark()).toBe(true));
 
     const other = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
-    account({ color_theme: 'green' }, other);
-    view.rerender(tree(signedIn({ color_theme: 'green' }, other)));
-    await waitFor(() => expect(root.dataset.theme).toBe('green'));
+    account({ theme_mode: 'light' }, other);
+    view.rerender(tree(signedIn({ theme_mode: 'light' }, other)));
+    await waitFor(() => expect(isDark()).toBe(false));
   });
 
   it('says so when the pick could not be saved, and keeps it on this device', async () => {
     supabaseAuth.updateUser.mockResolvedValue({ data: {}, error: new Error('offline') });
     render(tree(signedIn({})));
 
-    fireEvent.click(screen.getByRole('radio', { name: 'Green' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Dark' }));
     await waitFor(() => expect(toastError).toHaveBeenCalledTimes(1));
-    expect(root.dataset.theme).toBe('green');
+    expect(isDark()).toBe(true);
   });
 });

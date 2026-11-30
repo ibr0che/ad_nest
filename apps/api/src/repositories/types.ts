@@ -154,6 +154,7 @@ export type NewApprovalRequest = Pick<
   | 'source'
   | 'reason'
   | 'evidence'
+  | 'other_platforms'
   | 'requested_by'
 >;
 

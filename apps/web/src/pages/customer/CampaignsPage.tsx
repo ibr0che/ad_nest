@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { MegaphoneIcon } from 'lucide-react';
+import { MegaphoneIcon } from '@/components/icons';
 import { useForm, useWatch } from 'react-hook-form';
 import { Link } from 'react-router';
 import { toast } from 'sonner';
@@ -150,7 +150,7 @@ function ProposeChangeCard({ campaign, onDone }: { campaign: Campaign; onDone: (
 }
 
 /**
- * The campaigns table, with details and "propose a change". One half of the Ads & products
+ * The campaigns table, with details and "propose a change". One half of the Campaigns
  * page, which shows the totals above it.
  */
 export function CampaignsPanel() {
@@ -209,7 +209,7 @@ export function CampaignsPanel() {
                           ) : null}
                         </TableCell>
                         <TableCell>
-                          <Badge variant={campaign.status === 'enabled' ? 'default' : 'secondary'}>
+                          <Badge variant={campaign.status === 'enabled' ? 'success' : 'secondary'}>
                             {CAMPAIGN_STATUS_LABELS[campaign.status]}
                           </Badge>
                         </TableCell>

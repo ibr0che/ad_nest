@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { CircleAlertIcon, InboxIcon, LoaderCircleIcon } from 'lucide-react';
+import { CircleAlertIcon, InboxIcon, LoaderCircleIcon } from '@/components/icons';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { errorMessage } from '@/lib/format';

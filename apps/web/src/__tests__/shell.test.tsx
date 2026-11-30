@@ -104,20 +104,27 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('the customer shell', () => {
-  it('has a navigation rail with the pages and Settings, and no Budget', async () => {
+  it('has a navigation rail with the pages, Settings last as an icon, and no Budget', async () => {
     setWide(true);
     renderShell(owner);
 
     const nav = screen.getByRole('navigation', { name: 'Main' });
-    expect(
-      within(nav)
-        .getAllByRole('link')
-        .map((link) => link.textContent),
-    ).toEqual(['Overview', 'Ads & products', 'Connections', 'Approvals', 'Activity', 'Settings']);
-    expect(within(nav).getByRole('link', { name: 'Settings' })).toHaveAttribute(
-      'href',
-      '/settings',
-    );
+    const links = within(nav).getAllByRole('link');
+    expect(links.map((link) => link.textContent)).toEqual([
+      'Overview',
+      'Campaigns',
+      'Create',
+      'Connections',
+      'Approvals',
+      'Activity',
+      // Settings: an icon with no words, named for screen readers and on hover.
+      '',
+    ]);
+    const settings = links.at(-1)!;
+    expect(settings).toHaveAccessibleName('Settings');
+    expect(settings).toHaveAttribute('title', 'Settings');
+    expect(settings).toHaveAttribute('href', '/settings');
+    expect(settings.querySelector('svg')).not.toBeNull();
     expect(within(nav).getByRole('link', { name: 'Overview' })).toHaveAttribute(
       'aria-current',
       'page',
@@ -136,12 +143,23 @@ describe('the customer shell', () => {
     expect(screen.queryByRole('menu')).not.toBeInTheDocument();
   });
 
-  it('signs out from the header, and has no theme switch there', () => {
+  it('signs out from under the Settings gear on wider screens, and from the header on phones', () => {
     setWide(true);
     renderShell(owner);
 
-    expect(screen.queryByRole('button', { name: 'Change theme' })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));
+    expect(screen.queryByRole('button', { name: 'Change mode' })).not.toBeInTheDocument();
+    // Both are in the page; the screen width decides which one shows.
+    const [inHeader, inRail] = screen.getAllByRole('button', { name: 'Sign out' });
+    expect(within(screen.getByRole('banner')).getByRole('button', { name: 'Sign out' })).toBe(
+      inHeader,
+    );
+    expect(inHeader).toHaveClass('md:hidden');
+    const nav = screen.getByRole('navigation', { name: 'Main' });
+    // Straight after the navigation, whose last item is the gear.
+    expect(nav.nextElementSibling).toBe(inRail);
+    expect(inRail).toHaveClass('hidden', 'md:inline-flex');
+
+    fireEvent.click(inRail!);
     expect(signOut).toHaveBeenCalledTimes(1);
   });
 
@@ -200,11 +218,16 @@ describe('the customer shell', () => {
     expect(await screen.findByText('Nothing is waiting for you.')).toBeInTheDocument();
   });
 
-  it('has a header naming the workspace and a footer linking the policies', () => {
+  it('has a header with the logo and name but not the workspace, and a footer linking the policies', () => {
     setWide(true);
     renderShell(owner);
 
-    expect(within(screen.getByRole('banner')).getByText('Org A')).toBeInTheDocument();
+    const header = screen.getByRole('banner');
+    const home = within(header).getByRole('link', { name: 'AdNest' });
+    expect(home).toHaveAttribute('href', '/home');
+    // The logo comes first, before the name.
+    expect(home.firstElementChild?.tagName.toLowerCase()).toBe('svg');
+    expect(within(header).queryByText('Org A')).not.toBeInTheDocument();
     expect(screen.getByRole('main')).toHaveTextContent('page');
     const footer = screen.getByRole('contentinfo');
     expect(within(footer).getByRole('link', { name: 'Privacy' })).toHaveAttribute(
@@ -214,7 +237,7 @@ describe('the customer shell', () => {
     expect(within(footer).getByRole('link', { name: 'Terms' })).toHaveAttribute('href', '/terms');
   });
 
-  it('keeps the name, the bell, the account button and sign out in the header, not the rail', async () => {
+  it('keeps the name, the bell and the account button in the header, not the rail', async () => {
     setWide(true);
     renderShell(owner);
 

@@ -13,21 +13,15 @@ export type Theme = 'light' | 'dark' | 'system';
 
 /**
  * The colour themes. Each one is a block of "dials" in index.css and works in light and in
- * dark mode. They all share Basic's greys and differ only in the main colour. `basic` is
- * the app's original teal and applies when nothing is chosen.
+ * dark mode. Today there is only the app's own colours, Indigo & Graphite, and no way to pick
+ * another (the owner's choice, 2026-11-30); the rest of the machinery (remembering a choice
+ * on the device and in the account, applying it before the first paint) is kept so themes
+ * can be offered again by adding entries here and blocks in index.css.
  */
-export const COLOR_THEMES = [
-  { value: 'basic', label: 'Basic' },
-  { value: 'blue', label: 'Blue' },
-  { value: 'indigo', label: 'Indigo' },
-  { value: 'violet', label: 'Violet' },
-  { value: 'pink', label: 'Pink' },
-  { value: 'green', label: 'Green' },
-  { value: 'graphite', label: 'Graphite' },
-  // Indigo fills inside Graphite borders.
-  { value: 'indigo-graphite', label: 'Indigo & Graphite' },
-] as const;
+export const COLOR_THEMES = [{ value: 'default', label: 'Indigo & Graphite' }] as const;
 export type ColorTheme = (typeof COLOR_THEMES)[number]['value'];
+/** The app's own colours: no `data-theme` on the page. */
+export const DEFAULT_COLOR_THEME: ColorTheme = 'default';
 
 /** Must match the keys used by the inline script in index.html. */
 const STORAGE_KEY = 'adnest-theme';
@@ -82,16 +76,16 @@ function applyTheme(theme: Theme) {
   document.documentElement.classList.toggle('dark', dark);
 }
 
-/** The colours hang off `data-theme` on <html>; Basic is simply the absence of it. */
+/** The colours hang off `data-theme` on <html>; the default is simply the absence of it. */
 function applyColorTheme(colorTheme: ColorTheme) {
-  if (colorTheme === 'basic') delete document.documentElement.dataset.theme;
+  if (colorTheme === DEFAULT_COLOR_THEME) delete document.documentElement.dataset.theme;
   else document.documentElement.dataset.theme = colorTheme;
 }
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
   const [theme, setThemeState] = useState<Theme>(() => readStored(STORAGE_KEY, isTheme, 'system'));
   const [colorTheme, setColorThemeState] = useState<ColorTheme>(() =>
-    readStored(COLOR_STORAGE_KEY, isColorTheme, 'basic'),
+    readStored(COLOR_STORAGE_KEY, isColorTheme, DEFAULT_COLOR_THEME),
   );
 
   const listeners = useRef(new Set<(choice: ThemeChoice) => void>());

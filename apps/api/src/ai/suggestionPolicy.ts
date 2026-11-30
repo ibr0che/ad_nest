@@ -4,6 +4,7 @@ import {
   amountMicrosSchema,
   type ApprovalEvidenceItem,
   type ApprovalKeyword,
+  type ApprovalOtherPlatforms,
   type ApprovalRequest,
   type Campaign,
 } from '@adnest/shared';
@@ -15,6 +16,7 @@ import {
   type KeywordContext,
 } from './keywords';
 import { CHANGE_LIMITS, checkProposal, type CampaignChange } from '../policy/changePolicy';
+import { otherPlatformsFor, type UploadedReportRef } from './otherPlatforms';
 import { buildEvidence, buildKeywordEvidence } from './suggestionMetrics';
 import type { ModelProposal } from './suggestionPrompt';
 
@@ -45,6 +47,8 @@ export type AcceptedProposal = {
   previousKeyword?: { keyword_status?: 'enabled' | 'paused'; cpc_bid_micros?: number | null };
   reason: string;
   evidence: ApprovalEvidenceItem[];
+  /** Set when the reason leans on uploaded Meta / TikTok figures (never automatic). */
+  otherPlatforms?: ApprovalOtherPlatforms | null;
 };
 
 export type SkippedProposal = { campaign_name: string | null; why: string };
@@ -68,6 +72,12 @@ export type PolicyContext = {
    * services/launchReadiness.ts). Resuming one is skipped with that reason.
    */
   launchBlocked?: ReadonlyMap<string, string>;
+  /**
+   * Platforms with uploaded Meta / TikTok figures the model was shown. A proposal whose reason
+   * names one is marked; a budget increase that does without saying what to change there is
+   * refused.
+   */
+  uploadedReports?: readonly UploadedReportRef[];
 };
 
 const isCampaignKind = (kind: ApprovalRequest['kind']) => kind.startsWith('campaign.');
@@ -353,6 +363,11 @@ export function reviewProposals(
         proposed,
         previousKeyword,
         reason,
+        otherPlatforms: otherPlatformsFor(
+          reason,
+          proposal.other_platform_step,
+          context.uploadedReports ?? [],
+        ),
         // Figures from Google's own report, never from the model.
         evidence: buildKeywordEvidence({
           kind,
@@ -425,6 +440,25 @@ export function reviewProposals(
       skip(problem);
       continue;
     }
+    // Money moved from another platform to Google is only half a plan when AdNest can make
+    // only the Google half: a raise that leans on uploaded figures must say what the owner
+    // would change there, so total spend does not simply go up.
+    const otherPlatforms = otherPlatformsFor(
+      reason,
+      proposal.other_platform_step,
+      context.uploadedReports ?? [],
+    );
+    if (
+      otherPlatforms &&
+      otherPlatforms.owner_step === null &&
+      change.kind === 'campaign.set_daily_budget' &&
+      change.daily_budget_micros > (campaign.daily_budget_micros ?? 0)
+    ) {
+      skip(
+        'it raises a budget because of Meta or TikTok figures without saying what to change on that platform',
+      );
+      continue;
+    }
     const kind: ApprovalRequest['kind'] = change.kind;
     const proposed: ApprovalRequest['proposed'] =
       change.kind === 'campaign.set_daily_budget'
@@ -439,6 +473,7 @@ export function reviewProposals(
       proposed,
       reason,
       evidence: buildEvidence(campaign, proposed).slice(0, limits.maxEvidenceItems),
+      otherPlatforms,
     });
   }
 

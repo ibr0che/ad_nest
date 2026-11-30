@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { ArrowRightIcon, CheckIcon, RefreshCwIcon } from 'lucide-react';
+import { ArrowRightIcon, CheckIcon, RefreshCwIcon } from '@/components/icons';
 import { Link } from 'react-router';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';

@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { UsageNote } from '@/components/UsageNote';
 import { UpgradePrompt } from '@/components/UpgradePrompt';
 import type { CampaignPlan, PlanBiddingStrategy } from '@adnest/shared';
-import { CircleCheck, CircleDashed, ClipboardList } from 'lucide-react';
+import { CircleCheck, CircleDashed, ClipboardList } from '@/components/icons';
 import { Link } from 'react-router';
 import { toast } from 'sonner';
 import { useCurrentUser } from '@/auth/AuthContext';
@@ -372,7 +372,7 @@ function PlanCard({ plan: record, canDiscard }: { plan: CampaignPlan; canDiscard
                 ) : (
                   <Button
                     size="sm"
-                    variant="outline"
+                    variant="approve"
                     disabled={propose.isPending}
                     onClick={() =>
                       propose.mutate(record.id, {
@@ -386,7 +386,7 @@ function PlanCard({ plan: record, canDiscard }: { plan: CampaignPlan; canDiscard
                   </Button>
                 )}
                 <Button
-                  variant="outline"
+                  variant="reject"
                   size="sm"
                   disabled={discard.isPending}
                   onClick={() =>
@@ -455,6 +455,7 @@ function LaunchSection({ plan }: { plan: CampaignPlan }) {
         </p>
       ) : (
         <Button
+          variant="approve"
           size="sm"
           disabled={createApproval.isPending}
           onClick={() =>

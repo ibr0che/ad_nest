@@ -6,7 +6,7 @@ import {
   PaletteIcon,
   ShieldCheckIcon,
   UserRoundIcon,
-} from 'lucide-react';
+} from '@/components/icons';
 import type { ComponentType } from 'react';
 
 export type SettingsSection = {

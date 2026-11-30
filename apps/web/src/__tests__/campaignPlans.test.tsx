@@ -125,6 +125,17 @@ describe('CampaignPlansPanel', () => {
     expect(screen.getByRole('button', { name: 'Build the plan' })).toBeInTheDocument();
   });
 
+  it('makes creating the plan in Google green and discarding it red', async () => {
+    renderAs('owner');
+    expect(
+      await screen.findByRole('button', { name: 'Create in Google Ads (paused)' }),
+    ).toHaveAttribute('data-variant', 'approve');
+    expect(screen.getByRole('button', { name: 'Discard' })).toHaveAttribute(
+      'data-variant',
+      'reject',
+    );
+  });
+
   it('lets a member read plans but not build or discard them', async () => {
     renderAs('member');
     expect(await screen.findByText('Snowboards - US')).toBeInTheDocument();

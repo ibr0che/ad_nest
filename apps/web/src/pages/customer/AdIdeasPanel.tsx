@@ -3,7 +3,7 @@ import { UsageNote } from '@/components/UsageNote';
 import { UpgradePrompt } from '@/components/UpgradePrompt';
 import type { AdDraft } from '@adnest/shared';
 import { RSA_LIMITS } from '@adnest/shared';
-import { LightbulbIcon } from 'lucide-react';
+import { LightbulbIcon } from '@/components/icons';
 import { toast } from 'sonner';
 import { useCurrentUser } from '@/auth/AuthContext';
 import { DataState } from '@/components/states';
@@ -126,6 +126,20 @@ function WriteIdeas({
   const [note, setNote] = useState('');
   const details = useCampaignDetails(campaignId || null);
   const adGroups = details.data?.google?.ad_groups ?? [];
+  // A campaign with one ad group uses it; with several, the owner picks one (the API refuses
+  // to guess). Until the groups are known the field says why it cannot be used yet.
+  const onlyGroup = adGroups.length === 1 ? adGroups[0]! : null;
+  const chosenGroup = adGroupId || onlyGroup?.id || '';
+  const loadingGroups = Boolean(campaignId) && details.isLoading;
+  const groupPrompt = !campaignId
+    ? 'Choose a campaign first'
+    : loadingGroups
+      ? 'Loading ad groups…'
+      : details.isError
+        ? 'Could not load the ad groups'
+        : adGroups.length === 0
+          ? 'No ad groups found in this campaign'
+          : 'Choose an ad group';
   const generate = useGenerateAdDrafts();
   const [refused, setRefused] = useState<Array<{ concept: string | null; why: string }>>([]);
 
@@ -136,7 +150,7 @@ function WriteIdeas({
     generate.mutate(
       {
         campaign_id: campaignId,
-        ...(adGroupId ? { ad_group_id: adGroupId } : {}),
+        ...(chosenGroup ? { ad_group_id: chosenGroup } : {}),
         ...(productId ? { product_id: productId } : {}),
         ...(note.trim() ? { note: note.trim() } : {}),
       },
@@ -192,20 +206,17 @@ function WriteIdeas({
               <span className="text-muted-foreground">Ad group</span>
               <select
                 className={SELECT}
-                value={adGroupId}
+                value={chosenGroup}
                 onChange={(event) => setAdGroupId(event.target.value)}
-                disabled={adGroups.length <= 1}
+                disabled={adGroups.length === 0}
+                required={adGroups.length > 1}
               >
-                <option value="">
-                  {adGroups.length === 1 ? adGroups[0]!.name : 'Choose an ad group'}
-                </option>
-                {adGroups.length > 1
-                  ? adGroups.map((group) => (
-                      <option key={group.id} value={group.id}>
-                        {group.name}
-                      </option>
-                    ))
-                  : null}
+                {onlyGroup ? null : <option value="">{groupPrompt}</option>}
+                {adGroups.map((group) => (
+                  <option key={group.id} value={group.id}>
+                    {group.name}
+                  </option>
+                ))}
               </select>
             </label>
             <label className="space-y-1 text-sm">
@@ -309,6 +320,7 @@ function DraftCard({ draft, canDiscard }: { draft: AdDraft; canDiscard: boolean 
             ) : (
               <Button
                 size="sm"
+                variant="approve"
                 disabled={busy || !draft.ad_group_id}
                 title={draft.ad_group_id ? undefined : 'This draft has no ad group'}
                 onClick={() =>
@@ -323,7 +335,7 @@ function DraftCard({ draft, canDiscard }: { draft: AdDraft; canDiscard: boolean 
             )}
             <Button
               size="sm"
-              variant="outline"
+              variant="reject"
               disabled={busy}
               onClick={() =>
                 discard.mutate(draft.id, { onError: (error) => toast.error(errorMessage(error)) })

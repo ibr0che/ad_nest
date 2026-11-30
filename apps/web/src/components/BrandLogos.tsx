@@ -1,4 +1,4 @@
-import { MegaphoneIcon } from 'lucide-react';
+import { MegaphoneIcon } from '@/components/icons';
 import type { ConnectionProvider } from '@adnest/shared';
 import googleSignIn1x from '@/assets/google-signin-light-1x.png';
 import googleSignIn2x from '@/assets/google-signin-light-2x.png';

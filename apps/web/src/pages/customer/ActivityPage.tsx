@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ActivityIcon } from 'lucide-react';
+import { ActivityIcon } from '@/components/icons';
 import type { AuditAction, AuditLogEntry, Profile } from '@adnest/shared';
 import { Metric } from '@/components/Metric';
 import { PageHeader } from '@/components/PageHeader';
@@ -178,7 +178,7 @@ export function ActivityPage() {
                       <TableCell className="text-muted-foreground">
                         {describeEntry(entry, team)}
                       </TableCell>
-                      <TableCell>{actorLabel(entry.actor_id)}</TableCell>
+                      <TableCell>{actorLabel(entry.actor_id, entry.actor_kind)}</TableCell>
                     </TableRow>
                   ))}
                 </TableBody>

@@ -23,17 +23,10 @@
           theme === 'dark' ||
           (theme === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
         document.documentElement.classList.toggle('dark', dark);
-        // The colour theme, likewise. Basic needs nothing set. Keep this list the same as
-        // COLOR_THEMES in src/components/theme-provider.tsx (a test checks it).
-        var colorThemes = [
-          'blue',
-          'indigo',
-          'violet',
-          'pink',
-          'green',
-          'graphite',
-          'indigo-graphite',
-        ];
+        // The colour theme, likewise. The default needs nothing set, and it is the only one
+        // today. Keep this list the same as COLOR_THEMES in src/components/theme-provider.tsx
+        // without the default (a test checks it).
+        var colorThemes = [];
         try {
           var color = localStorage.getItem('adnest-color-theme');
           if (colorThemes.indexOf(color) !== -1) {

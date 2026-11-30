@@ -120,6 +120,13 @@ describe('the public site', () => {
     expect(footer).toHaveTextContent(`© ${new Date().getFullYear()} AdNest`);
   });
 
+  it('leaves Pricing out of the footer for someone who is signed in', () => {
+    renderSite('/about', signedIn);
+    const footer = screen.getByRole('contentinfo');
+    expect(within(footer).queryByRole('link', { name: 'Pricing' })).not.toBeInTheDocument();
+    expect(within(footer).getByRole('link', { name: 'Privacy' })).toBeInTheDocument();
+  });
+
   it('offers the way back into the app to someone who is signed in', () => {
     renderSite('/privacy', signedIn);
 
@@ -248,6 +255,21 @@ describe('the landing page', () => {
     const paths = JSON.stringify(routes);
     expect(paths).toContain('"/"');
     expect(paths).toContain('"/home"');
+  });
+
+  it('keeps Pricing for visitors: behind the same guard as /, so signed-in people go home', () => {
+    type Route = { path?: string; element?: unknown; children?: Route[] };
+    const visitorsOnly = (list: Route[]): Route | undefined =>
+      list
+        .flatMap((r) => [r, ...(r.children ? [visitorsOnly(r.children)] : [])])
+        .find(
+          (r): r is Route =>
+            Boolean(r) &&
+            (r as Route).element !== undefined &&
+            ((r as Route).element as { type?: unknown }).type === VisitorsOnly,
+        );
+    const guard = visitorsOnly(routes as Route[]);
+    expect(guard?.children?.map((r) => r.path)).toEqual(['/', '/pricing']);
   });
 });
 

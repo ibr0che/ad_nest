@@ -1,5 +1,5 @@
 import { useId, type ReactNode } from 'react';
-import { ChevronDownIcon } from 'lucide-react';
+import { ChevronDownIcon } from '@/components/icons';
 import { cn } from '@/lib/utils';
 
 /**

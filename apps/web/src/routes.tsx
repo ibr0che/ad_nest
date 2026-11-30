@@ -14,6 +14,7 @@ import { ActivityPage } from '@/pages/customer/ActivityPage';
 import { ApprovalsPage } from '@/pages/customer/ApprovalsPage';
 import { AdsAndProductsPage } from '@/pages/customer/AdsAndProductsPage';
 import { ConnectionsPage } from '@/pages/customer/ConnectionsPage';
+import { CreatePage } from '@/pages/customer/CreatePage';
 import { OverviewPage } from '@/pages/customer/OverviewPage';
 import { NotFoundPage } from '@/pages/NotFoundPage';
 import { AuthCallbackPage } from '@/pages/public/AuthCallbackPage';
@@ -63,14 +64,15 @@ export const routes: RouteObject[] = [
         element: <VisitorsOnly />,
         children: [
           { path: '/', lazy: page(() => import('@/pages/public/LandingPage'), 'LandingPage') },
+          // Pricing is for visitors only (customers see their plan in Settings).
+          {
+            path: '/pricing',
+            lazy: page(() => import('@/pages/public/PricingPage'), 'PricingPage'),
+          },
         ],
       },
       // Open to everyone, signed in or not.
       { path: '/about', lazy: page(() => import('@/pages/public/AboutPage'), 'AboutPage') },
-      {
-        path: '/pricing',
-        lazy: page(() => import('@/pages/public/PricingPage'), 'PricingPage'),
-      },
       { path: '/privacy', lazy: page(() => import('@/pages/public/PrivacyPage'), 'PrivacyPage') },
       { path: '/terms', lazy: page(() => import('@/pages/public/TermsPage'), 'TermsPage') },
       { path: '/contact', lazy: page(() => import('@/pages/public/ContactPage'), 'ContactPage') },
@@ -112,6 +114,8 @@ export const routes: RouteObject[] = [
                 path: 'products',
                 element: <Navigate to="/app/campaigns?view=products" replace />,
               },
+              // Ad ideas, landing pages and campaign plans.
+              { path: 'create', element: <CreatePage /> },
               { path: 'connections', element: <ConnectionsPage /> },
               { path: 'approvals', element: <ApprovalsPage /> },
               { path: 'activity', element: <ActivityPage /> },
@@ -144,10 +148,6 @@ export const routes: RouteObject[] = [
               {
                 path: 'audit-log',
                 lazy: page(() => import('@/pages/admin/AuditLogPage'), 'AuditLogPage'),
-              },
-              {
-                path: 'shopify-stores',
-                lazy: page(() => import('@/pages/admin/ShopifyStoresPage'), 'ShopifyStoresPage'),
               },
               {
                 path: 'billing',

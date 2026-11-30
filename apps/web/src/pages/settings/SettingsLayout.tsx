@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { ArrowLeftIcon } from 'lucide-react';
+import { ArrowLeftIcon } from '@/components/icons';
 import { Link, NavLink, Navigate, Outlet, useLocation } from 'react-router';
 import { useCurrentUser } from '@/auth/AuthContext';
 import { ShellHeader } from '@/components/AppShell';
@@ -71,10 +71,7 @@ export function SettingsLayout() {
 
   return (
     <div className="flex h-dvh flex-col gap-2 overflow-hidden bg-background p-2 md:gap-3 md:p-3">
-      <ShellHeader
-        title="Settings"
-        notifications={organization ? <NotificationsButton /> : undefined}
-      />
+      <ShellHeader notifications={organization ? <NotificationsButton /> : undefined} />
       <div className="flex min-h-0 flex-1 flex-col gap-2 md:flex-row md:gap-3">
         <aside className="shrink-0 rounded-3xl border bg-card p-1.5 shadow-xs md:w-60 md:p-3">
           <SettingsNav sections={sections} />

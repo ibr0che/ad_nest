@@ -33,6 +33,12 @@
   --color-secondary: var(--secondary);
   --color-primary-foreground: var(--primary-foreground);
   --color-primary: var(--primary);
+  --color-brand: var(--brand);
+  --color-success: var(--success);
+  --color-success-solid: var(--success-solid);
+  --color-destructive-solid: var(--destructive-solid);
+  --color-warning-solid: var(--warning-solid);
+  --color-on-solid: var(--on-solid);
   --color-popover-foreground: var(--popover-foreground);
   --color-popover: var(--popover);
   --color-card-foreground: var(--card-foreground);
@@ -49,78 +55,39 @@
 }
 
 /* ---------------------------------------------------------------------------------------
-   COLOUR THEMES
+   COLOURS
 
-   Every colour in the app is worked out from a few "dials". Every theme keeps Basic's cool
-   greys (page, cards, borders, text) and changes only the main colour and its highlight, so
-   each one works in light and dark mode alike and text stays readable in all of them. No
-   theme uses a red or orange main colour: red is kept for warnings.
+   Every colour in the app is worked out from a few "dials", so a whole colour scheme is a
+   few lines and works in light and dark mode alike:
 
-     --theme-neutral-h   hue of the greys (the same in every theme)
-     --theme-neutral-c   how strongly the greys are tinted (the same in every theme)
-     --theme-primary-h   hue of the main colour: buttons, links, focus rings, bars
-     --theme-primary-c   how vivid the main colour is (1 = as in Basic)
+     --theme-neutral-h   hue of the greys: page, cards, text
+     --theme-neutral-c   how strongly the greys are tinted
+     --theme-primary-h   hue of the main colour (used where "EDGES AND FILLS" does not set it)
+     --theme-primary-c   how vivid the main colour is
      --theme-accent-h    hue of the soft highlight surfaces and the lighter chart colour
 
-   To add a theme: add one block below, its name in `COLOR_THEMES` in
-   components/theme-provider.tsx, and its value in the start-up script's list in index.html
-   (a test fails if that list and `COLOR_THEMES` differ). A theme may also set its own edge
-   colours (borders, input outlines, focus rings) after the colour blocks, as Indigo &
-   Graphite does.
-   The chosen theme is the `data-theme` attribute on <html>; Basic is used when there is none.
+   The app has one colour scheme, Indigo & Graphite (the owner's choice, 2026-11-30): cool
+   greys, fills in a darker grey and edges in a mid grey (both set further down, in "EDGES AND
+   FILLS"), and Indigo only in the soft highlights. Red is kept for warnings.
+
+   Themes are not offered to people for now, but the way to add one is kept: a block below
+   with its dials, keyed on `[data-theme='<name>']` (and `.dark [data-theme='<name>']` if it
+   differs at night), its name in `COLOR_THEMES` in components/theme-provider.tsx, and its
+   value in the start-up script's list in index.html (a test keeps those two in step). The
+   chosen theme is the `data-theme` attribute on <html>; none means these defaults.
    --------------------------------------------------------------------------------------- */
 
-/* Basic: ocean teal. These are the values the app has always had. */
 :root,
 [data-theme] {
   --theme-neutral-h: 235;
   --theme-neutral-c: 1;
-  --theme-primary-h: 200;
-  --theme-primary-c: 1;
-  --theme-accent-h: 200;
-}
-
-[data-theme='blue'] {
-  --theme-primary-h: 255;
-  --theme-accent-h: 250;
-}
-
-[data-theme='indigo'] {
-  --theme-primary-h: 278;
-  --theme-accent-h: 275;
-}
-
-[data-theme='violet'] {
-  --theme-primary-h: 305;
-  --theme-accent-h: 305;
-}
-
-[data-theme='pink'] {
-  --theme-primary-h: 350;
-  --theme-primary-c: 1.2;
-  --theme-accent-h: 350;
-}
-
-[data-theme='green'] {
-  --theme-primary-h: 155;
-  --theme-accent-h: 150;
-}
-
-/* Indigo & Graphite: Indigo for the soft highlights; its fills (a darker grey) and edges
-   (Graphite's grey) are set further down ("EDGES AND FILLS"). */
-[data-theme='indigo-graphite'] {
-  --theme-accent-h: 275;
-}
-
-/* Graphite: no colour at all, the main colour a dark grey (light grey at night). */
-[data-theme='graphite'] {
   --theme-primary-h: 235;
   --theme-primary-c: 0.15;
-  --theme-accent-h: 235;
+  --theme-accent-h: 275;
 }
 
 /* The colours themselves, light mode. Also set on any element that names a theme, so a
-   small preview of another theme can be shown inside the page (the theme picker). */
+   part of the page can show another theme (a preview, should themes be offered again). */
 :root,
 [data-theme] {
   /* Monochrome base with one main colour. Every surface is a solid colour: the page is a
@@ -143,6 +110,8 @@
   --accent-foreground: oklch(0.24 0.02 calc(var(--theme-accent-h) + 20));
   /* Red in every theme: an error must always look like one. */
   --destructive: oklch(0.55 0.18 25);
+  /* Usage bars run from this green (nothing used) to the warning red (all used). */
+  --meter-low: oklch(0.6 0.15 150);
   --border: oklch(0.87 calc(0.008 * var(--theme-neutral-c)) calc(var(--theme-neutral-h) - 5));
   --input: var(--border);
   --ring: oklch(0.58 calc(0.1 * var(--theme-primary-c)) var(--theme-primary-h));
@@ -189,6 +158,7 @@
   --accent: oklch(0.32 0.035 calc(var(--theme-accent-h) + 5));
   --accent-foreground: oklch(0.93 0.015 calc(var(--theme-accent-h) + 10));
   --destructive: oklch(0.68 0.17 25);
+  --meter-low: oklch(0.7 0.15 150);
   --border: oklch(0.92 calc(0.01 * var(--theme-neutral-c)) calc(var(--theme-neutral-h) - 5) / 12%);
   --input: oklch(0.92 calc(0.01 * var(--theme-neutral-c)) calc(var(--theme-neutral-h) - 5) / 16%);
   --ring: oklch(0.64 calc(0.1 * var(--theme-primary-c)) var(--theme-primary-h));
@@ -214,14 +184,26 @@
 /* ---------------------------------------------------------------------------------------
    EDGES AND FILLS
 
-   Indigo & Graphite: borders, input outlines and focus rings in Graphite's main colour (a
-   mid grey by day, a light grey at night), around fills in a darker grey (main buttons, the
-   chosen navigation item, the account circle, bars) with white text on them. After the
-   colour blocks above, so these win in light and dark mode.
+   Borders, input outlines and focus rings in a mid grey by day and a light grey at night,
+   around fills in a darker grey (main buttons, the chosen navigation item, the account
+   circle, bars) with white text on them. After the colour blocks above, so these win in light
+   and dark mode.
    --------------------------------------------------------------------------------------- */
-[data-theme='indigo-graphite'] {
+:root,
+[data-theme] {
   --primary: oklch(0.3 0.012 235);
   --primary-foreground: oklch(0.98 0.004 240);
+  /* Indigo, for "Nest" in AdNest's name and the Beta tag only. */
+  --brand: oklch(0.5 0.19 var(--theme-accent-h));
+  /* Green, for good states such as an active user. */
+  --success: oklch(0.52 0.15 150);
+  /* Solid green and red fills (Approve, Reject, the green and red badges), softer than the
+     green and red above, which stay for text and icons; white text on both, by day and at
+     night (the owner's choice, 2026-11-30). */
+  --success-solid: oklch(0.52 0.1 150);
+  --destructive-solid: oklch(0.52 0.14 25);
+  --warning-solid: oklch(0.56 0.12 65);
+  --on-solid: oklch(0.99 0 0);
   --chart-1: var(--primary);
   --sidebar-primary: var(--primary);
   --sidebar-primary-foreground: var(--primary-foreground);
@@ -231,10 +213,16 @@
   --sidebar-border: var(--border);
   --sidebar-ring: var(--ring);
 }
-.dark[data-theme='indigo-graphite'],
-.dark [data-theme='indigo-graphite'] {
+.dark,
+.dark [data-theme] {
   --primary: oklch(0.42 0.012 235);
   --primary-foreground: oklch(0.98 0.004 240);
+  --brand: oklch(0.74 0.13 var(--theme-accent-h));
+  --success: oklch(0.76 0.16 150);
+  --success-solid: oklch(0.5 0.1 150);
+  --destructive-solid: oklch(0.5 0.13 25);
+  --warning-solid: oklch(0.53 0.11 65);
+  --on-solid: oklch(0.99 0 0);
   --chart-1: var(--primary);
   --sidebar-primary: var(--primary);
   --sidebar-primary-foreground: var(--primary-foreground);
@@ -249,23 +237,23 @@
    ICONS
 
    Every icon is one colour, the text colour (black in light mode, near-white in dark mode),
-   drawn with bolder lines (the owner's choice, 2026-11-30). Outside any layer, so it wins
-   over colour classes put on single icons. On a solid coloured fill (main buttons, the
+   in Tabler's regular outlines (the owner's choice, 2026-11-30; all come from
+   components/icons.tsx, which adds the `icon` class). Outside any layer, so it wins over
+   colour classes put on single icons. On a solid coloured fill (main buttons, the
    chosen navigation item, default badges) an icon takes that fill's own text colour instead,
    or it would disappear into it. Brand artwork is images and is not affected.
    --------------------------------------------------------------------------------------- */
-svg.lucide {
+svg.icon {
   color: var(--foreground);
-  stroke-width: 2.5;
 }
-:is(.bg-primary, .bg-destructive) svg.lucide {
+:is(.bg-primary, .bg-destructive, .bg-destructive-solid, .bg-success-solid) svg.icon {
   color: inherit;
 }
 
 /* A warning icon (class `warning-icon`: urgent items, errors, failures) stays red in every
    theme and pulses with a soft red glow, once every 2 seconds. People who ask their device
    for less motion get the red without the pulse. */
-svg.lucide.warning-icon {
+svg.icon.warning-icon {
   color: var(--destructive);
   animation: warning-pulse 2s ease-in-out infinite;
 }
@@ -282,7 +270,7 @@ svg.lucide.warning-icon {
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  svg.lucide.warning-icon {
+  svg.icon.warning-icon {
     animation: none;
   }
 }
@@ -296,5 +284,13 @@ svg.lucide.warning-icon {
   }
   html {
     @apply font-sans;
+  }
+  /* The browser's own dropdown lists (<select>): their options take the field's see-through
+     background, which Chrome on Windows draws as white, under dark mode's light text. Give
+     them the same colours as the app's own menus. */
+  option,
+  optgroup {
+    background-color: var(--popover);
+    color: var(--popover-foreground);
   }
 }

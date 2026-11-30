@@ -1,7 +1,7 @@
 import type { ComponentType, ReactNode } from 'react';
 import { Link, Outlet } from 'react-router';
 import { AccountButton, SignOutButton } from '@/components/AccountButtons';
-import { SITE_NAME } from '@/lib/site';
+import { BetaTag, BrandLogo, BrandName } from '@/components/BrandName';
 import { Rail } from './Rail';
 import { SiteFooter } from './SiteFooter';
 
@@ -14,27 +14,36 @@ export type NavItem = {
 };
 
 /**
- * The header pane across the top of the app and of Settings: AdNest's name, where the person
- * is, and the bell, account and sign-out buttons. It never scrolls away.
+ * The header pane across the top of the app and of Settings: AdNest's logo and name, and the
+ * bell, account and sign-out buttons. It never scrolls away.
  */
 export function ShellHeader({
-  title,
   badge,
   notifications,
+  signOutInRail = false,
 }: {
-  /** Where the person is: their workspace, or "Settings". */
-  title: string;
+  /** A small label after the name, such as "Admin". */
   badge?: string;
+  /**
+   * The app's frame shows sign out under the Settings gear from `md` up; the header then
+   * keeps it for phones only, where the bottom bar has no room for it.
+   */
+  signOutInRail?: boolean;
   /** The bell, where the area has something to notify about. Sits before the account button. */
   notifications?: ReactNode;
 }) {
   return (
     <header className="flex h-14 shrink-0 items-center gap-3 rounded-3xl border bg-card pr-2 pl-4 shadow-xs md:pl-5">
-      <Link to="/home" className="shrink-0 text-base font-semibold tracking-tight">
-        {SITE_NAME}
+      <Link
+        to="/home"
+        className="flex shrink-0 items-center gap-2 text-base font-semibold tracking-tight"
+      >
+        <BrandLogo />
+        <span>
+          <BrandName />
+        </span>
       </Link>
-      <span aria-hidden className="h-5 w-px shrink-0 bg-border" />
-      <p className="min-w-0 truncate text-sm font-medium text-muted-foreground">{title}</p>
+      <BetaTag />
       {badge ? (
         <span className="shrink-0 rounded bg-primary px-1.5 py-0.5 text-[10px] font-medium text-primary-foreground">
           {badge}
@@ -43,7 +52,7 @@ export function ShellHeader({
       <div className="ml-auto flex shrink-0 items-center gap-1">
         {notifications}
         <AccountButton />
-        <SignOutButton />
+        <SignOutButton className={signOutInRail ? 'md:hidden' : undefined} />
       </div>
     </header>
   );
@@ -61,23 +70,25 @@ export function ShellHeader({
  */
 export function AppShell({
   items,
-  title,
   badge,
   notifications,
 }: {
   notifications?: ReactNode;
   items: NavItem[];
-  /** Shown in the header: the workspace the person is in. */
-  title: string;
   badge?: string;
 }) {
   return (
     <div className="flex h-dvh flex-col gap-2 overflow-hidden bg-background p-2 md:gap-3 md:p-3">
-      <ShellHeader title={title} badge={badge} notifications={notifications} />
+      <ShellHeader badge={badge} notifications={notifications} signOutInRail />
 
       <div className="flex min-h-0 flex-1 flex-col-reverse gap-2 md:flex-row md:gap-3">
-        <aside className="flex shrink-0 items-center rounded-3xl border bg-card p-1.5 shadow-xs md:w-24 md:flex-col md:px-2 md:py-6">
+        <aside className="flex shrink-0 items-center rounded-3xl border bg-card p-1.5 shadow-xs md:w-24 md:flex-col md:gap-0 md:px-2 md:py-6">
           <Rail items={items} />
+          {/* Under the Settings gear; on phones sign out stays in the header instead. */}
+          <SignOutButton
+            className="hidden md:inline-flex md:size-11 md:rounded-2xl"
+            iconClassName="size-5"
+          />
         </aside>
 
         <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto">

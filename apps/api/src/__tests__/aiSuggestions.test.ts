@@ -598,3 +598,154 @@ describe('POST /org/approvals/suggest', () => {
     });
   });
 });
+
+describe('uploaded Meta and TikTok reports', () => {
+  const META_CSV = [
+    'Campaign name,Day,Amount spent (USD),Impressions,Link clicks,Purchases,Purchases conversion value',
+    'Spring Prospecting,2026-06-09,40.00,4000,50,2,300.00',
+    'Spring Prospecting,2026-06-10,60.00,6000,50,2,200.00',
+    'Retargeting,2026-06-10,10.00,1000,20,0,0.00',
+  ].join('\n');
+  // No clicks or conversions columns: those figures are unknown, never 0.
+  const TIKTOK_CSV = ['Campaign name,By Day,Currency,Cost', 'TT_UGC,2026-06-10,USD,25.00'].join(
+    '\n',
+  );
+  const uploadReport = (userId: string, platform: string, csv: string) =>
+    post(userId, '/org/ad-reports', { platform, file_name: `${platform}.csv`, csv });
+
+  it('shows the model each platform’s figures, worked out in code, as read-only', async () => {
+    expect((await uploadReport(CUSTOMER_A.id, 'meta_ads', META_CSV)).status).toBe(201);
+    expect((await uploadReport(CUSTOMER_A.id, 'tiktok_ads', TIKTOK_CSV)).status).toBe(201);
+    answerWith();
+    await suggest();
+
+    const reports = shownData().uploaded_ad_reports;
+    expect(reports).toHaveLength(2);
+    const [meta, tiktok] = reports;
+    expect(meta).toMatchObject({
+      platform: 'Meta (Facebook and Instagram)',
+      adnest_can_change_campaigns_here: false,
+      change_it_in: 'Meta Ads Manager',
+      currency: 'USD',
+      first_day: '2026-06-09',
+      last_day: '2026-06-10',
+      days_since_last_day: 10,
+      conversion_column: 'Purchases',
+      campaigns_in_report: 2,
+      totals: {
+        spend: 110,
+        impressions: 11000,
+        clicks: 120,
+        conversions: 4,
+        conversion_value: 500,
+        click_through_rate_pct: 1.1,
+        cost_per_click: 0.916667,
+        cost_per_conversion: 27.5,
+        return_on_ad_spend: 4.55,
+      },
+    });
+    // Biggest spender first; a campaign with no conversions has no cost per conversion.
+    expect(meta.campaigns.map((c: { name: string }) => c.name)).toEqual([
+      'Spring Prospecting',
+      'Retargeting',
+    ]);
+    expect(meta.campaigns[1]).toMatchObject({ conversions: 0, cost_per_conversion: null });
+    expect(tiktok.totals).toMatchObject({
+      spend: 25,
+      clicks: null,
+      conversions: null,
+      cost_per_click: null,
+      cost_per_conversion: null,
+      return_on_ad_spend: null,
+    });
+
+    const { system } = generate.mock.calls.at(-1)![0];
+    expect(system).toContain('cannot change, pause or create anything there');
+  });
+
+  it('is left out when nothing is uploaded, and never shows another organization’s', async () => {
+    await uploadReport(CUSTOMER_B.id, 'meta_ads', META_CSV);
+    answerWith();
+    await suggest();
+    expect(shownData().uploaded_ad_reports).toBeUndefined();
+    expect(generate.mock.calls.at(-1)![0].user).not.toContain('Spring Prospecting');
+  });
+
+  it('a proposal naming an uploaded campaign is refused', async () => {
+    await uploadReport(CUSTOMER_A.id, 'meta_ads', META_CSV);
+    answerWith(
+      proposal({ campaign_id: 'Spring Prospecting', action: 'pause', daily_budget: null }),
+    );
+    const res = await suggest();
+    expect(res.body.created).toEqual([]);
+    expect(res.body.skipped).toEqual([
+      { campaign_name: null, why: 'it names a campaign this organization does not have' },
+    ]);
+    expect(ctx.approvals.size).toBe(0);
+  });
+});
+
+describe('Google changes that lean on uploaded Meta and TikTok figures', () => {
+  const TIKTOK_CSV = [
+    'Campaign name,By Day,Currency,Cost,Clicks,Complete payment',
+    'TT_Spark_Ads_Beginners,2026-06-18,USD,40.00,30,1',
+  ].join('\n');
+  const uploadTikTok = () =>
+    post(CUSTOMER_A.id, '/org/ad-reports', {
+      platform: 'tiktok_ads',
+      file_name: 'tiktok.csv',
+      csv: TIKTOK_CSV,
+    });
+  const raise = (overrides: Partial<Proposal> = {}) =>
+    proposal({
+      daily_budget: 55,
+      reason: 'Brand search costs $6.38 per conversion, and TikTok costs $40 per sale.',
+      ...overrides,
+    });
+
+  it('queues a raise that names the owner’s step on TikTok, marked so Autopilot leaves it', async () => {
+    await uploadTikTok();
+    answerWith(raise({ other_platform_step: 'Lower TT_Spark_Ads_Beginners by $5 a day.' }));
+    const res = await suggest();
+
+    expect(res.body.skipped).toEqual([]);
+    expect(res.body.created).toHaveLength(1);
+    expect([...ctx.approvals.values()][0]!.other_platforms).toEqual({
+      platforms: ['tiktok_ads'],
+      owner_step: 'Lower TT_Spark_Ads_Beginners by $5 a day.',
+    });
+  });
+
+  it('refuses a raise that leans on TikTok figures without saying what to change there', async () => {
+    await uploadTikTok();
+    answerWith(raise());
+    const res = await suggest();
+
+    expect(res.body.created).toEqual([]);
+    expect(res.body.skipped).toEqual([
+      {
+        campaign_name: 'Brand search',
+        why: expect.stringMatching(/without saying what to change/),
+      },
+    ]);
+  });
+
+  it('queues a cut that mentions TikTok without a step, still marked', async () => {
+    await uploadTikTok();
+    answerWith(raise({ daily_budget: 45 }));
+    const res = await suggest();
+
+    expect(res.body.created).toHaveLength(1);
+    expect([...ctx.approvals.values()][0]!.other_platforms).toEqual({
+      platforms: ['tiktok_ads'],
+      owner_step: null,
+    });
+  });
+
+  it('leaves an ordinary suggestion unmarked, and ignores a step when nothing is uploaded', async () => {
+    answerWith(raise({ other_platform_step: 'Lower TikTok spend.' }));
+    const res = await suggest();
+    expect(res.body.created).toHaveLength(1);
+    expect([...ctx.approvals.values()][0]!.other_platforms).toBeUndefined();
+  });
+});

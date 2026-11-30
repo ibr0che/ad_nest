@@ -147,7 +147,7 @@ function ChoiceField<T extends string>({
     <div className="space-y-2">
       <p className="text-sm font-medium">{label}</p>
       <Select value={value} onValueChange={onChange}>
-        <SelectTrigger className="w-full sm:w-72" aria-label={label}>
+        <SelectTrigger className="w-full" aria-label={label}>
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
@@ -240,10 +240,12 @@ function ProfileForm({ data }: { data: BusinessProfileResponse }) {
       : null;
 
   return (
-    <form onSubmit={onSubmit} noValidate className="space-y-5">
+    // Two columns only when the form itself is wide enough (32rem), however wide the screen:
+    // in Settings the section navigation takes part of a tablet's width.
+    <form onSubmit={onSubmit} noValidate className="@container space-y-5">
       <MissingList missing={data.missing} />
 
-      <div className="grid gap-4 sm:grid-cols-2">
+      <div className="grid gap-4 @lg:grid-cols-2">
         <Controller
           control={form.control}
           name="business_type"
@@ -303,12 +305,12 @@ function ProfileForm({ data }: { data: BusinessProfileResponse }) {
       />
       <TextArea
         label="Where you sell or serve (one place per line)"
-        placeholder={'San Diego, CA\nUnited States'}
+        placeholder={'123 Example Street, Anytown\nUnited States'}
         error={errors.locations_served?.message}
         {...form.register('locations_served')}
       />
 
-      <div className="grid gap-4 sm:grid-cols-2">
+      <div className="grid gap-4 @lg:grid-cols-2">
         <Controller
           control={form.control}
           name="currency"
@@ -316,7 +318,7 @@ function ProfileForm({ data }: { data: BusinessProfileResponse }) {
             <div className="space-y-2">
               <p className="text-sm font-medium">Currency</p>
               <Select value={field.value} onValueChange={field.onChange}>
-                <SelectTrigger className="w-32" aria-label="Currency">
+                <SelectTrigger className="w-full @lg:w-32" aria-label="Currency">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -385,7 +387,7 @@ function ProfileForm({ data }: { data: BusinessProfileResponse }) {
       />
 
       <FormError message={formError} />
-      <Button type="submit" disabled={form.formState.isSubmitting}>
+      <Button type="submit" className="w-full @lg:w-auto" disabled={form.formState.isSubmitting}>
         {form.formState.isSubmitting ? 'Saving…' : 'Save business profile'}
       </Button>
     </form>

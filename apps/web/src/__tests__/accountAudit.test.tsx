@@ -65,14 +65,28 @@ describe('AccountAuditCard', () => {
   it('lists findings in plain words, with the figures on request', async () => {
     renderCard();
     expect(await screen.findByText('Conversion tracking is not set up')).toBeInTheDocument();
-    expect(screen.getByText('High impact')).toBeInTheDocument();
-    expect(screen.getByText('Opportunity')).toBeInTheDocument();
+    // Badges coloured by kind: high impact red, an opportunity green.
+    expect(screen.getByText('High impact')).toHaveAttribute('data-variant', 'destructive');
+    expect(screen.getByText('Opportunity')).toHaveAttribute('data-variant', 'success');
     expect(screen.getByText('$60.00 over 30 days')).toBeInTheDocument();
     expect(screen.queryByText('Conversion actions counted')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: /Details/ }));
     expect(screen.getByText('Conversion actions counted')).toBeInTheDocument();
     expect(screen.getByText('The 2 most important of 11 findings.')).toBeInTheDocument();
     expect(screen.getByText(/too little to judge/)).toBeInTheDocument();
+  });
+
+  it('colours worth-a-look amber and good-to-know green', async () => {
+    getAudit.mockResolvedValue({
+      ...AUDIT,
+      findings: [
+        { ...AUDIT.findings[0]!, kind: 'campaign_pending', severity: 'medium', title: 'A' },
+        { ...AUDIT.findings[0]!, kind: 'recommendations_open', severity: 'low', title: 'B' },
+      ],
+    });
+    renderCard();
+    expect(await screen.findByText('Worth a look')).toHaveAttribute('data-variant', 'warning');
+    expect(screen.getByText('Good to know')).toHaveAttribute('data-variant', 'success');
   });
 
   it('shows nothing without Google Ads', async () => {

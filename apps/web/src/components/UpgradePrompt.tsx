@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import type { Capability } from '@adnest/shared';
-import { SparklesIcon } from 'lucide-react';
+import { SparklesIcon } from '@/components/icons';
 import { Link, useLocation } from 'react-router';
 import { useCurrentUser } from '@/auth/AuthContext';
 import { Button } from '@/components/ui/button';

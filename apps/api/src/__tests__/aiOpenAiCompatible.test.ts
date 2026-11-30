@@ -136,6 +136,7 @@ describe('createOpenAiCompatibleClient', () => {
       'match_type',
       'cpc_bid',
       'reason',
+      'other_platform_step',
     ]);
     // Strict mode does not accept the `default` keyword.
     expect(sent).not.toContain('"default"');

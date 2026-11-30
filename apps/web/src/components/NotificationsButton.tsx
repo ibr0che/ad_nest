@@ -1,4 +1,4 @@
-import { BellIcon } from 'lucide-react';
+import { BellIcon } from '@/components/icons';
 import { Link } from 'react-router';
 import { Button } from '@/components/ui/button';
 import {
@@ -37,7 +37,7 @@ export function NotificationsButton() {
           {total > 0 ? (
             <span
               aria-hidden
-              className="absolute -top-0.5 -right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-destructive px-1 text-[10px] leading-none font-semibold text-white tabular-nums"
+              className="absolute -top-0.5 -right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-destructive-solid px-1 text-[10px] leading-none font-semibold text-on-solid tabular-nums"
             >
               {total > 99 ? '99+' : total}
             </span>

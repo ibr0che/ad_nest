@@ -1,9 +1,9 @@
 import { Link, NavLink, Outlet } from 'react-router';
 import { useAuth } from '@/auth/AuthContext';
+import { BetaTag, BrandLogo, BrandName } from '@/components/BrandName';
 import { SiteFooter } from '@/components/SiteFooter';
 import { ThemeToggle } from '@/components/ThemeToggle';
 import { Button } from '@/components/ui/button';
-import { SITE_NAME } from '@/lib/site';
 import { cn } from '@/lib/utils';
 
 const HEADER_LINKS = [
@@ -23,9 +23,15 @@ export function PublicLayout() {
   return (
     <div className="flex min-h-dvh flex-col bg-background">
       <header className="flex flex-wrap items-center gap-x-6 gap-y-2 border-b bg-card px-4 py-3 sm:px-8">
-        <Link to="/" className="text-lg font-semibold tracking-tight">
-          {SITE_NAME}
-        </Link>
+        <div className="flex items-center gap-2">
+          <Link to="/" className="flex items-center gap-2 text-lg font-semibold tracking-tight">
+            <BrandLogo />
+            <span>
+              <BrandName />
+            </span>
+          </Link>
+          <BetaTag />
+        </div>
         <nav aria-label="Main" className="flex gap-4 text-sm">
           {HEADER_LINKS.map(({ to, label }) => (
             <NavLink

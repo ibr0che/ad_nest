@@ -1,5 +1,11 @@
 import type { AuditFinding } from '@adnest/shared';
-import { ArrowRightIcon, ChevronDown, CircleAlert, Sparkles, TriangleAlert } from 'lucide-react';
+import {
+  ArrowRightIcon,
+  ChevronDown,
+  CircleAlert,
+  Sparkles,
+  TriangleAlert,
+} from '@/components/icons';
 import { useState } from 'react';
 import { Link } from 'react-router';
 import { DataState } from '@/components/states';
@@ -11,10 +17,17 @@ import { formatMoney } from '@/lib/money';
 const REVIEW_PATH: Record<AuditFinding['review'], string> = {
   campaigns: '/app/campaigns',
   products: '/app/campaigns?view=products',
-  ideas: '/app/campaigns?view=ideas',
+  ideas: '/app/create',
   approvals: '/app/approvals',
   connections: '/app/connections',
   settings: '/settings/business',
+};
+
+/** High impact red, worth a look amber, good to know green (an opportunity is green too). */
+const SEVERITY_BADGE: Record<AuditFinding['severity'], 'destructive' | 'warning' | 'success'> = {
+  high: 'destructive',
+  medium: 'warning',
+  low: 'success',
 };
 
 const SEVERITY_LABEL: Record<AuditFinding['severity'], string> = {
@@ -45,7 +58,7 @@ function Finding({ finding }: { finding: AuditFinding }) {
         <p className="text-sm font-medium">{finding.title}</p>
         <p className="text-xs text-muted-foreground">{finding.detail}</p>
         <div className="flex flex-wrap items-center gap-2 pt-0.5">
-          <Badge variant="outline">
+          <Badge variant={finding.opportunity ? 'success' : SEVERITY_BADGE[finding.severity]}>
             {finding.opportunity ? 'Opportunity' : SEVERITY_LABEL[finding.severity]}
           </Badge>
           {finding.amount_micros !== null && finding.currency ? (

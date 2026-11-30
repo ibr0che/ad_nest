@@ -16,7 +16,7 @@ import {
   StoreIcon,
   TvIcon,
   WandSparklesIcon,
-} from 'lucide-react';
+} from '@/components/icons';
 import { Link } from 'react-router';
 import { GrowBar } from '@/components/GrowBar';
 import { Badge } from '@/components/ui/badge';
@@ -211,10 +211,12 @@ function ExampleSuggestion() {
         <GrowBar percent={71} />
       </div>
       <div className="flex gap-2" aria-hidden>
-        <span className="rounded-lg bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground">
+        <span className="rounded-lg bg-success-solid px-3 py-1.5 text-sm font-medium text-on-solid">
           Approve
         </span>
-        <span className="rounded-lg border px-3 py-1.5 text-sm font-medium">Reject</span>
+        <span className="rounded-lg bg-destructive-solid px-3 py-1.5 text-sm font-medium text-on-solid">
+          Reject
+        </span>
       </div>
     </Card>
   );

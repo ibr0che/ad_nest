@@ -8,7 +8,7 @@ import { Detail } from '@/components/Detail';
 import { FormError, FormField } from '@/components/FormField';
 import { NewPasswordForm } from '@/components/NewPasswordForm';
 import { useTheme } from '@/components/theme-provider';
-import { ColorThemePicker, THEME_OPTIONS } from '@/components/ThemeToggle';
+import { THEME_OPTIONS } from '@/components/ThemeToggle';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import {
@@ -120,10 +120,6 @@ export function AppearanceCard() {
               ))}
             </SelectContent>
           </Select>
-        </div>
-        <div className="space-y-2">
-          <p className="text-sm font-medium">Theme</p>
-          <ColorThemePicker />
         </div>
       </CardContent>
     </Card>

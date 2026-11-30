@@ -124,7 +124,9 @@ describe('the Settings page', () => {
       'aria-current',
       'page',
     );
-    expect(within(screen.getByRole('banner')).getByText('Settings')).toBeInTheDocument();
+    expect(
+      within(screen.getByRole('banner')).getByRole('link', { name: 'AdNest' }),
+    ).toBeInTheDocument();
   });
 
   it('shows an admin only their own account sections', () => {

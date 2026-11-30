@@ -1,10 +1,11 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { CAPABILITIES, type Entitlements, type MeResponse } from '@adnest/shared';
 import { CurrentUserContext } from '@/auth/AuthContext';
 import { FEATURE_LABELS, PlanUsageCard } from '@/components/PlanUsageCard';
 import type * as ApiModule from '@/lib/api';
+import { usageColor } from '@/lib/plan';
 
 const getEntitlements = vi.hoisted(() => vi.fn());
 const getBilling = vi.hoisted(() => vi.fn());
@@ -143,6 +144,30 @@ describe('PlanUsageCard', () => {
       'aria-valuenow',
       '78',
     );
+  });
+
+  it('grows each usage bar in from empty, coloured from green to red by how much is used', async () => {
+    renderCard();
+    const fill = (await screen.findByRole('meter', { name: 'AI requests' })).querySelector(
+      ':scope > div > div',
+    ) as HTMLElement;
+
+    // 78 of 5,000 is about 2% used: nearly all green.
+    expect(fill).toHaveClass('bg-(--bar-fill)');
+    expect(fill.style.getPropertyValue('--bar-fill')).toBe(usageColor(78, 5000));
+    await waitFor(() => expect(fill.style.width).toBe(`${(78 / 5000) * 100}%`));
+  });
+
+  it('blends a usage colour from the green end to the warning red', () => {
+    expect(usageColor(0, 100)).toBe('color-mix(in oklch, var(--destructive) 0%, var(--meter-low))');
+    expect(usageColor(50, 100)).toBe(
+      'color-mix(in oklch, var(--destructive) 50%, var(--meter-low))',
+    );
+    expect(usageColor(100, 100)).toBe(
+      'color-mix(in oklch, var(--destructive) 100%, var(--meter-low))',
+    );
+    // Over the limit is still all red, never past it.
+    expect(usageColor(250, 100)).toBe(usageColor(100, 100));
   });
 
   it('marks a limit that has been reached', async () => {

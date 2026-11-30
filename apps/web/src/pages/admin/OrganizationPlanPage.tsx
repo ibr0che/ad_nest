@@ -1,5 +1,5 @@
 import { useState, type FormEvent, type ReactNode } from 'react';
-import { ArrowLeftIcon } from 'lucide-react';
+import { ArrowLeftIcon } from '@/components/icons';
 import { Link, useLocation, useParams } from 'react-router';
 import { toast } from 'sonner';
 import {

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { AccountLimitNotice } from '@/components/AccountLimitNotice';
 import { AdReportsSection } from '@/components/AdReportsCard';
-import { MegaphoneIcon, PlugIcon, ShoppingBagIcon } from 'lucide-react';
+import { MegaphoneIcon, PlugIcon, ShoppingBagIcon } from '@/components/icons';
 import { useSearchParams } from 'react-router';
 import { toast } from 'sonner';
 import type { Connection, ConnectionProvider, SyncRun } from '@adnest/shared';
@@ -64,7 +64,7 @@ export const CONNECTION_OPTIONS: ConnectionOption[] = [
     provider: 'shopify',
     name: 'Shopify',
     benefits: [
-      'Your products, prices, stock and costs on the Ads & products page',
+      'Your products, prices, stock and costs on the Campaigns page',
       'Your recent orders, so AdNest can compare sales with ad spend',
       'The AI assistant is shown your products when it answers',
       'Read-only: AdNest never changes anything in your store',
@@ -359,7 +359,7 @@ export function ConnectionsPage() {
                             {connection ? (
                               <Badge
                                 variant={
-                                  connection.status === 'connected' ? 'default' : 'destructive'
+                                  connection.status === 'connected' ? 'success' : 'destructive'
                                 }
                               >
                                 {connection.status === 'connected'

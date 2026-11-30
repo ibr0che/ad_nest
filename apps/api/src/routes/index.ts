@@ -132,6 +132,8 @@ export function createV1Router({
       business: business.summaryFor,
       // AdNest's own audit, the same the Overview shows.
       audit: audit.auditFor,
+      // Meta / TikTok figures the owner uploaded: read-only context for the model.
+      adReports: adReports.forAi,
       onProposed: (organizationId) => runAutopilot(organizationId),
     }),
     googleAdsSync,

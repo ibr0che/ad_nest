@@ -1,4 +1,4 @@
-import { ArrowRightIcon, ListChecks, Plug, TrendingUp, Zap } from 'lucide-react';
+import { ArrowRightIcon, ListChecks, Plug, TrendingUp, Zap } from '@/components/icons';
 import { Link } from 'react-router';
 import { useCurrentUser } from '@/auth/AuthContext';
 import { AccountAuditCard } from '@/components/AccountAuditCard';
@@ -12,9 +12,8 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { useApprovals, useCampaigns, useConnections } from '@/hooks/queries';
 import { usePageTitle } from '@/hooks/usePageTitle';
 import { describeApproval } from '@/lib/approvals';
+import { usageColor } from '@/lib/plan';
 import { formatMoney } from '@/lib/money';
-
-const SPEND_BAR_TONES = ['bg-primary', 'bg-chart-2', 'bg-chart-3', 'bg-chart-4', 'bg-chart-5'];
 
 export function OverviewPage() {
   const { user } = useCurrentUser();
@@ -116,7 +115,7 @@ export function OverviewPage() {
               </p>
             ) : (
               <ul className="space-y-3">
-                {topSpenders.map((campaign, index) => (
+                {topSpenders.map((campaign) => (
                   <li key={campaign.id}>
                     <div className="mb-1 flex items-center justify-between gap-2 text-sm">
                       <span className="truncate font-medium">{campaign.name}</span>
@@ -126,7 +125,8 @@ export function OverviewPage() {
                     </div>
                     <GrowBar
                       percent={(campaign.spend_month_micros / maxSpend) * 100}
-                      className={SPEND_BAR_TONES[index % SPEND_BAR_TONES.length]}
+                      // Green for a small share of the biggest spender, red for the biggest.
+                      color={usageColor(campaign.spend_month_micros, maxSpend)}
                     />
                   </li>
                 ))}

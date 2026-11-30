@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ClockIcon, ListChecksIcon } from 'lucide-react';
+import { ClockIcon, ListChecksIcon } from '@/components/icons';
 import { toast } from 'sonner';
 import type { ApprovalListItem } from '@adnest/shared';
 import { useCurrentUser } from '@/auth/AuthContext';
@@ -110,6 +110,7 @@ function PendingRequest({
             {canApply ? (
               <Button
                 size="sm"
+                variant="approve"
                 disabled={disabled}
                 aria-label={`Approve: ${title} (${request.campaign_name})`}
                 onClick={() => decide('approve')}
@@ -123,7 +124,7 @@ function PendingRequest({
             )}
             <Button
               size="sm"
-              variant="outline"
+              variant="reject"
               disabled={disabled}
               aria-label={`Reject: ${title} (${request.campaign_name})`}
               onClick={() => decide('reject')}
@@ -157,6 +158,7 @@ function PendingRequest({
         </p>
       ) : null}
       {request.reason ? <p className="text-sm">{request.reason}</p> : null}
+      {request.other_platforms ? <OtherPlatformsNote value={request.other_platforms} /> : null}
       {request.proposed.ad ? (
         <div className="space-y-1 rounded-md bg-muted px-3 py-2 text-sm">
           <p className="text-xs text-muted-foreground">
@@ -210,6 +212,41 @@ function PendingRequest({
  * How a change was decided: Copilot (an owner approved it) or Autopilot (applied by itself
  * within the owner's limits, with the limit and the actual change).
  */
+const PLATFORM_NAMES: Record<string, { name: string; manager: string }> = {
+  meta_ads: { name: 'Meta', manager: 'Meta Ads Manager' },
+  tiktok_ads: { name: 'TikTok', manager: 'TikTok Ads Manager' },
+};
+
+/**
+ * An AI suggestion that leans on uploaded Meta / TikTok figures: AdNest can make only the
+ * Google Ads half, and Autopilot never applies it. The fixed wording is ours; the step is
+ * the AI's.
+ */
+function OtherPlatformsNote({
+  value,
+}: {
+  value: NonNullable<ApprovalListItem['other_platforms']>;
+}) {
+  const platforms = value.platforms.map((p) => PLATFORM_NAMES[p] ?? { name: p, manager: p });
+  const names = platforms.map((p) => p.name).join(' and ');
+  const managers = platforms.map((p) => p.manager).join(' or ');
+  return (
+    <div className="space-y-1 rounded-md bg-muted px-3 py-2 text-sm">
+      <p>
+        Based partly on the {names} figures you uploaded. AdNest makes only the Google Ads change;
+        Autopilot never applies this one.
+      </p>
+      {value.owner_step ? (
+        <p>
+          Your part, in {managers}: {value.owner_step}
+        </p>
+      ) : (
+        <p>Check those figures are recent before approving.</p>
+      )}
+    </div>
+  );
+}
+
 function DecisionMode({ request }: { request: ApprovalListItem }) {
   if (request.status !== 'approved') return <span className="text-muted-foreground">—</span>;
   if (request.decided_mode !== 'autopilot') return <span>Copilot</span>;
@@ -336,7 +373,7 @@ export function ApprovalsPage() {
               empty={{
                 title: 'Nothing to approve',
                 description:
-                  'Changes proposed from the Ads & products page, or suggested by AdNest AI, wait here for a decision.',
+                  'Changes proposed from the Campaigns page, or suggested by AdNest AI, wait here for a decision.',
               }}
             >
               {(page) => (

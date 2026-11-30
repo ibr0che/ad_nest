@@ -234,8 +234,10 @@ describe('Advisor and Copilot on the Approvals page', () => {
     expect(upgrade.getAttribute('href')).toBe(
       '/settings/plan?upgrade=growth&return=%2Fapp%2Fapprovals',
     );
-    // Which business the changes apply to.
-    expect(screen.getByLabelText('Business these changes apply to')).toHaveTextContent('Shoes Ltd');
+    // Which business the changes apply to: its name only, no Google Ads or Shopify tags.
+    expect(screen.getByLabelText('Business these changes apply to')).toHaveTextContent(
+      /^Shoes Ltd$/,
+    );
   });
 
   it('gives a Growth owner Approve and no upgrade note', async () => {
@@ -244,7 +246,15 @@ describe('Advisor and Copilot on the Approvals page', () => {
     );
     renderAs(owner, <ApprovalsPage />);
     await openWaiting();
-    expect(await screen.findByRole('button', { name: /^Approve:/ })).toBeInTheDocument();
+    // Approve is the green button, Reject the red one.
+    expect(await screen.findByRole('button', { name: /^Approve:/ })).toHaveAttribute(
+      'data-variant',
+      'approve',
+    );
+    expect(screen.getByRole('button', { name: /^Reject:/ })).toHaveAttribute(
+      'data-variant',
+      'reject',
+    );
     expect(screen.queryByText(/Available on/)).toBeNull();
   });
 

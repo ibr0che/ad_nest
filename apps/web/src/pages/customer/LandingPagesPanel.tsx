@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { UsageNote } from '@/components/UsageNote';
 import { UpgradePrompt } from '@/components/UpgradePrompt';
 import type { LandingPageDraft } from '@adnest/shared';
-import { LayoutTemplateIcon } from 'lucide-react';
+import { LayoutTemplateIcon } from '@/components/icons';
 import { toast } from 'sonner';
 import { useCurrentUser } from '@/auth/AuthContext';
 import { DataState } from '@/components/states';
@@ -183,7 +183,7 @@ function PageCard({ page, canDiscard }: { page: LandingPageDraft; canDiscard: bo
         {canDiscard ? (
           <Button
             size="sm"
-            variant="outline"
+            variant="reject"
             disabled={discard.isPending}
             onClick={() =>
               discard.mutate(page.id, { onError: (error) => toast.error(errorMessage(error)) })

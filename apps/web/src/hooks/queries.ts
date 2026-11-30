@@ -293,19 +293,22 @@ export function useOrgMembers(page: PageParams) {
 }
 
 /**
- * Names for user ids, from the team list. Someone who is not on the team (any more)
- * is either a former member or AdNest staff; the page cannot tell which, so says so.
- * Still works, with that fallback for everyone, if the team list fails to load.
+ * Names for user ids, from the team list. Someone who is not on the team (any more) is AdNest
+ * staff or a former member: the Activity list says which (`actor_kind`, from the API), and
+ * otherwise it is a former member (staff never propose or decide changes). Still works if the
+ * team list fails to load.
  */
 export function useMemberNames() {
   const members = useOrgMembers({ limit: 100, offset: 0 });
   const team = members.data?.data ?? [];
   return {
     team,
-    nameOf(id: string | null): string {
+    nameOf(id: string | null, kind?: 'admin' | 'former_member' | null): string {
       if (!id) return '—';
+      if (kind === 'admin') return 'Admin';
       const member = team.find((candidate) => candidate.id === id);
-      return member ? (member.full_name ?? member.email) : 'Support or a former member';
+      if (member) return member.full_name ?? member.email;
+      return members.isSuccess || kind === 'former_member' ? 'Former member' : 'Someone';
     },
   };
 }

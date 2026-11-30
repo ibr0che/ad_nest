@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type CSSProperties } from 'react';
 import { usePrefersReducedMotion } from '@/hooks/usePrefersReducedMotion';
 import { cn } from '@/lib/utils';
 
@@ -7,10 +7,13 @@ export function GrowBar({
   percent,
   className,
   trackClassName,
+  color,
 }: {
   percent: number;
   className?: string;
   trackClassName?: string;
+  /** The fill's colour (a CSS colour, such as one from usageColor); the main colour if absent. */
+  color?: string;
 }) {
   const reduced = usePrefersReducedMotion();
   const clamped = Math.max(0, Math.min(100, percent));
@@ -36,9 +39,11 @@ export function GrowBar({
       <div
         className={cn(
           'h-full rounded-full bg-primary transition-[width] duration-700 ease-out',
+          // A given colour arrives as a CSS variable, so it can be any CSS colour (color-mix too).
+          color && 'bg-(--bar-fill)',
           className,
         )}
-        style={{ width: `${shown}%` }}
+        style={{ width: `${shown}%`, ...(color ? { '--bar-fill': color } : {}) } as CSSProperties}
       />
     </div>
   );

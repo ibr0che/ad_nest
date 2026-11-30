@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter } from 'react-router';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
   SyncRun,
@@ -22,6 +22,7 @@ import { ApprovalsPage } from '@/pages/customer/ApprovalsPage';
 import { AdIdeasPanel } from '@/pages/customer/AdIdeasPanel';
 import { LandingPagesPanel } from '@/pages/customer/LandingPagesPanel';
 import { AdsAndProductsPage } from '@/pages/customer/AdsAndProductsPage';
+import { CreatePage } from '@/pages/customer/CreatePage';
 import { CampaignsPanel } from '@/pages/customer/CampaignsPage';
 import { usePrefetchAdmin, usePrefetchWorkspace } from '@/hooks/queries';
 import { ProductsPanel } from '@/pages/customer/ProductsPage';
@@ -221,7 +222,7 @@ describe('the campaigns list', () => {
     renderAs(member, <CampaignsPanel />);
 
     const row = (await screen.findByText('Brand search')).closest('tr')!;
-    expect(within(row).getByText('Running')).toBeInTheDocument();
+    expect(within(row).getByText('Running')).toHaveAttribute('data-variant', 'success');
     expect(within(row).getByText('$50.00')).toBeInTheDocument();
     expect(within(row).getByText('$612.40')).toBeInTheDocument();
     expect(within(row).getByText('1,840')).toBeInTheDocument();
@@ -543,6 +544,35 @@ describe('ApprovalsPage', () => {
 
     fireEvent.click(history);
     expect(screen.queryByText('Pause the campaign')).not.toBeInTheDocument();
+  });
+
+  it('says when a suggestion leans on uploaded Meta or TikTok figures, and the owner’s part', async () => {
+    org.listApprovals.mockImplementation(async ({ state }: { state?: string }) =>
+      state === 'pending'
+        ? page([
+            approval({
+              source: 'ai',
+              requested_by: null,
+              reason: 'TikTok costs more per sale than this campaign.',
+              other_platforms: {
+                platforms: ['tiktok_ads'],
+                owner_step: 'Lower TT_Spark_Ads_Beginners by $10 a day.',
+              },
+            }),
+          ])
+        : page([]),
+    );
+    renderAs(owner, <ApprovalsPage />);
+    await showWaiting();
+
+    expect(
+      await screen.findByText(/Based partly on the TikTok figures you uploaded/),
+    ).toHaveTextContent('Autopilot never applies this one');
+    expect(
+      screen.getByText(
+        'Your part, in TikTok Ads Manager: Lower TT_Spark_Ads_Beginners by $10 a day.',
+      ),
+    ).toBeInTheDocument();
   });
 
   it('shows an owner what is waiting, who proposed it, and the history', async () => {
@@ -1688,6 +1718,15 @@ describe('ad ideas', () => {
     });
     renderAs(owner, <AdIdeasPanel />);
     expect(await screen.findByText('In Google Ads, paused')).toBeInTheDocument();
+    // Green to send it on, red to throw it away.
+    expect(screen.getByRole('button', { name: 'Propose to put live' })).toHaveAttribute(
+      'data-variant',
+      'approve',
+    );
+    expect(screen.getAllByRole('button', { name: 'Discard' })[0]).toHaveAttribute(
+      'data-variant',
+      'reject',
+    );
     fireEvent.click(screen.getByRole('button', { name: 'Propose to put live' }));
     await waitFor(() => expect(org.proposeAdDraft).toHaveBeenCalledWith(draft.id));
   });
@@ -1713,6 +1752,74 @@ describe('ad ideas', () => {
       expect(org.generateAdDrafts).toHaveBeenCalledWith({ campaign_id: campaign().id }),
     );
     expect(await screen.findByText(/1 thing AdNest’s checks left out/)).toBeInTheDocument();
+  });
+
+  describe('the ad group field', () => {
+    const group = (id: string, name: string) => ({
+      id,
+      name,
+      status: 'enabled',
+      type: 'Search standard',
+      impressions: 0,
+      clicks: 0,
+      cost_micros: 0,
+      conversions: 0,
+    });
+    const withGroups = (groups: ReturnType<typeof group>[]) =>
+      org.getCampaignDetails.mockResolvedValue({
+        campaign: campaign(),
+        unavailable: null,
+        google: { settings: null, last_30_days: null, ad_groups: groups, fetched_at: '' },
+      });
+    const chooseCampaign = async () =>
+      fireEvent.change(await screen.findByRole('combobox', { name: 'Campaign' }), {
+        target: { value: campaign().id },
+      });
+
+    it('says to choose a campaign first', async () => {
+      renderAs(owner, <AdIdeasPanel />);
+      const field = await screen.findByRole('combobox', { name: 'Ad group' });
+      expect(field).toBeDisabled();
+      expect(field).toHaveDisplayValue('Choose a campaign first');
+    });
+
+    it('lets the owner pick one of several ad groups, and sends it', async () => {
+      withGroups([group('501', 'Running shoes'), group('502', 'Trail shoes')]);
+      org.generateAdDrafts.mockResolvedValue({ drafts: [], refused: [] });
+      renderAs(owner, <AdIdeasPanel />);
+      await chooseCampaign();
+
+      const field = await screen.findByRole('combobox', { name: 'Ad group' });
+      await waitFor(() => expect(field).toBeEnabled());
+      expect(field).toBeRequired();
+      fireEvent.change(field, { target: { value: '502' } });
+      expect(field).toHaveDisplayValue('Trail shoes');
+      fireEvent.click(screen.getByRole('button', { name: 'Write ad ideas' }));
+      await waitFor(() =>
+        expect(org.generateAdDrafts).toHaveBeenCalledWith({
+          campaign_id: campaign().id,
+          ad_group_id: '502',
+        }),
+      );
+    });
+
+    it('uses a campaign’s only ad group, and still shows it', async () => {
+      withGroups([group('501', 'Running shoes')]);
+      org.generateAdDrafts.mockResolvedValue({ drafts: [], refused: [] });
+      renderAs(owner, <AdIdeasPanel />);
+      await chooseCampaign();
+
+      const field = await screen.findByRole('combobox', { name: 'Ad group' });
+      await waitFor(() => expect(field).toHaveDisplayValue('Running shoes'));
+      expect(field).toBeEnabled();
+      fireEvent.click(screen.getByRole('button', { name: 'Write ad ideas' }));
+      await waitFor(() =>
+        expect(org.generateAdDrafts).toHaveBeenCalledWith({
+          campaign_id: campaign().id,
+          ad_group_id: '501',
+        }),
+      );
+    });
   });
 
   it('gives a member the ideas to read but no way to write or discard them', async () => {
@@ -1806,7 +1913,7 @@ describe('campaigns and products on one page', () => {
     org.listProducts.mockResolvedValue(page([]));
     renderAs(owner, <AdsAndProductsPage />);
 
-    expect(screen.getByRole('heading', { name: 'Ads & products' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Campaigns' })).toBeInTheDocument();
     expect(await screen.findByText('Brand search')).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: /^Campaigns/ })).toHaveAttribute(
       'aria-selected',
@@ -1827,6 +1934,65 @@ describe('campaigns and products on one page', () => {
     expect(await screen.findByText('No products yet')).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: /^Products/ })).toHaveAttribute('aria-selected', 'true');
     expect(screen.queryByText('No campaigns yet')).not.toBeInTheDocument();
+  });
+});
+
+describe('the Create page', () => {
+  function Where() {
+    const { pathname, search } = useLocation();
+    return <p>at {pathname + search}</p>;
+  }
+
+  it('has only the campaigns and products on the Campaigns page', async () => {
+    org.listCampaigns.mockResolvedValue(page([]));
+    org.listProducts.mockResolvedValue(page([]));
+    renderAs(owner, <AdsAndProductsPage />);
+    // Once the counts beside the tab names have loaded too.
+    expect(await screen.findByRole('tab', { name: /^Campaigns\s*0$/ })).toBeInTheDocument();
+
+    expect(screen.getAllByRole('tab').map((tab) => tab.textContent?.replace(/\d+$/, ''))).toEqual([
+      'Campaigns',
+      'Products',
+    ]);
+  });
+
+  it('has the ad ideas, landing pages and campaign plans, opening on the ad ideas', () => {
+    renderAs(owner, <CreatePage />, '/app/create');
+
+    expect(screen.getByRole('heading', { level: 1, name: 'Create' })).toBeInTheDocument();
+    expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual([
+      'Ad ideas',
+      'Landing pages',
+      'Campaign plans',
+    ]);
+    expect(screen.getByRole('tab', { name: 'Ad ideas' })).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('opens the tab the address names', () => {
+    renderAs(owner, <CreatePage />, '/app/create?view=plans');
+    expect(screen.getByRole('tab', { name: 'Campaign plans' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+  });
+
+  it('sends the old addresses of those tabs on the Campaigns page to the Create page', async () => {
+    for (const [old, now] of [
+      ['ideas', '/app/create'],
+      ['pages', '/app/create?view=pages'],
+      ['plans', '/app/create?view=plans'],
+    ]) {
+      const view = renderAs(
+        owner,
+        <Routes>
+          <Route path="/app/campaigns" element={<AdsAndProductsPage />} />
+          <Route path="/app/create" element={<Where />} />
+        </Routes>,
+        `/app/campaigns?view=${old}`,
+      );
+      expect(await screen.findByText(`at ${now}`)).toBeInTheDocument();
+      view.unmount();
+    }
   });
 });
 

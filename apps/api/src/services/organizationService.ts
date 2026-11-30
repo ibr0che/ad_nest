@@ -95,8 +95,37 @@ export function createOrganizationService(
     },
 
     /** The audit history of the caller's own organization. */
-    listActivity(user: AuthUser, page: PaginationQuery): Promise<Page<AuditLogEntry>> {
-      return repos.auditLog.listByOrganization(requireOrganizationId(user), page);
+    /**
+     * The organization's history. An entry whose actor is not on the team now says whether
+     * that was AdNest staff (an admin) or a former member, and nothing more about them.
+     */
+    async listActivity(user: AuthUser, page: PaginationQuery): Promise<Page<AuditLogEntry>> {
+      const organizationId = requireOrganizationId(user);
+      const result = await repos.auditLog.listByOrganization(organizationId, page);
+      const actors = [
+        ...new Set(result.data.map((entry) => entry.actor_id).filter((id) => id !== null)),
+      ];
+      const kinds = new Map<string, AuditLogEntry['actor_kind']>(
+        await Promise.all(
+          actors.map(async (id) => {
+            const actor = await repos.profiles.findById(id);
+            const kind: AuditLogEntry['actor_kind'] =
+              actor?.organization_id === organizationId
+                ? null
+                : actor?.role === 'admin'
+                  ? 'admin'
+                  : 'former_member';
+            return [id, kind] as const;
+          }),
+        ),
+      );
+      return {
+        ...result,
+        data: result.data.map((entry) => ({
+          ...entry,
+          actor_kind: entry.actor_id ? (kinds.get(entry.actor_id) ?? null) : null,
+        })),
+      };
     },
   };
 }

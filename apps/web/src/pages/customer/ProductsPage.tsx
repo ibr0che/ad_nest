@@ -1,6 +1,6 @@
 import { Fragment, useState } from 'react';
 import type { ProductListItem } from '@adnest/shared';
-import { ChevronDownIcon, ShoppingBagIcon } from 'lucide-react';
+import { ChevronDownIcon, ShoppingBagIcon } from '@/components/icons';
 import { Link } from 'react-router';
 import { PAGE_SIZE, Pagination } from '@/components/Pagination';
 import { DataState, EmptyState } from '@/components/states';
@@ -23,7 +23,7 @@ const capitalize = (text: string) => text.charAt(0).toUpperCase() + text.slice(1
 
 /**
  * The organization's copy of its store's products. Read-only: the store is the source. The
- * other half of the Ads & products page.
+ * other half of the Campaigns page.
  */
 /** One product's variants: SKU, price, the store's cost per item, what is kept, and stock. */
 function Variants({ product }: { product: ProductListItem }) {

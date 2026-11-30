@@ -1,4 +1,5 @@
 import type { Capability, Entitlements, LimitKey, SubscriptionStatus } from '@adnest/shared';
+import { GrowBar } from '@/components/GrowBar';
 import { DataState } from '@/components/states';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -12,7 +13,7 @@ import {
   useStartCheckout,
 } from '@/hooks/queries';
 import { errorMessage } from '@/lib/format';
-import { isAppPath, usageLevel } from '@/lib/plan';
+import { isAppPath, usageColor, usageLevel } from '@/lib/plan';
 import { formatMoney } from '@/lib/money';
 import { SUPPORT_EMAIL } from '@/lib/site';
 import { cn } from 'cn';
@@ -138,14 +139,12 @@ function Meter({ label, used, limit }: { label: string; used: number; limit: num
           aria-valuemin={0}
           aria-valuemax={limit}
           aria-valuenow={Math.min(used, limit)}
-          className="h-1.5 overflow-hidden rounded-full bg-muted"
         >
-          <div
-            className={cn(
-              'h-full rounded-full',
-              reached || level === 'very_high' ? 'bg-destructive' : 'bg-primary',
-            )}
-            style={{ width: `${Math.min(100, (used / limit) * 100)}%` }}
+          {/* Grows in each time the page opens; green when little is used, red when it is all used. */}
+          <GrowBar
+            percent={(used / limit) * 100}
+            color={usageColor(used, limit)}
+            trackClassName="h-1.5 bg-muted"
           />
         </div>
       ) : null}

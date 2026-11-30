@@ -1,5 +1,5 @@
 import type { AttentionItem } from '@adnest/shared';
-import { ArrowRightIcon, CircleAlert, CircleCheck, TriangleAlert } from 'lucide-react';
+import { ArrowRightIcon, CircleAlert, CircleCheck, TriangleAlert } from '@/components/icons';
 import { useState } from 'react';
 import { Link } from 'react-router';
 import { DataState } from '@/components/states';
@@ -11,7 +11,7 @@ const REVIEW_PATH: Record<AttentionItem['review'], string> = {
   products: '/app/campaigns?view=products',
   approvals: '/app/approvals',
   campaigns: '/app/campaigns',
-  ideas: '/app/campaigns?view=ideas',
+  ideas: '/app/create',
   plan: '/settings/plan',
 };
 

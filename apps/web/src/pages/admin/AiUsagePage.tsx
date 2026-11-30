@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { AiUsage, ProposalOutcomes } from '@adnest/shared';
-import { ActivityIcon, CoinsIcon, TimerIcon, TriangleAlertIcon } from 'lucide-react';
+import { ActivityIcon, CoinsIcon, TimerIcon, TriangleAlertIcon } from '@/components/icons';
 import { Metric } from '@/components/Metric';
 import { PageHeader } from '@/components/PageHeader';
 import { DataState } from '@/components/states';

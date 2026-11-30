@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ShieldCheckIcon, UsersIcon } from 'lucide-react';
+import { ShieldCheckIcon, UsersIcon } from '@/components/icons';
 import { toast } from 'sonner';
 import { ORG_ROLES, ROLES, type OrgRole, type Profile, type Role } from '@adnest/shared';
 import { useCurrentUser } from '@/auth/AuthContext';
@@ -256,7 +256,7 @@ export function UsersPage() {
                           </Select>
                         </TableCell>
                         <TableCell>
-                          <Badge variant={disabled ? 'destructive' : 'secondary'}>
+                          <Badge variant={disabled ? 'destructive' : 'success'}>
                             {disabled ? 'Disabled' : 'Active'}
                           </Badge>
                         </TableCell>

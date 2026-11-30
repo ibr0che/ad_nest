@@ -332,8 +332,38 @@ describe('GET /org/activity', () => {
       organization_id: ORG_A.id,
       action: 'user.enabled',
       target_id: DISABLED_CUSTOMER.id,
+      // The admin is not on the team: the entry says it was AdNest staff, and no more.
+      actor_kind: 'admin',
     });
     expect(JSON.stringify(res.body)).not.toContain(CUSTOMER_B.id);
+    expect(JSON.stringify(res.body)).not.toContain(ADMIN.email);
+  });
+
+  it('marks who acted when they are no longer on the team: a former member, or no one extra for a teammate', async () => {
+    const write = (actor: string, id: string) =>
+      ctx.repos.auditLog.insert({
+        organization_id: ORG_A.id,
+        actor_id: actor,
+        action: 'organization.renamed',
+        target_type: 'organization',
+        target_id: ORG_A.id,
+        metadata: { id },
+      });
+    // CUSTOMER_B now belongs to another organization: from ORG_A's side, a former member.
+    await write(CUSTOMER_B.id, 'former');
+    await write(CUSTOMER_A.id, 'teammate');
+
+    const res = await request(ctx.app)
+      .get('/api/v1/org/activity')
+      .set(await as(CUSTOMER_A.id));
+
+    const kindOf = (id: string) =>
+      (res.body.data as Array<{ metadata: { id: string }; actor_kind: unknown }>).find(
+        (entry) => entry.metadata.id === id,
+      )?.actor_kind;
+    expect(kindOf('former')).toBe('former_member');
+    expect(kindOf('teammate')).toBeNull();
+    expect(JSON.stringify(res.body)).not.toContain(CUSTOMER_B.email);
   });
 
   it('returns 403 for a user with no organization and 401 without a token', async () => {

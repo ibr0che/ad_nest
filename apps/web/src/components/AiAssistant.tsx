@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { UsageNote } from '@/components/UsageNote';
-import { ArrowUpIcon, SparklesIcon } from 'lucide-react';
+import { ArrowUpIcon, SparklesIcon } from '@/components/icons';
 import { Link } from 'react-router';
 import { toast } from 'sonner';
 import {
