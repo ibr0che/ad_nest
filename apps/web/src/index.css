@@ -227,8 +227,8 @@
    --------------------------------------------------------------------------------------- */
 
 [data-theme='glass'] {
-  --background: oklch(1 0 0 / 6%);
-  --card: oklch(1 0.005 70 / 30%);
+  --background: oklch(1 0.01 70 / 12%);
+  --card: oklch(0.99 0.012 70 / 46%);
   --popover: oklch(0.99 0.006 70 / 74%);
   --sidebar: var(--card);
   --secondary: oklch(1 0 0 / 30%);
@@ -241,6 +241,8 @@
   --glass-glow-color: oklch(0.97 0.04 75 / 55%);
   --glass-edge: oklch(1 0 0 / 45%);
   --glass-sheen: oklch(1 0 0 / 22%);
+  /* Sunlight through the panes: warmest where a pane is in front of the sun. */
+  --glass-sunlight: oklch(0.98 0.08 80 / 42%);
   /* The colour underneath shows while the picture loads. */
   --glass-sky:
     url('/glass-sunset-day.svg') center / cover no-repeat, linear-gradient(#a9adc4, #e6c8ae);
@@ -248,18 +250,20 @@
 
 .dark[data-theme='glass'],
 .dark [data-theme='glass'] {
-  --background: oklch(0.1 0.01 280 / 10%);
-  --card: oklch(0.16 0.015 285 / 38%);
+  --background: oklch(0.12 0.015 285 / 16%);
+  --card: oklch(0.18 0.02 290 / 50%);
   --popover: oklch(0.17 0.015 285 / 80%);
   --sidebar: var(--card);
   --secondary: oklch(1 0 0 / 8%);
   --muted: oklch(1 0 0 / 6%);
   --border: oklch(1 0 0 / 16%);
   --input: oklch(1 0 0 / 20%);
+  --muted-foreground: oklch(0.76 0.012 290);
 
   --glass-glow-color: oklch(0.85 0.08 60 / 32%);
   --glass-edge: oklch(0.85 0.06 60 / 22%);
   --glass-sheen: oklch(1 0 0 / 7%);
+  --glass-sunlight: oklch(0.8 0.13 60 / 28%);
   --glass-sky:
     url('/glass-sunset-dusk.svg') center / cover no-repeat, linear-gradient(#22243c, #9a6458);
 }
@@ -275,10 +279,14 @@
   z-index: -1;
   pointer-events: none;
   background: var(--glass-sky);
+  /* Slightly frosted, and a little larger than the screen so the blur has no soft edge. */
+  margin: -24px;
+  filter: blur(3px);
 }
 
-/* Frosted panes: cards, the navigation rail, menus, dialogs. A faint sheen across the top
-   left corner, as light catches glass. */
+/* Frosted panes: cards, the navigation rail, menus, dialogs. The sun's light falls on them
+   from where it is on the screen (a fixed layer, so it lines up across panes), with a faint
+   sheen across the top left corner, as light catches glass. */
 :root[data-theme='glass']
   :is(
     [data-slot='card'],
@@ -291,8 +299,11 @@
     [data-slot='dialog-content'],
     [data-slot='sheet-content']
   ) {
-  backdrop-filter: blur(24px) saturate(1.1);
-  background-image: linear-gradient(135deg, var(--glass-sheen), transparent 40%);
+  backdrop-filter: blur(44px) saturate(1.2);
+  background-image:
+    radial-gradient(ellipse 75% 60% at 50% 62%, var(--glass-sunlight), transparent 70%),
+    linear-gradient(135deg, var(--glass-sheen), transparent 40%);
+  background-attachment: fixed, scroll;
 }
 
 /* A soft glow on every edge that has a border all round. Focus and other rings still show:

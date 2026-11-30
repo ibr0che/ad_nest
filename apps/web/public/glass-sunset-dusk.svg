@@ -2,32 +2,54 @@
   <!-- Sunset glass theme, dark mode: the last light at dusk over the sea. Painted in code, no photo. -->
   <defs>
     <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#151a2e"/>
-      <stop offset="0.32" stop-color="#2a2c48"/>
-      <stop offset="0.58" stop-color="#53435c"/>
-      <stop offset="0.8" stop-color="#9a6458"/>
-      <stop offset="0.93" stop-color="#c98656"/>
-      <stop offset="1" stop-color="#dc9e66"/>
+      <stop offset="0" stop-color="#161a2f"/>
+      <stop offset="0.3" stop-color="#2c2c48"/>
+      <stop offset="0.56" stop-color="#5a455d"/>
+      <stop offset="0.78" stop-color="#a86a58"/>
+      <stop offset="0.92" stop-color="#d98d56"/>
+      <stop offset="1" stop-color="#eaa866"/>
     </linearGradient>
     <radialGradient id="bloom">
-      <stop offset="0" stop-color="#ffe2b4"/>
-      <stop offset="0.1" stop-color="#f7bd82" stop-opacity="0.8"/>
-      <stop offset="0.45" stop-color="#d9855a" stop-opacity="0.25"/>
-      <stop offset="1" stop-color="#d9855a" stop-opacity="0"/>
+      <stop offset="0" stop-color="#ffe6bc"/>
+      <stop offset="0.08" stop-color="#fbc486" stop-opacity="0.9"/>
+      <stop offset="0.3" stop-color="#e3925c" stop-opacity="0.45"/>
+      <stop offset="0.65" stop-color="#b86a55" stop-opacity="0.15"/>
+      <stop offset="1" stop-color="#b86a55" stop-opacity="0"/>
     </radialGradient>
+    <radialGradient id="core">
+      <stop offset="0" stop-color="#fff0d2"/>
+      <stop offset="0.35" stop-color="#ffd59c" stop-opacity="0.85"/>
+      <stop offset="1" stop-color="#f5a964" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="haze" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#f6b072" stop-opacity="0"/>
+      <stop offset="0.5" stop-color="#ffc88c" stop-opacity="0.6"/>
+      <stop offset="1" stop-color="#f6b072" stop-opacity="0"/>
+    </linearGradient>
+    <radialGradient id="hazeSides" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#fff"/>
+      <stop offset="1" stop-color="#fff" stop-opacity="0"/>
+    </radialGradient>
+    <mask id="hazeMask"><rect y="530" width="1600" height="190" fill="url(#hazeSides)"/></mask>
+    <radialGradient id="rayFade" cx="800" cy="622" r="850" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#fff" stop-opacity="0"/>
+      <stop offset="0.08" stop-color="#fff" stop-opacity="1"/>
+      <stop offset="1" stop-color="#fff" stop-opacity="0"/>
+    </radialGradient>
+    <mask id="rayMask"><rect width="1600" height="620" fill="url(#rayFade)"/></mask>
     <linearGradient id="water" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#b9785a"/>
-      <stop offset="0.22" stop-color="#4c3a50"/>
-      <stop offset="1" stop-color="#11131f"/>
+      <stop offset="0" stop-color="#c98260"/>
+      <stop offset="0.22" stop-color="#523d52"/>
+      <stop offset="1" stop-color="#131420"/>
     </linearGradient>
     <linearGradient id="glintAcross" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0" stop-color="#ffc68c" stop-opacity="0"/>
-      <stop offset="0.5" stop-color="#ffc68c" stop-opacity="0.75"/>
-      <stop offset="1" stop-color="#ffc68c" stop-opacity="0"/>
+      <stop offset="0" stop-color="#ffc88e" stop-opacity="0"/>
+      <stop offset="0.5" stop-color="#ffc88e" stop-opacity="0.85"/>
+      <stop offset="1" stop-color="#ffc88e" stop-opacity="0"/>
     </linearGradient>
     <linearGradient id="glintDown" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0" stop-color="#fff"/>
-      <stop offset="1" stop-color="#fff" stop-opacity="0"/>
+      <stop offset="1" stop-color="#fff" stop-opacity="0.05"/>
     </linearGradient>
     <mask id="glintFade"><rect x="0" y="620" width="1600" height="380" fill="url(#glintDown)"/></mask>
     <linearGradient id="cloudBand" x1="0" y1="0" x2="0" y2="1">
@@ -37,57 +59,77 @@
       <stop offset="0.95" stop-color="#fff" stop-opacity="0"/>
     </linearGradient>
     <mask id="cloudMask"><rect width="1600" height="620" fill="url(#cloudBand)"/></mask>
+    <linearGradient id="underLit" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0.3" stop-color="#fff" stop-opacity="0"/>
+      <stop offset="0.78" stop-color="#fff" stop-opacity="0.85"/>
+      <stop offset="0.97" stop-color="#fff" stop-opacity="0"/>
+    </linearGradient>
+    <mask id="underLitMask"><rect width="1600" height="620" fill="url(#underLit)"/></mask>
     <filter id="clouds" x="0" y="0" width="100%" height="100%">
       <feTurbulence type="fractalNoise" baseFrequency="0.0016 0.0105" numOctaves="5" seed="11"/>
       <feColorMatrix values="0 0 0 0 0.42  0 0 0 0 0.29  0 0 0 0 0.35  3.2 0 0 0 -1.75"/>
     </filter>
     <filter id="cloudLight" x="0" y="0" width="100%" height="100%">
       <feTurbulence type="fractalNoise" baseFrequency="0.0016 0.0105" numOctaves="5" seed="11"/>
-      <feColorMatrix values="0 0 0 0 0.93  0 0 0 0 0.6  0 0 0 0 0.42  3.2 0 0 0 -1.9"/>
+      <feColorMatrix values="0 0 0 0 0.98  0 0 0 0 0.64  0 0 0 0 0.42  3.2 0 0 0 -1.85"/>
     </filter>
-    <linearGradient id="underLit" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0.35" stop-color="#fff" stop-opacity="0"/>
-      <stop offset="0.8" stop-color="#fff" stop-opacity="0.7"/>
-      <stop offset="1" stop-color="#fff" stop-opacity="0"/>
-    </linearGradient>
-    <mask id="underLitMask"><rect width="1600" height="620" fill="url(#underLit)"/></mask>
-    <filter id="ridge" x="-5%" y="-20%" width="110%" height="140%">
+    <filter id="ridge" x="-5%" y="-40%" width="110%" height="180%">
       <feTurbulence type="fractalNoise" baseFrequency="0.012 0.02" numOctaves="4" seed="3"/>
-      <feDisplacementMap in="SourceGraphic" scale="22" yChannelSelector="R"/>
-      <feGaussianBlur stdDeviation="0.8"/>
+      <feDisplacementMap in="SourceGraphic" scale="12" yChannelSelector="R"/>
+      <feGaussianBlur stdDeviation="1.6"/>
     </filter>
-    <filter id="ripple" x="-20%" y="0" width="140%" height="100%">
+    <filter id="ripple" x="-30%" y="0" width="160%" height="100%">
       <feTurbulence type="fractalNoise" baseFrequency="0.015 0.22" numOctaves="2" seed="5"/>
-      <feDisplacementMap in="SourceGraphic" scale="46" xChannelSelector="R" yChannelSelector="G"/>
+      <feGaussianBlur in="SourceGraphic" stdDeviation="22 0" result="wide"/>
+      <feDisplacementMap in="wide" scale="54" xChannelSelector="R" yChannelSelector="G"/>
     </filter>
     <filter id="waves" x="0" y="0" width="100%" height="100%">
       <feTurbulence type="fractalNoise" baseFrequency="0.004 0.09" numOctaves="3" seed="9"/>
-      <feColorMatrix values="0 0 0 0 0.85  0 0 0 0 0.6  0 0 0 0 0.5  2.4 0 0 0 -1.4"/>
+      <feColorMatrix values="0 0 0 0 0.92  0 0 0 0 0.62  0 0 0 0 0.48  2.4 0 0 0 -1.4"/>
     </filter>
+    <filter id="rays" x="-10%" y="-10%" width="120%" height="120%"><feGaussianBlur stdDeviation="14"/></filter>
     <filter id="soft"><feGaussianBlur stdDeviation="3"/></filter>
+    <filter id="wideSoft" x="-20%" y="-200%" width="140%" height="500%"><feGaussianBlur stdDeviation="30 8"/></filter>
     <filter id="grain" x="0" y="0" width="100%" height="100%">
       <feTurbulence type="fractalNoise" baseFrequency="0.85" numOctaves="2" seed="2"/>
-      <feColorMatrix values="0 0 0 0 0.5  0 0 0 0 0.5  0 0 0 0 0.5  0 0 0 0 0.06"/>
+      <feColorMatrix values="0 0 0 0 0.5  0 0 0 0 0.5  0 0 0 0 0.5  0 0 0 0 0.05"/>
     </filter>
   </defs>
 
   <rect width="1600" height="620" fill="url(#sky)"/>
   <rect width="1600" height="620" filter="url(#clouds)" mask="url(#cloudMask)" opacity="0.8"/>
-  <rect width="1600" height="620" filter="url(#cloudLight)" mask="url(#underLitMask)" opacity="0.6"/>
-  <ellipse cx="800" cy="618" rx="820" ry="300" fill="url(#bloom)"/>
-  <circle cx="800" cy="622" r="32" fill="#ffe6bf" filter="url(#soft)"/>
+  <rect width="1600" height="620" filter="url(#cloudLight)" mask="url(#underLitMask)" opacity="0.7"/>
 
-  <g filter="url(#ridge)">
-    <path fill="#3d2d45" opacity="0.9" d="M0 622 L0 548 C60 540 110 556 170 538 C230 520 270 544 330 536 C400 528 430 560 500 574 C560 588 610 606 660 622 Z"/>
-    <path fill="#3b2c44" opacity="0.9" d="M960 622 C1010 606 1070 590 1130 572 C1190 552 1230 562 1290 534 C1350 508 1390 536 1450 518 C1510 502 1560 528 1600 520 L1600 622 Z"/>
-    <path fill="#1e1828" d="M0 622 L0 588 C50 582 100 596 160 586 C220 576 270 600 330 606 C360 610 380 616 400 622 Z"/>
-    <path fill="#1d1727" d="M1180 622 C1240 610 1300 600 1360 592 C1420 584 1480 596 1540 582 C1570 576 1590 580 1600 578 L1600 622 Z"/>
+  <!-- Soft rays fanning up from the sun. -->
+  <g mask="url(#rayMask)" fill="#ffc78c" filter="url(#rays)">
+    <path opacity="0.18" d="M800 622 L-400 -100 L-230 -100 Z"/>
+    <path opacity="0.12" d="M800 622 L-90 -100 L20 -100 Z"/>
+    <path opacity="0.2" d="M800 622 L170 -100 L300 -100 Z"/>
+    <path opacity="0.1" d="M800 622 L420 -100 L480 -100 Z"/>
+    <path opacity="0.18" d="M800 622 L620 -100 L720 -100 Z"/>
+    <path opacity="0.13" d="M800 622 L900 -100 L960 -100 Z"/>
+    <path opacity="0.2" d="M800 622 L1110 -100 L1240 -100 Z"/>
+    <path opacity="0.11" d="M800 622 L1420 -100 L1500 -100 Z"/>
+    <path opacity="0.17" d="M800 622 L1750 -100 L1950 -100 Z"/>
   </g>
+
+  <ellipse cx="800" cy="620" rx="1050" ry="460" fill="url(#bloom)"/>
+  <rect y="530" width="1600" height="190" fill="url(#haze)" mask="url(#hazeMask)"/>
+
+  <!-- Only a faint line of distant hills, almost lost in the haze. -->
+  <g filter="url(#ridge)" opacity="0.7">
+    <path fill="#4a3448" d="M0 622 L0 596 C80 590 150 600 230 590 C300 582 360 598 430 606 C480 612 520 618 560 622 Z"/>
+    <path fill="#47324a" d="M1080 622 C1140 614 1210 606 1280 596 C1350 588 1420 598 1490 590 C1540 586 1580 590 1600 588 L1600 622 Z"/>
+  </g>
+
+  <ellipse cx="800" cy="620" rx="280" ry="110" fill="url(#core)"/>
+  <circle cx="800" cy="623" r="33" fill="#fff0d4" filter="url(#soft)"/>
 
   <rect y="620" width="1600" height="380" fill="url(#water)"/>
-  <rect y="620" width="1600" height="380" filter="url(#waves)" opacity="0.3"/>
+  <rect y="620" width="1600" height="380" filter="url(#waves)" opacity="0.35"/>
   <g mask="url(#glintFade)" filter="url(#ripple)">
-    <path fill="url(#glintAcross)" d="M765 620 L835 620 L920 1000 L680 1000 Z"/>
+    <path fill="url(#glintAcross)" d="M730 620 L870 620 L1040 1000 L560 1000 Z"/>
   </g>
+  <ellipse cx="800" cy="626" rx="480" ry="20" fill="#ffcf96" opacity="0.5" filter="url(#wideSoft)"/>
   <rect width="1600" height="1000" filter="url(#grain)"/>
 </svg>

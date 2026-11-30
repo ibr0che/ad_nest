@@ -93,7 +93,9 @@ export function createWorker({
   /**
    * Gives every connected organization its job, if it does not have one yet. A new job
    * runs at once, or one interval after the last sync (an owner may just have pressed
-   * Sync).
+   * Sync). A job due more than one interval from now was timed under a longer interval (the
+   * setting was shortened): it is moved to that time, so a new setting applies at once. A job
+   * that is retrying keeps its wait.
    */
   async function schedule(): Promise<void> {
     for (const kind of kinds) {
@@ -101,7 +103,12 @@ export function createWorker({
       for (const connection of await repos.connections.listByProvider(handler.provider)) {
         const last = connection.last_synced_at ? Date.parse(connection.last_synced_at) : 0;
         const runAt = Math.max(now(), last + handler.intervalMs);
-        await repos.jobs.ensure(kind, connection.organization_id, new Date(runAt).toISOString());
+        await repos.jobs.ensure(
+          kind,
+          connection.organization_id,
+          new Date(runAt).toISOString(),
+          new Date(now() + handler.intervalMs).toISOString(),
+        );
       }
     }
   }

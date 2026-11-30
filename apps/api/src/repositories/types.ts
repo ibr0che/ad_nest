@@ -452,8 +452,12 @@ export type Job = {
 
 /** The worker's queue. For the worker only; never reachable from a request. */
 export interface JobRepository {
-  /** Adds the job unless the organization already has one of this kind. */
-  ensure(kind: JobKind, organizationId: string, runAt: string): Promise<void>;
+  /**
+   * Adds the job unless the organization already has one of this kind. With `pullIfAfter`, an
+   * existing job that is not retrying (no failed attempts) and is due after that time is moved
+   * to `runAt`: a job timed under a longer interval than today's. Never moves a job later.
+   */
+  ensure(kind: JobKind, organizationId: string, runAt: string, pullIfAfter?: string): Promise<void>;
   /**
    * Brings the organization's job of this kind forward to `runAt` (adding it if missing),
    * unless it is already due by then. A burst of calls gives one run.

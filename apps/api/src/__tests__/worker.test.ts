@@ -68,6 +68,32 @@ describe('scheduling', () => {
     expect(fakes.jobs[0]!.run_at).toBe(new Date(START + 5 * HOUR).toISOString());
     expect(fakes.jobs[1]!.run_at).toBe(new Date(START).toISOString());
   });
+
+  it('moves jobs earlier when the interval is shortened, but never a retrying job', async () => {
+    // Timed under a 6-hour interval: the last sync was an hour ago.
+    fakes.connections[0] = connection(ORG_A.id, new Date(START - HOUR).toISOString());
+    fakes.connections[1] = connection(ORG_B.id, new Date(START - HOUR).toISOString());
+    await worker(async () => ({ status: 'done' })).schedule();
+    fakes.jobs[1]!.attempts = 2; // B is waiting between retries.
+    const later = new Date(START + 5 * HOUR).toISOString();
+    expect(fakes.jobs.map((j) => j.run_at)).toEqual([later, later]);
+
+    const every30 = createWorker({
+      repos: fakes.repos,
+      logger: logger(),
+      handlers: {
+        'google_ads.sync': { ...handler(async () => ({ status: 'done' })), intervalMs: HOUR / 2 },
+      },
+      now: () => clock,
+    });
+    await every30.schedule();
+    // A's sync is overdue under the new setting: now. B keeps its retry wait.
+    expect(fakes.jobs.map((j) => j.run_at)).toEqual([new Date(START).toISOString(), later]);
+
+    // Back to 6 hours: nothing is moved later.
+    await worker(async () => ({ status: 'done' })).schedule();
+    expect(fakes.jobs[0]!.run_at).toBe(new Date(START).toISOString());
+  });
 });
 
 describe('housekeeping', () => {

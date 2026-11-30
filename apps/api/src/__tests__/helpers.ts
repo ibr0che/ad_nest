@@ -908,8 +908,19 @@ export function createFakeRepos() {
           });
         } else if (job.run_at > runAt) job.run_at = runAt;
       },
-      ensure: async (kind, organizationId, runAt) => {
-        if (jobs.some((j) => j.kind === kind && j.organization_id === organizationId)) return;
+      ensure: async (kind, organizationId, runAt, pullIfAfter) => {
+        const existing = jobs.find((j) => j.kind === kind && j.organization_id === organizationId);
+        if (existing) {
+          if (
+            pullIfAfter !== undefined &&
+            existing.attempts === 0 &&
+            existing.run_at > pullIfAfter &&
+            existing.run_at > runAt
+          ) {
+            existing.run_at = runAt;
+          }
+          return;
+        }
         jobs.push({
           id: newId(),
           kind,

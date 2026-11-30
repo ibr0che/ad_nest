@@ -862,7 +862,7 @@ export function createSupabaseRepositories(db: SupabaseClient): Repositories {
       },
     },
     jobs: {
-      async ensure(kind, organizationId, runAt) {
+      async ensure(kind, organizationId, runAt, pullIfAfter) {
         const { error } = await db
           .from('jobs')
           .upsert(
@@ -870,6 +870,16 @@ export function createSupabaseRepositories(db: SupabaseClient): Repositories {
             { onConflict: 'kind,organization_id', ignoreDuplicates: true },
           );
         if (error) fail('jobs.ensure', error);
+        if (pullIfAfter === undefined) return;
+        const { error: pullError } = await db
+          .from('jobs')
+          .update({ run_at: runAt, updated_at: new Date().toISOString() })
+          .eq('kind', kind)
+          .eq('organization_id', organizationId)
+          .eq('attempts', 0)
+          .gt('run_at', pullIfAfter)
+          .gt('run_at', runAt);
+        if (pullError) fail('jobs.ensure', pullError);
       },
       async runBy(kind, organizationId, runAt) {
         const { error: ensureError } = await db
