@@ -150,6 +150,29 @@ export type GenerateCampaignPlanInput = z.infer<typeof generateCampaignPlanSchem
 
 export const campaignPlanIdParamsSchema = z.object({ id: uuidSchema });
 
+/** Ad platforms AdNest is not connected to: a campaign there is not one AdNest can plan. */
+const OTHER_PLATFORM =
+  /\b(meta|facebook|instagram|tik ?tok|youtube|bing|microsoft ads|linkedin|pinterest|snapchat)\b/i;
+/** "create a campaign", "set up a new Google Ads search campaign for boots", "I want a campaign". */
+const CREATE_CAMPAIGN =
+  /\b(create|make|build|set ?up|start|launch|run|add|open|plan|need|want|get|write|design)\b(?:\s+(?:me|us|for me|for us|up))?\s+(?:a|an|another|one|some|new|my first|our first)\b(?:\s+(?!(?:the|my|our|this|that|of|existing)\b)[\w'&-]+){0,4}?\s+campaigns?\b(?!\s+(?:budgets?|bids?|status|settings?|names?)\b)/i;
+/** Words about campaigns that already exist: those requests stay with the chat. */
+const CHANGES_EXISTING =
+  /\b(pause|resume|unpause|re-?enable|turn (?:off|on)|switch (?:off|on)|disable|reject|delete|remove)\b/i;
+/** "can I have a new campaign for boots". */
+const A_NEW_CAMPAIGN = /\b(?:a|another)\s+new\s+(?:[\w'&-]+\s+){0,3}campaigns?\b/i;
+
+/**
+ * Whether the owner's words ask for a new Google Ads campaign. The AI chat cannot create one;
+ * such a request is handed to the campaign planner instead, which writes the ad groups,
+ * keywords and ads itself. Word patterns, English only: a miss just reaches the chat, which
+ * points to the planner. Only decides what the web shows; the API checks everything again.
+ */
+export function asksForNewCampaign(message: string): boolean {
+  if (OTHER_PLATFORM.test(message) || CHANGES_EXISTING.test(message)) return false;
+  return CREATE_CAMPAIGN.test(message) || A_NEW_CAMPAIGN.test(message);
+}
+
 /** Ad groups an edited plan may have. */
 export const PLAN_MAX_AD_GROUPS = 5;
 

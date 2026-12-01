@@ -4,27 +4,40 @@ import { ArrowUpIcon, SparklesIcon } from '@/components/icons';
 import { Link } from 'react-router';
 import { toast } from 'sonner';
 import {
+  asksForNewCampaign,
+  CAMPAIGN_PLAN_BRIEF_MAX,
   MAX_AI_REQUEST_LENGTH,
   type AiExchange,
   type AiReview,
   type AiSkippedSuggestion,
+  type CampaignPlan,
 } from '@adnest/shared';
 import { useCurrentUser } from '@/auth/AuthContext';
+import { UpgradePrompt } from '@/components/UpgradePrompt';
 import { Button } from '@/components/ui/button';
 import {
   useAiConversation,
   useAiSuggestionStatus,
   useAskAi,
+  useCampaignPlans,
+  useGenerateCampaignPlan,
+  usePlanAllows,
+  useProposeCampaignPlan,
   useSuggestApprovals,
   useWaitingApprovals,
 } from '@/hooks/queries';
 import { errorMessage, formatDateTime } from '@/lib/format';
+import { formatMoney } from '@/lib/money';
+
+/** The Create page's campaign plans tab (`createPath('plans')`; that page loads on demand). */
+const PLANS_PATH = '/app/create?view=plans';
 
 /** Things to ask when the conversation is empty. Pressing one fills the box; nothing is sent. */
 const STARTERS = [
   'Which campaigns need my attention?',
   'Why is my most expensive campaign expensive?',
   'Pause the campaigns with no conversions this month',
+  'Create a campaign for my best-selling product',
 ];
 
 /** Whole seconds since `running` became true; 0 while it is false. */
@@ -53,7 +66,98 @@ type AiEntry = {
   created: number;
   /** True when the request got no answer; `text` is then the reason. */
   failed?: boolean;
+  /** A campaign plan written for a request to create a campaign. */
+  plan?: CampaignPlan;
 };
+
+/**
+ * A request for a new campaign, answered by the campaign planner rather than the chat: the
+ * plan in short, with the button that asks for it to be created in Google Ads, paused.
+ * Reads the plan list so its status follows what happens on the Create page.
+ */
+function PlanExchange({ entry, plan: written }: { entry: AiEntry; plan: CampaignPlan }) {
+  const plans = useCampaignPlans();
+  const propose = useProposeCampaignPlan();
+  const canCreateInGoogle = usePlanAllows('CAMPAIGN_CREATION', 'GOOGLE_ADS_WRITE');
+  const record = plans.data?.data.find((p) => p.id === written.id) ?? written;
+  const { plan, checks } = record;
+  const notDone = checks.launch_requirements.filter((r) => !r.done);
+  const keywords = plan.ad_groups.reduce((sum, g) => sum + g.keywords.length, 0);
+  return (
+    <li className="space-y-2">
+      <p className="ml-auto w-fit max-w-[88%] rounded-2xl rounded-br-md bg-primary px-3 py-2 text-sm text-primary-foreground">
+        {entry.request}
+      </p>
+      <div className="w-fit max-w-[94%] space-y-2 rounded-2xl rounded-bl-md bg-muted px-3 py-2 text-sm">
+        <p>
+          I built a campaign plan for this: <strong>{plan.name}</strong>, a Search campaign with{' '}
+          {plan.ad_groups.length} {plan.ad_groups.length === 1 ? 'ad group' : 'ad groups'},{' '}
+          {keywords} {keywords === 1 ? 'keyword' : 'keywords'} and an ad for each group.
+        </p>
+        <ul className="list-disc space-y-0.5 pl-4 text-muted-foreground">
+          <li>
+            Budget:{' '}
+            {plan.daily_budget_micros === null
+              ? 'not set yet'
+              : `${formatMoney(plan.daily_budget_micros, plan.currency)} a day`}
+          </li>
+          <li>Ad groups: {plan.ad_groups.map((g) => g.name).join(', ')}</li>
+          <li>
+            Where: {plan.locations.length > 0 ? plan.locations.join(', ') : 'no locations yet'}
+          </li>
+        </ul>
+        {record.status === 'draft' && notDone.length > 0 ? (
+          <div>
+            <p className="font-medium">Needed before it can be created:</p>
+            <ul className="list-disc space-y-0.5 pl-4 text-muted-foreground">
+              {notDone.map((r) => (
+                <li key={r.what}>
+                  {r.what}. {r.why}
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
+        {record.status === 'proposed' ? (
+          <p>Waiting for your approval in the list on this page. Nothing is in Google Ads yet.</p>
+        ) : record.status === 'created' ? (
+          <p>Created in Google Ads, paused. Launch it from the plan when you are ready.</p>
+        ) : record.status === 'discarded' ? (
+          <p>This plan was discarded.</p>
+        ) : null}
+        <div className="flex flex-wrap items-center gap-2">
+          {record.status === 'draft' ? (
+            canCreateInGoogle === false ? (
+              <UpgradePrompt compact capabilities={['CAMPAIGN_CREATION', 'GOOGLE_ADS_WRITE']}>
+                Create the plan in Google Ads, paused, after your approval.
+              </UpgradePrompt>
+            ) : (
+              <Button
+                size="sm"
+                variant="approve"
+                disabled={propose.isPending}
+                onClick={() =>
+                  propose.mutate(record.id, {
+                    onSuccess: () => toast.success('Sent for approval: approve it on this page'),
+                    onError: (error) => toast.error(errorMessage(error)),
+                  })
+                }
+              >
+                {propose.isPending ? 'Checking with Google…' : 'Create in Google Ads (paused)'}
+              </Button>
+            )
+          ) : null}
+          <Link to={PLANS_PATH} className="text-xs font-medium underline">
+            See or edit the whole plan
+          </Link>
+        </div>
+        <p className="text-xs text-muted-foreground">
+          {formatDateTime(entry.created_at)} · {record.model}
+        </p>
+      </div>
+    </li>
+  );
+}
 
 /** A request that got no answer: shown in the conversation, not only as a passing notice. */
 function FailedExchange({ entry }: { entry: AiEntry }) {
@@ -75,6 +179,7 @@ function FailedExchange({ entry }: { entry: AiEntry }) {
 
 function Exchange({ entry }: { entry: AiEntry }) {
   if (entry.failed) return <FailedExchange entry={entry} />;
+  if (entry.plan) return <PlanExchange entry={entry} plan={entry.plan} />;
   return (
     <li className="space-y-2">
       <p className="ml-auto w-fit max-w-[88%] rounded-2xl rounded-br-md bg-primary px-3 py-2 text-sm text-primary-foreground">
@@ -114,6 +219,7 @@ function Assistant() {
   const ai = useAiSuggestionStatus();
   const suggest = useSuggestApprovals();
   const ask = useAskAi();
+  const generatePlan = useGenerateCampaignPlan();
   const conversation = useAiConversation(true);
   // The waiting changes in the order the page numbers them, sent with each request so that
   // "reject 2" means the second one on screen.
@@ -124,12 +230,17 @@ function Assistant() {
   const [freshExchange, setFreshExchange] = useState<AiExchange | null>(null);
   /** The last request or review that failed, and why. Kept until the next one is sent. */
   const [failure, setFailure] = useState<AiEntry | null>(null);
+  /**
+   * Campaign plans written from this chat since the page opened. Not part of the saved
+   * conversation: the plans themselves stay under Create, then Campaign plans.
+   */
+  const [planEntries, setPlanEntries] = useState<AiEntry[]>([]);
   const thread = useRef<HTMLDivElement>(null);
 
   // Only a definite "no" disables the controls; while unknown, pressing gives the real reason.
   const aiOff = ai.data?.enabled === false;
   // One call to the model at a time: a local model cannot do two at once.
-  const busy = suggest.isPending || ask.isPending;
+  const busy = suggest.isPending || ask.isPending || generatePlan.isPending;
   const elapsed = useElapsedSeconds(busy);
 
   // What was just received is shown until the saved list contains it. If saving failed it
@@ -168,6 +279,7 @@ function Assistant() {
           },
         ]
       : []),
+    ...planEntries,
     ...(failure ? [failure] : []),
   ].sort((a, b) => a.created_at.localeCompare(b.created_at));
 
@@ -181,8 +293,46 @@ function Assistant() {
   function send() {
     const text = message.trim();
     if (!text || busy || aiOff) return;
-    const listed = waiting.data?.data.map((request) => request.id);
     setFailure(null);
+    // The chat cannot create a campaign; the campaign planner writes all of it (ad groups,
+    // keywords, ads), so a request for one goes there. The API checks and meters it as usual.
+    if (asksForNewCampaign(text)) {
+      generatePlan.mutate(
+        { brief: text.slice(0, CAMPAIGN_PLAN_BRIEF_MAX) },
+        {
+          onSuccess: (plan) => {
+            setPlanEntries((list) => [
+              ...list,
+              {
+                created_at: new Date().toISOString(),
+                model: plan.model,
+                request: text,
+                text: null,
+                skipped: [],
+                created: 0,
+                plan,
+              },
+            ]);
+            setMessage('');
+            toast.success('Campaign plan ready to review');
+          },
+          onError: (error) => {
+            setFailure({
+              created_at: new Date().toISOString(),
+              model: ai.data?.model ?? 'AI',
+              request: text,
+              text: errorMessage(error),
+              skipped: [],
+              created: 0,
+              failed: true,
+            });
+            toast.error(errorMessage(error));
+          },
+        },
+      );
+      return;
+    }
+    const listed = waiting.data?.data.map((request) => request.id);
     ask.mutate(
       { message: text, waiting: listed && listed.length > 0 ? listed : undefined },
       {
@@ -294,8 +444,9 @@ function Assistant() {
             <p className="text-muted-foreground">
               Ask a question, ask for a change, or have every campaign reviewed. The AI can suggest
               a daily budget or a keyword bid (up to 20% either way), pausing or resuming a campaign
-              or a keyword, and new or negative keywords. It can also reject waiting changes when
-              you tell it to; approving is always yours.
+              or a keyword, and new or negative keywords. Ask it to create a campaign and AdNest
+              builds the whole campaign for you. It can also reject waiting changes when you tell it
+              to; approving is always yours.
             </p>
             <ul className="space-y-2">
               {STARTERS.map((starter) => (
@@ -365,7 +516,9 @@ function Assistant() {
             className="shrink-0 rounded-full"
             disabled={busy || aiOff || !message.trim()}
           >
-            {ask.isPending ? (
+            {generatePlan.isPending ? (
+              `Planning… ${elapsed}s`
+            ) : ask.isPending ? (
               `Thinking… ${elapsed}s`
             ) : (
               <>

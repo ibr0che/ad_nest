@@ -130,6 +130,12 @@ describe('POST /org/approvals/ask', () => {
     expect(REQUEST_SYSTEM_PROMPT).toMatch(/Never drop part of a request without listing it/);
   });
 
+  it('points a request for a new campaign to the planner, never to an ad group first', () => {
+    expect(REQUEST_SYSTEM_PROMPT).toMatch(/campaign planner writes the whole campaign/);
+    expect(REQUEST_SYSTEM_PROMPT).toMatch(/Never tell them to create an ad group/);
+    expect(REQUEST_SYSTEM_PROMPT).not.toMatch(/\(a bigger budget change, a new campaign/);
+  });
+
   it('shows the model the request, the account data and the request rules', async () => {
     await ask('why is Summer sale expensive?');
 
