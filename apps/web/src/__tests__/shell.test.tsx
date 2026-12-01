@@ -271,6 +271,33 @@ describe('the customer shell', () => {
     expect(org.listAiRequests).not.toHaveBeenCalled();
   });
 
+  it('on phones, hides the rail and lists the pages in a menu at the end of the header', async () => {
+    setWide(true);
+    renderShell(owner);
+
+    expect(screen.getByRole('navigation', { name: 'Main' }).parentElement).toHaveClass(
+      'hidden',
+      'md:flex',
+    );
+    const menuButton = within(screen.getByRole('banner')).getByRole('button', { name: 'Menu' });
+    expect(menuButton).toHaveClass('md:hidden');
+
+    fireEvent.keyDown(menuButton, { key: 'Enter' });
+    const menu = await screen.findByRole('menu');
+    const items = within(menu).getAllByRole('menuitem');
+    expect(items.map((item) => item.textContent)).toEqual([
+      'Overview',
+      'Campaigns',
+      'Create',
+      'Connections',
+      'Approvals',
+      'Activity',
+      'Settings',
+    ]);
+    expect(items[0]).toHaveAttribute('href', '/app');
+    expect(items.at(-1)).toHaveAttribute('href', '/settings');
+  });
+
   it('sends the brand link into the app, not to the landing page', () => {
     setWide(true);
     renderShell(owner);

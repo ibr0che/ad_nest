@@ -1,7 +1,66 @@
-import { SettingsIcon } from '@/components/icons';
-import { NavLink } from 'react-router';
+import { MenuIcon, SettingsIcon } from '@/components/icons';
+import { NavLink, useLocation } from 'react-router';
 import type { NavItem } from '@/components/AppShell';
+import { Button } from '@/components/ui/button';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { cn } from '@/lib/utils';
+
+/**
+ * The navigation on phones: a menu button in the header that drops down the pages, with
+ * Settings last (the owner's choice, 2026-11-30, replacing the bottom tab bar). From `md` up
+ * the rail is used instead.
+ */
+export function NavMenu({ items, className }: { items: NavItem[]; className?: string }) {
+  const { pathname } = useLocation();
+  const isCurrent = (to: string, end?: boolean) =>
+    end ? pathname === to : pathname === to || pathname.startsWith(`${to}/`);
+
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button variant="ghost" size="icon" aria-label="Menu" className={className}>
+          <MenuIcon className="size-5" aria-hidden />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="min-w-48">
+        {items.map(({ to, label, icon: Icon, end }) => {
+          const current = isCurrent(to, end);
+          return (
+            <DropdownMenuItem
+              key={to}
+              asChild
+              className={cn('py-2', current && 'bg-accent font-medium text-accent-foreground')}
+            >
+              <NavLink to={to} end={end}>
+                <Icon aria-hidden />
+                {label}
+              </NavLink>
+            </DropdownMenuItem>
+          );
+        })}
+        <DropdownMenuSeparator />
+        <DropdownMenuItem
+          asChild
+          className={cn(
+            'py-2',
+            isCurrent(SETTINGS_PATH) && 'bg-accent font-medium text-accent-foreground',
+          )}
+        >
+          <NavLink to={SETTINGS_PATH}>
+            <SettingsIcon aria-hidden />
+            Settings
+          </NavLink>
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
 
 /** Where the Settings button goes: Settings' own page, outside the app frame. */
 export const SETTINGS_PATH = '/settings';
@@ -12,12 +71,9 @@ const ITEM_STATE = ({ isActive }: { isActive: boolean }) =>
     : 'text-foreground/70 hover:bg-foreground/10 hover:text-foreground';
 
 /**
- * The main navigation. A slim vertical rail on the left from `md` up, with room between the
- * items. Below that it is a tab bar along the bottom of the screen: the items share its width
- * equally, but none narrower than its longest word, so no label runs into the next (they
- * scroll sideways only if there are too many to fit); there is no separate mobile drawer.
- * Settings sits apart at the end, as an icon only: at the bottom of the rail, at the right
- * end of the tab bar.
+ * The main navigation from `md` up: a slim vertical rail on the left, with room between the
+ * items, and Settings apart at the bottom as an icon only. On phones the rail is hidden and
+ * `NavMenu` in the header takes its place.
  */
 export function Rail({ items }: { items: NavItem[] }) {
   return (
@@ -32,7 +88,7 @@ export function Rail({ items }: { items: NavItem[] }) {
           end={end}
           className={(state) =>
             cn(
-              'flex min-w-min flex-1 flex-col items-center justify-center gap-1 rounded-2xl px-0 py-2 text-[10px] leading-none font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring md:w-[4.75rem] md:min-w-0 md:flex-none md:shrink-0 md:px-0.5 md:py-2 md:text-[10px]',
+              'flex min-w-min flex-1 flex-col items-center justify-center gap-1 rounded-2xl px-0 py-2 text-[9px] leading-none font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring md:w-[4.75rem] md:min-w-0 md:flex-none md:shrink-0 md:px-0.5 md:py-2 md:text-[10px]',
               ITEM_STATE(state),
             )
           }

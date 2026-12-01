@@ -39,6 +39,7 @@ import {
   TbListCheck,
   TbLoader2,
   TbLogout,
+  TbMenu2,
   TbMessage,
   TbMoon,
   TbPalette,
@@ -120,6 +121,7 @@ export const LightbulbIcon = tabler(TbBulb, 'LightbulbIcon');
 export const ListChecksIcon = tabler(TbListCheck, 'ListChecksIcon');
 export const Loader2Icon = tabler(TbLoader2, 'Loader2Icon');
 export const LogOutIcon = tabler(TbLogout, 'LogOutIcon');
+export const MenuIcon = tabler(TbMenu2, 'MenuIcon');
 export const MegaphoneIcon = tabler(TbSpeakerphone, 'MegaphoneIcon');
 export const MessageSquareTextIcon = tabler(TbMessage, 'MessageSquareTextIcon');
 export const MonitorIcon = tabler(TbDeviceDesktop, 'MonitorIcon');

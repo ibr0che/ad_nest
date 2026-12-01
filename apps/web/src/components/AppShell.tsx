@@ -2,7 +2,7 @@ import type { ComponentType, ReactNode } from 'react';
 import { Link, Outlet } from 'react-router';
 import { AccountButton, SignOutButton } from '@/components/AccountButtons';
 import { BetaTag, BrandLogo, BrandName } from '@/components/BrandName';
-import { Rail } from './Rail';
+import { NavMenu, Rail } from './Rail';
 import { SiteFooter } from './SiteFooter';
 
 export type NavItem = {
@@ -21,6 +21,7 @@ export function ShellHeader({
   badge,
   notifications,
   signOutInRail = false,
+  menu,
 }: {
   /** A small label after the name, such as "Admin". */
   badge?: string;
@@ -31,6 +32,8 @@ export function ShellHeader({
   signOutInRail?: boolean;
   /** The bell, where the area has something to notify about. Sits before the account button. */
   notifications?: ReactNode;
+  /** The phones' page menu, at the right end. */
+  menu?: ReactNode;
 }) {
   return (
     <header className="flex h-14 shrink-0 items-center gap-3 rounded-3xl border bg-card pr-2 pl-4 shadow-xs md:pl-5">
@@ -53,6 +56,7 @@ export function ShellHeader({
         {notifications}
         <AccountButton />
         <SignOutButton className={signOutInRail ? 'md:hidden' : undefined} />
+        {menu}
       </div>
     </header>
   );
@@ -65,8 +69,8 @@ export function ShellHeader({
  * The shell fills the visible screen and never scrolls itself; only the page does, so the
  * header always stays at the top. The footer comes at the end of the page: the page is at
  * least as tall as the space it has, so on a short page the footer still sits at the bottom,
- * and on a long one it is reached by scrolling down. On phones the rail lies along the
- * bottom.
+ * and on a long one it is reached by scrolling down. On phones the rail is hidden and the
+ * pages are in a menu at the right end of the header.
  */
 export function AppShell({
   items,
@@ -79,10 +83,15 @@ export function AppShell({
 }) {
   return (
     <div className="flex h-dvh flex-col gap-2 overflow-hidden bg-background p-2 md:gap-3 md:p-3">
-      <ShellHeader badge={badge} notifications={notifications} signOutInRail />
+      <ShellHeader
+        badge={badge}
+        notifications={notifications}
+        signOutInRail
+        menu={<NavMenu items={items} className="md:hidden" />}
+      />
 
-      <div className="flex min-h-0 flex-1 flex-col-reverse gap-2 md:flex-row md:gap-3">
-        <aside className="flex shrink-0 items-center rounded-3xl border bg-card p-1.5 shadow-xs md:w-24 md:flex-col md:gap-0 md:px-2 md:py-6">
+      <div className="flex min-h-0 flex-1 flex-col gap-2 md:flex-row md:gap-3">
+        <aside className="hidden shrink-0 items-center rounded-3xl border bg-card p-1.5 shadow-xs md:flex md:w-24 md:flex-col md:gap-0 md:px-2 md:py-6">
           <Rail items={items} />
           {/* Under the Settings gear; on phones sign out stays in the header instead. */}
           <SignOutButton

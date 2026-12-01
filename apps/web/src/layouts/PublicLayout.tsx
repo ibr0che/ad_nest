@@ -22,9 +22,12 @@ export function PublicLayout() {
 
   return (
     <div className="flex min-h-dvh flex-col bg-background">
-      <header className="flex flex-wrap items-center gap-x-6 gap-y-2 border-b bg-card px-4 py-3 sm:px-8">
-        <div className="flex items-center gap-2">
-          <Link to="/" className="flex items-center gap-2 text-lg font-semibold tracking-tight">
+      <header className="flex items-center gap-2 border-b bg-card px-4 py-3 sm:gap-6 sm:px-8">
+        <div className="flex shrink-0 items-center gap-2">
+          <Link
+            to="/"
+            className="flex items-center gap-2 text-base font-semibold tracking-tight sm:text-lg"
+          >
             <BrandLogo />
             <span>
               <BrandName />
@@ -32,7 +35,8 @@ export function PublicLayout() {
           </Link>
           <BetaTag />
         </div>
-        <nav aria-label="Main" className="flex gap-4 text-sm">
+        {/* On phones About and Contact live in the footer only, so the header stays one row. */}
+        <nav aria-label="Main" className="hidden gap-4 text-sm sm:flex">
           {HEADER_LINKS.map(({ to, label }) => (
             <NavLink
               key={to}
@@ -48,7 +52,7 @@ export function PublicLayout() {
             </NavLink>
           ))}
         </nav>
-        <div className="ml-auto flex items-center gap-2">
+        <div className="ml-auto flex shrink-0 items-center gap-1 sm:gap-2">
           <ThemeToggle />
           {status === 'signedIn' ? (
             <Button asChild size="sm">
@@ -56,10 +60,10 @@ export function PublicLayout() {
             </Button>
           ) : (
             <>
-              <Button asChild size="sm" variant="ghost">
+              <Button asChild size="sm" variant="ghost" className="px-2 sm:px-2.5">
                 <Link to="/login">Sign in</Link>
               </Button>
-              <Button asChild size="sm">
+              <Button asChild size="sm" className="px-2 sm:px-2.5">
                 <Link to="/signup">Get started</Link>
               </Button>
             </>

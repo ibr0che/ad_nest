@@ -364,3 +364,66 @@ svg.icon.warning-icon {
     color: var(--popover-foreground);
   }
 }
+
+/*
+ * Tables on phones (components/ui/table.tsx): below `sm` each row of a table with
+ * `data-stack` is a small card, one line per value with its column's name (`data-label`)
+ * before it, so no table scrolls sideways. The first value stands alone as the card's title;
+ * a cell spanning columns (an expanded row's details) takes the full width. The child
+ * selectors leave a table nested inside a cell to its own setting. Outside any layer, so it
+ * wins over the cells' own utilities (such as whitespace-nowrap).
+ */
+@media (width < 40rem) {
+  table[data-stack],
+  table[data-stack] > tbody,
+  table[data-stack] > tfoot,
+  table[data-stack] > tbody > tr,
+  table[data-stack] > tfoot > tr {
+    display: block;
+  }
+  table[data-stack] > thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  table[data-stack] > tbody > tr,
+  table[data-stack] > tfoot > tr {
+    padding-block: 0.5rem;
+  }
+  table[data-stack] > tbody > tr > td,
+  table[data-stack] > tfoot > tr > td {
+    display: flow-root;
+    padding: 0.25rem;
+    text-align: right;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  table[data-stack] > tbody > tr > td[data-label]::before,
+  table[data-stack] > tfoot > tr > td[data-label]::before {
+    content: attr(data-label);
+    float: left;
+    margin-right: 0.75rem;
+    padding-top: 0.125rem;
+    text-align: left;
+    white-space: nowrap;
+    font-size: var(--text-xs);
+    font-weight: 500;
+    color: var(--muted-foreground);
+  }
+  /* Controls that are blocks (a select's button) line up on the right like the text. */
+  table[data-stack] > tbody > tr > td[data-label] > * {
+    margin-inline-start: auto;
+  }
+  table[data-stack] > tbody > tr > td:first-child {
+    text-align: left;
+  }
+  table[data-stack] > tbody > tr > td:first-child::before {
+    content: none;
+  }
+  table[data-stack] > tbody > tr > td[colspan]:not([colspan='1']) {
+    text-align: left;
+  }
+}

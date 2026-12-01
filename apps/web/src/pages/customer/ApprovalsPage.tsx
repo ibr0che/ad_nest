@@ -4,7 +4,6 @@ import { toast } from 'sonner';
 import type { ApprovalListItem } from '@adnest/shared';
 import { useCurrentUser } from '@/auth/AuthContext';
 import { AiAssistant } from '@/components/AiAssistant';
-import { BusinessContext } from '@/components/BusinessContext';
 import { UpgradePrompt } from '@/components/UpgradePrompt';
 import { CollapsibleSection } from '@/components/CollapsibleSection';
 import { Metric } from '@/components/Metric';
@@ -348,7 +347,6 @@ export function ApprovalsPage() {
   return (
     <>
       <PageHeader title="Approvals" />
-      <BusinessContext className="-mt-2 mb-4" />
       {paymentReturnPending() ? (
         <p className="mb-4 rounded-lg bg-muted px-3 py-2 text-sm" role="status">
           Thank you. Your plan updates as soon as Stripe confirms the payment, and Approve appears

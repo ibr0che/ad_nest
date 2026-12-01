@@ -233,10 +233,8 @@ describe('Advisor and Copilot on the Approvals page', () => {
     expect(upgrade.getAttribute('href')).toBe(
       '/settings/plan?upgrade=growth&return=%2Fapp%2Fapprovals',
     );
-    // Which business the changes apply to: its name only, no Google Ads or Shopify tags.
-    expect(screen.getByLabelText('Business these changes apply to')).toHaveTextContent(
-      /^Shoes Ltd$/,
-    );
+    // No business-name line (removed at the owner's request, 2026-11-30).
+    expect(screen.queryByLabelText('Business these changes apply to')).toBeNull();
   });
 
   it('gives a Growth owner Approve and no upgrade note', async () => {
