@@ -7,6 +7,8 @@ import { createShopifyClient } from './lib/shopify';
 import { createStripeClient } from './lib/stripe';
 import { createSupabaseAdmin } from './lib/supabase';
 import { createSupabaseRepositories } from './repositories/supabase';
+import { createSandboxProviderFromEnv } from './lib/sandbox';
+import { createSandboxService } from './services/sandboxService';
 
 /**
  * Everything with I/O, built from the environment. Shared by the API (`server.ts`) and the
@@ -75,6 +77,20 @@ export function createDepsFromEnv(env: Env, logger: Logger) {
 
   const repos = createSupabaseRepositories(createSupabaseAdmin(env));
   return { repos, googleAds, shopify, stripe };
+}
+
+/**
+ * Sandboxes for running generated code (Daytona), when DAYTONA_API_KEY is set. Only the API
+ * uses them. The service is always returned; without a key it refuses every request.
+ */
+export function createSandboxesFromEnv(env: Env, logger: Logger) {
+  const provider = createSandboxProviderFromEnv(env);
+  logger.info(
+    provider
+      ? `Sandboxes are enabled (${provider.name}; deleted at the latest ${env.SANDBOX_MAX_MINUTES} min after creation)`
+      : 'Sandboxes are not configured',
+  );
+  return createSandboxService(provider, { logger, maxMinutes: env.SANDBOX_MAX_MINUTES });
 }
 
 /**

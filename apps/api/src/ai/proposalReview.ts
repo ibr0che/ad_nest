@@ -8,6 +8,7 @@ import {
 import { AiError, modelFor, type AiClient, type AiUsage } from '../lib/ai';
 import type { CampaignPeriods } from '../metrics/periods';
 import type { TrackingStatus } from '../metrics/accountSignals';
+import type { AiCallContext } from '../repositories/types';
 import type { AcceptedProposal } from './suggestionPolicy';
 
 /**
@@ -158,6 +159,8 @@ export type ReviewRun = {
   usage: AiUsage;
   duration_ms: number;
   error: string | null;
+  /** The reviewer's prompt and raw answer, for the context record. */
+  context: AiCallContext;
 };
 
 /**
@@ -183,12 +186,18 @@ export async function reviewWithModel(
 
   const started = Date.now();
   const elapsed = () => Date.now() - started;
+  const user = buildReviewRequest(items, context);
+  const prompt = (output: unknown): AiCallContext => ({
+    system: REVIEWER_SYSTEM_PROMPT,
+    user,
+    output,
+  });
   let result;
   try {
     result = await ai.generate({
       task: 'HIGH_RISK_REVIEW',
       system: REVIEWER_SYSTEM_PROMPT,
-      user: buildReviewRequest(items, context),
+      user,
       schema: reviewerAnswerSchema,
     });
   } catch (error) {
@@ -201,6 +210,7 @@ export async function reviewWithModel(
         usage: { input_tokens: 0, output_tokens: 0 },
         duration_ms: elapsed(),
         error: error.failure,
+        context: prompt(null),
       },
     };
   }
@@ -216,6 +226,7 @@ export async function reviewWithModel(
         usage: result.usage,
         duration_ms: elapsed(),
         error: 'invalid_output',
+        context: prompt(result.output),
       },
     };
   }
@@ -242,6 +253,7 @@ export async function reviewWithModel(
       usage: result.usage,
       duration_ms: elapsed(),
       error: null,
+      context: prompt(result.output),
     },
   };
 }

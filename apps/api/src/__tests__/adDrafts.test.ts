@@ -141,9 +141,9 @@ describe('ad drafts through the API', () => {
       .get(`/api/v1${path}`)
       .set({ Authorization: await ctx.bearer(userId) });
 
-  beforeEach(async () => {
+  async function setup(options: { aiContextRecording?: boolean } = {}) {
     generate.mockReset();
-    ctx = await createTestContext({ ai: { ai } });
+    ctx = await createTestContext({ ai: { ai }, ...options });
     ctx.profiles.set(MEMBER_A.id, { ...MEMBER_A });
     await ctx.repos.campaigns.upsertMany(ORG_A.id, [
       {
@@ -164,7 +164,8 @@ describe('ad drafts through the API', () => {
       [{ campaign_id: campaignId, url: 'https://shop.example/collections/mugs' }],
       new Date().toISOString(),
     );
-  });
+  }
+  beforeEach(() => setup());
 
   const answer = (drafts: object[]) =>
     generate.mockResolvedValue({
@@ -172,6 +173,25 @@ describe('ad drafts through the API', () => {
       model: 'test-model',
       usage: { input_tokens: 500, output_tokens: 300 },
     });
+
+  it('records the prompt and answer with the run when context recording is on', async () => {
+    await setup({ aiContextRecording: true });
+    answer([{ concept: 'benefit_first', ...good }]);
+    const res = await post(CUSTOMER_A.id, '/org/ad-drafts/generate', { campaign_id: campaignId });
+
+    expect(res.status).toBe(201);
+    expect(ctx.aiContexts).toHaveLength(1);
+    const [context] = ctx.aiContexts;
+    const sent = generate.mock.calls[0]![0];
+    expect(context).toMatchObject({
+      organization_id: ORG_A.id,
+      purpose: 'ad_drafts',
+      system_prompt: sent.system,
+      user_message: sent.user,
+      output: { drafts: [{ concept: 'benefit_first', ...good }] },
+    });
+    expect(ctx.aiRuns.find((run) => run.id === context!.ai_run_id)).toBeDefined();
+  });
 
   it('stores the drafts that pass, says what was left out, and records the run', async () => {
     answer([

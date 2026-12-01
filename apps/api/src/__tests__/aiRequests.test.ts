@@ -143,6 +143,32 @@ describe('POST /org/approvals/ask', () => {
     expect(user).not.toContain(otherOrgCampaign.id);
   });
 
+  it('shows the model a product the request names, even far down a large catalogue', async () => {
+    // 400 products: the one asked about sorts well past the first 40 by title.
+    const rows = Array.from({ length: 400 }, (_, i) => ({
+      source: 'shopify',
+      external_id: `gid://shopify/Product/${i}`,
+      title: `Aardvark Mug ${String(i).padStart(3, '0')}`,
+      status: 'active',
+      currency: 'USD',
+      price_micros: 10_000_000,
+      total_inventory: 5,
+      source_updated_at: null,
+    }));
+    rows.push({ ...rows[0]!, external_id: 'gid://shopify/Product/zz', title: 'Zebra Wool Scarf' });
+    await ctx.repos.products.upsertMany(ORG_A.id, rows, '2026-06-20T06:00:00.000Z');
+
+    await ask('should I advertise the zebra wool scarf?');
+
+    const { user } = generate.mock.calls.at(-1)![0];
+    const data = JSON.parse(user.slice(user.indexOf('{'), user.indexOf('</account_data>')));
+    const titles = data.products_shown.map((product: { title: string }) => product.title);
+    expect(titles).toHaveLength(40);
+    expect(titles[0]).toBe('Zebra Wool Scarf');
+    expect(data.products_in_store).toBe(401);
+    expect(data.products_shown_note).toMatch(/selection of 40 of the 401 products/);
+  });
+
   it('answers a question without proposing anything', async () => {
     answerWith('Its cost per conversion is the highest in the account.');
     const res = await ask('why is Summer sale expensive?');
@@ -212,6 +238,8 @@ describe('POST /org/approvals/ask', () => {
         error: 'invalid_output',
       }),
       {
+        // Chosen before the call, so the proposal can name the run that made it.
+        id: ([...ctx.approvals.values()][0] as { ai_run_id?: string }).ai_run_id,
         organization_id: ORG_A.id,
         requested_by: CUSTOMER_A.id,
         purpose: 'owner_request',

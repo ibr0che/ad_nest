@@ -69,6 +69,11 @@ services:
         sync: false
       - key: AI_PRICES
         sync: false
+      - key: AI_CONTEXT_RECORDING
+        value: 'false'
+      # Sandboxes for running generated code (optional; see docs/DEPLOYMENT.md).
+      - key: DAYTONA_API_KEY
+        sync: false
       - key: OPENROUTER_API_KEY
         sync: false
 

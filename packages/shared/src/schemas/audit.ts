@@ -42,6 +42,7 @@ export const AUDIT_ACTIONS = [
   'entitlement_override.removed',
   'ad_report.uploaded',
   'ad_report.removed',
+  'ai_context_recording.updated',
 ] as const;
 export const auditActionSchema = z.enum(AUDIT_ACTIONS);
 export type AuditAction = z.infer<typeof auditActionSchema>;

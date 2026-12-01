@@ -4,3 +4,5 @@ packages:
 allowBuilds:
   esbuild: true
   supabase: true
+  # Pulled in by @daytona/sdk (OpenTelemetry); its install script is not needed.
+  protobufjs: false

@@ -1,6 +1,6 @@
 import { createApp } from './app';
 import { loadEnv } from './config/env';
-import { createAiFromEnv, createDepsFromEnv } from './deps';
+import { createAiFromEnv, createDepsFromEnv, createSandboxesFromEnv } from './deps';
 import { createLogger } from './lib/logger';
 import { createSupabaseTokenVerifier } from './lib/tokenVerifier';
 import { startBackgroundWorker } from './worker/jobs';
@@ -8,6 +8,7 @@ import { startBackgroundWorker } from './worker/jobs';
 const env = loadEnv();
 const logger = createLogger(env);
 const { repos, googleAds, shopify, stripe } = createDepsFromEnv(env, logger);
+const sandboxes = createSandboxesFromEnv(env, logger);
 
 const app = createApp({
   env,
@@ -22,7 +23,9 @@ const app = createApp({
   shopify,
   stripe,
   aiPrices: env.AI_PRICES,
+  aiContextRecording: env.AI_CONTEXT_RECORDING,
   ai: createAiFromEnv(env, logger),
+  sandboxes,
 });
 
 const server = app.listen(env.PORT, () => {
@@ -38,7 +41,8 @@ const stopWorker = env.RUN_WORKER_IN_API
 
 function shutdown(signal: string) {
   logger.info(`${signal} received, shutting down`);
-  void (stopWorker?.() ?? Promise.resolve()).finally(() => {
+  // Sandboxes still open are deleted now rather than left to their lifetime limit.
+  void Promise.allSettled([stopWorker?.(), sandboxes.shutdown()]).finally(() => {
     server.close(() => process.exit(0));
   });
 }

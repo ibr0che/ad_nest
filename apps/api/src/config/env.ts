@@ -197,6 +197,19 @@ const envSchema = z
       z.coerce.number().int().min(0).max(10080).default(360),
     ),
     /**
+     * `true`: save each AI call's prompt and raw answer to `ai_contexts` (admin-only), for
+     * replaying calls against other models and prompts and judging them later. Default
+     * `false`: nothing is stored. Switch it on only once the Privacy page and terms say so;
+     * an admin can still opt single organizations out.
+     */
+    AI_CONTEXT_RECORDING: z.preprocess(
+      (value) => (value === '' ? undefined : value),
+      z
+        .enum(['true', 'false'])
+        .default('false')
+        .transform((value) => value === 'true'),
+    ),
+    /**
      * `true`: the API also runs the background worker inside itself, for a host where a
      * separate worker costs extra (Render's free plan). It then only works while the API is
      * awake. Default `false`: run the worker on its own (`pnpm dev:worker`, `node dist/worker.js`).
@@ -306,6 +319,25 @@ const envSchema = z
     API_PUBLIC_URL: optionalString.refine((value) => value === undefined || URL.canParse(value), {
       error: 'must be a valid URL, e.g. https://api.example.com',
     }),
+    /**
+     * Sandboxes for running generated code (lib/sandbox, services/sandboxService.ts), through
+     * Daytona. Switched on by DAYTONA_API_KEY (Daytona Dashboard > Keys); it stays in the API
+     * and is never sent to the web app. DAYTONA_TARGET: the region (e.g. `us`, `eu`); not set,
+     * the Daytona organization's default. SANDBOX_MAX_MINUTES: how long a sandbox may live
+     * before Daytona deletes it on its own, even if AdNest never does (default 15, 5 to 120).
+     */
+    DAYTONA_API_KEY: optionalString,
+    DAYTONA_TARGET: z.preprocess(
+      emptyAsUnset,
+      z
+        .string()
+        .regex(/^[a-z0-9][a-z0-9-]{0,31}$/, { error: 'must be a Daytona region such as us or eu' })
+        .optional(),
+    ),
+    SANDBOX_MAX_MINUTES: z.preprocess(
+      emptyAsUnset,
+      z.coerce.number().int().min(5).max(120).default(15),
+    ),
     /**
      * Stripe billing (billing/stripeWebhooks.ts). Switched on when all three are set; setting
      * only some is a mistake. STRIPE_SECRET_KEY reads subscriptions (a restricted key with

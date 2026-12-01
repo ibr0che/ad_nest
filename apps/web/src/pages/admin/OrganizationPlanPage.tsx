@@ -43,8 +43,10 @@ import {
 } from '@/components/ui/table';
 import {
   useAddEntitlementOverride,
+  useAdminAiContextRecording,
   useAdminEntitlements,
   useRemoveEntitlementOverride,
+  useSetAiContextRecording,
   useSetSubscription,
 } from '@/hooks/queries';
 import { errorMessage, formatDate } from '@/lib/format';
@@ -568,6 +570,49 @@ function OverridesCard({
 }
 
 /** Admin: one organization's plan, status, scheduled change and exceptions. */
+/** Whether this organization's AI calls (prompt and answer) are saved for later checks. */
+function AiContextCard({ organizationId }: { organizationId: string }) {
+  const query = useAdminAiContextRecording(organizationId);
+  const save = useSetAiContextRecording(organizationId);
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>AI context recording</CardTitle>
+      </CardHeader>
+      <CardContent>
+        <DataState query={query} loadingRows={1}>
+          {(d) => (
+            <div className="space-y-3 text-sm">
+              <p>
+                {!d.server_enabled
+                  ? 'Off on this server (AI_CONTEXT_RECORDING), so nothing is saved for any organization.'
+                  : d.opted_out
+                    ? 'Off for this organization: its AI prompts and answers are not saved.'
+                    : 'On: each AI prompt and answer is saved for 13 months (admins only).'}
+              </p>
+              <Button
+                variant="outline"
+                disabled={save.isPending}
+                onClick={() =>
+                  save.mutate(
+                    { opted_out: !d.opted_out },
+                    {
+                      onSuccess: () => toast.success('Saved'),
+                      onError: (error) => toast.error(error.message),
+                    },
+                  )
+                }
+              >
+                {d.opted_out ? 'Record this organization' : 'Stop recording this organization'}
+              </Button>
+            </div>
+          )}
+        </DataState>
+      </CardContent>
+    </Card>
+  );
+}
+
 export function OrganizationPlanPage() {
   const { id = '' } = useParams();
   const location = useLocation();
@@ -594,6 +639,7 @@ export function OrganizationPlanPage() {
               subscription={d.subscription}
             />
             <OverridesCard organizationId={id} overrides={d.overrides} />
+            <AiContextCard organizationId={id} />
           </div>
         )}
       </DataState>

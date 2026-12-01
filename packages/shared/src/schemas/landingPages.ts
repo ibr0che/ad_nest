@@ -32,7 +32,30 @@ export const landingPageDraftSchema = z.object({
 });
 export type LandingPageDraft = z.infer<typeof landingPageDraftSchema>;
 
-export const landingPageListSchema = z.object({ data: z.array(landingPageDraftSchema) });
+export const landingPageListSchema = z.object({
+  data: z.array(landingPageDraftSchema),
+  /** Whether "Preview in a sandbox" is available on this server. */
+  sandbox_preview: z.boolean().optional(),
+});
+
+/**
+ * POST /org/landing-pages/:id/preview. Owners only. The page served from a temporary sandbox:
+ * an address anyone with it can open until `expires_at`, when the sandbox is deleted.
+ */
+export const landingPagePreviewSchema = z.object({
+  id: uuidSchema,
+  /** This page on its own. */
+  preview_url: z.url(),
+  /**
+   * The product's variants side by side, from the same sandbox (each variant's own page is
+   * there too). Null when the product has only this page.
+   */
+  compare_url: z.url().nullable(),
+  /** How many variants the sandbox serves. */
+  variants: z.number().int().min(1),
+  expires_at: timestampSchema,
+});
+export type LandingPagePreview = z.infer<typeof landingPagePreviewSchema>;
 
 /** POST /org/landing-pages/generate. Owners only. */
 export const generateLandingPagesSchema = z

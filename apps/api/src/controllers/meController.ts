@@ -95,6 +95,7 @@ type MeController = Record<
   | 'listLandingPages'
   | 'generateLandingPages'
   | 'discardLandingPage'
+  | 'previewLandingPage'
   | 'listCampaignPlans'
   | 'generateCampaignPlan'
   | 'discardCampaignPlan'
@@ -328,7 +329,14 @@ export function createMeController(services: {
       res.json(await services.adDrafts.discard(currentUser(req), id));
     },
     async listLandingPages(req, res) {
-      res.json({ data: await services.landingPages.list(currentUser(req)) });
+      res.json({
+        data: await services.landingPages.list(currentUser(req)),
+        sandbox_preview: services.landingPages.sandboxPreview,
+      });
+    },
+    async previewLandingPage(req, res) {
+      const { id } = landingPageIdParamsSchema.parse(req.params);
+      res.json(await services.landingPages.previewInSandbox(currentUser(req), id));
     },
     async generateLandingPages(req, res) {
       const input = generateLandingPagesSchema.parse(req.body);

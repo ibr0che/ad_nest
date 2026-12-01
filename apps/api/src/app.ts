@@ -20,6 +20,7 @@ import { createEntitlementService } from './entitlements/service';
 import { createStripeWebhookHandler, type PricePlans } from './billing/stripeWebhooks';
 import type { StripeClient } from './lib/stripe';
 import type { AiPrices } from './billing/aiMetering';
+import type { SandboxService } from './services/sandboxService';
 
 export type AppDeps = {
   env: Pick<Env, 'NODE_ENV' | 'CORS_ORIGIN'> & Partial<Pick<Env, 'TRUST_PROXY'>>;
@@ -53,8 +54,12 @@ export type AppDeps = {
   };
   /** Model prices for the internal AI cost estimate (AI_PRICES). */
   aiPrices?: AiPrices;
+  /** Save each AI call's prompt and answer to ai_contexts (AI_CONTEXT_RECORDING). */
+  aiContextRecording?: boolean;
   /** Present only when the server has an AI model configured. */
   ai?: { ai: AiClient; now?: () => Date };
+  /** Sandboxes for running generated code (admin test endpoint only, for now). */
+  sandboxes?: SandboxService;
 };
 
 /** Builds the Express app. All I/O dependencies are injected so tests can replace them. */
@@ -72,6 +77,8 @@ export function createApp({
   stripe,
   ai,
   aiPrices,
+  aiContextRecording = false,
+  sandboxes,
 }: AppDeps): Express {
   const app = express();
   const profileCache =
@@ -146,6 +153,8 @@ export function createApp({
       shopify: shopify ? { ...shopify, logger } : undefined,
       ai: { ai: ai?.ai ?? null, now: ai?.now, logger },
       aiPrices,
+      aiContextRecording,
+      sandboxes,
       stripe: stripe ? { stripe: stripe.client, pricePlans: stripe.pricePlans } : undefined,
       // Invitation links point at the web app, which is the first allowed origin.
       webOrigin: env.CORS_ORIGIN[0] ?? 'http://localhost:5173',

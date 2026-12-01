@@ -10,6 +10,7 @@ import {
   TbBell,
   TbBolt,
   TbBriefcase,
+  TbExternalLink,
   TbBuilding,
   TbBuildings,
   TbBuildingStore,
@@ -110,6 +111,7 @@ export const ClipboardListIcon = tabler(TbClipboardList, 'ClipboardListIcon');
 export const ClockIcon = tabler(TbClock, 'ClockIcon');
 export const CoinsIcon = tabler(TbCoins, 'CoinsIcon');
 export const CreditCardIcon = tabler(TbCreditCard, 'CreditCardIcon');
+export const ExternalLinkIcon = tabler(TbExternalLink, 'ExternalLinkIcon');
 export const InboxIcon = tabler(TbInbox, 'InboxIcon');
 export const InfoIcon = tabler(TbInfoCircle, 'InfoIcon');
 export const LayoutDashboardIcon = tabler(TbLayoutDashboard, 'LayoutDashboardIcon');

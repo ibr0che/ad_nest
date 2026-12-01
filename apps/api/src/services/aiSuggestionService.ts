@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type { Logger } from 'pino';
 import type { z } from 'zod';
 import type {
@@ -24,6 +25,7 @@ import {
 import { proposalRisk, reviewWithModel, type ReviewItem } from '../ai/proposalReview';
 import { reviewProposals, type AcceptedProposal } from '../ai/suggestionPolicy';
 import { suggestionTask } from '../ai/taskRouting';
+import { selectProductsForAi } from '../ai/productSelection';
 import { conversionTracking } from '../metrics/accountSignals';
 import { launchBlockers } from './launchReadiness';
 import {
@@ -236,9 +238,10 @@ export function createAiSuggestionService(
     const organizationId = requireOrgOwner(actor);
     if (!ai) throw conflict('AI suggestions are not set up on this server');
 
-    const [campaignPage, productPage, pendingPage, decidedPage] = await Promise.all([
+    const [campaignPage, allProducts, pendingPage, decidedPage] = await Promise.all([
       repos.campaigns.listByOrganization(organizationId, PAGE),
-      repos.products.listByOrganization(organizationId, PAGE),
+      // Every product: which ones the model sees is chosen below, by code.
+      repos.products.listAll(organizationId),
       repos.approvals.listByOrganization(organizationId, { ...PAGE, state: 'pending' }),
       // Newest first: what the owner did with earlier suggestions.
       repos.approvals.listByOrganization(organizationId, { ...PAGE, state: 'decided' }),
@@ -335,8 +338,9 @@ export function createAiSuggestionService(
       waiting,
       // The leftover daily cap and monthly budget are not used (owner's decision, 2026-11-28).
       budget: null,
-      products: productPage.data,
-      productTotal: productPage.total,
+      // The ones the request names, advertised ones, best sellers, ones running out, then by title.
+      products: selectProductsForAi({ products: allProducts, request, business }),
+      productTotal: allProducts.length,
       pending: pendingPage.data,
       decided: decidedPage.data,
       periods,
@@ -378,7 +382,10 @@ export function createAiSuggestionService(
             },
           };
 
+    // Chosen now, so the proposals this call makes can name the run that made them.
+    const runId = randomUUID();
     const base = {
+      id: runId,
       organization_id: organizationId,
       requested_by: actor.id,
       purpose: request === null ? REVIEW : OWNER_REQUEST,
@@ -393,6 +400,8 @@ export function createAiSuggestionService(
     // Most requests run on the routine model; strategy questions and large accounts on the
     // complex one. Decided by code (ai/taskRouting.ts), never by a model.
     const task = suggestionTask(request, campaigns.length);
+    // What the model was given, kept with the run when context recording is on.
+    const prompt = (output: unknown) => ({ system: mode.system, user: mode.user, output });
     try {
       result = await ai.generate<unknown>({
         task,
@@ -413,6 +422,7 @@ export function createAiSuggestionService(
         input_tokens: 0,
         output_tokens: 0,
         error: error.failure,
+        context: prompt(null),
       });
       const message = failureMessage(error.failure, error.message);
       throw error.failure === 'rate_limited' ? rateLimited(message) : conflict(message);
@@ -432,6 +442,7 @@ export function createAiSuggestionService(
         status: 'failed',
         ...result.usage,
         error: 'invalid_output',
+        context: prompt(result.output),
       });
       throw conflict(failureMessage('invalid_output', answer));
     }
@@ -533,6 +544,7 @@ export function createAiSuggestionService(
           summary: null,
           skipped: [],
           error: reviewRun.error,
+          context: reviewRun.context,
         });
       }
     }
@@ -565,6 +577,7 @@ export function createAiSuggestionService(
             ...(proposal.otherPlatforms ? { other_platforms: proposal.otherPlatforms } : {}),
             ...(aiReview ? { ai_review: aiReview } : {}),
             requested_by: null,
+            ai_run_id: runId,
           }),
         );
       } catch (error) {
@@ -602,6 +615,7 @@ export function createAiSuggestionService(
       summary: text,
       skipped,
       error: null,
+      context: prompt(result.output),
     });
     await repos.auditLog.insert({
       organization_id: organizationId,

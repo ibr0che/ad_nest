@@ -27,6 +27,7 @@ import type {
   StoredRecommendation,
 } from '../repositories/types';
 import { SUGGESTION_LIMITS } from './suggestionPolicy';
+import { MAX_PRODUCTS_SHOWN } from './productSelection';
 import {
   knowledgeForPrompt,
   selectKnowledge,
@@ -107,8 +108,6 @@ export type ModelAnswer = z.input<typeof modelAnswerSchema>;
 
 /** How many campaign-to-product links the model is shown, strongest first. */
 const MAX_LINKS_SHOWN = 30;
-/** How many products the model is shown; the rest are only counted. */
-const MAX_PRODUCTS = 40;
 /** How many keywords, negative keywords and search terms the model is shown, costliest first. */
 const MAX_KEYWORDS = 60;
 const MAX_NEGATIVES = 60;
@@ -743,7 +742,12 @@ function accountData(context: PromptContext): string {
     business_last_30_days: businessData(context.business ?? null),
     ...otherPlatformData(context),
     products_in_store: context.productTotal,
-    products_shown: context.products.slice(0, MAX_PRODUCTS).map((product) => ({
+    ...(context.productTotal > Math.min(context.products.length, MAX_PRODUCTS_SHOWN)
+      ? {
+          products_shown_note: `Only a selection of ${Math.min(context.products.length, MAX_PRODUCTS_SHOWN)} of the ${context.productTotal} products is shown, chosen by AdNest: products the owner's request names, advertised products, best sellers, products running out of stock, then the rest by title. The business figures above cover every product.`,
+        }
+      : {}),
+    products_shown: context.products.slice(0, MAX_PRODUCTS_SHOWN).map((product) => ({
       title: product.title,
       status: product.status,
       price: units(product.price_micros),

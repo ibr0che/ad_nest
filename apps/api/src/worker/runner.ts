@@ -1,3 +1,4 @@
+import { AI_CONTEXT_RETENTION_DAYS } from '../billing/aiContextRecording';
 import { randomUUID } from 'node:crypto';
 import type { Logger } from 'pino';
 import type { Connection } from '@adnest/shared';
@@ -33,7 +34,7 @@ export const SYNC_HISTORY_DAYS = 90;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 export type WorkerOptions = {
-  repos: Pick<Repositories, 'jobs' | 'connections' | 'syncRuns'>;
+  repos: Pick<Repositories, 'jobs' | 'connections' | 'syncRuns' | 'aiContexts'>;
   logger: Pick<Logger, 'debug' | 'info' | 'warn' | 'error'>;
   handlers: Partial<Record<JobKind, JobHandler>>;
   now?: () => number;
@@ -76,7 +77,8 @@ export function createWorker({
   let lastHousekeeping = -Infinity;
 
   /**
-   * Removes sync history older than SYNC_HISTORY_DAYS. Any worker may do it; doing it twice
+   * Removes sync history older than SYNC_HISTORY_DAYS, and AI contexts older than
+   * AI_CONTEXT_RETENTION_DAYS. Any worker may do it; doing it twice
    * is harmless. A failure is logged and tried again next time.
    */
   async function housekeeping(): Promise<void> {
@@ -87,6 +89,15 @@ export function createWorker({
       if (removed > 0) logger.info({ removed }, 'Removed old sync history');
     } catch (error) {
       logger.warn({ err: error }, 'Old sync history could not be removed');
+    }
+    // Recorded AI contexts are kept for AI_CONTEXT_RETENTION_DAYS, recording on or off.
+    try {
+      const removed = await repos.aiContexts.deleteOld(
+        new Date(now() - AI_CONTEXT_RETENTION_DAYS * DAY_MS).toISOString(),
+      );
+      if (removed > 0) logger.info({ removed }, 'Removed old AI contexts');
+    } catch (error) {
+      logger.warn({ err: error }, 'Old AI contexts could not be removed');
     }
   }
 

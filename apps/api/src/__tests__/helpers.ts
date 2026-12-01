@@ -34,6 +34,7 @@ import {
   type StoredAdDraft,
   type StoredLandingPage,
   type NewAiRun,
+  type NewAiContext,
   type Repositories,
   type KeywordDataRepository,
   type StoredCampaignState,
@@ -142,6 +143,9 @@ export function createFakeRepos() {
   >();
   /** As recorded; `created_at` is set by the database (here: the fake clock). */
   const aiRuns: Array<NewAiRun & { created_at?: string }> = [];
+  /** Recorded AI contexts, and the organizations an admin opted out. */
+  const aiContexts: Array<NewAiContext & { created_at: string }> = [];
+  const aiContextOptOuts = new Set<string>();
   /**
    * Subscriptions by organization. Both test organizations start on Agency, so tests of
    * other features are not limited by a plan; plan tests set or delete rows themselves.
@@ -495,6 +499,11 @@ export function createFakeRepos() {
             .sort((a, b) => a.title.localeCompare(b.title)),
           query,
         ),
+      listAll: async (organizationId) =>
+        [...products.values()]
+          .filter((p) => p.organization_id === organizationId)
+          .sort((a, b) => a.title.localeCompare(b.title))
+          .map((p) => ({ ...p, handle: (p as { handle?: string | null }).handle ?? null })),
       upsertMany: async (organizationId, rows, syncedAt) => {
         for (const row of rows) {
           const existing = [...products.values()].find(
@@ -655,7 +664,7 @@ export function createFakeRepos() {
           })),
     },
     aiRuns: {
-      insert: async (run) => {
+      insert: async ({ context: _context, ...run }) => {
         aiRuns.push({ ...run, created_at: new Date(clock.now()).toISOString() });
       },
       listSince: async (from) =>
@@ -1098,6 +1107,25 @@ export function createFakeRepos() {
       delete: async (id) => {
         const index = jobs.findIndex((j) => j.id === id);
         if (index >= 0) jobs.splice(index, 1);
+      },
+    },
+    aiContexts: {
+      insert: async (context) => {
+        if (!aiRuns.some((run) => run.id === context.ai_run_id)) {
+          throw new Error('ai_contexts.ai_run_id must name a recorded run');
+        }
+        aiContexts.push({ ...context, created_at: new Date(clock.now()).toISOString() });
+      },
+      isOptedOut: async (organizationId) => aiContextOptOuts.has(organizationId),
+      setOptedOut: async (organizationId, optedOut) => {
+        if (optedOut) aiContextOptOuts.add(organizationId);
+        else aiContextOptOuts.delete(organizationId);
+      },
+      deleteOld: async (before) => {
+        const kept = aiContexts.filter((row) => row.created_at >= before);
+        const removed = aiContexts.length - kept.length;
+        aiContexts.splice(0, aiContexts.length, ...kept);
+        return removed;
       },
     },
     syncRuns: {
@@ -1638,6 +1666,8 @@ export function createFakeRepos() {
     connectionCredentials,
     products,
     aiRuns,
+    aiContexts,
+    aiContextOptOuts,
     subscriptions,
     entitlementOverrides,
     stripeCustomers,
@@ -1696,6 +1726,8 @@ export async function createTestContext(
     stripe?: AppDeps['stripe'];
     ai?: AppDeps['ai'];
     aiPrices?: AppDeps['aiPrices'];
+    aiContextRecording?: boolean;
+    sandboxes?: AppDeps['sandboxes'];
   } = {},
 ) {
   const trusted = await generateKeyPair('ES256');
@@ -1717,6 +1749,8 @@ export async function createTestContext(
     stripe: options.stripe,
     ai: options.ai,
     aiPrices: options.aiPrices,
+    aiContextRecording: options.aiContextRecording,
+    sandboxes: options.sandboxes,
   });
 
   async function tokenFor(userId: string, token: TokenOptions = {}): Promise<string> {

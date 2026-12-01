@@ -3,6 +3,7 @@ import {
   apiErrorSchema,
   adDraftListSchema,
   landingPageListSchema,
+  landingPagePreviewSchema,
   generateLandingPagesResponseSchema,
   campaignPlanSchema,
   campaignPlanListSchema,
@@ -29,6 +30,8 @@ import {
   attentionSchema,
   entitlementsSchema,
   adminEntitlementsSchema,
+  aiContextRecordingSchema,
+  type UpdateAiContextRecordingInput,
   entitlementOverrideSchema,
   type UpdateSubscriptionInput,
   type CreateEntitlementOverrideInput,
@@ -297,6 +300,10 @@ export function createApiClient(options: {
           method: 'POST',
           body: input,
         }),
+      previewLandingPage: (id: string) =>
+        request(`/org/landing-pages/${encodeURIComponent(id)}/preview`, landingPagePreviewSchema, {
+          method: 'POST',
+        }),
       discardLandingPage: (id: string) =>
         request(`/org/landing-pages/${encodeURIComponent(id)}/discard`, discardedSchema, {
           method: 'POST',
@@ -364,6 +371,17 @@ export function createApiClient(options: {
           `/admin/organizations/${encodeURIComponent(organizationId)}/entitlement-overrides`,
           entitlementOverrideSchema,
           { method: 'POST', body: input },
+        ),
+      getAiContextRecording: (organizationId: string) =>
+        request(
+          `/admin/organizations/${encodeURIComponent(organizationId)}/ai-context-recording`,
+          aiContextRecordingSchema,
+        ),
+      setAiContextRecording: (organizationId: string, input: UpdateAiContextRecordingInput) =>
+        request(
+          `/admin/organizations/${encodeURIComponent(organizationId)}/ai-context-recording`,
+          aiContextRecordingSchema,
+          { method: 'PUT', body: input },
         ),
       removeEntitlementOverride: (organizationId: string, overrideId: string) =>
         requestEmpty(

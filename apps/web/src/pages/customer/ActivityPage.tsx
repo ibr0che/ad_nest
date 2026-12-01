@@ -57,6 +57,7 @@ const ACTION_LABELS: Record<AuditAction, string> = {
   'entitlement_override.removed': 'Plan exception removed',
   'ad_report.uploaded': 'Ad report uploaded',
   'ad_report.removed': 'Ad report figures removed',
+  'ai_context_recording.updated': 'AI context recording changed',
 };
 
 /** The label for an action, or the raw name for one this version does not know yet. */

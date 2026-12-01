@@ -1,8 +1,8 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { UsageNote } from '@/components/UsageNote';
 import { UpgradePrompt } from '@/components/UpgradePrompt';
 import type { LandingPageDraft } from '@adnest/shared';
-import { LayoutTemplateIcon } from '@/components/icons';
+import { ExternalLinkIcon, LayoutTemplateIcon } from '@/components/icons';
 import { toast } from 'sonner';
 import { useCurrentUser } from '@/auth/AuthContext';
 import { DataState } from '@/components/states';
@@ -12,6 +12,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import {
   useDiscardLandingPage,
+  usePreviewLandingPage,
   useGenerateLandingPages,
   useLandingPages,
   useProducts,
@@ -50,7 +51,12 @@ export function LandingPagesPanel() {
         {(list) => (
           <ul className="space-y-4">
             {list.data.map((page) => (
-              <PageCard key={page.id} page={page} canDiscard={isOwner} />
+              <PageCard
+                key={page.id}
+                page={page}
+                canDiscard={isOwner}
+                canPreview={isOwner && list.sandbox_preview === true}
+              />
             ))}
           </ul>
         )}
@@ -168,8 +174,25 @@ function WritePages() {
   );
 }
 
-function PageCard({ page, canDiscard }: { page: LandingPageDraft; canDiscard: boolean }) {
+function PageCard({
+  page,
+  canDiscard,
+  canPreview,
+}: {
+  page: LandingPageDraft;
+  canDiscard: boolean;
+  canPreview: boolean;
+}) {
   const discard = useDiscardLandingPage();
+  const preview = usePreviewLandingPage();
+  const live = preview.data ?? null;
+  const { reset } = preview;
+  // The address stops working when the sandbox is deleted, so the link goes then too.
+  useEffect(() => {
+    if (!live) return;
+    const timer = setTimeout(reset, Math.max(new Date(live.expires_at).getTime() - Date.now(), 0));
+    return () => clearTimeout(timer);
+  }, [live, reset]);
   return (
     <li className="space-y-3 rounded-lg border bg-card p-4">
       <div className="flex flex-wrap items-start justify-between gap-2">
@@ -180,19 +203,54 @@ function PageCard({ page, canDiscard }: { page: LandingPageDraft; canDiscard: bo
             {formatDateTime(page.created_at)} · button leads to {page.target_url}
           </p>
         </div>
-        {canDiscard ? (
-          <Button
-            size="sm"
-            variant="reject"
-            disabled={discard.isPending}
-            onClick={() =>
-              discard.mutate(page.id, { onError: (error) => toast.error(errorMessage(error)) })
-            }
-          >
-            Discard
-          </Button>
-        ) : null}
+        <div className="flex flex-wrap gap-2">
+          {canPreview ? (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={preview.isPending}
+              onClick={() =>
+                preview.mutate(page.id, { onError: (error) => toast.error(errorMessage(error)) })
+              }
+            >
+              {preview.isPending
+                ? 'Preparing preview…'
+                : live
+                  ? 'New preview'
+                  : 'Preview in a sandbox'}
+            </Button>
+          ) : null}
+          {canDiscard ? (
+            <Button
+              size="sm"
+              variant="reject"
+              disabled={discard.isPending}
+              onClick={() =>
+                discard.mutate(page.id, { onError: (error) => toast.error(errorMessage(error)) })
+              }
+            >
+              Discard
+            </Button>
+          ) : null}
+        </div>
       </div>
+      {live ? (
+        <div className="space-y-1 text-sm">
+          <div className="flex flex-wrap gap-x-4 gap-y-1">
+            <PreviewLink href={live.preview_url}>Open this page</PreviewLink>
+            {live.compare_url ? (
+              <PreviewLink href={live.compare_url}>
+                Compare all {live.variants} ideas side by side
+              </PreviewLink>
+            ) : null}
+          </div>
+          <p className="text-muted-foreground">
+            Served from a temporary sandbox until {formatDateTime(live.expires_at)}, then deleted.
+            Anyone with the link can open it until then. The preview host first shows a short
+            notice; choose “I Understand, Continue” to see the page.
+          </p>
+        </div>
+      ) : null}
       {/* No script, no same-origin access, no forms, no pop-ups: a picture of the page. */}
       <iframe
         title={`Preview: ${page.content.headline}`}
@@ -207,5 +265,19 @@ function PageCard({ page, canDiscard }: { page: LandingPageDraft; canDiscard: bo
           : ''}
       </p>
     </li>
+  );
+}
+
+function PreviewLink({ href, children }: { href: string; children: React.ReactNode }) {
+  return (
+    <a
+      href={href}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="inline-flex items-center gap-1 font-medium text-primary underline underline-offset-4"
+    >
+      {children}
+      <ExternalLinkIcon className="size-4" />
+    </a>
   );
 }

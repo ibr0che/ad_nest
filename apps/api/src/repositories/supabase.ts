@@ -34,6 +34,7 @@ import {
   type Job,
   type NewProductVariant,
   type ProductDetails,
+  type ProductWithHandle,
   type StoredAdDraft,
   type StoredLandingPage,
   type Page,
@@ -310,11 +311,14 @@ export function createSupabaseRepositories(db: SupabaseClient): Repositories {
       },
       findById: (id) => findById<ApprovalRequest>(db, 'approval_requests', APPROVAL_COLUMNS, id),
       async create(request) {
-        const { data, error } = await db
-          .from('approval_requests')
-          .insert(request)
-          .select(APPROVAL_COLUMNS)
-          .single();
+        const insert = (row: typeof request) =>
+          db.from('approval_requests').insert(row).select(APPROVAL_COLUMNS).single();
+        let { data, error } = await insert(request);
+        // Before migration 20261224000001 the column does not exist: keep the request.
+        if (error && request.ai_run_id !== undefined && error.message.includes('ai_run_id')) {
+          const { ai_run_id: _run, ...withoutRun } = request;
+          ({ data, error } = await insert(withoutRun));
+        }
         if (error) fail('approval_requests.create', error);
         return data as ApprovalRequest;
       },
@@ -449,6 +453,21 @@ export function createSupabaseRepositories(db: SupabaseClient): Repositories {
           .range(offset, offset + limit - 1);
         if (error) fail('products.list', error);
         return { data: (data ?? []) as Product[], total: count ?? 0 };
+      },
+      async listAll(organizationId) {
+        const rows: ProductWithHandle[] = [];
+        for (let offset = 0; ; offset += READ_PAGE) {
+          const { data, error } = await db
+            .from('products')
+            .select(`${PRODUCT_COLUMNS}, handle`)
+            .eq('organization_id', organizationId)
+            .order('title', { ascending: true })
+            .order('id', { ascending: true })
+            .range(offset, offset + READ_PAGE - 1);
+          if (error) fail('products.listAll', error);
+          rows.push(...((data ?? []) as ProductWithHandle[]));
+          if ((data ?? []).length < READ_PAGE) return rows;
+        }
       },
       async upsertMany(organizationId, products, syncedAt) {
         for (let start = 0; start < products.length; start += WRITE_CHUNK) {
@@ -717,7 +736,8 @@ export function createSupabaseRepositories(db: SupabaseClient): Repositories {
       },
     },
     aiRuns: {
-      async insert(run) {
+      // The prompt and answer never go into ai_runs (they belong in ai_contexts).
+      async insert({ context: _context, ...run }) {
         const { error } = await db.from('ai_runs').insert(run);
         if (!error) return;
         // Before migration 20261223000001 the column does not exist: keep the run.
@@ -876,6 +896,40 @@ export function createSupabaseRepositories(db: SupabaseClient): Repositories {
           .single();
         if (error) fail('budget_settings.upsert', error);
         return data as BudgetSettings;
+      },
+    },
+    aiContexts: {
+      async insert(context) {
+        const { error } = await db.from('ai_contexts').insert(context);
+        if (error) fail('ai_contexts.insert', error);
+      },
+      async isOptedOut(organizationId) {
+        const { data, error } = await db
+          .from('ai_context_opt_outs')
+          .select('organization_id')
+          .eq('organization_id', organizationId)
+          .maybeSingle();
+        if (error) fail('ai_context_opt_outs.find', error);
+        return data !== null;
+      },
+      async setOptedOut(organizationId, optedOut, actorId) {
+        const { error } = optedOut
+          ? await db
+              .from('ai_context_opt_outs')
+              .upsert(
+                { organization_id: organizationId, opted_out_by: actorId },
+                { onConflict: 'organization_id', ignoreDuplicates: true },
+              )
+          : await db.from('ai_context_opt_outs').delete().eq('organization_id', organizationId);
+        if (error) fail('ai_context_opt_outs.set', error);
+      },
+      async deleteOld(before) {
+        const { count, error } = await db
+          .from('ai_contexts')
+          .delete({ count: 'exact' })
+          .lt('created_at', before);
+        if (error) fail('ai_contexts.deleteOld', error);
+        return count ?? 0;
       },
     },
     jobs: {

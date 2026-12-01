@@ -156,6 +156,8 @@ describe('POST /org/approvals/suggest', () => {
         error: null,
       }),
       {
+        // Chosen before the call, so the proposal can name the run that made it.
+        id: expect.any(String),
         organization_id: ORG_A.id,
         requested_by: CUSTOMER_A.id,
         purpose: 'suggest_changes',

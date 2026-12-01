@@ -926,6 +926,20 @@ select throws_ok(
 );
 
 select throws_ok(
+  $$ select 1 from public.ai_contexts $$,
+  '42501',
+  null,
+  'customers cannot read recorded AI prompts and answers'
+);
+
+select throws_ok(
+  $$ select 1 from public.ai_context_opt_outs $$,
+  '42501',
+  null,
+  'customers cannot read the AI context opt-outs'
+);
+
+select throws_ok(
   $$ select estimated_cost_micros from public.ai_runs $$,
   '42501',
   null,

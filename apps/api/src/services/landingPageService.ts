@@ -4,13 +4,16 @@ import type {
   GenerateLandingPagesInput,
   GenerateLandingPagesResponse,
   LandingPageDraft,
+  LandingPagePreview,
 } from '@adnest/shared';
 import { allowedFrom } from '../ai/adCopyRules';
 import { conceptName, pickConcepts } from '../ai/adConcepts';
 import {
   LANDING_PAGE_SYSTEM_PROMPT,
   checkPage,
+  escapeHtml,
   modelPagesSchema,
+  renderComparePage,
   renderPage,
 } from '../landing/landingPage';
 import { AiError, modelFor, type AiClient, type AiTaskType } from '../lib/ai';
@@ -19,6 +22,7 @@ import { requireOrganizationId, requireOrgOwner } from '../lib/orgScope';
 import { formatAmount } from '../metrics/attention';
 import type { NewLandingPage, Repositories, StoredLandingPage } from '../repositories/types';
 import type { AuthUser } from '../types/auth';
+import type { PreviewCheckResult, StaticSite } from './sandboxService';
 
 /** Ordinary writing work: the routine model (lib/ai/models.ts). */
 const AI_TASK: AiTaskType = 'ROUTINE_ANALYSIS';
@@ -27,9 +31,29 @@ export const LANDING_PAGES_PURPOSE = 'landing_pages';
 /** Pages written per request: they are longer than ads. */
 const PAGES_PER_REQUEST = 2;
 const MAX_LISTED = 30;
+/** Variants of one product served together in a sandbox preview, newest first. */
+const MAX_COMPARED = 4;
+
+/** An address in the same sandbox at `path`, keeping any access token in the query. */
+function samePreview(base: string, path: string): string {
+  const url = new URL(base);
+  url.pathname = path;
+  return url.toString();
+}
+
+/**
+ * Serving a page from a temporary sandbox (services/sandboxService.ts), when the server has
+ * sandboxes. The page is built by AdNest as always; the sandbox only serves it.
+ */
+export type LandingPageSandbox = {
+  previewSite: (site: StaticSite) => Promise<PreviewCheckResult>;
+  /** How long the sandbox and its address stay, in seconds. */
+  keepSeconds: number;
+};
 
 export type LandingPageDeps = {
   ai: AiClient | null;
+  sandbox?: LandingPageSandbox;
   business?: (organizationId: string) => Promise<BusinessSummary>;
   logger: Pick<Logger, 'warn' | 'error'>;
   now?: () => number;
@@ -47,7 +71,7 @@ type Repos = Pick<
  */
 export function createLandingPageService(
   repos: Repos,
-  { ai, business, logger, now = Date.now }: LandingPageDeps,
+  { ai, business, logger, sandbox, now = Date.now }: LandingPageDeps,
 ) {
   /** A product's title and lowest price, for the page; null when it is gone. */
   async function productFacts(organizationId: string, productId: string) {
@@ -115,6 +139,78 @@ export function createLandingPageService(
         });
       }
       return pages.map((page) => toDraft(page, facts.get(page.product_id)!));
+    },
+
+    /** Whether pages can be previewed in a sandbox on this server. */
+    sandboxPreview: sandbox !== undefined,
+
+    /**
+     * Owners only. Serves the page from a temporary sandbox and returns its address, so the
+     * owner can open the real page in any browser or on a phone. Nothing is published to the
+     * store; the sandbox is deleted after `keepSeconds`, and a newer preview from the same
+     * organization replaces the older one. Logged by the sandbox service; not audited (nothing
+     * in AdNest's data changes).
+     */
+    async previewInSandbox(actor: AuthUser, id: string): Promise<LandingPagePreview> {
+      const organizationId = requireOrgOwner(actor);
+      if (!sandbox) throw conflict('Sandbox previews are not available on this server');
+      const page = await repos.landingPages.findById(id);
+      if (!page || page.organization_id !== organizationId) {
+        throw notFound('Landing page not found');
+      }
+      if (page.status !== 'draft') throw conflict('This page was discarded');
+      const found = await productFacts(organizationId, page.product_id);
+      const facts = {
+        title: found?.details.title ?? 'Product',
+        price: found?.price ?? null,
+        storeUrl: found?.details.online_store_url ?? null,
+      };
+      // The product's other drafts come along, so every variant can be compared from one link
+      // (a new preview replaces the organization's previous sandbox).
+      const others = (await repos.landingPages.listByOrganization(organizationId, MAX_LISTED))
+        .filter((p) => p.product_id === page.product_id && p.status === 'draft' && p.id !== id)
+        .slice(0, MAX_COMPARED - 1);
+      const drafts = [page, ...others].map((p) => toDraft(p, facts));
+      const pathOf = (draftId: string) => `/p/${draftId}/`;
+      const compare = drafts.length > 1;
+
+      const result = await sandbox.previewSite({
+        purpose: 'landing-page-preview',
+        scope: organizationId,
+        files: [
+          {
+            name: 'index.html',
+            content: compare
+              ? renderComparePage(
+                  facts.title,
+                  drafts.map((d) => ({
+                    label: d.concept_name,
+                    headline: d.content.headline,
+                    path: pathOf(d.id),
+                  })),
+                )
+              : drafts[0]!.html,
+          },
+          ...drafts.map((d) => ({ name: `p/${d.id}/index.html`, content: d.html })),
+        ],
+        // The first page served names this page's headline either way.
+        expect: escapeHtml(page.content.headline),
+        keepSeconds: sandbox.keepSeconds,
+      });
+      if (!result.ok || !result.preview_url) {
+        logger.warn(
+          { landingPageId: id, sandboxId: result.sandbox_id, err: result.error },
+          'Landing page sandbox preview failed',
+        );
+        throw conflict('The preview could not be prepared. Try again in a minute.');
+      }
+      return {
+        id,
+        preview_url: samePreview(result.preview_url, pathOf(id)),
+        compare_url: compare ? samePreview(result.preview_url, '/') : null,
+        variants: drafts.length,
+        expires_at: result.destroy_at ?? result.preview_expires_at!,
+      };
     },
 
     /** Owners only. Marks a page discarded; it stays in the record. */
@@ -195,27 +291,30 @@ export function createLandingPageService(
         purpose: LANDING_PAGES_PURPOSE,
         summary: null,
       };
+      const user = `<page_data>\n${JSON.stringify(
+        {
+          concepts: concepts.map((c) => ({ key: c.key, name: c.name, brief: c.brief })),
+          product: {
+            title: details.title,
+            description: details.description,
+            price,
+            in_stock: inStock,
+            best_seller: bestSeller,
+          },
+          owner_note: note,
+        },
+        null,
+        2,
+      )}\n</page_data>`;
+      // What the model was given, kept with the run when context recording is on.
+      const prompt = (output: unknown) => ({ system: LANDING_PAGE_SYSTEM_PROMPT, user, output });
       const started = Date.now();
       let result;
       try {
         result = await ai.generate({
           task: AI_TASK,
           system: LANDING_PAGE_SYSTEM_PROMPT,
-          user: `<page_data>\n${JSON.stringify(
-            {
-              concepts: concepts.map((c) => ({ key: c.key, name: c.name, brief: c.brief })),
-              product: {
-                title: details.title,
-                description: details.description,
-                price,
-                in_stock: inStock,
-                best_seller: bestSeller,
-              },
-              owner_note: note,
-            },
-            null,
-            2,
-          )}\n</page_data>`,
+          user,
           schema: modelPagesSchema,
         });
       } catch (error) {
@@ -232,6 +331,7 @@ export function createLandingPageService(
           skipped: [],
           error: error.failure,
           duration_ms: Date.now() - started,
+          context: prompt(null),
         });
         throw conflict('The AI could not write landing pages just now. Try again in a minute.');
       }
@@ -277,6 +377,7 @@ export function createLandingPageService(
         skipped: refused.map((item) => ({ campaign_name: item.concept, why: item.why })),
         error: null,
         duration_ms: durationMs,
+        context: prompt(result.output),
       });
       await repos.auditLog.insert({
         organization_id: organizationId,

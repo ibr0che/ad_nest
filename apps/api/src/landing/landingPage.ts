@@ -98,6 +98,41 @@ export function escapeHtml(text: string): string {
 }
 
 /**
+ * A page showing a product's landing page variants side by side, for comparing them in a
+ * sandbox preview. Each variant is its own page at `path`, shown in a frame that runs no script
+ * (it keeps the page's origin only so the preview host's cookie reaches it).
+ * Plain HTML, everything escaped.
+ */
+export function renderComparePage(
+  productTitle: string,
+  variants: Array<{ label: string; headline: string; path: string }>,
+): string {
+  const e = escapeHtml;
+  const columns = variants
+    .map(
+      (v) =>
+        `<section><div class="bar"><span class="label">${e(v.label)}</span><a href="${e(v.path)}" target="_blank" rel="noopener">Open on its own</a></div><p class="headline">${e(v.headline)}</p><iframe src="${e(v.path)}" sandbox="allow-same-origin" title="${e(v.label)}" loading="lazy"></iframe></section>`,
+    )
+    .join('');
+  return `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${e(productTitle)}: compare page ideas</title>
+<style>
+body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",sans-serif;color:#1c1917;background:#e7e5e4}
+header{padding:16px 20px;background:#fafaf9;border-bottom:1px solid #d6d3d1}
+h1{font-size:18px;margin:0}header p{margin:4px 0 0;font-size:13px;color:#57534e}
+.grid{display:grid;gap:16px;padding:16px;grid-template-columns:repeat(auto-fit,minmax(340px,1fr))}
+section{background:#fafaf9;border-radius:10px;overflow:hidden;border:1px solid #d6d3d1}
+.bar{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:10px 14px;font-size:13px}
+.label{font-weight:600}.bar a{color:#0f766e}
+.headline{margin:0;padding:0 14px 10px;font-size:13px;color:#57534e}
+iframe{display:block;width:100%;height:78vh;border:0;border-top:1px solid #d6d3d1;background:#fff}
+</style></head>
+<body><header><h1>${e(productTitle)}</h1><p>${variants.length} page ideas side by side. Preview only: nothing here is published to your store.</p></header>
+<main class="grid">${columns}</main></body></html>`;
+}
+
+/**
  * The preview page: plain HTML and inline styles, no script, no external resource. Shown in
  * a sandboxed frame. The button leads to the product's own page (an http(s) address).
  */

@@ -15,6 +15,7 @@ import type {
   ReportPlatform,
   UploadAdReportInput,
   UpdateSubscriptionInput,
+  UpdateAiContextRecordingInput,
   CreateEntitlementOverrideInput,
   AdminInviteUserInput,
   CreateApprovalInput,
@@ -64,6 +65,8 @@ export const queryKeys = {
   adminAiUsage: (days: number) => ['admin', 'ai-usage', days] as const,
   adminBilling: (days: number) => ['admin', 'billing', days] as const,
   adminEntitlements: (organizationId: string) => ['admin', 'entitlements', organizationId] as const,
+  adminAiContextRecording: (organizationId: string) =>
+    ['admin', 'ai-context-recording', organizationId] as const,
 };
 
 /** Queries under ['org'] that are costly or unrelated to most changes. */
@@ -237,6 +240,23 @@ export function useAdminEntitlements(organizationId: string) {
   return useQuery({
     queryKey: queryKeys.adminEntitlements(organizationId),
     queryFn: () => api.admin.getEntitlements(organizationId),
+  });
+}
+
+export function useAdminAiContextRecording(organizationId: string) {
+  return useQuery({
+    queryKey: queryKeys.adminAiContextRecording(organizationId),
+    queryFn: () => api.admin.getAiContextRecording(organizationId),
+  });
+}
+
+export function useSetAiContextRecording(organizationId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (input: UpdateAiContextRecordingInput) =>
+      api.admin.setAiContextRecording(organizationId, input),
+    onSuccess: (data) =>
+      client.setQueryData(queryKeys.adminAiContextRecording(organizationId), data),
   });
 }
 
@@ -701,6 +721,14 @@ export function useGenerateLandingPages() {
         client.invalidateQueries({ queryKey: ['org', 'activity'] }),
       ]),
   });
+}
+
+/**
+ * Serves a landing page from a temporary sandbox and returns its address. Changes nothing in
+ * AdNest's data, so nothing is refreshed.
+ */
+export function usePreviewLandingPage() {
+  return useMutation({ mutationFn: (id: string) => api.org.previewLandingPage(id) });
 }
 
 export function useDiscardLandingPage() {

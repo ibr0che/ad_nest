@@ -300,22 +300,25 @@ export function createAdDraftService(
         purpose: AD_DRAFTS_PURPOSE,
         summary: null,
       };
+      const user = buildAdDraftRequest({
+        concepts,
+        campaign: campaign.name,
+        adGroup: adGroup?.name ?? null,
+        keywords: keywordTexts,
+        product: product
+          ? { title: product.title, price, in_stock: inStock, best_seller: bestSeller }
+          : null,
+        note,
+      });
+      // What the model was given, kept with the run when context recording is on.
+      const prompt = (output: unknown) => ({ system: AD_DRAFT_SYSTEM_PROMPT, user, output });
       const started = Date.now();
       let result;
       try {
         result = await ai.generate({
           task: AI_TASK,
           system: AD_DRAFT_SYSTEM_PROMPT,
-          user: buildAdDraftRequest({
-            concepts,
-            campaign: campaign.name,
-            adGroup: adGroup?.name ?? null,
-            keywords: keywordTexts,
-            product: product
-              ? { title: product.title, price, in_stock: inStock, best_seller: bestSeller }
-              : null,
-            note,
-          }),
+          user,
           schema: modelAdDraftsSchema,
         });
       } catch (error) {
@@ -332,6 +335,7 @@ export function createAdDraftService(
           skipped: [],
           error: error.failure,
           duration_ms: Date.now() - started,
+          context: prompt(null),
         });
         throw conflict('The AI could not write ad ideas just now. Try again in a minute.');
       }
@@ -391,6 +395,7 @@ export function createAdDraftService(
         skipped: refused.map((item) => ({ campaign_name: item.concept, why: item.why })),
         error: null,
         duration_ms: durationMs,
+        context: prompt(result.output),
       });
       await repos.auditLog.insert({
         organization_id: organizationId,

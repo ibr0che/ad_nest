@@ -158,7 +158,10 @@ export type NewApprovalRequest = Pick<
   | 'other_platforms'
   | 'ai_review'
   | 'requested_by'
->;
+> & {
+  /** The AI run that proposed it (ai source only). Not returned to the web. */
+  ai_run_id?: string;
+};
 
 export type ApprovalDecision = {
   status: 'approved' | 'rejected';
@@ -249,8 +252,13 @@ export type ProductDetails = {
   online_store_url: string | null;
 };
 
+/** A product with its store address, for choosing which products the AI is shown. */
+export type ProductWithHandle = Product & { handle: string | null };
+
 export interface ProductRepository {
   listByOrganization(organizationId: string, page: PaginationQuery): Promise<Page<Product>>;
+  /** Every product of the organization, by title, read in pages so none is left out. */
+  listAll(organizationId: string): Promise<ProductWithHandle[]>;
   /** Inserts the products, or updates the ones already stored, stamping them with `syncedAt`. */
   upsertMany(organizationId: string, products: NewProduct[], syncedAt: string): Promise<void>;
   /** Removes the source's products that were last synced before `syncedBefore`. */
@@ -410,7 +418,42 @@ export type NewAiRun = {
   estimated_cost_micros?: number | null;
   /** The model role the call ran on (lib/ai/models.ts). Internal. */
   task_type?: AiTaskType | null;
+  /** Set by a service that links proposals to this run before it is recorded. */
+  id?: string;
+  /**
+   * What the model was given and answered. Never stored in `ai_runs`: the recording wrapper
+   * (billing/aiContextRecording.ts) saves it to `ai_contexts` when recording is on.
+   */
+  context?: AiCallContext;
 };
+
+/** One AI call's prompt and raw answer, as a service hands it over. */
+export type AiCallContext = {
+  system: string;
+  user: string;
+  /** The model's raw answer; null when the provider gave none. */
+  output: unknown;
+};
+
+/** A row of `ai_contexts`. Admin-only. */
+export type NewAiContext = {
+  ai_run_id: string;
+  organization_id: string;
+  purpose: string;
+  prompt_version: number;
+  system_prompt: string;
+  user_message: string;
+  output: unknown;
+};
+
+export interface AiContextRepository {
+  insert(context: NewAiContext): Promise<void>;
+  /** Whether an admin switched recording off for this organization. */
+  isOptedOut(organizationId: string): Promise<boolean>;
+  setOptedOut(organizationId: string, optedOut: boolean, actorId: string | null): Promise<void>;
+  /** Removes rows created before `before`; returns how many. */
+  deleteOld(before: string): Promise<number>;
+}
 
 /** One run's cost facts, for the admin's billing view. */
 export type AiCostFacts = {
@@ -1118,6 +1161,7 @@ export type Repositories = {
   connections: ConnectionRepository;
   products: ProductRepository;
   aiRuns: AiRunRepository;
+  aiContexts: AiContextRepository;
   jobs: JobRepository;
   syncRuns: SyncRunRepository;
   metricsDaily: MetricsDailyRepository;

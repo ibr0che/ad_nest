@@ -5,6 +5,7 @@ import { getHealth } from '../controllers/healthController';
 import { createMeController } from '../controllers/meController';
 import { requireRole } from '../middleware/requireRole';
 import { createEntitlementAdminService } from '../entitlements/adminService';
+import { createAiContextAdmin, recordingAiRuns } from '../billing/aiContextRecording';
 import { meteredAiRuns, type AiPrices } from '../billing/aiMetering';
 import { adSpendSince, overPlan } from '../billing/adSpend';
 import { createBillingOverviewService } from '../billing/overview';
@@ -14,9 +15,13 @@ import { planCatalog } from '../entitlements/catalog';
 import {
   adReportPlatformParamsSchema,
   updateAutopilotSchema,
+  updateAiContextRecordingSchema,
+  organizationIdParamsSchema,
   uploadAdReportSchema,
 } from '@adnest/shared';
+import { conflict } from '../lib/errors';
 import { createAdReportService } from '../services/adReportService';
+import type { SandboxService } from '../services/sandboxService';
 import { currentUser } from '../controllers/currentUser';
 import type { EntitlementService } from '../entitlements/service';
 import type { Repositories } from '../repositories/types';
@@ -48,6 +53,8 @@ import {
 } from '../services/shopifyService';
 
 type Deps = {
+  /** Sandboxes for running generated code; absent or unconfigured, the test route refuses. */
+  sandboxes?: SandboxService;
   repos: Repositories;
   logger: Logger;
   authenticate: RequestHandler;
@@ -60,6 +67,8 @@ type Deps = {
   ai: AiSuggestionDeps;
   /** Model prices for the AI cost estimate (AI_PRICES); empty: costs unknown. */
   aiPrices?: AiPrices;
+  /** Save each AI call's prompt and answer to ai_contexts (AI_CONTEXT_RECORDING). */
+  aiContextRecording?: boolean;
   /** Present only when Stripe billing is configured. */
   stripe?: Omit<BillingDeps, 'webOrigin'>;
 };
@@ -75,7 +84,9 @@ export function createV1Router({
   shopify,
   ai,
   aiPrices = new Map(),
+  aiContextRecording = false,
   stripe,
+  sandboxes,
 }: Deps): Router {
   const shopifyService = shopify ? createShopifyService(repos, shopify) : null;
   // Autopilot runs after proposals appear; bound once the approval service exists below.
@@ -89,10 +100,15 @@ export function createV1Router({
       })
     : null;
   const invites = createInviteService(repos, { webOrigin });
-  // Every AI run is recorded with its provider, feature, failure and estimated cost.
+  // Every AI run is recorded with its provider, feature, failure and estimated cost, and,
+  // when recording is on and the organization is not opted out, its prompt and answer.
   const aiRepos = {
     ...repos,
-    aiRuns: meteredAiRuns(repos.aiRuns, { provider: ai.ai?.provider ?? null, prices: aiPrices }),
+    aiRuns: recordingAiRuns(
+      meteredAiRuns(repos.aiRuns, { provider: ai.ai?.provider ?? null, prices: aiPrices }),
+      repos.aiContexts,
+      { enabled: aiContextRecording, logger },
+    ),
   };
   const campaigns = createCampaignService(repos);
   const adReports = createAdReportService(repos);
@@ -172,6 +188,13 @@ export function createV1Router({
     }),
     landingPages: createLandingPageService(aiRepos, {
       ai: ai.ai,
+      // Ten minutes to look at the served page, within the sandbox's lifetime limit.
+      sandbox: sandboxes?.enabled
+        ? {
+            previewSite: sandboxes.previewSite,
+            keepSeconds: Math.min(600, sandboxes.maxKeepSeconds),
+          }
+        : undefined,
       business: business.summaryFor,
       logger,
     }),
@@ -334,6 +357,7 @@ export function createV1Router({
     me.generateLandingPages,
   );
   router.post('/org/landing-pages/:id/discard', me.discardLandingPage);
+  router.post('/org/landing-pages/:id/preview', can('LANDING_PAGE_BUILDER'), me.previewLandingPage);
   router.get('/org/campaign-plans', me.listCampaignPlans);
   router.post(
     '/org/campaign-plans/generate',
@@ -370,6 +394,28 @@ export function createV1Router({
     '/organizations/:id/entitlement-overrides/:overrideId',
     admin.removeEntitlementOverride,
   );
+  // Whether an organization's AI calls are recorded (admin-only switch, audited).
+  const aiContextAdmin = createAiContextAdmin(repos, { enabled: aiContextRecording });
+  adminRouter.get('/organizations/:id/ai-context-recording', async (req, res) => {
+    const { id } = organizationIdParamsSchema.parse(req.params);
+    res.json(await aiContextAdmin.status(id));
+  });
+  adminRouter.put('/organizations/:id/ai-context-recording', async (req, res) => {
+    const { id } = organizationIdParamsSchema.parse(req.params);
+    res.json(
+      await aiContextAdmin.update(
+        currentUser(req),
+        id,
+        updateAiContextRecordingSchema.parse(req.body),
+      ),
+    );
+  });
+  // Proves the sandbox path end to end (create, command, file, web server, preview, delete).
+  // Admins only: every call starts a real, billed sandbox.
+  adminRouter.post('/sandbox/preview-check', async (req, res) => {
+    if (!sandboxes) throw conflict('Sandboxes are not configured on this server');
+    res.json(await sandboxes.previewCheck(req.body ?? {}));
+  });
   router.use('/admin', adminRouter);
 
   return router;

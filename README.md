@@ -149,6 +149,10 @@ Sign in as the seeded admin to reach `/admin`, or create an account at `/signup`
 | `pnpm test:db`    | Runs the database rule tests (pgTAP)                      |
 | `pnpm db:seed`    | Creates the first admin user                              |
 
+`pnpm --filter @adnest/api sandbox:check` runs the sandbox check below once from the command
+line (needs `DAYTONA_API_KEY`; add `-- --keep 300` to keep the sandbox five minutes and open its
+preview).
+
 ## API
 
 All routes are under `/api/v1`. Errors always look like
@@ -198,6 +202,8 @@ All routes are under `/api/v1`. Errors always look like
 | `PATCH`  | `/admin/users/:id`                          | Admin     | Body: `{ "role"?, "disabled"?, "org_role"? }`                                                      |
 | `DELETE` | `/admin/users/:id`                          | Admin     | Deletes the account for good (204)                                                                 |
 | `GET`    | `/admin/audit-log`                          | Admin     | `?limit=&offset=`                                                                                  |
+| `POST`   | `/org/landing-pages/:id/preview`            | Owner     | Serves the draft from a temporary sandbox; returns `{ id, preview_url, expires_at }`               |
+| `POST`   | `/admin/sandbox/preview-check`              | Admin     | Body: `{ "keep_seconds"?: 0-600 }`. Runs the sandbox check below (a real, billed sandbox)          |
 
 `PATCH /admin/users/:id` writes one `audit_log` entry per actual change. Disabling a user bans
 them in Supabase Auth and flags their profile, so tokens already issued stop working on the
@@ -253,7 +259,13 @@ The checks:
 This is the first place the budget settings are enforced. Suggestions that fail a check are
 listed under "left out" with the reason. Each press is one request to the model and is
 recorded in table `ai_runs` (model, tokens, how many suggestions were added or left out, never
-the account data sent to the model) and in the audit log. The review's summary and its "left out" list are
+the account data sent to the model) and in the audit log. With `AI_CONTEXT_RECORDING=true`, the
+prompt and the model's raw answer of every AI call (chat, reviews, the second check, ad ideas,
+landing pages, campaign plans) are also saved to the admin-only table `ai_contexts`, linked to
+the run, with a prompt version (`AI_PROMPT_VERSION` in `billing/aiContextRecording.ts`); each
+AI proposal carries `approval_requests.ai_run_id`. Kept 395 days (the worker's daily
+housekeeping), deleted with the organization; an admin can opt one organization out (Admin >
+Organizations > Plan, "AI context recording", audited). Off by default. The review's summary and its "left out" list are
 kept there too, so the chat shows the last review again after a reload, with when it
 ran and which model answered. The AI sees month-to-date totals only: no daily trend, revenue
 or profit.
@@ -472,6 +484,40 @@ things to know:
 
 Every write (role change, access change, invitation, organization created or deleted) adds an
 `audit_log` entry.
+
+### Sandboxes (Daytona)
+
+Temporary, isolated machines for running generated code: the planned use is building and
+previewing landing page drafts before anything is published. They are not used for ordinary AI
+calls. Switched on by `DAYTONA_API_KEY`; without it the route answers `409`.
+
+- `apps/api/src/lib/sandbox/` is the provider contract (`types.ts`) and Daytona
+  (`daytona.ts`, the only file that imports `@daytona/sdk`; a test enforces it). The rest of
+  AdNest imports `lib/sandbox` only.
+- `apps/api/src/services/sandboxService.ts` creates sandboxes, runs work in them and deletes
+  them: when the work ends or fails, when a requested hold ends, on shutdown, and in any case
+  Daytona deletes each one `SANDBOX_MAX_MINUTES` after creation (set on the sandbox itself, so
+  it holds after a crash). At most two run at once (`429` beyond that); one piece of work may
+  take three minutes. Creation, commands, previews, failures and deletions are logged.
+- `previewSite` serves any static site (an `index.html` and other plain files, safe relative
+  names only) and checks the served page contains the expected text. One preview is kept per
+  scope (an organization): a new one deletes the previous one first.
+- **Landing page drafts** (`POST /org/landing-pages/:id/preview`, owners, `LANDING_PAGE_BUILDER`;
+  "Preview in a sandbox" on Create → Landing pages): the page AdNest already builds and escapes
+  is served from a sandbox for 10 minutes (capped by `SANDBOX_MAX_MINUTES`), so the owner can
+  open the real page in any browser or on a phone. The product's other drafts (up to four in
+  all) are served from the same sandbox, each at `/p/<id>/`, with a side-by-side page at the
+  root (`compare_url`), so the variants can be compared from one link. Nothing reaches the store; nothing in
+  AdNest's data changes (logged, not audited; not metered). A failure answers `409` with a
+  plain sentence; the detail is in the server log. Browsers first see Daytona's preview warning
+  page ("I Understand, Continue"); Daytona removes it only for higher-tier organizations or a
+  custom preview proxy.
+- `POST /admin/sandbox/preview-check` creates a sandbox, runs `python3 --version`, writes an
+  `index.html`, starts `python3 -m http.server 8080`, waits until it answers, asks Daytona for a
+  signed preview address, fetches the page through it from the API, and deletes the sandbox.
+  The answer lists each step with its time. With `keep_seconds` the sandbox stays that long and
+  `preview_url` opens the page; the address carries an access token until it expires, and is
+  never logged.
 
 ## Database
 

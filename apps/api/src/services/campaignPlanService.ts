@@ -580,13 +580,16 @@ export function createCampaignPlanService(
         request: input.brief,
         summary: null,
       };
+      const user = buildCampaignPlanRequest({ brief: input.brief, data, knowledge });
+      // What the model was given, kept with the run when context recording is on.
+      const prompt = (output: unknown) => ({ system: CAMPAIGN_PLAN_SYSTEM_PROMPT, user, output });
       const started = Date.now();
       let result;
       try {
         result = await ai.generate({
           task: AI_TASK,
           system: CAMPAIGN_PLAN_SYSTEM_PROMPT,
-          user: buildCampaignPlanRequest({ brief: input.brief, data, knowledge }),
+          user,
           schema: modelCampaignPlanSchema,
         });
       } catch (error) {
@@ -603,6 +606,7 @@ export function createCampaignPlanService(
           skipped: [],
           error: error.failure,
           duration_ms: Date.now() - started,
+          context: prompt(null),
         });
         throw conflict('The AI could not write a plan just now. Try again in a minute.');
       }
@@ -670,6 +674,7 @@ export function createCampaignPlanService(
           skipped: checked.dropped.slice(0, 20).map((why) => ({ campaign_name: null, why })),
           error: 'no_ad_groups',
           duration_ms: durationMs,
+          context: prompt(result.output),
         });
         throw conflict(
           'None of the ad groups the AI wrote passed AdNest’s checks. Try again, or describe the campaign in more detail.',
@@ -695,6 +700,7 @@ export function createCampaignPlanService(
         skipped: checked.dropped.slice(0, 20).map((why) => ({ campaign_name: null, why })),
         error: null,
         duration_ms: durationMs,
+        context: prompt(result.output),
       });
       await repos.auditLog.insert({
         organization_id: organizationId,
