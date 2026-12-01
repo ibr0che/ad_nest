@@ -182,6 +182,11 @@ export interface ApprovalRepository {
   /** Records the decision only if the request is still pending; null if it no longer is. */
   decide(id: string, decision: ApprovalDecision): Promise<ApprovalRequest | null>;
   /**
+   * Removes every request (waiting or decided) about these campaigns of the organization.
+   * Returns how many. Only for sample campaigns, which never reach an ad platform.
+   */
+  deleteByCampaigns(organizationId: string, campaignIds: string[]): Promise<number>;
+  /**
    * Every organization's requests proposed by the AI or AdNest's rules since `from`, with
    * their outcome. For the admin's usage page only.
    */

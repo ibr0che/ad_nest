@@ -84,6 +84,105 @@ describe('POST /admin/organizations/:id/sample-campaigns', () => {
   });
 });
 
+describe('DELETE /admin/organizations/:id/sample-campaigns', () => {
+  const remove = async (userId: string, organizationId: string) =>
+    request(ctx.app)
+      .delete(`/api/v1/admin/organizations/${organizationId}/sample-campaigns`)
+      .set(await as(userId));
+  const proposeFor = (campaign: Campaign) =>
+    post(CUSTOMER_A.id, '/org/approvals', {
+      kind: 'campaign.set_status',
+      campaign_id: campaign.id,
+      status: campaign.status === 'enabled' ? 'paused' : 'enabled',
+    });
+
+  it('removes the samples and their change requests, waiting and decided, and records it', async () => {
+    const waiting = await proposeFor(pausedA);
+    const decided = await proposeFor(campaignA);
+    await post(CUSTOMER_A.id, `/org/approvals/${decided.body.id}/decision`, {
+      decision: 'reject',
+    });
+    // A real campaign of the same organization, with a request of its own.
+    await ctx.repos.campaigns.upsertMany(ORG_A.id, [
+      {
+        source: 'google_ads',
+        external_id: '111',
+        name: 'Real campaign',
+        status: 'enabled',
+        currency: 'USD',
+        daily_budget_micros: 10_000_000,
+        spend_month_micros: 0,
+        clicks_month: 0,
+        conversions_month: 0,
+      },
+    ]);
+    const realCampaign = byName(ORG_A.id, 'Real campaign');
+    const kept = await ctx.repos.approvals.create({
+      organization_id: ORG_A.id,
+      campaign_id: realCampaign.id,
+      campaign_name: realCampaign.name,
+      kind: 'campaign.set_status',
+      proposed: { status: 'paused' },
+      previous: { status: 'enabled', daily_budget_micros: 10_000_000, currency: 'USD' },
+      note: null,
+      source: 'person',
+      reason: null,
+      evidence: null,
+      other_platforms: null,
+      ai_review: null,
+      requested_by: CUSTOMER_A.id,
+    });
+    ctx.auditEntries.length = 0;
+
+    const res = await remove(ADMIN.id, ORG_A.id);
+
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ count: 4, requests: 2 });
+    const left = [...ctx.campaigns.values()].filter((c) => c.organization_id === ORG_A.id);
+    expect(left.map((c) => c.name)).toEqual(['Real campaign']);
+    expect(ctx.approvals.has(waiting.body.id)).toBe(false);
+    expect(ctx.approvals.has(decided.body.id)).toBe(false);
+    expect(ctx.approvals.has(kept.id)).toBe(true);
+    // The other organization's samples are untouched.
+    expect([...ctx.campaigns.values()].filter((c) => c.organization_id === ORG_B.id)).toHaveLength(
+      4,
+    );
+    expect(ctx.auditEntries).toEqual([
+      expect.objectContaining({
+        organization_id: ORG_A.id,
+        actor_id: ADMIN.id,
+        action: 'campaigns.sample_removed',
+        metadata: { name: ORG_A.name, count: 4, requests: 2 },
+      }),
+    ]);
+
+    const listed = await get(CUSTOMER_A.id, '/org/campaigns');
+    expect(listed.body.data.map((c: Campaign) => c.name)).toEqual(['Real campaign']);
+  });
+
+  it('does nothing harmful when there are no samples, and samples can be loaded again', async () => {
+    await remove(ADMIN.id, ORG_A.id);
+    const again = await remove(ADMIN.id, ORG_A.id);
+    expect(again.status).toBe(200);
+    expect(again.body).toEqual({ count: 0, requests: 0 });
+
+    await post(ADMIN.id, `/admin/organizations/${ORG_A.id}/sample-campaigns`);
+    expect([...ctx.campaigns.values()].filter((c) => c.organization_id === ORG_A.id)).toHaveLength(
+      4,
+    );
+  });
+
+  it('is for admins only, and needs a real organization', async () => {
+    const asOwner = await remove(CUSTOMER_A.id, ORG_A.id);
+    expect(asOwner.status).toBe(403);
+    expect([...ctx.campaigns.values()].filter((c) => c.organization_id === ORG_A.id)).toHaveLength(
+      4,
+    );
+    const missing = await remove(ADMIN.id, '33333333-3333-4333-8333-333333333333');
+    expect(missing.status).toBe(404);
+  });
+});
+
 describe('GET /org/campaigns', () => {
   it('lists only the caller’s own organization’s campaigns', async () => {
     const res = await get(MEMBER_A.id, '/org/campaigns');

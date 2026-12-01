@@ -379,6 +379,7 @@ export function createV1Router({
   adminRouter.post('/organizations', admin.createOrganization);
   adminRouter.delete('/organizations/:id', admin.deleteOrganization);
   adminRouter.post('/organizations/:id/sample-campaigns', admin.loadSampleCampaigns);
+  adminRouter.delete('/organizations/:id/sample-campaigns', admin.removeSampleCampaigns);
   adminRouter.get('/users', admin.listUsers);
   adminRouter.post('/users/invite', admin.inviteUser);
   adminRouter.patch('/users/:id', admin.updateUser);

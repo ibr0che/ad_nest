@@ -11,6 +11,7 @@ export const AUDIT_ACTIONS = [
   'organization.deleted',
   'budget.updated',
   'campaigns.sample_loaded',
+  'campaigns.sample_removed',
   'approval.requested',
   'approval.approved',
   'approval.rejected',

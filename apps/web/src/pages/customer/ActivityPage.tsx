@@ -32,6 +32,7 @@ const ACTION_LABELS: Record<AuditAction, string> = {
   'user.avatar_removed': 'Profile picture removed',
   'user.deleted': 'Account deleted',
   'campaigns.sample_loaded': 'Sample campaigns loaded',
+  'campaigns.sample_removed': 'Sample campaigns removed',
   'approval.requested': 'Change proposed',
   'approval.approved': 'Change approved',
   'approval.rejected': 'Change rejected',
@@ -128,6 +129,9 @@ function describeEntry(entry: AuditLogEntry, members: Profile[]): string {
   }
   if (entry.action === 'campaigns.sample_loaded') {
     return `${String(entry.metadata.count)} campaigns`;
+  }
+  if (entry.action === 'campaigns.sample_removed') {
+    return `${String(entry.metadata.count)} campaigns, ${String(entry.metadata.requests)} change requests`;
   }
   const name = entry.metadata.name;
   return typeof name === 'string' ? name : '—';

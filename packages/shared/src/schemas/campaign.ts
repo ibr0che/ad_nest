@@ -101,3 +101,9 @@ export type CampaignDetails = z.infer<typeof campaignDetailsSchema>;
 
 /** POST /admin/organizations/:id/sample-campaigns */
 export const sampleCampaignsResponseSchema = z.object({ count: z.number().int() });
+
+/** DELETE /admin/organizations/:id/sample-campaigns: campaigns and change requests removed. */
+export const removeSampleCampaignsResponseSchema = z.object({
+  count: z.number().int(),
+  requests: z.number().int(),
+});

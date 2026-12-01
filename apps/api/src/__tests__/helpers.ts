@@ -436,6 +436,20 @@ export function createFakeRepos() {
         approvals.set(id, decided);
         return decided;
       },
+      deleteByCampaigns: async (organizationId, campaignIds) => {
+        let removed = 0;
+        for (const request of [...approvals.values()]) {
+          if (
+            request.organization_id === organizationId &&
+            request.campaign_id !== null &&
+            campaignIds.includes(request.campaign_id)
+          ) {
+            approvals.delete(request.id);
+            removed += 1;
+          }
+        }
+        return removed;
+      },
     },
     connections: {
       listByOrganization: async (organizationId) =>

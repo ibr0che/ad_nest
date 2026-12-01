@@ -58,7 +58,7 @@ export const SAMPLE_CAMPAIGNS: NewCampaign[] = [
 ];
 
 export function createCampaignService(
-  repos: Pick<Repositories, 'campaigns' | 'organizations' | 'auditLog'>,
+  repos: Pick<Repositories, 'campaigns' | 'approvals' | 'organizations' | 'auditLog'>,
 ) {
   return {
     /** The caller's own organization's campaigns. */
@@ -94,6 +94,40 @@ export function createCampaignService(
         metadata: { name: organization.name, count },
       });
       return { count };
+    },
+
+    /**
+     * Admin tool: takes the sample campaigns out of an organization, with everything about
+     * them: their change requests (waiting and decided), and through the database's cascades
+     * their figures, ad drafts, keywords, statuses and product links. Real campaigns are
+     * untouched. The audit log keeps its entries (it is append-only).
+     */
+    async removeSampleCampaigns(
+      actor: AuthUser,
+      organizationId: string,
+    ): Promise<{ count: number; requests: number }> {
+      const organization = await repos.organizations.findById(organizationId);
+      if (!organization) throw notFound('Organization not found');
+
+      const samples = await repos.campaigns.listExternalIds(organizationId, SAMPLE_CAMPAIGN_SOURCE);
+      // Requests first: deleting a campaign only clears their link, which would leave them
+      // behind with no way to find them.
+      const requests = await repos.approvals.deleteByCampaigns(
+        organizationId,
+        samples.map((sample) => sample.id),
+      );
+      await repos.campaigns.deleteBySource(organizationId, SAMPLE_CAMPAIGN_SOURCE);
+
+      const count = samples.length;
+      await repos.auditLog.insert({
+        organization_id: organizationId,
+        actor_id: actor.id,
+        action: 'campaigns.sample_removed',
+        target_type: 'organization',
+        target_id: organizationId,
+        metadata: { name: organization.name, count, requests },
+      });
+      return { count, requests };
     },
   };
 }

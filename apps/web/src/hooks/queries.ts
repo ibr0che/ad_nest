@@ -853,6 +853,15 @@ export function useLoadSampleCampaigns() {
   });
 }
 
+export function useRemoveSampleCampaigns() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.admin.removeSampleCampaigns(id),
+    // Removing samples writes an audit entry.
+    onSuccess: () => client.invalidateQueries({ queryKey: ['admin'] }),
+  });
+}
+
 export function useInviteMember() {
   const client = useQueryClient();
   return useMutation({

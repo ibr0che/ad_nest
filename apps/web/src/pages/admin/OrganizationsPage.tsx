@@ -35,6 +35,7 @@ import {
   useCreateOrganization,
   useDeleteOrganization,
   useLoadSampleCampaigns,
+  useRemoveSampleCampaigns,
 } from '@/hooks/queries';
 import { organizationNameSchema, type OrganizationNameValues } from '@/lib/formSchemas';
 import { errorMessage, formatDate } from '@/lib/format';
@@ -89,6 +90,23 @@ export function OrganizationsPage() {
   const organizations = useAdminOrganizations({ limit: PAGE_SIZE, offset });
   const deleteOrganization = useDeleteOrganization();
   const loadSamples = useLoadSampleCampaigns();
+  const removeSamples = useRemoveSampleCampaigns();
+  const [toClear, setToClear] = useState<Organization | null>(null);
+
+  function confirmRemoveSamples() {
+    if (!toClear) return;
+    const organization = toClear;
+    removeSamples.mutate(organization.id, {
+      onSuccess: ({ count, requests }) =>
+        toast.success(
+          count === 0
+            ? `${organization.name} had no sample campaigns`
+            : `${count} sample campaigns and ${requests} change requests removed from ${organization.name}`,
+        ),
+      onError: (error) => toast.error(errorMessage(error)),
+      onSettled: () => setToClear(null),
+    });
+  }
 
   function loadSampleCampaigns(organization: Organization) {
     loadSamples.mutate(organization.id, {
@@ -171,6 +189,15 @@ export function OrganizationsPage() {
                         <Button
                           variant="outline"
                           size="sm"
+                          disabled={removeSamples.isPending}
+                          aria-label={`Remove sample campaigns from ${organization.name}`}
+                          onClick={() => setToClear(organization)}
+                        >
+                          Remove samples
+                        </Button>
+                        <Button
+                          variant="outline"
+                          size="sm"
                           disabled={deleteOrganization.isPending}
                           aria-label={`Delete ${organization.name}`}
                           onClick={() => setToDelete(organization)}
@@ -208,6 +235,32 @@ export function OrganizationsPage() {
               }}
             >
               {deleteOrganization.isPending ? 'Deleting…' : 'Delete organization'}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog open={toClear !== null} onOpenChange={(open) => !open && setToClear(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Remove sample campaigns from {toClear?.name}?</AlertDialogTitle>
+            <AlertDialogDescription>
+              The four sample campaigns are deleted with their change requests (waiting and
+              history), figures and ad drafts. Real campaigns are not touched. The audit log keeps
+              its entries.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={removeSamples.isPending}>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={removeSamples.isPending}
+              onClick={(event) => {
+                // Keep the dialog open until the request settles.
+                event.preventDefault();
+                confirmRemoveSamples();
+              }}
+            >
+              {removeSamples.isPending ? 'Removing…' : 'Remove samples'}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

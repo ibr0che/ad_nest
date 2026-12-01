@@ -53,6 +53,7 @@ import {
   productListItemSchema,
   syncResponseSchema,
   sampleCampaignsResponseSchema,
+  removeSampleCampaignsResponseSchema,
   auditLogEntrySchema,
   shopifyStoreLogEntrySchema,
   listResponseSchema,
@@ -334,6 +335,12 @@ export function createApiClient(options: {
           `/admin/organizations/${encodeURIComponent(id)}/sample-campaigns`,
           sampleCampaignsResponseSchema,
           { method: 'POST' },
+        ),
+      removeSampleCampaigns: (id: string) =>
+        request(
+          `/admin/organizations/${encodeURIComponent(id)}/sample-campaigns`,
+          removeSampleCampaignsResponseSchema,
+          { method: 'DELETE' },
         ),
       inviteUser: (input: AdminInviteUserInput) =>
         request('/admin/users/invite', profileSchema, { method: 'POST', body: input }),

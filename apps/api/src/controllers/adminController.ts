@@ -30,6 +30,7 @@ type AdminController = Record<
   | 'listShopifyStores'
   | 'getAiUsage'
   | 'loadSampleCampaigns'
+  | 'removeSampleCampaigns'
   | 'getEntitlements'
   | 'setSubscription'
   | 'addEntitlementOverride'
@@ -107,6 +108,10 @@ export function createAdminController(
     async loadSampleCampaigns(req, res) {
       const { id } = organizationIdParamsSchema.parse(req.params);
       res.json(await campaigns.loadSampleCampaigns(currentUser(req), id));
+    },
+    async removeSampleCampaigns(req, res) {
+      const { id } = organizationIdParamsSchema.parse(req.params);
+      res.json(await campaigns.removeSampleCampaigns(currentUser(req), id));
     },
     async listAuditLog(req, res) {
       res.json(await admin.listAuditLog(paginationQuerySchema.parse(req.query)));

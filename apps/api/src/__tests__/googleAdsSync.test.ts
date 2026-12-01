@@ -399,6 +399,36 @@ describe('POST /org/connections/google_ads/sync', () => {
     expect(googleCampaigns()[1]!.id).toBe(firstId);
   });
 
+  it('removing the samples leaves the connection, its sign-in and the Google campaigns as they were', async () => {
+    await post(ADMIN.id, `/admin/organizations/${ORG_A.id}/sample-campaigns`);
+    await sync(CUSTOMER_A.id);
+    const connectionBefore = structuredClone(ctx.connections[0]);
+    const credentialsBefore = await ctx.repos.connections.getCredentials(connectionBefore!.id);
+    const googleBefore = googleCampaigns().map((c) => ({ id: c.id, name: c.name }));
+    expect(googleBefore).toHaveLength(2);
+
+    const removed = await request(ctx.app)
+      .delete(`/api/v1/admin/organizations/${ORG_A.id}/sample-campaigns`)
+      .set(await as(ADMIN.id));
+    expect(removed.status).toBe(200);
+    expect(removed.body.count).toBe(4);
+
+    expect(ctx.connections).toHaveLength(1);
+    expect(ctx.connections[0]).toEqual(connectionBefore);
+    expect(ctx.connections[0]?.status).toBe('connected');
+    expect(await ctx.repos.connections.getCredentials(connectionBefore!.id)).toBe(
+      credentialsBefore,
+    );
+    expect([...ctx.campaigns.values()].filter((c) => c.source === 'sample')).toHaveLength(0);
+    expect(googleCampaigns().map((c) => ({ id: c.id, name: c.name }))).toEqual(googleBefore);
+
+    // The next sync works as before and keeps the same campaigns.
+    const again = await sync(CUSTOMER_A.id);
+    expect(again.status).toBe(200);
+    expect(ctx.connections[0]?.status).toBe('connected');
+    expect(googleCampaigns().map((c) => ({ id: c.id, name: c.name }))).toEqual(googleBefore);
+  });
+
   it('asks for a reconnect when Google no longer accepts the stored sign-in', async () => {
     google.refresh = { status: 400, body: { error: 'invalid_grant' } };
     const res = await sync(CUSTOMER_A.id);

@@ -334,6 +334,17 @@ export function createSupabaseRepositories(db: SupabaseClient): Repositories {
         if (error) fail('approval_requests.decide', error);
         return (data as ApprovalRequest | null) ?? null;
       },
+      async deleteByCampaigns(organizationId, campaignIds) {
+        if (campaignIds.length === 0) return 0;
+        const { data, error } = await db
+          .from('approval_requests')
+          .delete()
+          .eq('organization_id', organizationId)
+          .in('campaign_id', campaignIds)
+          .select('id');
+        if (error) fail('approval_requests.deleteByCampaigns', error);
+        return data?.length ?? 0;
+      },
       async listMachineProposalsSince(from) {
         const rows: MachineProposalFacts[] = [];
         for (let offset = 0; ; offset += READ_PAGE) {
