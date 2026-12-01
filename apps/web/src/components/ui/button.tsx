@@ -15,16 +15,16 @@ const buttonVariants = cva(
           'bg-secondary text-secondary-foreground hover:bg-[color-mix(in_oklch,var(--secondary),var(--foreground)_5%)] aria-expanded:bg-secondary aria-expanded:text-secondary-foreground',
         ghost:
           'hover:bg-muted hover:text-foreground aria-expanded:bg-muted aria-expanded:text-foreground dark:hover:bg-muted/50',
-        /** Solid red with white text, like Reject. */
+        /** Red tint with red text, like Reject. */
         destructive:
-          'bg-destructive-solid text-on-solid hover:bg-destructive-solid/90 focus-visible:ring-destructive/30',
+          'border-destructive/25 bg-destructive/15 text-destructive hover:bg-destructive/25 focus-visible:ring-destructive/30',
         link: 'text-primary underline-offset-4 hover:underline',
-        /** Solid green, for saying yes to a change (Approve). */
+        /** Green tint with green text, for saying yes to a change (Approve). */
         approve:
-          'bg-success-solid text-on-solid hover:bg-success-solid/90 focus-visible:ring-success/30',
-        /** Solid red, for saying no to a change (Reject). */
+          'border-success/25 bg-success/15 text-success hover:bg-success/25 focus-visible:ring-success/30',
+        /** Red tint with red text, for saying no to a change (Reject). */
         reject:
-          'bg-destructive-solid text-on-solid hover:bg-destructive-solid/90 focus-visible:ring-destructive/30',
+          'border-destructive/25 bg-destructive/15 text-destructive hover:bg-destructive/25 focus-visible:ring-destructive/30',
       },
       size: {
         default:

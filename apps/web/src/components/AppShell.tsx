@@ -45,7 +45,7 @@ export function ShellHeader({
       </Link>
       <BetaTag />
       {badge ? (
-        <span className="shrink-0 rounded bg-primary px-1.5 py-0.5 text-[10px] font-medium text-primary-foreground">
+        <span className="shrink-0 rounded border border-brand/50 bg-brand/15 px-1.5 py-0.5 text-[10px] leading-none font-medium tracking-wide text-brand uppercase">
           {badge}
         </span>
       ) : null}

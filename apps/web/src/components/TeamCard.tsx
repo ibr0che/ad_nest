@@ -20,6 +20,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Separator } from '@/components/ui/separator';
 import { useInviteMember, useOrgMembers, useRemoveMember, useUpdateMember } from '@/hooks/queries';
 import { errorMessage } from '@/lib/format';
+import { cn } from '@/lib/utils';
 
 /**
  * The caller's colleagues. Owners can also invite people and choose who else is an owner;
@@ -71,25 +72,33 @@ export function TeamCard() {
         >
           {(page) => (
             <ul className="divide-y">
-              {page.data.map((member) => {
+              {ownersFirst(page.data).map((member) => {
                 const isSelf = member.id === me.id;
+                const memberIsOwner = member.org_role === 'owner';
                 return (
                   <li
                     key={member.id}
                     className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-2"
                   >
                     <div className="min-w-0">
-                      <p className="truncate text-sm font-medium">
-                        {member.full_name ?? member.email}
+                      <p
+                        className={cn(
+                          'truncate text-sm',
+                          memberIsOwner ? 'font-bold' : 'font-medium',
+                        )}
+                      >
+                        {/* Name on top and email under it for everyone; no name is invented
+                            when none is saved. */}
+                        {member.full_name ?? (
+                          <span className="font-normal text-muted-foreground">No name yet</span>
+                        )}
                         {isSelf ? (
                           <span className="ml-2 text-xs font-normal text-muted-foreground">
                             (you)
                           </span>
                         ) : null}
                       </p>
-                      {member.full_name ? (
-                        <p className="truncate text-xs text-muted-foreground">{member.email}</p>
-                      ) : null}
+                      <p className="truncate text-xs text-muted-foreground">{member.email}</p>
                     </div>
                     <div className="flex items-center gap-2">
                       {member.disabled_at ? <Badge variant="destructive">Disabled</Badge> : null}
@@ -109,7 +118,7 @@ export function TeamCard() {
                       ) : null}
                       {isOwner && !isSelf ? (
                         <Button
-                          variant="outline"
+                          variant="reject"
                           size="sm"
                           disabled={removeMember.isPending}
                           aria-label={`Remove: ${member.email}`}
@@ -158,6 +167,7 @@ export function TeamCard() {
           <AlertDialogFooter>
             <AlertDialogCancel disabled={removeMember.isPending}>Cancel</AlertDialogCancel>
             <AlertDialogAction
+              variant="reject"
               disabled={removeMember.isPending}
               onClick={(event) => {
                 // Keep the dialog open until the request settles.
@@ -172,4 +182,12 @@ export function TeamCard() {
       </AlertDialog>
     </Card>
   );
+}
+
+/** Owners at the top, then members; each group keeps the order the API sent. */
+function ownersFirst(members: Profile[]): Profile[] {
+  return [
+    ...members.filter((member) => member.org_role === 'owner'),
+    ...members.filter((member) => member.org_role !== 'owner'),
+  ];
 }

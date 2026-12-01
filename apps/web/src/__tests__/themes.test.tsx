@@ -70,19 +70,18 @@ describe('colours', () => {
     expect([...list.matchAll(/'([a-z-]+)'/g)].map((match) => match[1])).toEqual(others);
   });
 
-  it('fills things in a darker grey than the borders around them, by day and at night', () => {
+  it('fills things in a plain grey inside see-through hairline borders, by day and at night', () => {
     // The section itself (the colours' header only names it).
     const section = css.slice(css.lastIndexOf('EDGES AND FILLS'));
     const block = (selector: string) =>
       section.slice(section.indexOf(selector)).split('}')[0] ?? '';
-    const lightness = (text: string, name: string) =>
-      Number(new RegExp(`--${name}: oklch\\(([0-9.]+)`).exec(text)?.[1]);
 
     for (const selector of [':root,\n[data-theme] {', '.dark,\n.dark [data-theme] {']) {
       const rules = block(selector);
-      // A grey (almost no colour), darker than the borders.
-      expect(rules).toMatch(/--primary: oklch\([0-9.]+ 0\.0\d+ /);
-      expect(lightness(rules, 'primary')).toBeLessThan(lightness(rules, 'border'));
+      // A grey with no colour in it, and a dark one, so white text reads on it.
+      expect(rules).toMatch(/--primary: oklch\(0\.[0-3]\d* 0 0\)/);
+      // Black or white, mostly see-through.
+      expect(rules).toMatch(/--border: oklch\([01] 0 0 \/ \d{1,2}%\)/);
     }
   });
 

@@ -1,13 +1,13 @@
 @import 'tailwindcss';
 @import 'tw-animate-css';
 @import 'shadcn/tailwind.css';
-@import '@fontsource-variable/geist';
+@import '@fontsource-variable/inter';
 
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
   --font-heading: var(--font-sans);
-  --font-sans: 'Geist Variable', sans-serif;
+  --font-sans: 'Inter Variable', ui-sans-serif, system-ui, sans-serif;
   --color-sidebar-ring: var(--sidebar-ring);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
@@ -37,6 +37,7 @@
   --color-success: var(--success);
   --color-success-solid: var(--success-solid);
   --color-destructive-solid: var(--destructive-solid);
+  --color-warning: var(--warning);
   --color-warning-solid: var(--warning-solid);
   --color-on-solid: var(--on-solid);
   --color-popover-foreground: var(--popover-foreground);
@@ -66,9 +67,10 @@
      --theme-primary-c   how vivid the main colour is
      --theme-accent-h    hue of the soft highlight surfaces and the lighter chart colour
 
-   The app has one colour scheme, Indigo & Graphite (the owner's choice, 2026-11-30): cool
-   greys, fills in a darker grey and edges in a mid grey (both set further down, in "EDGES AND
-   FILLS"), and Indigo only in the soft highlights. Red is kept for warnings.
+   The app has one colour scheme, Onyx & Mint (the owner's choice, 2026-11-30, after a
+   screenshot of Resend's dashboard): untinted greys on a near-black page at night, hairline
+   edges that glow faintly blue (set further down, in "EDGES AND FILLS" and "GLOW"), and a mint
+   green for the brand, good states and soft highlights. Red is kept for warnings.
 
    Themes are not offered to people for now, but the way to add one is kept: a block below
    with its dials, keyed on `[data-theme='<name>']` (and `.dark [data-theme='<name>']` if it
@@ -79,11 +81,11 @@
 
 :root,
 [data-theme] {
-  --theme-neutral-h: 235;
-  --theme-neutral-c: 1;
-  --theme-primary-h: 235;
-  --theme-primary-c: 0.15;
-  --theme-accent-h: 275;
+  --theme-neutral-h: 240;
+  --theme-neutral-c: 0;
+  --theme-primary-h: 155;
+  --theme-primary-c: 1;
+  --theme-accent-h: 155;
 }
 
 /* The colours themselves, light mode. Also set on any element that names a theme, so a
@@ -92,7 +94,7 @@
 [data-theme] {
   /* Monochrome base with one main colour. Every surface is a solid colour: the page is a
      shade darker than the cards on it. */
-  --background: oklch(0.965 calc(0.006 * var(--theme-neutral-c)) var(--theme-neutral-h));
+  --background: oklch(0.975 0 0);
   --foreground: oklch(0.22 calc(0.012 * var(--theme-neutral-c)) calc(var(--theme-neutral-h) + 5));
   --card: oklch(0.995 calc(0.002 * var(--theme-neutral-c)) calc(var(--theme-neutral-h) + 5));
   --card-foreground: var(--foreground);
@@ -106,8 +108,8 @@
   --secondary-foreground: oklch(0.28 calc(0.012 * var(--theme-neutral-c)) var(--theme-neutral-h));
   --muted: oklch(0.94 calc(0.006 * var(--theme-neutral-c)) var(--theme-neutral-h));
   --muted-foreground: oklch(0.5 calc(0.012 * var(--theme-neutral-c)) var(--theme-neutral-h));
-  --accent: oklch(0.86 0.05 var(--theme-accent-h));
-  --accent-foreground: oklch(0.24 0.02 calc(var(--theme-accent-h) + 20));
+  --accent: oklch(0.94 0.04 var(--theme-accent-h));
+  --accent-foreground: oklch(0.3 0.06 var(--theme-accent-h));
   /* Red in every theme: an error must always look like one. */
   --destructive: oklch(0.55 0.18 25);
   /* Usage bars run from this green (nothing used) to the warning red (all used). */
@@ -124,7 +126,7 @@
   --sidebar-foreground: var(--foreground);
   --sidebar-primary: var(--primary);
   --sidebar-primary-foreground: var(--primary-foreground);
-  --sidebar-accent: oklch(0.89 0.015 calc(var(--theme-accent-h) + 10));
+  --sidebar-accent: oklch(0.94 0.03 var(--theme-accent-h));
   --sidebar-accent-foreground: var(--accent-foreground);
   --sidebar-border: var(--border);
   --sidebar-ring: var(--ring);
@@ -139,24 +141,24 @@
 /* The same colours for dark mode. */
 .dark,
 .dark [data-theme] {
-  --background: oklch(0.16 calc(0.006 * var(--theme-neutral-c)) calc(var(--theme-neutral-h) + 5));
+  --background: oklch(0.1 0 0);
   --foreground: oklch(0.95 calc(0.004 * var(--theme-neutral-c)) var(--theme-neutral-h));
-  --card: oklch(0.21 calc(0.01 * var(--theme-neutral-c)) var(--theme-neutral-h));
+  --card: oklch(0.145 0 0);
   --card-foreground: var(--foreground);
-  --popover: oklch(0.2 calc(0.01 * var(--theme-neutral-c)) var(--theme-neutral-h));
+  --popover: oklch(0.17 0 0);
   --popover-foreground: var(--foreground);
   --primary: oklch(0.68 calc(0.11 * var(--theme-primary-c)) var(--theme-primary-h));
   --primary-foreground: oklch(
     0.14 calc(0.012 * var(--theme-neutral-c)) calc(var(--theme-neutral-h) - 5)
   );
-  --secondary: oklch(0.28 calc(0.012 * var(--theme-neutral-c)) var(--theme-neutral-h));
+  --secondary: oklch(0.22 0 0);
   --secondary-foreground: var(--foreground);
-  --muted: oklch(0.26 calc(0.012 * var(--theme-neutral-c)) var(--theme-neutral-h));
+  --muted: oklch(0.2 0 0);
   --muted-foreground: oklch(
     0.68 calc(0.012 * var(--theme-neutral-c)) calc(var(--theme-neutral-h) - 5)
   );
-  --accent: oklch(0.32 0.035 calc(var(--theme-accent-h) + 5));
-  --accent-foreground: oklch(0.93 0.015 calc(var(--theme-accent-h) + 10));
+  --accent: oklch(0.24 0.045 var(--theme-accent-h));
+  --accent-foreground: oklch(0.9 0.08 var(--theme-accent-h));
   --destructive: oklch(0.68 0.17 25);
   --meter-low: oklch(0.7 0.15 150);
   --border: oklch(0.92 calc(0.01 * var(--theme-neutral-c)) calc(var(--theme-neutral-h) - 5) / 12%);
@@ -167,7 +169,7 @@
   --chart-3: oklch(0.75 0.06 calc(var(--theme-accent-h) + 5));
   --chart-4: oklch(0.5 calc(0.015 * var(--theme-neutral-c)) var(--theme-neutral-h));
   --chart-5: oklch(0.38 calc(0.01 * var(--theme-neutral-c)) var(--theme-neutral-h));
-  --sidebar: oklch(0.19 calc(0.01 * var(--theme-neutral-c)) var(--theme-neutral-h));
+  --sidebar: oklch(0.13 0 0);
   --sidebar-foreground: var(--foreground);
   --sidebar-primary: var(--primary);
   --sidebar-primary-foreground: var(--primary-foreground);
@@ -184,19 +186,23 @@
 /* ---------------------------------------------------------------------------------------
    EDGES AND FILLS
 
-   Borders, input outlines and focus rings in a mid grey by day and a light grey at night,
-   around fills in a darker grey (main buttons, the chosen navigation item, the account
-   circle, bars) with white text on them. After the colour blocks above, so these win in light
-   and dark mode.
+   Hairline borders and input outlines (a see-through black by day, a see-through white at
+   night), mint focus rings, and fills in near-black by day and a dark grey at night (main
+   buttons, the chosen navigation item, the account circle, bars) with white text on them.
+   After the colour blocks above, so these win in light and dark mode.
    --------------------------------------------------------------------------------------- */
 :root,
 [data-theme] {
-  --primary: oklch(0.3 0.012 235);
-  --primary-foreground: oklch(0.98 0.004 240);
-  /* Indigo, for "Nest" in AdNest's name and the Beta tag only. */
-  --brand: oklch(0.5 0.19 var(--theme-accent-h));
+  --primary: oklch(0.2 0 0);
+  --primary-foreground: oklch(0.985 0 0);
+  /* Blue, like the glow, for "Nest" in AdNest's name and the Beta tag only. */
+  --brand: oklch(0.55 0.18 250);
   /* Green, for good states such as an active user. */
-  --success: oklch(0.52 0.15 150);
+  --success: oklch(0.52 0.14 155);
+  /* Amber text, for the "Worth a look" badge. */
+  --warning: oklch(0.58 0.13 70);
+  /* The colour of the glow around cards (see "GLOW"). */
+  --glow: oklch(0.65 0.17 250);
   /* Solid green and red fills (Approve, Reject, the green and red badges), softer than the
      green and red above, which stay for text and icons; white text on both, by day and at
      night (the owner's choice, 2026-11-30). */
@@ -207,18 +213,20 @@
   --chart-1: var(--primary);
   --sidebar-primary: var(--primary);
   --sidebar-primary-foreground: var(--primary-foreground);
-  --border: oklch(0.52 0.015 235);
-  --input: var(--border);
-  --ring: var(--border);
+  --border: oklch(0 0 0 / 11%);
+  --input: oklch(0 0 0 / 15%);
+  --ring: oklch(0.6 0.14 155);
   --sidebar-border: var(--border);
   --sidebar-ring: var(--ring);
 }
 .dark,
 .dark [data-theme] {
-  --primary: oklch(0.42 0.012 235);
-  --primary-foreground: oklch(0.98 0.004 240);
-  --brand: oklch(0.74 0.13 var(--theme-accent-h));
-  --success: oklch(0.76 0.16 150);
+  --primary: oklch(0.27 0 0);
+  --primary-foreground: oklch(0.985 0 0);
+  --brand: oklch(0.72 0.16 250);
+  --success: oklch(0.8 0.16 155);
+  --warning: oklch(0.82 0.14 80);
+  --glow: oklch(0.72 0.17 250);
   --success-solid: oklch(0.5 0.1 150);
   --destructive-solid: oklch(0.5 0.13 25);
   --warning-solid: oklch(0.53 0.11 65);
@@ -226,9 +234,9 @@
   --chart-1: var(--primary);
   --sidebar-primary: var(--primary);
   --sidebar-primary-foreground: var(--primary-foreground);
-  --border: oklch(0.68 0.0165 235);
-  --input: var(--border);
-  --ring: var(--border);
+  --border: oklch(1 0 0 / 10%);
+  --input: oklch(1 0 0 / 14%);
+  --ring: oklch(0.75 0.15 155);
   --sidebar-border: var(--border);
   --sidebar-ring: var(--ring);
 }
@@ -236,18 +244,74 @@
 /* ---------------------------------------------------------------------------------------
    ICONS
 
-   Every icon is one colour, the text colour (black in light mode, near-white in dark mode),
-   in Tabler's regular outlines (the owner's choice, 2026-11-30; all come from
-   components/icons.tsx, which adds the `icon` class). Outside any layer, so it wins over
-   colour classes put on single icons. On a solid coloured fill (main buttons, the
-   chosen navigation item, default badges) an icon takes that fill's own text colour instead,
-   or it would disappear into it. Brand artwork is images and is not affected.
+   Every icon is one colour, the brand blue (the same as the glow and "Nest"), in Tabler's
+   regular outlines (the owner's choice, 2026-11-30; all come from components/icons.tsx,
+   which adds the `icon` class). Outside any layer, so it wins over colour classes put on
+   single icons. On the dark grey fill (main buttons, the chosen navigation item, default
+   badges) a lighter blue, so it still shows. On green or red buttons and badges an icon
+   takes their own text colour, and warning icons stay red (below). Brand artwork is images
+   and is not affected.
    --------------------------------------------------------------------------------------- */
 svg.icon {
-  color: var(--foreground);
+  color: var(--brand);
 }
-:is(.bg-primary, .bg-destructive, .bg-destructive-solid, .bg-success-solid) svg.icon {
+.bg-primary svg.icon {
+  color: oklch(0.8 0.12 250);
+}
+:is(.bg-destructive, .bg-destructive-solid, .bg-success-solid) svg.icon,
+[data-slot='badge']:is(
+    [data-variant='success'],
+    [data-variant='destructive'],
+    [data-variant='warning']
+  )
+  svg.icon,
+[data-slot='button']:is(
+    [data-variant='approve'],
+    [data-variant='reject'],
+    [data-variant='destructive']
+  )
+  svg.icon {
   color: inherit;
+}
+
+/* ---------------------------------------------------------------------------------------
+   GLOW
+
+   Cards, the header pane and the navigation rail have a hairline edge with a faint blue glow
+   around it and, at night, a thin light line along the top, which brightens a little when the
+   pointer is over a card. Outside any layer, so it replaces the cards' own small shadow.
+   --------------------------------------------------------------------------------------- */
+:is([data-slot='card'], header.bg-card, aside.bg-card) {
+  --edge-top: oklch(1 0 0 / 0%);
+  --edge-ring: 0 0 #0000;
+  box-shadow:
+    var(--edge-ring),
+    inset 0 1px 0 0 var(--edge-top),
+    0 0 0 1px color-mix(in oklch, var(--glow) 5%, transparent),
+    0 0 30px -14px color-mix(in oklch, var(--glow) 32%, transparent);
+  transition:
+    box-shadow 200ms ease,
+    border-color 200ms ease;
+}
+.dark :is([data-slot='card'], header.bg-card, aside.bg-card) {
+  --edge-top: oklch(1 0 0 / 5%);
+}
+/* Cards drawn with a ring instead of a border keep it. */
+[data-slot='card'].ring-1 {
+  --edge-ring: 0 0 0 1px var(--border);
+}
+[data-slot='card']:hover {
+  border-color: color-mix(in oklch, var(--glow) 30%, var(--border));
+  box-shadow:
+    var(--edge-ring),
+    inset 0 1px 0 0 var(--edge-top),
+    0 0 0 1px color-mix(in oklch, var(--glow) 12%, transparent),
+    0 0 36px -12px color-mix(in oklch, var(--glow) 45%, transparent);
+}
+@media (prefers-reduced-motion: reduce) {
+  :is([data-slot='card'], header.bg-card, aside.bg-card) {
+    transition: none;
+  }
 }
 
 /* A warning icon (class `warning-icon`: urgent items, errors, failures) stays red in every
@@ -283,7 +347,13 @@ svg.icon.warning-icon {
     @apply bg-background text-foreground;
   }
   html {
-    @apply font-sans;
+    @apply font-sans antialiased;
+  }
+  /* Headings set a little tighter, as display type is. */
+  h1,
+  h2,
+  h3 {
+    letter-spacing: -0.015em;
   }
   /* The browser's own dropdown lists (<select>): their options take the field's see-through
      background, which Chrome on Windows draws as white, under dark mode's light text. Give

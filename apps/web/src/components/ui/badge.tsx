@@ -10,13 +10,13 @@ const badgeVariants = cva(
       variant: {
         default: 'bg-primary text-primary-foreground [a]:hover:bg-primary/80',
         secondary: 'bg-secondary text-secondary-foreground [a]:hover:bg-secondary/80',
-        // Solid, softer green and red with white text (the same as the Approve and Reject
-        // buttons).
+        // A see-through tint of green, red or amber with text in that colour (the same as
+        // the Approve and Reject buttons).
         destructive:
-          'bg-destructive-solid text-on-solid focus-visible:ring-destructive/20 [a]:hover:bg-destructive-solid/90',
-        success: 'bg-success-solid text-on-solid [a]:hover:bg-success-solid/90',
-        /** Soft amber with white text, between green and red (audit: "Worth a look"). */
-        warning: 'bg-warning-solid text-on-solid [a]:hover:bg-warning-solid/90',
+          'bg-destructive/15 text-destructive focus-visible:ring-destructive/20 [a]:hover:bg-destructive/25',
+        success: 'bg-success/15 text-success [a]:hover:bg-success/25',
+        /** Amber tint, between green and red (audit: "Worth a look"). */
+        warning: 'bg-warning/15 text-warning [a]:hover:bg-warning/25',
         outline: 'border-border text-foreground [a]:hover:bg-muted [a]:hover:text-muted-foreground',
         ghost: 'hover:bg-muted hover:text-muted-foreground dark:hover:bg-muted/50',
         link: 'text-primary underline-offset-4 hover:underline',
