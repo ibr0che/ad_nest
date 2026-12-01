@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { AiError, isLocalUrl, parseJsonAnswer, type AiClient } from './client';
+import { selectModel, type AiModels } from './models';
 
 /**
  * Any server that speaks OpenAI's Chat Completions API: OpenAI itself, and the many hosted
@@ -34,7 +35,12 @@ const responseSchema = z.object({
     )
     .optional(),
   usage: z
-    .object({ prompt_tokens: z.number().optional(), completion_tokens: z.number().optional() })
+    .object({
+      prompt_tokens: z.number().optional(),
+      completion_tokens: z.number().optional(),
+      /** OpenRouter: what the call cost, in credits (one US dollar each). */
+      cost: z.number().nonnegative().optional(),
+    })
     .nullish(),
 });
 
@@ -63,6 +69,8 @@ export function createOpenAiCompatibleClient(options: {
   provider?: string;
   /** Extra fields for the request body, for services with options of their own. */
   extraBody?: Record<string, unknown>;
+  /** A model per task role. Absent: `model` answers every task. */
+  models?: AiModels;
 }): AiClient {
   const doFetch = options.fetch ?? fetch;
   const baseUrl = (options.baseUrl ?? DEFAULT_OPENAI_URL).replace(/\/+$/, '');
@@ -73,7 +81,11 @@ export function createOpenAiCompatibleClient(options: {
     provider: options.provider ?? 'openai_compatible',
     local: isLocalUrl(baseUrl),
     model: options.model,
-    async generate({ system, user, schema }) {
+    ...(options.models ? { models: options.models } : {}),
+    async generate({ system, user, schema, task }) {
+      const model = options.models
+        ? selectModel(options.models, task ?? 'ROUTINE_ANALYSIS')
+        : options.model;
       const jsonSchema = withoutDefaults(z.toJSONSchema(schema));
       let response: Response;
       try {
@@ -86,7 +98,7 @@ export function createOpenAiCompatibleClient(options: {
           signal: AbortSignal.timeout(timeoutMs),
           body: JSON.stringify({
             ...options.extraBody,
-            model: options.model,
+            model,
             response_format: {
               type: 'json_schema',
               json_schema: { name: 'answer', strict: true, schema: jsonSchema },
@@ -169,10 +181,13 @@ export function createOpenAiCompatibleClient(options: {
       }
       return {
         output: parseJsonAnswer(choice.message.content ?? '', schema),
-        model: body.data.model ?? options.model,
+        model: body.data.model ?? model,
         usage: {
           input_tokens: body.data.usage?.prompt_tokens ?? 0,
           output_tokens: body.data.usage?.completion_tokens ?? 0,
+          ...(body.data.usage?.cost !== undefined
+            ? { estimated_cost_micros: Math.round(body.data.usage.cost * 1_000_000) }
+            : {}),
         },
       };
     },

@@ -17,7 +17,6 @@ import { UsageNote } from '@/components/UsageNote';
 import type * as ApiModule from '@/lib/api';
 import { lowestPlanWith, usageLevel } from '@/lib/plan';
 import { ApprovalsPage } from '@/pages/customer/ApprovalsPage';
-import { PricingPage } from '@/pages/public/PricingPage';
 
 const mocks = vi.hoisted(() => ({
   org: {
@@ -365,22 +364,6 @@ describe('AutopilotCard', () => {
     renderAs(member, <AutopilotCard />, '/settings/autopilot');
     expect(await screen.findByText('Only an owner can change these settings.')).toBeInTheDocument();
     expect(screen.getByLabelText(/Let Autopilot apply allowed changes/)).toBeDisabled();
-  });
-});
-
-describe('PricingPage', () => {
-  it('shows the plans from the API’s catalog, with Growth as most popular', async () => {
-    renderAs(owner, <PricingPage />, '/pricing');
-    expect(await screen.findByRole('heading', { name: 'Starter' })).toBeInTheDocument();
-    expect(screen.getByText('$79 a month')).toBeInTheDocument();
-    expect(screen.getByText('Most popular').closest('section')).toHaveTextContent('Growth');
-    expect(screen.getByText('“Do it after I approve.”')).toBeInTheDocument();
-    // Built features are listed; reserved ones only as coming later.
-    const growth = screen.getByRole('heading', { name: 'Growth' }).closest('section')!;
-    expect(within(growth).getByText('Applying approved changes in Google Ads')).toBeInTheDocument();
-    expect(within(growth).getByText(/Coming later: Merchant Center/)).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Contact us' })).toHaveAttribute('href', '/contact');
-    expect(mocks.getPlans).toHaveBeenCalledTimes(1);
   });
 });
 

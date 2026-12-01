@@ -1,4 +1,5 @@
 import type { AiClient } from './client';
+import { describeModels, resolveModels, type AiModels } from './models';
 import { createOpenAiCompatibleClient } from './openaiCompatible';
 
 /**
@@ -73,22 +74,27 @@ export function describeRouting(routing: OpenRouterRouting): string {
 export function createOpenRouterClient(options: {
   apiKey: string;
   model?: string;
+  /** A model per task role (OPENROUTER_MODEL_ROUTINE / _COMPLEX / _REVIEWER); unset: `model`. */
+  models?: Partial<AiModels>;
   routing?: OpenRouterRouting;
   fetch?: typeof fetch;
   timeoutMs?: number;
 }): AiClient {
   const routing = options.routing ?? DEFAULT_OPENROUTER_ROUTING;
+  // Every role uses the same routing and privacy settings: only the model id differs.
+  const models = resolveModels(options.model ?? DEFAULT_OPENROUTER_MODEL, options.models);
   return {
     ...createOpenAiCompatibleClient({
       provider: 'openrouter',
       baseUrl: OPENROUTER_URL,
       apiKey: options.apiKey,
-      model: options.model ?? DEFAULT_OPENROUTER_MODEL,
+      model: models.routine,
+      models,
       fetch: options.fetch,
       timeoutMs: options.timeoutMs,
       extraBody: { provider: providerRouting(routing) },
       // No HTTP-Referer or X-Title header: they are optional and would name this app.
     }),
-    settings: describeRouting(routing),
+    settings: `${describeModels(models)}; ${describeRouting(routing)}`,
   };
 }

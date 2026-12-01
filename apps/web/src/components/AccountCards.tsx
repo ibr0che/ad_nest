@@ -1,11 +1,11 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useForm } from 'react-hook-form';
 import { toast } from 'sonner';
 import { useAuth, useCurrentUser } from '@/auth/AuthContext';
 import { Avatar } from '@/components/Avatar';
 import { Detail } from '@/components/Detail';
-import { FormError, FormField } from '@/components/FormField';
+import { FormError, FormField, FormSuccess } from '@/components/FormField';
 import { NewPasswordForm } from '@/components/NewPasswordForm';
 import { useTheme } from '@/components/theme-provider';
 import { THEME_OPTIONS } from '@/components/ThemeToggle';
@@ -20,7 +20,13 @@ import {
 } from '@/components/ui/select';
 import { useRemoveAvatar, useSetAvatar, useUpdateProfile } from '@/hooks/queries';
 import { AvatarPictureError, shrinkPicture } from '@/lib/avatar';
-import { organizationNameSchema, type OrganizationNameValues } from '@/lib/formSchemas';
+import {
+  emailOnlySchema,
+  organizationNameSchema,
+  type EmailOnlyValues,
+  type OrganizationNameValues,
+} from '@/lib/formSchemas';
+import { supabase } from '@/lib/supabase';
 import { errorMessage } from '@/lib/format';
 
 /** A single name field with a save button. Used for a person's name and an organization's. */
@@ -72,7 +78,7 @@ export function NameForm({
   );
 }
 
-/** The signed-in person's own name (editable) and email (not). */
+/** The signed-in person's own name. The email has its own card (EmailCard). */
 export function ProfileCard() {
   const { user } = useCurrentUser();
   const updateProfile = useUpdateProfile();
@@ -82,7 +88,7 @@ export function ProfileCard() {
       <CardHeader>
         <CardTitle>Profile</CardTitle>
       </CardHeader>
-      <CardContent className="space-y-4">
+      <CardContent>
         <NameForm
           label="Your name"
           initial={user.full_name ?? ''}
@@ -90,9 +96,86 @@ export function ProfileCard() {
           savedMessage="Name saved"
           onSave={(full_name) => updateProfile.mutateAsync({ full_name })}
         />
-        <dl className="divide-y border-t">
+      </CardContent>
+    </Card>
+  );
+}
+
+/**
+ * The signed-in person's email address and a form to change it. Supabase sends the Change
+ * email address email (to both addresses when "Secure email change" is on); the address
+ * changes only once the link is opened, and a database trigger then copies it to the profile.
+ * While a change waits, Supabase's user carries `new_email`.
+ */
+export function EmailCard() {
+  const { user } = useCurrentUser();
+  const [pending, setPending] = useState<string | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
+  const form = useForm<EmailOnlyValues>({
+    resolver: zodResolver(emailOnlySchema),
+    defaultValues: { email: '' },
+  });
+
+  useEffect(() => {
+    let current = true;
+    void supabase.auth.getUser().then(({ data }) => {
+      if (current) setPending(data.user?.new_email ?? null);
+    });
+    return () => {
+      current = false;
+    };
+  }, []);
+
+  const onSubmit = form.handleSubmit(async ({ email }) => {
+    setFormError(null);
+    if (email.trim().toLowerCase() === user.email.toLowerCase()) {
+      form.setError('email', { message: 'That is already your email address' });
+      return;
+    }
+    const { data, error } = await supabase.auth.updateUser(
+      { email },
+      { emailRedirectTo: `${window.location.origin}/auth/callback` },
+    );
+    if (error) {
+      setFormError(error.message);
+      return;
+    }
+    setPending(data.user?.new_email ?? email);
+    form.reset();
+    toast.success('Check your email to confirm the change');
+  });
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Email address</CardTitle>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        <dl className="divide-y">
           <Detail label="Email">{user.email}</Detail>
         </dl>
+        <FormSuccess
+          message={
+            pending
+              ? `Waiting for you to confirm ${pending}. Open the link in the email we sent; until then you keep signing in with ${user.email}.`
+              : null
+          }
+        />
+        <form onSubmit={onSubmit} noValidate className="space-y-4">
+          <div className="max-w-sm">
+            <FormField
+              label="New email address"
+              type="email"
+              autoComplete="email"
+              error={form.formState.errors.email?.message}
+              {...form.register('email')}
+            />
+          </div>
+          <FormError message={formError} />
+          <Button type="submit" disabled={form.formState.isSubmitting}>
+            {form.formState.isSubmitting ? 'Sending…' : 'Change email'}
+          </Button>
+        </form>
       </CardContent>
     </Card>
   );

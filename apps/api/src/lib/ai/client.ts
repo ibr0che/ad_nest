@@ -1,4 +1,5 @@
 import type { z } from 'zod';
+import { selectModel, type AiModels, type AiTaskType } from './models';
 
 /**
  * The contract every model provider implements. The rest of the app knows only this file:
@@ -31,7 +32,16 @@ export class AiError extends Error {
   }
 }
 
-export type AiUsage = { input_tokens: number; output_tokens: number };
+export type AiUsage = {
+  input_tokens: number;
+  output_tokens: number;
+  /**
+   * What the provider says the call cost, in US dollar micros, when it says (OpenRouter
+   * reports every call's cost in credits, bought at one US dollar each). Named after the
+   * `ai_runs` column it fills.
+   */
+  estimated_cost_micros?: number;
+};
 
 export type AiResult<T> = {
   output: T;
@@ -49,9 +59,27 @@ export type AiClient = {
   model: string;
   /** Other settings in words, for the start-up log (e.g. provider routing). Never a secret. */
   settings?: string;
-  /** One request, one answer shaped like `schema`. Throws AiError otherwise. */
-  generate<T>(input: { system: string; user: string; schema: z.ZodType<T> }): Promise<AiResult<T>>;
+  /**
+   * The model for each task role, for a provider that routes by task (OpenRouter). Absent:
+   * every task runs on `model`.
+   */
+  models?: AiModels;
+  /**
+   * One request, one answer shaped like `schema`. Throws AiError otherwise. `task` picks the
+   * model role (default ROUTINE_ANALYSIS); a provider without roles ignores it.
+   */
+  generate<T>(input: {
+    system: string;
+    user: string;
+    schema: z.ZodType<T>;
+    task?: AiTaskType;
+  }): Promise<AiResult<T>>;
 };
+
+/** The model a client will use for a task, for records of calls that failed. */
+export function modelFor(client: AiClient, task: AiTaskType = 'ROUTINE_ANALYSIS'): string {
+  return client.models ? selectModel(client.models, task) : client.model;
+}
 
 /** Whether a server address points at this machine. */
 export function isLocalUrl(url: string): boolean {

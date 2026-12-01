@@ -8,6 +8,7 @@ import type {
   AiSkippedSuggestion,
   AiSuggestionStatus,
   AiSuggestionsResponse,
+  ApprovalAiReview,
   ApprovalRequest,
   BusinessSummary,
 } from '@adnest/shared';
@@ -20,7 +21,10 @@ import {
   type LeftOut,
   type NumberedRequest,
 } from '../ai/outcome';
-import { reviewProposals } from '../ai/suggestionPolicy';
+import { proposalRisk, reviewWithModel, type ReviewItem } from '../ai/proposalReview';
+import { reviewProposals, type AcceptedProposal } from '../ai/suggestionPolicy';
+import { suggestionTask } from '../ai/taskRouting';
+import { conversionTracking } from '../metrics/accountSignals';
 import { launchBlockers } from './launchReadiness';
 import {
   REQUEST_SYSTEM_PROMPT,
@@ -32,7 +36,7 @@ import {
   type ModelProposal,
   type PromptContext,
 } from '../ai/suggestionPrompt';
-import { AiError, type AiClient, type AiFailure } from '../lib/ai';
+import { AiError, modelFor, type AiClient, type AiFailure } from '../lib/ai';
 import { conflict, rateLimited } from '../lib/errors';
 import { requireOrgOwner, requireOrganizationId } from '../lib/orgScope';
 import type { NewAiRun, Repositories } from '../repositories/types';
@@ -77,6 +81,8 @@ export type AiSuggestionDeps = {
 const PAGE = { limit: 100, offset: 0 };
 export const REVIEW_PURPOSE = 'suggest_changes';
 export const OWNER_REQUEST_PURPOSE = 'owner_request';
+/** A second model's look at high-risk suggestions (ai/proposalReview.ts); not metered. */
+export const PROPOSAL_REVIEW_PURPOSE = 'proposal_review';
 const REVIEW = REVIEW_PURPOSE;
 const OWNER_REQUEST = OWNER_REQUEST_PURPOSE;
 const MAX_SUMMARY_LENGTH = 2000;
@@ -384,8 +390,12 @@ export function createAiSuggestionService(
     // How long the model took, kept with the run for the admin's usage page.
     const started = Date.now();
     const timed = () => ({ duration_ms: Date.now() - started });
+    // Most requests run on the routine model; strategy questions and large accounts on the
+    // complex one. Decided by code (ai/taskRouting.ts), never by a model.
+    const task = suggestionTask(request, campaigns.length);
     try {
       result = await ai.generate<unknown>({
+        task,
         system: mode.system,
         user: mode.user,
         schema: mode.schema,
@@ -395,9 +405,10 @@ export function createAiSuggestionService(
       logger.warn({ failure: error.failure }, `AI suggestions failed: ${error.message}`);
       await record({
         ...base,
+        task_type: task,
         ...nothing,
         ...timed(),
-        model: ai.model,
+        model: modelFor(ai, task),
         status: 'failed',
         input_tokens: 0,
         output_tokens: 0,
@@ -414,6 +425,7 @@ export function createAiSuggestionService(
       logger.warn(`AI suggestions failed: ${answer}`);
       await record({
         ...base,
+        task_type: task,
         ...nothing,
         ...modelTime,
         model: result.model,
@@ -470,6 +482,7 @@ export function createAiSuggestionService(
       logger.warn({ err: error }, 'Could not check which campaigns may be switched on');
     }
 
+    const recentClicks = recentClicksFrom(periods);
     // A typed request passes exactly the same checks as a review: asking does not widen them.
     const { accepted, skipped } = reviewProposals(answer.proposals, {
       launchBlocked,
@@ -477,15 +490,56 @@ export function createAiSuggestionService(
       pending: stillPending,
       keywords,
       now: today.getTime(),
-      recentClicks: recentClicksFrom(periods),
+      recentClicks,
       uploadedReports: (otherPlatforms ?? []).map((platform) => ({
         platform: platform.platform,
         campaignNames: platform.campaigns.map((campaign) => campaign.name),
       })),
     });
 
+    // High-risk suggestions (by AdNest's rules) get one second look, all in one call. Low and
+    // medium ones cost no extra call. The review only labels: every suggestion still waits
+    // for an owner, and one the review could not clear is never applied by Autopilot.
+    const trackingStatus = signals
+      ? conversionTracking(signals.conversionActions, isoToday).status
+      : null;
+    const toReview: ReviewItem[] = accepted.flatMap((proposal) => {
+      const risk = proposalRisk(proposal, { recentClicks, trackingStatus });
+      return risk.level === 'HIGH' ? [{ proposal, risk }] : [];
+    });
+    const reviews = new Map<AcceptedProposal, ApprovalAiReview>();
+    if (toReview.length > 0) {
+      const { reviews: found, run: reviewRun } = await reviewWithModel(ai, toReview, {
+        profile: profile?.profile ?? null,
+        trackingStatus,
+        figures: new Map((periods?.campaigns ?? []).map((entry) => [entry.campaign_id, entry])),
+      });
+      toReview.forEach((item, index) => reviews.set(item.proposal, found[index]!));
+      if (reviewRun) {
+        if (reviewRun.error) {
+          logger.warn({ failure: reviewRun.error }, 'The second AI check could not run');
+        }
+        await record({
+          organization_id: organizationId,
+          requested_by: actor.id,
+          purpose: PROPOSAL_REVIEW_PURPOSE,
+          task_type: 'HIGH_RISK_REVIEW',
+          model: reviewRun.model,
+          status: reviewRun.status,
+          ...reviewRun.usage,
+          duration_ms: reviewRun.duration_ms,
+          proposals_created: 0,
+          proposals_skipped: 0,
+          summary: null,
+          skipped: [],
+          error: reviewRun.error,
+        });
+      }
+    }
+
     const created: ApprovalRequest[] = [];
     for (const proposal of accepted) {
+      const aiReview = reviews.get(proposal);
       // One proposal that cannot be saved (for example a kind the database does not accept
       // yet, before its migration is applied) must not lose the answer and the others.
       try {
@@ -509,6 +563,7 @@ export function createAiSuggestionService(
             evidence: proposal.evidence,
             // Only sent when set, so the column is written only by these suggestions.
             ...(proposal.otherPlatforms ? { other_platforms: proposal.otherPlatforms } : {}),
+            ...(aiReview ? { ai_review: aiReview } : {}),
             requested_by: null,
           }),
         );
@@ -536,6 +591,7 @@ export function createAiSuggestionService(
     ).slice(0, MAX_SUMMARY_LENGTH);
     await record({
       ...base,
+      task_type: task,
       ...modelTime,
       model: result.model,
       status: 'succeeded',
@@ -555,6 +611,14 @@ export function createAiSuggestionService(
       target_id: organizationId,
       metadata: {
         model: result.model,
+        task,
+        ...(toReview.length > 0
+          ? {
+              reviewed: toReview.length,
+              review_needs_person: [...reviews.values()].filter((r) => r.requires_human_review)
+                .length,
+            }
+          : {}),
         created: created.length,
         skipped: skipped.length,
         ...(rejected.length > 0 ? { rejected: rejected.length } : {}),

@@ -81,7 +81,7 @@ function planLabel(id: string): string {
 
 /**
  * A capability in words: built features by their own name, reserved ones by the name the
- * pricing page uses with "coming later". Copilot is no feature of its own: it is the way of
+ * "coming later" lists use. Copilot is no feature of its own: it is the way of
  * working that applying approved changes gives.
  */
 function capabilityLabel(capability: Capability): string {

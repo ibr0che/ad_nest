@@ -54,6 +54,17 @@ export function createProfileCache(
         }
       },
     },
+    authAdmin: {
+      ...repos.authAdmin,
+      // Deleting the auth user removes the profile; their still-valid token must stop at once.
+      async deleteUser(id) {
+        try {
+          await repos.authAdmin.deleteUser(id);
+        } finally {
+          entries.delete(id);
+        }
+      },
+    },
     organizations: {
       ...repos.organizations,
       // Deleting an organization changes every member's profile.

@@ -159,6 +159,7 @@ function PendingRequest({
       ) : null}
       {request.reason ? <p className="text-sm">{request.reason}</p> : null}
       {request.other_platforms ? <OtherPlatformsNote value={request.other_platforms} /> : null}
+      {request.ai_review ? <AiReviewNote value={request.ai_review} /> : null}
       {request.proposed.ad ? (
         <div className="space-y-1 rounded-md bg-muted px-3 py-2 text-sm">
           <p className="text-xs text-muted-foreground">
@@ -243,6 +244,31 @@ function OtherPlatformsNote({
       ) : (
         <p>Check those figures are recent before approving.</p>
       )}
+    </div>
+  );
+}
+
+const REVIEW_VERDICTS: Record<string, string> = {
+  AGREE: 'agreed with this suggestion',
+  DISAGREE: 'disagreed with this suggestion',
+  INSUFFICIENT_DATA: 'found too little data to judge this suggestion',
+  UNAVAILABLE: 'could not run',
+};
+
+/**
+ * A high-risk AI suggestion that a second AI model looked at. The fixed wording is ours;
+ * the reason is the reviewer's. It never approves anything.
+ */
+function AiReviewNote({ value }: { value: NonNullable<ApprovalListItem['ai_review']> }) {
+  return (
+    <div className="space-y-1 rounded-md bg-muted px-3 py-2 text-sm">
+      <p>
+        A second AI check {REVIEW_VERDICTS[value.decision] ?? 'looked at this suggestion'}.{' '}
+        {value.requires_human_review
+          ? 'Autopilot will not apply it; you decide.'
+          : 'You still decide.'}
+      </p>
+      {value.decision !== 'UNAVAILABLE' ? <p>{value.reason}</p> : null}
     </div>
   );
 }

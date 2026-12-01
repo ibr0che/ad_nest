@@ -75,6 +75,11 @@ export function autopilotDecision(
   // Owner-uploaded figures, possibly days old, from columns AdNest has not verified: a person
   // looks first. Set by code from the reason, never by the model's word.
   if (request.other_platforms) return no('it relies on uploaded Meta or TikTok figures');
+  // A risky suggestion whose second AI check disagreed, found too little data or could not
+  // run: a person decides. An agreeing check only removes this one reason to wait.
+  if (request.ai_review?.requires_human_review) {
+    return no('its second AI check asked for a person to decide');
+  }
 
   const campaign = context.campaign;
   if (!campaign || campaign.status === 'removed') return no('the campaign is gone');

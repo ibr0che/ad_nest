@@ -112,19 +112,11 @@ describe('the public site', () => {
         .map((link) => [link.textContent, link.getAttribute('href')]),
     ).toEqual([
       ['About', '/about'],
-      ['Pricing', '/pricing'],
       ['Privacy', '/privacy'],
       ['Terms', '/terms'],
       ['Contact', '/contact'],
     ]);
     expect(footer).toHaveTextContent(`© ${new Date().getFullYear()} AdNest`);
-  });
-
-  it('leaves Pricing out of the footer for someone who is signed in', () => {
-    renderSite('/about', signedIn);
-    const footer = screen.getByRole('contentinfo');
-    expect(within(footer).queryByRole('link', { name: 'Pricing' })).not.toBeInTheDocument();
-    expect(within(footer).getByRole('link', { name: 'Privacy' })).toBeInTheDocument();
   });
 
   it('offers the way back into the app to someone who is signed in', () => {
@@ -161,11 +153,15 @@ describe('the public site', () => {
     expect(screen.getByText(/Limited Use requirements/)).toBeInTheDocument();
   });
 
-  it('says plainly that no contact address is published yet, and invents none', () => {
-    renderSite('/contact');
+  it.each(['/contact', '/privacy', '/terms'])('gives the contact address on %s', (path) => {
+    renderSite(path);
 
-    expect(screen.getAllByText(/not yet available/).length).toBeGreaterThan(0);
-    expect(document.querySelector('a[href^="mailto:"]')).toBeNull();
+    const links = screen.getAllByRole('link', { name: 'contact@adnesthub.com' });
+    expect(links.length).toBeGreaterThan(0);
+    for (const link of links) {
+      expect(link).toHaveAttribute('href', 'mailto:contact@adnesthub.com');
+    }
+    expect(screen.queryByText(/contact address .* \(not yet available\)/)).not.toBeInTheDocument();
   });
 
   it('shows "page not found" inside the same frame', () => {
@@ -203,16 +199,14 @@ describe('the landing page', () => {
       'How it works',
       'What it does for you',
       'You stay in control',
-      'Grow into it',
       'Coming later: more places to advertise',
       'Common questions',
     ]) {
       expect(screen.getByRole('heading', { level: 2, name: section })).toBeInTheDocument();
     }
-    expect(within(main).getByRole('link', { name: 'Compare plans and prices' })).toHaveAttribute(
-      'href',
-      '/pricing',
-    );
+    // No plans or prices on the landing page (the owner, 2026-11-30).
+    expect(screen.queryByRole('heading', { name: 'Grow into it' })).not.toBeInTheDocument();
+    expect(within(main).queryByRole('link', { name: /plans and prices/ })).not.toBeInTheDocument();
     expect(document.title).toBe('AI-assisted Google Ads for small businesses · AdNest');
   });
 
@@ -269,7 +263,12 @@ describe('the landing page', () => {
             ((r as Route).element as { type?: unknown }).type === VisitorsOnly,
         );
     const guard = visitorsOnly(routes as Route[]);
-    expect(guard?.children?.map((r) => r.path)).toEqual(['/', '/pricing']);
+    expect(guard?.children?.map((r) => r.path)).toEqual(['/']);
+    // The pricing page is gone (the owner, 2026-11-30): old links go to the home page.
+    const pricing = (routes as Route[])
+      .flatMap((r) => [r, ...(r.children ?? [])])
+      .find((r) => r.path === '/pricing');
+    expect((pricing?.element as { props?: { to?: string } } | undefined)?.props?.to).toBe('/');
   });
 });
 

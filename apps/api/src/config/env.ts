@@ -9,6 +9,15 @@ const optionalString = z
   // Trimmed: a stray space pasted around a secret would otherwise break it silently.
   .transform((value) => value?.trim() || undefined);
 
+/** An optional model id such as `openai/gpt-oss-120b` or `vendor/model:variant`. */
+const modelId = z.preprocess(
+  (value) => (typeof value === 'string' ? value.trim() || undefined : value),
+  z
+    .string()
+    .regex(/^[A-Za-z0-9][\w.:@/-]{0,199}$/, { error: 'must be a model id like vendor/model' })
+    .optional(),
+);
+
 /** A blank value (or only spaces) counts as not set. */
 const emptyAsUnset = (value: unknown) =>
   typeof value === 'string' && value.trim() === '' ? undefined : value;
@@ -224,6 +233,15 @@ const envSchema = z
      */
     OPENROUTER_API_KEY: optionalString,
     OPENROUTER_MODEL: optionalString,
+    /**
+     * A model per kind of work (lib/ai/models.ts), as OpenRouter model ids. Each is optional;
+     * one not set uses OPENROUTER_MODEL (or its default). ROUTINE: most requests; COMPLEX:
+     * strategy, campaign plans and large accounts; REVIEWER: a second look at risky
+     * proposals. The provider routing and privacy settings below apply to all three.
+     */
+    OPENROUTER_MODEL_ROUTINE: modelId,
+    OPENROUTER_MODEL_COMPLEX: modelId,
+    OPENROUTER_MODEL_REVIEWER: modelId,
     /**
      * OpenRouter provider routing (lib/ai/openrouter.ts; checked against OpenRouter's
      * provider-routing docs on 2026-11-28). Every one is optional; an empty value counts as

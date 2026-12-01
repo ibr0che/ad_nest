@@ -30,6 +30,7 @@ const ACTION_LABELS: Record<AuditAction, string> = {
   'user.profile_updated': 'Name changed',
   'user.avatar_updated': 'Profile picture changed',
   'user.avatar_removed': 'Profile picture removed',
+  'user.deleted': 'Account deleted',
   'campaigns.sample_loaded': 'Sample campaigns loaded',
   'approval.requested': 'Change proposed',
   'approval.approved': 'Change approved',

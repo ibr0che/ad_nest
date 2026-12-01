@@ -257,6 +257,12 @@ describe('the campaign plan endpoints', () => {
       '<owner_request>\nMore online orders for beginner snowboards\n</owner_request>',
     );
     expect(user).toContain('strategy.campaigns.new_search_campaign');
+    // A whole new campaign runs on the complex model, and the run says so.
+    expect(generate.mock.calls[0]![0].task).toBe('COMPLEX_ANALYSIS');
+    expect(ctx.aiRuns.at(-1)).toMatchObject({
+      purpose: 'campaign_plan',
+      task_type: 'COMPLEX_ANALYSIS',
+    });
     expect(ctx.auditEntries.at(-1)).toMatchObject({ action: 'campaign_plan.generated' });
   });
 

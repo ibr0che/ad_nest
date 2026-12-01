@@ -20,7 +20,7 @@ import {
   type KnowledgeSignal,
 } from '../knowledge';
 import { cleanAd } from '../ai/adCopyRules';
-import { AiError, type AiClient } from '../lib/ai';
+import { AiError, modelFor, type AiClient, type AiTaskType } from '../lib/ai';
 import { badRequest, conflict, notFound } from '../lib/errors';
 import { checkApproval } from '../policy/changePolicy';
 import { requireOrganizationId, requireOrgOwner } from '../lib/orgScope';
@@ -32,6 +32,9 @@ import type { Repositories, StoredCampaignPlan } from '../repositories/types';
 import type { AuthUser } from '../types/auth';
 import { emptyProfile, missingAnswers, storeFigures } from './businessProfileService';
 import { launchBlockers } from './launchReadiness';
+
+/** A whole new campaign: the complex model (lib/ai/models.ts). */
+const AI_TASK: AiTaskType = 'COMPLEX_ANALYSIS';
 
 /** The `purpose` of these runs in `ai_runs`. */
 export const CAMPAIGN_PLAN_PURPOSE = 'campaign_plan';
@@ -90,7 +93,7 @@ export function createCampaignPlanService(
 ) {
   async function record(run: Parameters<typeof repos.aiRuns.insert>[0]) {
     try {
-      await repos.aiRuns.insert(run);
+      await repos.aiRuns.insert({ task_type: AI_TASK, ...run });
     } catch (error) {
       logger.error({ err: error }, 'Could not record the AI run');
     }
@@ -581,6 +584,7 @@ export function createCampaignPlanService(
       let result;
       try {
         result = await ai.generate({
+          task: AI_TASK,
           system: CAMPAIGN_PLAN_SYSTEM_PROMPT,
           user: buildCampaignPlanRequest({ brief: input.brief, data, knowledge }),
           schema: modelCampaignPlanSchema,
@@ -590,7 +594,7 @@ export function createCampaignPlanService(
         logger.warn({ failure: error.failure }, `Campaign plan failed: ${error.message}`);
         await record({
           ...base,
-          model: ai.model,
+          model: modelFor(ai, AI_TASK),
           status: 'failed',
           input_tokens: 0,
           output_tokens: 0,

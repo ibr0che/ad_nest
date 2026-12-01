@@ -196,11 +196,17 @@ All routes are under `/api/v1`. Errors always look like
 | `GET`    | `/admin/users`                              | Admin     | `?limit=&offset=`                                                                                  |
 | `POST`   | `/admin/users/invite`                       | Admin     | Body: `{ "email", "full_name"?, "organization_id" }`                                               |
 | `PATCH`  | `/admin/users/:id`                          | Admin     | Body: `{ "role"?, "disabled"?, "org_role"? }`                                                      |
+| `DELETE` | `/admin/users/:id`                          | Admin     | Deletes the account for good (204)                                                                 |
 | `GET`    | `/admin/audit-log`                          | Admin     | `?limit=&offset=`                                                                                  |
 
 `PATCH /admin/users/:id` writes one `audit_log` entry per actual change. Disabling a user bans
 them in Supabase Auth and flags their profile, so tokens already issued stop working on the
 next request. Admins cannot change their own role or access.
+
+`DELETE /admin/users/:id` deletes the person's Supabase Auth user (the profile goes with it
+through its foreign key) and their profile picture, and audits `user.deleted` with only the
+role. Their organization and its data stay, and history keeps their id. Refused (409) for the
+admin themselves and for the only owner of an organization that still has other people.
 
 **Campaigns.** Table `campaigns` is AdNest's own copy of an organization's campaigns.
 `source` + `external_id` identify a campaign where it came from, so loading it again updates
@@ -355,8 +361,8 @@ Get started) and a footer (About, Privacy, Terms, Contact): `/about`, `/privacy`
 `/contact`, the sign-in pages and "page not found". The same footer sits under every page
 inside the app. The Privacy Policy and Terms describe what the product actually does
 (what is collected, the AI, the other companies involved, Google's Limited Use commitment);
-they are a draft and need a lawyer's review before launch. Set `VITE_SUPPORT_EMAIL` in
-`apps/web/.env` to publish a contact address; until then the pages say none is available.
+they are a draft and need a lawyer's review before launch. They give
+contact@adnesthub.com as the contact address (`lib/site.ts`; `VITE_SUPPORT_EMAIL` overrides it).
 `public/robots.txt` keeps `/app` and `/admin` out of search engines. Settings is reached
 from the account button at the bottom of the navigation rail, next to Sign out.
 

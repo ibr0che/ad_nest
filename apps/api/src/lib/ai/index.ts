@@ -6,6 +6,7 @@ import { createOpenAiCompatibleClient } from './openaiCompatible';
 import { createOpenRouterClient } from './openrouter';
 
 export * from './client';
+export * from './models';
 
 /**
  * Every model provider this server can use. This list is the only place that knows them.
@@ -28,6 +29,11 @@ const PROVIDERS: Array<{ id: Env['AI_PROVIDER'] & string; create(env: Env): AiCl
         ? createOpenRouterClient({
             apiKey: env.OPENROUTER_API_KEY,
             model: env.OPENROUTER_MODEL,
+            models: {
+              routine: env.OPENROUTER_MODEL_ROUTINE,
+              complex: env.OPENROUTER_MODEL_COMPLEX,
+              reviewer: env.OPENROUTER_MODEL_REVIEWER,
+            },
             routing: {
               order: env.OPENROUTER_PROVIDER_ORDER,
               only: env.OPENROUTER_PROVIDER_ONLY,

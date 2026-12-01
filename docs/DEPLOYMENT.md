@@ -37,7 +37,7 @@ in the web app.
 | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `STRIPE_PRICE_PLANS` | For billing    | All three or none. A restricted key that reads Subscriptions and writes Checkout Sessions and Customer portal sessions; the signing secret of the endpoint `https://api.example.com/api/v1/webhooks/stripe`; `price_...=<plan>,...`. Secrets. |
 | `WEBHOOK_PUBLIC_URL`                                               | No             | Leave empty in production: webhooks then go to the https `API_PUBLIC_URL`. For a tunnel during development only.                                                                                                                              |
 | `AI_PRICES`                                                        | No             | Internal AI cost estimate (admin Billing page only): `<model>=<input>:<output>` in US dollars per million tokens, comma separated, e.g. `openai/gpt-oss-120b=0.10:0.50`. From the provider's current price list. Empty: costs show "Unknown". |
-| `OPENROUTER_API_KEY`                                               | For the AI     | openrouter.ai, Keys. Secret. `OPENROUTER_MODEL` is optional (default `openai/gpt-oss-120b`).                                                                                                                                                  |
+| `OPENROUTER_API_KEY`                                               | For the AI     | openrouter.ai, Keys. Secret. `OPENROUTER_MODEL` is optional (default `openai/gpt-oss-120b`); `OPENROUTER_MODEL_ROUTINE` / `_COMPLEX` / `_REVIEWER` are optional (default `OPENROUTER_MODEL`).                                                 |
 | `AI_PROVIDER`                                                      | No             | Leave empty: OpenRouter is used when its key is set.                                                                                                                                                                                          |
 | `LOG_LEVEL`                                                        | No             | Leave empty (`info`).                                                                                                                                                                                                                         |
 | `SHOPIFY_SYNC_INTERVAL_MINUTES`                                    | No             | Leave empty (every 6 hours). Run by the background worker; see below.                                                                                                                                                                         |
@@ -85,12 +85,12 @@ a static site is asked for its `sync: false` values the same way a service is.
 Render asks for these when the Blueprint is created: they are read when the site is built, and they
 end up in the browser, so all of them are public.
 
-| Variable                 | Needed | Value for production                                                            |
-| ------------------------ | ------ | ------------------------------------------------------------------------------- |
-| `VITE_SUPABASE_URL`      | Yes    | The same Project URL as the API's `SUPABASE_URL`                                |
-| `VITE_SUPABASE_ANON_KEY` | Yes    | Supabase dashboard, Project Settings, API Keys, the anon / publishable key      |
-| `VITE_API_URL`           | Yes    | `https://api.example.com`, without `/api/v1`                                    |
-| `VITE_SUPPORT_EMAIL`     | Soon   | The address customers can write to. Until set, the pages say none is published. |
+| Variable                 | Needed | Value for production                                                                   |
+| ------------------------ | ------ | -------------------------------------------------------------------------------------- |
+| `VITE_SUPABASE_URL`      | Yes    | The same Project URL as the API's `SUPABASE_URL`                                       |
+| `VITE_SUPABASE_ANON_KEY` | Yes    | Supabase dashboard, Project Settings, API Keys, the anon / publishable key             |
+| `VITE_API_URL`           | Yes    | `https://api.example.com`, without `/api/v1`                                           |
+| `VITE_SUPPORT_EMAIL`     | No     | Overrides the published contact address (contact@adnesthub.com, set in `lib/site.ts`). |
 
 The build fails on purpose if the service-role key is found in the web app's output.
 

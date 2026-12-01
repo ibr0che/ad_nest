@@ -25,6 +25,7 @@ type AdminController = Record<
   | 'listUsers'
   | 'inviteUser'
   | 'updateUser'
+  | 'deleteUser'
   | 'listAuditLog'
   | 'listShopifyStores'
   | 'getAiUsage'
@@ -97,6 +98,11 @@ export function createAdminController(
       const { id } = userIdParamsSchema.parse(req.params);
       const input = updateUserSchema.parse(req.body);
       res.json(await admin.updateUser(currentUser(req), id, input));
+    },
+    async deleteUser(req, res) {
+      const { id } = userIdParamsSchema.parse(req.params);
+      await admin.deleteUser(currentUser(req), id);
+      res.status(204).end();
     },
     async loadSampleCampaigns(req, res) {
       const { id } = organizationIdParamsSchema.parse(req.params);

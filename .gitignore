@@ -21,3 +21,6 @@ supabase/signing_keys.json
 
 # Claude's working notes for this project: kept locally, not shared.
 CLAUDE.md
+
+# samples
+sample-reports/

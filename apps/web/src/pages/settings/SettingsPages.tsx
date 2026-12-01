@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { useCurrentUser } from '@/auth/AuthContext';
 import {
   AppearanceCard,
+  EmailCard,
   NameForm,
   PasswordCard,
   ProfileCard,
@@ -70,6 +71,7 @@ export function ProfileSettingsPage() {
     <SettingsPage title="Profile">
       <ProfilePictureCard />
       <ProfileCard />
+      <EmailCard />
     </SettingsPage>
   );
 }

@@ -58,6 +58,28 @@ export const approvalOtherPlatformsSchema = z.object({
 });
 export type ApprovalOtherPlatforms = z.infer<typeof approvalOtherPlatformsSchema>;
 
+export const AI_RISK_LEVELS = ['LOW', 'MEDIUM', 'HIGH'] as const;
+export const aiRiskLevelSchema = z.enum(AI_RISK_LEVELS);
+export type AiRiskLevel = z.infer<typeof aiRiskLevelSchema>;
+
+/**
+ * A second model's look at a high-risk AI suggestion (set by the API's code). `risk` and
+ * `triggers` are AdNest's own deterministic classification; `decision`, `reviewer_risk`
+ * and `reason` are the reviewer's. UNAVAILABLE: the check could not run. It never approves
+ * anything: when `requires_human_review` is true, Autopilot leaves the request to an owner.
+ */
+export const approvalAiReviewSchema = z.object({
+  decision: z.enum(['AGREE', 'DISAGREE', 'INSUFFICIENT_DATA', 'UNAVAILABLE']),
+  risk: aiRiskLevelSchema,
+  reviewer_risk: aiRiskLevelSchema.nullable(),
+  triggers: z.array(z.string().max(40)).max(10),
+  reason: z.string().max(400),
+  requires_human_review: z.boolean(),
+  /** The model that reviewed it; null when the check could not run. */
+  model: z.string().max(200).nullable(),
+});
+export type ApprovalAiReview = z.infer<typeof approvalAiReviewSchema>;
+
 export const KEYWORD_MATCH_TYPES = ['exact', 'phrase', 'broad'] as const;
 export const keywordMatchTypeSchema = z.enum(KEYWORD_MATCH_TYPES);
 export type KeywordMatchType = z.infer<typeof keywordMatchTypeSchema>;
@@ -177,6 +199,8 @@ export const approvalRequestSchema = z.object({
   evidence: z.array(approvalEvidenceItemSchema).nullable(),
   /** Set when an AI suggestion leans on uploaded Meta / TikTok figures; never automatic. */
   other_platforms: approvalOtherPlatformsSchema.nullable().optional(),
+  /** Set when a high-risk AI suggestion got a second model's look (or that look failed). */
+  ai_review: approvalAiReviewSchema.nullable().optional(),
   status: approvalStatusSchema,
   /** Null for an AI suggestion: the organization asked, nobody proposed it. */
   requested_by: uuidSchema.nullable(),

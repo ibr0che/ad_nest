@@ -50,7 +50,8 @@ describe('createOpenRouterClient', () => {
     expect(result).toEqual({
       output: { summary: 'All fine.' },
       model: 'openai/gpt-oss-120b',
-      usage: { input_tokens: 900, output_tokens: 140 },
+      // OpenRouter's own charge (usage.cost, credits at $1 each): 0.0001 → 100 micros.
+      usage: { input_tokens: 900, output_tokens: 140, estimated_cost_micros: 100 },
     });
     const [url, init] = fetchMock.mock.calls[0]!;
     expect(url).toBe('https://openrouter.ai/api/v1/chat/completions');

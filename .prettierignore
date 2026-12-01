@@ -3,3 +3,5 @@ dist
 coverage
 pnpm-lock.yaml
 supabase/.temp
+# Email HTML is laid out by hand for email clients
+supabase/templates

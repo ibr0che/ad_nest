@@ -171,7 +171,7 @@ describe('OpenRouter settings', () => {
     expect(body.messages).toHaveLength(2);
     // The start-up log line says the routing in words, and never holds the key.
     expect(client.settings).toBe(
-      'only deepinfra, google-vertex; order deepinfra > google-vertex; sorted by throughput; fallbacks off; data collection denied; zero data retention required',
+      'routine openai/gpt-oss-120b, complex openai/gpt-oss-120b, reviewer openai/gpt-oss-120b; only deepinfra, google-vertex; order deepinfra > google-vertex; sorted by throughput; fallbacks off; data collection denied; zero data retention required',
     );
     expect(client.settings).not.toContain('or-test-key');
   });

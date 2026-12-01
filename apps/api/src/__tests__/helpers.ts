@@ -264,6 +264,7 @@ export function createFakeRepos() {
     created_at: '2026-03-01T00:00:00.000Z',
   });
   const banCalls: Array<{ userId: string; banned: boolean }> = [];
+  const deletedUsers: string[] = [];
   /** Stored profile pictures, by path. */
   const avatarFiles = new Map<string, { contentType: string; size: number }>();
   const avatarFileBehaviour = { failUpload: false };
@@ -1614,6 +1615,11 @@ export function createFakeRepos() {
         profiles.set(created.id, created);
         return created.id;
       },
+      deleteUser: async (userId) => {
+        deletedUsers.push(userId);
+        // Mirrors the foreign key: the profile goes with the auth user.
+        profiles.delete(userId);
+      },
     },
   };
 
@@ -1660,6 +1666,7 @@ export function createFakeRepos() {
     adDrafts,
     landingPageDrafts,
     banCalls,
+    deletedUsers,
     inviteCalls,
     inviteBehaviour,
     organizationReads,

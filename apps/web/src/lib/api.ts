@@ -313,7 +313,7 @@ export function createApiClient(options: {
         request('/org/connections/google_ads/sync', syncResponseSchema, { method: 'POST' }),
       disconnectGoogleAds: () => requestEmpty('/org/connections/google_ads', { method: 'DELETE' }),
     },
-    /** The plan catalog (public): the pricing page and upgrade prompts. */
+    /** The plan catalog (public): upgrade prompts and plan names. */
     getPlans: () => request('/plans', planCatalogSchema),
     admin: {
       listOrganizations: (page: PageParams) =>
@@ -337,6 +337,8 @@ export function createApiClient(options: {
           method: 'PATCH',
           body: input,
         }),
+      deleteUser: (id: string) =>
+        requestEmpty(`/admin/users/${encodeURIComponent(id)}`, { method: 'DELETE' }),
       listAuditLog: (page: PageParams) =>
         request('/admin/audit-log', listResponseSchema(auditLogEntrySchema), { query: page }),
       listShopifyStores: (page: PageParams) =>

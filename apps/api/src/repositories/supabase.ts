@@ -72,7 +72,7 @@ const BUDGET_COLUMNS =
 const CAMPAIGN_COLUMNS =
   'id, organization_id, source, external_id, name, status, currency, daily_budget_micros, spend_month_micros, clicks_month, conversions_month, synced_at, created_at';
 const APPROVAL_COLUMNS =
-  'id, organization_id, campaign_id, campaign_name, kind, proposed, previous, note, source, reason, evidence, other_platforms, status, requested_by, decided_by, decided_at, decision_note, decided_mode, autopilot, created_at';
+  'id, organization_id, campaign_id, campaign_name, kind, proposed, previous, note, source, reason, evidence, other_platforms, ai_review, status, requested_by, decided_by, decided_at, decision_note, decided_mode, autopilot, created_at';
 /** Deliberately without credentials_encrypted. */
 const CONNECTION_COLUMNS =
   'id, organization_id, provider, status, external_account_id, account_name, pending_account_ids, account_options, login_account_id, connected_by, last_synced_at, connected_at, updated_at';
@@ -720,6 +720,13 @@ export function createSupabaseRepositories(db: SupabaseClient): Repositories {
       async insert(run) {
         const { error } = await db.from('ai_runs').insert(run);
         if (!error) return;
+        // Before migration 20261223000001 the column does not exist: keep the run.
+        if (run.task_type !== undefined && error.message.includes('task_type')) {
+          const { task_type: _task, ...withoutTask } = run;
+          const { error: retryError } = await db.from('ai_runs').insert(withoutTask);
+          if (retryError) fail('ai_runs.insert', retryError);
+          return;
+        }
         // Before migration 20261216000001 the metering columns do not exist: keep the run.
         if (/provider|feature|failure|estimated_cost_micros/.test(error.message)) {
           const {
@@ -2194,6 +2201,12 @@ export function createSupabaseRepositories(db: SupabaseClient): Repositories {
           fail('auth.inviteUser', error);
         }
         return data.user.id;
+      },
+      async deleteUser(userId) {
+        // A hard delete (shouldSoftDelete false): the email can be used again, and the
+        // profile goes with the auth user through its foreign key.
+        const { error } = await db.auth.admin.deleteUser(userId, false);
+        if (error && error.code !== 'user_not_found') fail('auth.deleteUser', error);
       },
     },
   };

@@ -203,6 +203,14 @@ describe('POST /org/approvals/ask', () => {
     await ask('pause Summer sale');
 
     expect(ctx.aiRuns).toEqual([
+      // Pausing a campaign is high risk. This fake answers the second check in the wrong
+      // shape, so it counts as not run: recorded as failed, and a person must decide.
+      expect.objectContaining({
+        purpose: 'proposal_review',
+        task_type: 'HIGH_RISK_REVIEW',
+        status: 'failed',
+        error: 'invalid_output',
+      }),
       {
         organization_id: ORG_A.id,
         requested_by: CUSTOMER_A.id,
@@ -224,15 +232,29 @@ describe('POST /org/approvals/ask', () => {
         feature: 'ai_question',
         failure: null,
         estimated_cost_micros: null,
+        task_type: 'ROUTINE_ANALYSIS',
         created_at: expect.any(String),
       },
     ]);
+    expect([...ctx.approvals.values()][0]!.ai_review).toMatchObject({
+      decision: 'UNAVAILABLE',
+      risk: 'HIGH',
+      triggers: ['campaign_pause'],
+      requires_human_review: true,
+    });
     expect(ctx.auditEntries).toEqual([
       expect.objectContaining({
         organization_id: ORG_A.id,
         actor_id: CUSTOMER_A.id,
         action: 'ai.request_sent',
-        metadata: { model: 'test-model-1', created: 1, skipped: 0 },
+        metadata: {
+          model: 'test-model-1',
+          task: 'ROUTINE_ANALYSIS',
+          reviewed: 1,
+          review_needs_person: 1,
+          created: 1,
+          skipped: 0,
+        },
       }),
     ]);
   });

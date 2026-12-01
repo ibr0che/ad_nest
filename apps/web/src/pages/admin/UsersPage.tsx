@@ -39,6 +39,7 @@ import {
 import {
   useAdminOrganizations,
   useAdminUsers,
+  useDeleteUser,
   useInviteUser,
   useUpdateUser,
 } from '@/hooks/queries';
@@ -51,7 +52,8 @@ const ORG_ROLE_LABELS: Record<OrgRole, string> = { owner: 'Owner', member: 'Memb
 type PendingChange =
   | { kind: 'role'; user: Profile; role: Role }
   | { kind: 'orgRole'; user: Profile; orgRole: OrgRole }
-  | { kind: 'access'; user: Profile; disabled: boolean };
+  | { kind: 'access'; user: Profile; disabled: boolean }
+  | { kind: 'delete'; user: Profile };
 
 function describe(change: PendingChange): { title: string; body: string; confirm: string } {
   const who = change.user.full_name ?? change.user.email;
@@ -73,6 +75,13 @@ function describe(change: PendingChange): { title: string; body: string; confirm
           ? 'Owners can invite people into their organization and choose its other owners.'
           : 'They will no longer be able to invite people or manage the team.',
       confirm: 'Change team role',
+    };
+  }
+  if (change.kind === 'delete') {
+    return {
+      title: `Delete ${who}'s account?`,
+      body: `This deletes ${change.user.email}'s sign-in, profile and picture for good and cannot be undone. Their organization and its data stay, and the activity log keeps what they did. To stop someone signing in without deleting anything, disable their access instead.`,
+      confirm: 'Delete account',
     };
   }
   return change.disabled
@@ -100,6 +109,8 @@ export function UsersPage() {
   // Used only to show organization names; the table still works if this fails.
   const organizations = useAdminOrganizations({ limit: 100, offset: 0 });
   const updateUser = useUpdateUser();
+  const deleteUser = useDeleteUser();
+  const saving = updateUser.isPending || deleteUser.isPending;
   const inviteUser = useInviteUser();
 
   const organizationName = (id: string | null) =>
@@ -107,6 +118,14 @@ export function UsersPage() {
 
   function confirm() {
     if (!pending) return;
+    if (pending.kind === 'delete') {
+      deleteUser.mutate(pending.user.id, {
+        onSuccess: () => toast.success('Account deleted'),
+        onError: (error) => toast.error(errorMessage(error)),
+        onSettled: () => setPending(null),
+      });
+      return;
+    }
     const input =
       pending.kind === 'role'
         ? { role: pending.role }
@@ -170,7 +189,7 @@ export function UsersPage() {
                     <TableHead>Team role</TableHead>
                     <TableHead>Role</TableHead>
                     <TableHead>Status</TableHead>
-                    <TableHead className="text-right">Access</TableHead>
+                    <TableHead className="text-right">Account</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -199,7 +218,7 @@ export function UsersPage() {
                           {user.organization_id ? (
                             <Select
                               value={user.org_role}
-                              disabled={updateUser.isPending}
+                              disabled={saving}
                               onValueChange={(orgRole) => {
                                 if (orgRole !== user.org_role) {
                                   setPending({
@@ -232,7 +251,7 @@ export function UsersPage() {
                         <TableCell>
                           <Select
                             value={user.role}
-                            disabled={isSelf || updateUser.isPending}
+                            disabled={isSelf || saving}
                             onValueChange={(role) => {
                               if (role !== user.role) {
                                 setPending({ kind: 'role', user, role: role as Role });
@@ -261,16 +280,27 @@ export function UsersPage() {
                           </Badge>
                         </TableCell>
                         <TableCell className="text-right">
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            disabled={isSelf || updateUser.isPending}
-                            onClick={() =>
-                              setPending({ kind: 'access', user, disabled: !disabled })
-                            }
-                          >
-                            {disabled ? 'Restore' : 'Disable'}
-                          </Button>
+                          <div className="flex justify-end gap-2">
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              disabled={isSelf || saving}
+                              onClick={() =>
+                                setPending({ kind: 'access', user, disabled: !disabled })
+                              }
+                            >
+                              {disabled ? 'Restore' : 'Disable'}
+                            </Button>
+                            <Button
+                              variant="destructive"
+                              size="sm"
+                              disabled={isSelf || saving}
+                              aria-label={`Delete account of ${user.email}`}
+                              onClick={() => setPending({ kind: 'delete', user })}
+                            >
+                              Delete
+                            </Button>
+                          </div>
                         </TableCell>
                       </TableRow>
                     );
@@ -290,16 +320,17 @@ export function UsersPage() {
             <AlertDialogDescription>{dialog?.body}</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel disabled={updateUser.isPending}>Cancel</AlertDialogCancel>
+            <AlertDialogCancel disabled={saving}>Cancel</AlertDialogCancel>
             <AlertDialogAction
-              disabled={updateUser.isPending}
+              variant={pending?.kind === 'delete' ? 'destructive' : 'default'}
+              disabled={saving}
               onClick={(event) => {
                 // Keep the dialog open until the request settles.
                 event.preventDefault();
                 confirm();
               }}
             >
-              {updateUser.isPending ? 'Saving…' : dialog?.confirm}
+              {saving ? (pending?.kind === 'delete' ? 'Deleting…' : 'Saving…') : dialog?.confirm}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

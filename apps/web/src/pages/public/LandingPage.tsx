@@ -109,19 +109,6 @@ const PROMISES = [
   },
 ];
 
-const PLANS = [
-  { name: 'Starter', text: 'Advice: the check-up, the assistant, campaign plans and ad ideas.' },
-  {
-    name: 'Growth',
-    text: 'Advice, then action: approved changes are made in Google Ads, and new campaigns created.',
-  },
-  {
-    name: 'Pro',
-    text: 'Adds Autopilot for small, routine budget changes within limits you set, and landing page drafts.',
-  },
-  { name: 'Agency', text: 'Custom limits for agencies and larger accounts. Get in touch.' },
-];
-
 const COMING = [
   { icon: TvIcon, title: 'YouTube ads', text: 'Video ads, alongside your Search campaigns.' },
   { icon: SmartphoneIcon, title: 'TikTok ads', text: 'Short-video ads for your products.' },
@@ -307,83 +294,58 @@ export function LandingPage() {
       </div>
 
       <Section
-        id="plans-heading"
-        title="Grow into it"
-        intro="Start with advice, and let it do more when you are ready. Every plan gets the same assistant."
+        id="coming-heading"
+        title="Coming later: more places to advertise"
+        intro={`Your customers are not only on Google. We plan to bring the same approach (clear advice, your approval, a record of every change) to more of the places they spend time.`}
       >
-        <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          {PLANS.map(({ name, text }) => (
-            <li key={name}>
-              <Card className="h-full gap-1.5 p-5">
-                <h3 className="font-medium">{name}</h3>
+        <ul className="grid gap-4 sm:grid-cols-3">
+          {COMING.map(({ icon: Icon, title, text }) => (
+            <li key={title}>
+              <Card className="h-full gap-2 p-5">
+                <div className="flex items-center justify-between gap-2">
+                  <Icon className="size-5 text-primary" aria-hidden />
+                  <Badge variant="outline">Planned</Badge>
+                </div>
+                <h3 className="font-medium">{title}</h3>
                 <p className="text-sm text-pretty text-muted-foreground">{text}</p>
               </Card>
             </li>
           ))}
         </ul>
-        <p className="mt-6 text-sm">
-          <Link to="/pricing" className="font-medium underline">
-            Compare plans and prices
-          </Link>
+        <p className="mt-6 text-sm text-muted-foreground">
+          These are plans, not yet available, and we have not set dates for them.
         </p>
       </Section>
 
       <div className="border-y bg-card">
-        <Section
-          id="coming-heading"
-          title="Coming later: more places to advertise"
-          intro={`Your customers are not only on Google. We plan to bring the same approach (clear advice, your approval, a record of every change) to more of the places they spend time.`}
-        >
-          <ul className="grid gap-4 sm:grid-cols-3">
-            {COMING.map(({ icon: Icon, title, text }) => (
-              <li key={title}>
-                <Card className="h-full gap-2 p-5">
-                  <div className="flex items-center justify-between gap-2">
-                    <Icon className="size-5 text-primary" aria-hidden />
-                    <Badge variant="outline">Planned</Badge>
-                  </div>
-                  <h3 className="font-medium">{title}</h3>
-                  <p className="text-sm text-pretty text-muted-foreground">{text}</p>
-                </Card>
-              </li>
+        <Section id="questions-heading" title="Common questions">
+          <dl className="grid gap-x-10 gap-y-6 md:grid-cols-2">
+            {QUESTIONS.map(({ question, answer }) => (
+              <div key={question}>
+                <dt className="font-medium">{question}</dt>
+                <dd className="mt-1 text-sm text-pretty text-muted-foreground">{answer}</dd>
+              </div>
             ))}
-          </ul>
-          <p className="mt-6 text-sm text-muted-foreground">
-            These are plans, not yet available, and we have not set dates for them.
+          </dl>
+          <p className="mt-8 text-sm text-muted-foreground">
+            More in{' '}
+            <Link to="/about" className="font-medium text-foreground underline">
+              About
+            </Link>
+            , the{' '}
+            <Link to="/privacy" className="font-medium text-foreground underline">
+              Privacy Policy
+            </Link>{' '}
+            and the{' '}
+            <Link to="/terms" className="font-medium text-foreground underline">
+              Terms
+            </Link>
+            .
           </p>
         </Section>
       </div>
 
-      <Section id="questions-heading" title="Common questions">
-        <dl className="grid gap-x-10 gap-y-6 md:grid-cols-2">
-          {QUESTIONS.map(({ question, answer }) => (
-            <div key={question}>
-              <dt className="font-medium">{question}</dt>
-              <dd className="mt-1 text-sm text-pretty text-muted-foreground">{answer}</dd>
-            </div>
-          ))}
-        </dl>
-        <p className="mt-8 text-sm text-muted-foreground">
-          More in{' '}
-          <Link to="/about" className="font-medium text-foreground underline">
-            About
-          </Link>
-          , the{' '}
-          <Link to="/privacy" className="font-medium text-foreground underline">
-            Privacy Policy
-          </Link>{' '}
-          and the{' '}
-          <Link to="/terms" className="font-medium text-foreground underline">
-            Terms
-          </Link>
-          .
-        </p>
-      </Section>
-
-      <section
-        aria-labelledby="start-heading"
-        className="border-t bg-card px-4 py-14 text-center sm:px-8"
-      >
+      <section aria-labelledby="start-heading" className="px-4 py-14 text-center sm:px-8">
         <h2 id="start-heading" className="text-2xl font-semibold tracking-tight text-balance">
           See what your ads are really doing
         </h2>

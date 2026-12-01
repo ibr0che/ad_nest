@@ -18,6 +18,7 @@ export const AUDIT_ACTIONS = [
   'user.profile_updated',
   'user.avatar_updated',
   'user.avatar_removed',
+  'user.deleted',
   'organization.renamed',
   'connection.connected',
   'connection.account_selected',

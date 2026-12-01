@@ -89,6 +89,36 @@ describe('autopilotDecision', () => {
     });
   });
 
+  it('leaves a suggestion whose second AI check asked for a person to an owner', () => {
+    const review = {
+      decision: 'DISAGREE' as const,
+      risk: 'HIGH' as const,
+      reviewer_risk: 'HIGH' as const,
+      triggers: ['large_budget_change'],
+      reason: 'Too little data.',
+      requires_human_review: true,
+      model: 'reviewer',
+    };
+    expect(
+      autopilotDecision(on, proposal(45_000_000, { source: 'ai', ai_review: review }), context()),
+    ).toEqual({ automatic: false, reason: 'its second AI check asked for a person to decide' });
+    // The check could not run: the same.
+    const unavailable = { ...review, decision: 'UNAVAILABLE' as const, model: null };
+    expect(
+      autopilotDecision(
+        on,
+        proposal(45_000_000, { source: 'ai', ai_review: unavailable }),
+        context(),
+      ).automatic,
+    ).toBe(false);
+    // An agreeing check only removes that one reason; every other limit still applies.
+    const agreed = { ...review, decision: 'AGREE' as const, requires_human_review: false };
+    expect(
+      autopilotDecision(on, proposal(45_000_000, { source: 'ai', ai_review: agreed }), context())
+        .automatic,
+    ).toBe(true);
+  });
+
   it('applies a raise only within the limit and the daily spend ceiling', () => {
     expect(autopilotDecision(on, proposal(55_000_000), context()).automatic).toBe(true);
     // $100 + $55 = $155 a day is within $200; a $40 ceiling is not.

@@ -40,6 +40,7 @@ import type { ReportDay } from '../reports/adReportCsv';
 import type { OrderFacts, VariantFacts } from '../metrics/business';
 import type { CatalogProduct, ProductDay, ProductLink } from '../metrics/productMapping';
 import type { AiRunFacts, MachineProposalFacts } from '../metrics/aiUsage';
+import type { AiTaskType } from '../lib/ai';
 import type { PageContent } from '../landing/landingPage';
 
 export type Page<T> = { data: T[]; total: number };
@@ -155,6 +156,7 @@ export type NewApprovalRequest = Pick<
   | 'reason'
   | 'evidence'
   | 'other_platforms'
+  | 'ai_review'
   | 'requested_by'
 >;
 
@@ -401,8 +403,13 @@ export type NewAiRun = {
   feature?: UsageFeature | null;
   /** The kind of failure (AiError's failure, or why AdNest dropped the answer). */
   failure?: string | null;
-  /** US dollars in micros, from AI_PRICES; null when the model has no price. Internal. */
+  /**
+   * US dollars in micros: the provider's own charge when it reports one (OpenRouter's
+   * `usage.cost`), otherwise from AI_PRICES; null when neither is known. Internal.
+   */
   estimated_cost_micros?: number | null;
+  /** The model role the call ran on (lib/ai/models.ts). Internal. */
+  task_type?: AiTaskType | null;
 };
 
 /** One run's cost facts, for the admin's billing view. */
@@ -875,6 +882,11 @@ export interface AuthAdmin {
    * if the email send limit is reached. No account is created in any of those cases.
    */
   inviteUser(input: { email: string; fullName?: string; redirectTo: string }): Promise<string>;
+  /**
+   * Deletes the auth user for good; the database removes their profile with it (`on delete
+   * cascade`). A user who is already gone counts as deleted.
+   */
+  deleteUser(userId: string): Promise<void>;
 }
 
 /** What is written to an organization's subscription row. */

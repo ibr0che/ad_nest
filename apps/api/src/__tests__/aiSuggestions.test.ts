@@ -68,9 +68,20 @@ const answerWith = (...proposals: Proposal[]) => {
 
 beforeEach(async () => {
   generate.mockReset();
-  generate.mockImplementation(async () => ({
-    output: answer as never,
-    model: 'test-model-1',
+  generate.mockImplementation(async (input) => ({
+    // The second check (high-risk suggestions) agrees with everything it is shown.
+    output: (input.task === 'HIGH_RISK_REVIEW'
+      ? {
+          reviews: [1, 2, 3, 4, 5].map((number) => ({
+            number,
+            decision: 'AGREE',
+            risk: 'MEDIUM',
+            reason: 'Supported by the figures.',
+            requiresHumanReview: false,
+          })),
+        }
+      : answer) as never,
+    model: input.task === 'HIGH_RISK_REVIEW' ? 'test-reviewer' : 'test-model-1',
     usage: { input_tokens: 1200, output_tokens: 300 },
   }));
   ctx = await createTestContext({ ai: { ai, now: () => new Date('2026-06-20T12:00:00Z') } });
@@ -134,6 +145,16 @@ describe('POST /org/approvals/suggest', () => {
     await suggest();
 
     expect(ctx.aiRuns).toEqual([
+      // A budget raise with no stored daily figures and no conversion tracking is high risk:
+      // one second look first, recorded as its own run and not metered as a feature.
+      expect.objectContaining({
+        purpose: 'proposal_review',
+        task_type: 'HIGH_RISK_REVIEW',
+        model: 'test-reviewer',
+        status: 'succeeded',
+        feature: null,
+        error: null,
+      }),
       {
         organization_id: ORG_A.id,
         requested_by: CUSTOMER_A.id,
@@ -155,6 +176,7 @@ describe('POST /org/approvals/suggest', () => {
         feature: 'ai_analysis',
         failure: null,
         estimated_cost_micros: null,
+        task_type: 'ROUTINE_ANALYSIS',
         created_at: expect.any(String),
       },
     ]);
@@ -163,7 +185,14 @@ describe('POST /org/approvals/suggest', () => {
         organization_id: ORG_A.id,
         actor_id: CUSTOMER_A.id,
         action: 'ai.suggestions_requested',
-        metadata: { model: 'test-model-1', created: 1, skipped: 1 },
+        metadata: {
+          model: 'test-model-1',
+          task: 'ROUTINE_ANALYSIS',
+          reviewed: 1,
+          review_needs_person: 0,
+          created: 1,
+          skipped: 1,
+        },
       }),
     ]);
   });
@@ -174,7 +203,8 @@ describe('POST /org/approvals/suggest', () => {
 
     expect(generate).toHaveBeenCalledTimes(1);
     const input = generate.mock.calls[0]![0];
-    expect(Object.keys(input).sort()).toEqual(['schema', 'system', 'user']);
+    expect(Object.keys(input).sort()).toEqual(['schema', 'system', 'task', 'user']);
+    expect(input.task).toBe('ROUTINE_ANALYSIS');
     expect(input.user).toContain(brand.id);
     expect(input.user).toContain('"today": "2026-06-20"');
     expect(input.user).not.toContain(otherOrgCampaign.id);

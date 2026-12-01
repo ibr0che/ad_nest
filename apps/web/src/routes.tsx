@@ -64,13 +64,10 @@ export const routes: RouteObject[] = [
         element: <VisitorsOnly />,
         children: [
           { path: '/', lazy: page(() => import('@/pages/public/LandingPage'), 'LandingPage') },
-          // Pricing is for visitors only (customers see their plan in Settings).
-          {
-            path: '/pricing',
-            lazy: page(() => import('@/pages/public/PricingPage'), 'PricingPage'),
-          },
         ],
       },
+      // The pricing page was removed (the owner, 2026-11-30); old links land on the home page.
+      { path: '/pricing', element: <Navigate to="/" replace /> },
       // Open to everyone, signed in or not.
       { path: '/about', lazy: page(() => import('@/pages/public/AboutPage'), 'AboutPage') },
       { path: '/privacy', lazy: page(() => import('@/pages/public/PrivacyPage'), 'PrivacyPage') },

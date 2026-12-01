@@ -284,6 +284,14 @@ export function useUpdateUser() {
   });
 }
 
+export function useDeleteUser() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.admin.deleteUser(id),
+    onSuccess: () => client.invalidateQueries({ queryKey: ['admin'] }),
+  });
+}
+
 export function useOrgMembers(page: PageParams) {
   return useQuery({
     queryKey: queryKeys.orgMembers(page),

@@ -86,6 +86,48 @@ export function createAdminService(
       });
     },
 
+    /**
+     * Deletes a user's account for good: the Supabase sign-in, and with it the profile, then
+     * their profile picture. What they did stays (audit log, approvals and the like keep their
+     * id without a foreign key). Their organization stays too, with its data; an organization
+     * left with nobody can then be deleted separately. Refused for the admin themselves and
+     * for the only owner of an organization that still has other people in it.
+     */
+    async deleteUser(actor: AuthUser, targetId: string): Promise<void> {
+      const target = await repos.profiles.findById(targetId);
+      if (!target) throw notFound('User not found');
+      if (target.id === actor.id) throw conflict('You cannot delete your own account');
+
+      const organizationId = target.organization_id;
+      if (organizationId && target.org_role === 'owner' && !target.disabled_at) {
+        const [owners, members] = await Promise.all([
+          repos.profiles.countOwners(organizationId),
+          repos.profiles.countByOrganization(organizationId),
+        ]);
+        if (owners <= 1 && members > 1) {
+          throw conflict(
+            'This user is the only owner of their organization. Make someone else an owner first.',
+          );
+        }
+      }
+
+      await repos.authAdmin.deleteUser(target.id);
+      if (target.avatar_path) {
+        // The account is already gone; a picture left behind is not worth failing over.
+        await repos.avatarFiles.remove(target.avatar_path).catch(() => {});
+      }
+
+      // No email or name: the person asked to be removed, and the id is enough for history.
+      await repos.auditLog.insert({
+        organization_id: organizationId,
+        actor_id: actor.id,
+        action: 'user.deleted',
+        target_type: 'user',
+        target_id: target.id,
+        metadata: { role: target.role },
+      });
+    },
+
     listUsers: (page: PaginationQuery): Promise<Page<Profile>> => repos.profiles.list(page),
 
     listAuditLog: (page: PaginationQuery): Promise<Page<AuditLogEntry>> =>

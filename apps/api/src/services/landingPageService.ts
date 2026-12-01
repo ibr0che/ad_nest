@@ -13,12 +13,15 @@ import {
   modelPagesSchema,
   renderPage,
 } from '../landing/landingPage';
-import { AiError, type AiClient } from '../lib/ai';
+import { AiError, modelFor, type AiClient, type AiTaskType } from '../lib/ai';
 import { conflict, notFound } from '../lib/errors';
 import { requireOrganizationId, requireOrgOwner } from '../lib/orgScope';
 import { formatAmount } from '../metrics/attention';
 import type { NewLandingPage, Repositories, StoredLandingPage } from '../repositories/types';
 import type { AuthUser } from '../types/auth';
+
+/** Ordinary writing work: the routine model (lib/ai/models.ts). */
+const AI_TASK: AiTaskType = 'ROUTINE_ANALYSIS';
 
 export const LANDING_PAGES_PURPOSE = 'landing_pages';
 /** Pages written per request: they are longer than ads. */
@@ -88,7 +91,7 @@ export function createLandingPageService(
 
   async function record(run: Parameters<typeof repos.aiRuns.insert>[0]) {
     try {
-      await repos.aiRuns.insert(run);
+      await repos.aiRuns.insert({ task_type: AI_TASK, ...run });
     } catch (error) {
       logger.error({ err: error }, 'Could not record the AI run');
     }
@@ -196,6 +199,7 @@ export function createLandingPageService(
       let result;
       try {
         result = await ai.generate({
+          task: AI_TASK,
           system: LANDING_PAGE_SYSTEM_PROMPT,
           user: `<page_data>\n${JSON.stringify(
             {
@@ -219,7 +223,7 @@ export function createLandingPageService(
         logger.warn({ failure: error.failure }, `Landing pages failed: ${error.message}`);
         await record({
           ...base,
-          model: ai.model,
+          model: modelFor(ai, AI_TASK),
           status: 'failed',
           input_tokens: 0,
           output_tokens: 0,

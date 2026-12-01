@@ -49,8 +49,8 @@ export const FEATURE_LABELS: Readonly<Record<Capability, string | null>> = {
 };
 
 /**
- * Names for capabilities reserved for features AdNest has not built yet, for the pricing
- * page's "coming later" list. Copilot is not listed: it is the way of working that
+ * Names for capabilities reserved for features AdNest has not built yet, for "coming later"
+ * lists. Copilot is not listed: it is the way of working that
  * applying approved changes gives, not a feature of its own.
  */
 export const RESERVED_LABELS: Readonly<Partial<Record<Capability, string>>> = {
