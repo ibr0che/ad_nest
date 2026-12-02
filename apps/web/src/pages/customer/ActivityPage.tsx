@@ -54,6 +54,7 @@ const ACTION_LABELS: Record<AuditAction, string> = {
   'billing.checkout_started': 'Plan checkout started',
   'billing.portal_opened': 'Billing portal opened',
   'autopilot.updated': 'Autopilot settings changed',
+  'approval_emails.updated': 'Approval emails switched on or off',
   'entitlement_override.added': 'Plan exception added',
   'entitlement_override.removed': 'Plan exception removed',
   'ad_report.uploaded': 'Ad report uploaded',

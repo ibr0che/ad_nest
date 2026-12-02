@@ -235,7 +235,20 @@ export function createEntitlementService(
       feature: UsageFeature,
       units = 1,
     ): Promise<{ settle: (status: 'counted' | 'released') => void }> {
-      const organizationId = requireOrganizationId(user);
+      return service.reserveFor(requireOrganizationId(user), feature, units, user.id);
+    },
+
+    /**
+     * The same reservation for work done with nobody signed in (Autopilot's writing): the
+     * organization comes from its own sync job, never from a request, and no person is
+     * recorded as having asked.
+     */
+    async reserveFor(
+      organizationId: string,
+      feature: UsageFeature,
+      units = 1,
+      requestedBy: string | null = null,
+    ): Promise<{ settle: (status: 'counted' | 'released') => void }> {
       const entitlements = await forOrganization(organizationId);
       if (!entitlements.active) {
         throw limitReached('Your subscription is not active. Contact support to restore it.');
@@ -250,7 +263,7 @@ export function createEntitlementService(
         units,
         period_start: entitlements.usagePeriod.start,
         checks,
-        requested_by: user.id,
+        requested_by: requestedBy,
         expires_at: new Date(now() + RESERVATION_TTL_MS).toISOString(),
       });
       if ('refused' in reservation) {

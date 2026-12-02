@@ -21,6 +21,8 @@ import {
   planCatalogSchema,
   autopilotStatusSchema,
   type UpdateAutopilotInput,
+  approvalEmailStatusSchema,
+  type UpdateApprovalEmailsInput,
   adReportsResponseSchema,
   adReportPreviewSchema,
   adReportUploadSchema,
@@ -256,6 +258,9 @@ export function createApiClient(options: {
           body: returnTo ? { plan, return_to: returnTo } : { plan },
         }),
       getAutopilot: () => request('/org/autopilot', autopilotStatusSchema),
+      getApprovalEmails: () => request('/org/approval-emails', approvalEmailStatusSchema),
+      updateApprovalEmails: (input: UpdateApprovalEmailsInput) =>
+        request('/org/approval-emails', approvalEmailStatusSchema, { method: 'PUT', body: input }),
       getAdReports: () => request('/org/ad-reports', adReportsResponseSchema),
       previewAdReport: (input: UploadAdReportInput) =>
         request('/org/ad-reports/preview', adReportPreviewSchema, { method: 'POST', body: input }),

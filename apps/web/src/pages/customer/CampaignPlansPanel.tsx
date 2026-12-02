@@ -194,6 +194,7 @@ function PlanCard({ plan: record, canDiscard }: { plan: CampaignPlan; canDiscard
           </CardTitle>
           <p className="text-xs text-muted-foreground">
             “{record.brief}” · {formatDateTime(record.created_at)} · written by {record.model}
+            {record.created_by === null ? ' · started by Autopilot' : ''}
             {record.edited_at ? ` · changed by an owner ${formatDateTime(record.edited_at)}` : ''}
           </p>
         </CardHeader>

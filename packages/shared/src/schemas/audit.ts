@@ -39,6 +39,7 @@ export const AUDIT_ACTIONS = [
   'billing.checkout_started',
   'billing.portal_opened',
   'autopilot.updated',
+  'approval_emails.updated',
   'entitlement_override.added',
   'entitlement_override.removed',
   'ad_report.uploaded',

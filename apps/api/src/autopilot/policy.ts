@@ -13,6 +13,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 export const AUTOMATIC_ACTIONS = [
   'Lower a campaign’s daily budget that AdNest’s rules or the AI proposed, within your limit',
   'Raise a campaign’s daily budget that the AI proposed, within your limit and your daily spend ceiling',
+  'Write ad ideas and campaign plans and send them for your approval (it never approves them itself)',
 ] as const;
 
 /** Always decided by a person, whatever the settings. */

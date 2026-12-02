@@ -9,6 +9,7 @@ import type {
   AiReview,
   AiSkippedSuggestion,
   ApprovalListQuery,
+  AutopilotWriting,
   ApprovalRequest,
   AuditLogEntry,
   BudgetSettings,
@@ -93,6 +94,8 @@ export interface ProfileRepository {
   countByOrganization(organizationId: string): Promise<number>;
   /** Owners of an organization who are not disabled. */
   countOwners(organizationId: string): Promise<number>;
+  /** The owners themselves (not disabled), for emails AdNest sends them. */
+  listOwners(organizationId: string): Promise<Profile[]>;
   update(id: string, patch: ProfilePatch): Promise<Profile>;
 }
 
@@ -191,6 +194,13 @@ export interface ApprovalRepository {
    * their outcome. For the admin's usage page only.
    */
   listMachineProposalsSince(from: string): Promise<MachineProposalFacts[]>;
+  /**
+   * Every organization with requests waiting for a decision: how many, and when the newest
+   * was made. For the worker's approval emails only.
+   */
+  pendingByOrganization(): Promise<
+    Array<{ organization_id: string; count: number; newest_created_at: string }>
+  >;
 }
 
 export type NewConnection = Pick<
@@ -760,6 +770,14 @@ export interface CampaignPlanRepository {
   findById(id: string): Promise<StoredCampaignPlan | null>;
   /** The organization's plans that are not discarded (drafts, proposed, created), newest first. */
   listByOrganization(organizationId: string, limit: number): Promise<StoredCampaignPlan[]>;
+  /**
+   * The plans Autopilot wrote (no author) since `since`, discarded ones too: what it counts
+   * its weekly number from, and which products it leaves alone for a while.
+   */
+  listAutopilotSince(
+    organizationId: string,
+    since: string,
+  ): Promise<Array<{ product_id: string | null; status: string; created_at: string }>>;
   /** Marks a draft discarded; false when it was not a draft. */
   discard(id: string, at: string): Promise<boolean>;
   /**
@@ -830,6 +848,14 @@ export interface AdDraftRepository {
     { campaignId, limit }: { campaignId?: string; limit: number },
   ): Promise<StoredAdDraft[]>;
   findById(id: string): Promise<StoredAdDraft | null>;
+  /**
+   * The drafts Autopilot wrote (no author) since `since`, discarded ones too: what it counts
+   * its weekly number from, and which campaigns it leaves alone for a while.
+   */
+  listAutopilotSince(
+    organizationId: string,
+    since: string,
+  ): Promise<Array<{ campaign_id: string; created_at: string }>>;
   /** Marks a draft discarded, only if it still is a draft; null if it no longer is. */
   discard(id: string, discardedAt: string): Promise<StoredAdDraft | null>;
   /** The concepts of the campaign's most recent drafts (discarded ones too), newest first. */
@@ -1149,6 +1175,36 @@ export interface AdReportRepository {
 
 export type AutopilotSettingsWrite = Omit<AutopilotSettings, 'updated_at'>;
 
+/** What an owner lets Autopilot write (`autopilot_writing_settings`). No row: nothing. */
+export interface AutopilotWritingRepository {
+  find(organizationId: string): Promise<AutopilotWriting | null>;
+  upsert(
+    organizationId: string,
+    settings: AutopilotWriting,
+    updatedBy: string,
+  ): Promise<AutopilotWriting>;
+}
+
+/** Whether an organization's owners get the approval email, and when the last one went. */
+export type ApprovalEmailSettings = { enabled: boolean; last_sent_at: string | null };
+
+/** `approval_email_settings`. No row means on, never sent. */
+export interface ApprovalEmailRepository {
+  find(organizationId: string): Promise<ApprovalEmailSettings | null>;
+  setEnabled(
+    organizationId: string,
+    enabled: boolean,
+    updatedBy: string,
+  ): Promise<ApprovalEmailSettings>;
+  /**
+   * Marks an email as being sent at `now`, but only if none was sent since `olderThan`.
+   * False when another worker took it first.
+   */
+  claim(organizationId: string, olderThan: string, now: string): Promise<boolean>;
+  /** Puts the last-sent time back after an email that was claimed could not be sent. */
+  restore(organizationId: string, lastSentAt: string | null): Promise<void>;
+}
+
 /** An owner's Autopilot limits (`autopilot_settings`). */
 export interface AutopilotSettingsRepository {
   find(organizationId: string): Promise<AutopilotSettings | null>;
@@ -1188,6 +1244,8 @@ export type Repositories = {
   subscriptionChanges: SubscriptionChangeRepository;
   limitEvents: LimitEventRepository;
   autopilotSettings: AutopilotSettingsRepository;
+  autopilotWriting: AutopilotWritingRepository;
+  approvalEmails: ApprovalEmailRepository;
   shopifyStores: ShopifyStoreLogRepository;
   adReports: AdReportRepository;
   avatarFiles: AvatarFileStore;

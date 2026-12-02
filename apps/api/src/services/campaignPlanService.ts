@@ -42,6 +42,7 @@ import {
 } from '../planning/searchPlan';
 import type { Repositories, StoredCampaignPlan } from '../repositories/types';
 import type { AuthUser } from '../types/auth';
+import type { WorkCaller } from '../autopilot/caller';
 import { emptyProfile, missingAnswers, storeFigures } from './businessProfileService';
 import { launchBlockers } from './launchReadiness';
 
@@ -85,7 +86,7 @@ export type CampaignPlanDeps = {
    * plan that came through every check is sent for approval as soon as it is written; absent
    * or false, plans stay drafts until an owner sends them.
    */
-  canCreateCampaigns?: (actor: AuthUser) => Promise<boolean>;
+  canCreateCampaigns?: (organizationId: string) => Promise<boolean>;
 };
 
 /** English (Google's language id 1000; the v26 codes and formats page, read 2026-11-28). */
@@ -238,7 +239,16 @@ export function createCampaignPlanService(
      * resolved to Google's own locations. Nothing is sent to Google here except that read.
      */
     async propose(actor: AuthUser, id: string): Promise<CampaignPlan> {
-      const organizationId = requireOrgOwner(actor);
+      return service.proposeFor({ organizationId: requireOrgOwner(actor), actorId: actor.id }, id);
+    },
+
+    /**
+     * The same for a caller already resolved: an owner, or Autopilot proposing a plan it
+     * wrote (the request then comes from AdNest's AI, says why, and is not audited). Either
+     * way it only waits for an owner's approval.
+     */
+    async proposeFor(caller: WorkCaller, id: string): Promise<CampaignPlan> {
+      const { organizationId } = caller;
       const found = await repos.campaignPlans.findById(id);
       if (!found || found.organization_id !== organizationId) throw notFound('Plan not found');
       if (found.status !== 'draft') {
@@ -307,10 +317,10 @@ export function createCampaignPlanService(
         // There is no campaign yet: these say "nothing before".
         previous: { daily_budget_micros: null, status: 'paused', currency: plan.currency },
         note: null,
-        source: 'person',
-        reason: `Creates a Search campaign in Google Ads, paused, so it spends nothing until it is launched: ${campaign.ad_groups.length} ad group${campaign.ad_groups.length === 1 ? '' : 's'}, ${keywordCount} keywords, ${formatAmount(daily, plan.currency)} a day, in ${places.found.map((p) => p.name).join('; ')}. Approving also declares to Google that the campaign contains no political advertising aimed at the EU.`,
+        source: caller.actorId ? 'person' : 'ai',
+        reason: `${caller.actorId ? '' : `${caller.autopilotReason ?? 'Written by Autopilot.'} `}Creates a Search campaign in Google Ads, paused, so it spends nothing until it is launched: ${campaign.ad_groups.length} ad group${campaign.ad_groups.length === 1 ? '' : 's'}, ${keywordCount} keywords, ${formatAmount(daily, plan.currency)} a day, in ${places.found.map((p) => p.name).join('; ')}. Approving also declares to Google that the campaign contains no political advertising aimed at the EU.`,
         evidence: null,
-        requested_by: actor.id,
+        requested_by: caller.actorId,
       });
       const moved = await repos.campaignPlans.setState(
         id,
@@ -318,14 +328,17 @@ export function createCampaignPlanService(
         ['draft'],
       );
       if (!moved) throw conflict('This plan changed while it was being proposed. Look again.');
-      await repos.auditLog.insert({
-        organization_id: organizationId,
-        actor_id: actor.id,
-        action: 'approval.requested',
-        target_type: 'approval',
-        target_id: request.id,
-        metadata: { kind: request.kind, campaign: plan.name, campaign_plan_id: id },
-      });
+      // Automatic work is logged, not audited.
+      if (caller.actorId) {
+        await repos.auditLog.insert({
+          organization_id: organizationId,
+          actor_id: caller.actorId,
+          action: 'approval.requested',
+          target_type: 'approval',
+          target_id: request.id,
+          metadata: { kind: request.kind, campaign: plan.name, campaign_plan_id: id },
+        });
+      }
       return toPlan(moved);
     },
 
@@ -516,7 +529,19 @@ export function createCampaignPlanService(
 
     /** Owners only. Builds one Search campaign plan from the owner's brief. */
     async generate(actor: AuthUser, input: GenerateCampaignPlanInput): Promise<CampaignPlan> {
-      const organizationId = requireOrgOwner(actor);
+      return service.generateFor(
+        { organizationId: requireOrgOwner(actor), actorId: actor.id },
+        input,
+      );
+    },
+
+    /**
+     * The same for a caller already resolved: an owner, or Autopilot writing a plan for the
+     * organization (no author, not audited). Code decides the same things and runs the same
+     * checks either way.
+     */
+    async generateFor(caller: WorkCaller, input: GenerateCampaignPlanInput): Promise<CampaignPlan> {
+      const { organizationId } = caller;
       if (!ai) throw conflict('The AI is not set up on this server');
 
       // ------------------------------------------------------------ facts, from AdNest's copies
@@ -669,7 +694,7 @@ export function createCampaignPlanService(
       // ------------------------------------------------------------ the words, from the AI
       const base = {
         organization_id: organizationId,
-        requested_by: actor.id,
+        requested_by: caller.actorId,
         purpose: CAMPAIGN_PLAN_PURPOSE,
         request: input.brief,
         summary: null,
@@ -841,7 +866,7 @@ export function createCampaignPlanService(
         plan,
         checks,
         model: result.model,
-        created_by: actor.id,
+        created_by: caller.actorId,
       });
       await record({
         ...base,
@@ -855,14 +880,16 @@ export function createCampaignPlanService(
         duration_ms: durationMs,
         context: prompt(result.output),
       });
-      await repos.auditLog.insert({
-        organization_id: organizationId,
-        actor_id: actor.id,
-        action: 'campaign_plan.generated',
-        target_type: 'campaign_plan',
-        target_id: stored.id,
-        metadata: { name: plan.name, ad_groups: plan.ad_groups.length },
-      });
+      if (caller.actorId) {
+        await repos.auditLog.insert({
+          organization_id: organizationId,
+          actor_id: caller.actorId,
+          action: 'campaign_plan.generated',
+          target_type: 'campaign_plan',
+          target_id: stored.id,
+          metadata: { name: plan.name, ad_groups: plan.ad_groups.length },
+        });
+      }
       // ------------------------------------------------------------ sent for approval
       // A plan with everything creation needs goes straight to the owner's approval list, so
       // approving is the only step left. Anything missing, a plan that does not allow creating
@@ -878,7 +905,9 @@ export function createCampaignPlanService(
         checks.warnings.length === 0;
       if (ready && canCreateCampaigns) {
         try {
-          if (await canCreateCampaigns(actor)) return await service.propose(actor, stored.id);
+          if (await canCreateCampaigns(organizationId)) {
+            return await service.proposeFor(caller, stored.id);
+          }
         } catch (error) {
           logger.warn({ err: error }, 'Could not send the new campaign plan for approval');
         }

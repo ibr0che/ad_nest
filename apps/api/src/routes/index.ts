@@ -11,10 +11,15 @@ import { adSpendSince, overPlan } from '../billing/adSpend';
 import { createBillingOverviewService } from '../billing/overview';
 import { createBillingService, type BillingDeps } from '../billing/billingService';
 import { createAutopilotService, type AutopilotRunner } from '../autopilot/service';
+import type { EmailSender } from '../lib/email';
+import { createWriterStack } from '../autopilot/stack';
+import type { AutopilotWriter } from '../autopilot/writerService';
+import { createApprovalEmailService } from '../services/approvalEmailService';
 import { planCatalog } from '../entitlements/catalog';
 import {
   adReportPlatformParamsSchema,
   updateAutopilotSchema,
+  updateApprovalEmailsSchema,
   updateAiContextRecordingSchema,
   organizationIdParamsSchema,
   uploadAdReportSchema,
@@ -72,6 +77,8 @@ type Deps = {
   aiContextRecording?: boolean;
   /** Present only when Stripe billing is configured. */
   stripe?: Omit<BillingDeps, 'webOrigin'>;
+  /** The email service; absent, approval emails are not sent (the setting is still kept). */
+  email?: EmailSender;
 };
 
 /** All `/api/v1` routes. Routes only wire middleware to controllers. */
@@ -87,19 +94,39 @@ export function createV1Router({
   aiPrices = new Map(),
   aiContextRecording = false,
   stripe,
+  email,
   sandboxes,
 }: Deps): Router {
-  const shopifyService = shopify ? createShopifyService(repos, shopify) : null;
+  const approvalEmails = createApprovalEmailService(repos, { email, webOrigin, logger });
   // Autopilot runs after proposals appear; bound once the approval service exists below.
   let runAutopilot: AutopilotRunner = async () => 0;
+  // Autopilot's writing (ad ideas, campaign plans for approval), bound further down. A person
+  // pressed Sync here, so it is started and not waited for: the button answers at once.
+  let runWriter: AutopilotWriter = async () => 'none';
+  const afterSync = async (organizationId: string) => {
+    await runAutopilot(organizationId);
+    void runWriter(organizationId);
+  };
+  const shopifyService = shopify
+    ? createShopifyService(repos, { ...shopify, afterRules: afterSync })
+    : null;
   const autopilot = createAutopilotService(repos);
   const googleAdsConnect = googleAds ? createGoogleAdsConnectService(repos, googleAds) : null;
   const googleAdsSync = googleAds
     ? createGoogleAdsSyncService(repos, {
         ...googleAds,
-        afterRules: (organizationId) => runAutopilot(organizationId),
+        afterRules: afterSync,
       })
     : null;
+  runWriter = createWriterStack({
+    repos,
+    ai: ai.ai,
+    aiPrices,
+    aiContextRecording,
+    entitlements,
+    logger,
+    googleAds: googleAdsSync,
+  });
   const invites = createInviteService(repos, { webOrigin });
   // Every AI run is recorded with its provider, feature, failure and estimated cost, and,
   // when recording is on and the organization is not opted out, its prompt and answer.
@@ -190,9 +217,10 @@ export function createV1Router({
       rejectRequest: (actor, approvalId, note) =>
         approvals.decideApproval(actor, approvalId, { decision: 'reject', note }),
       // The same two capabilities the propose route asks for.
-      canCreateCampaigns: async (actor) =>
-        (await entitlements.canUse(actor, 'CAMPAIGN_CREATION')) &&
-        (await entitlements.canUse(actor, 'GOOGLE_ADS_WRITE')),
+      canCreateCampaigns: async (organizationId) => {
+        const { capabilities } = await entitlements.forOrganization(organizationId);
+        return capabilities.has('CAMPAIGN_CREATION') && capabilities.has('GOOGLE_ADS_WRITE');
+      },
     }),
     landingPages: createLandingPageService(aiRepos, {
       ai: ai.ai,
@@ -279,6 +307,14 @@ export function createV1Router({
   // Billing: the plan changes only through Stripe's webhook, never from these.
   router.get('/org/billing', me.getBilling);
   // Autopilot: anyone in the organization reads; owners save (turning it on needs the plan).
+  router.get('/org/approval-emails', async (req, res) => {
+    res.json(await approvalEmails.status(currentUser(req)));
+  });
+  router.put('/org/approval-emails', async (req, res) => {
+    res.json(
+      await approvalEmails.update(currentUser(req), updateApprovalEmailsSchema.parse(req.body)),
+    );
+  });
   router.get('/org/autopilot', async (req, res) => {
     res.json(await autopilot.status(currentUser(req)));
   });

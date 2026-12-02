@@ -309,6 +309,53 @@ describe('GET/PUT /org/autopilot', () => {
     await putAutopilot(settings());
     expect((await getAutopilot(CUSTOMER_B.id)).body.settings.enabled).toBe(false);
   });
+
+  it('saves what Autopilot may write, off until chosen, and says it never approves it', async () => {
+    setPlan(ORG_A.id, 'pro');
+    const before = await getAutopilot(CUSTOMER_A.id);
+    expect(before.body.writing).toEqual({
+      write_ad_ideas: false,
+      write_campaign_plans: false,
+      write_followup_ads: false,
+      max_idea_batches_per_week: 2,
+      max_plans_per_week: 1,
+    });
+    expect(before.body.automatic_actions.join(' ')).toMatch(/never approves them itself/);
+    expect(before.body.always_need_approval).toEqual(
+      expect.arrayContaining(['Creating or launching campaigns', 'New ads']),
+    );
+
+    const writing = {
+      write_ad_ideas: true,
+      write_campaign_plans: true,
+      write_followup_ads: false,
+      max_idea_batches_per_week: 3,
+      max_plans_per_week: 2,
+    };
+    const saved = await putAutopilot({ ...settings(), writing });
+    expect(saved.status).toBe(200);
+    expect(saved.body.writing).toEqual(writing);
+    expect(ctx.auditEntries.at(-1)).toMatchObject({
+      action: 'autopilot.updated',
+      metadata: {
+        changed: expect.arrayContaining(['write_ad_ideas', 'max_plans_per_week']),
+      },
+    });
+    // Saving the limits alone leaves the writing choices as they were.
+    await putAutopilot(settings({ max_decrease_pct: 12 }));
+    expect((await getAutopilot(CUSTOMER_A.id)).body.writing).toEqual(writing);
+    // Out-of-range numbers and unknown keys are refused; members cannot change it.
+    expect(
+      (await putAutopilot({ ...settings(), writing: { ...writing, max_plans_per_week: 9 } }))
+        .status,
+    ).toBe(400);
+    expect(
+      (await putAutopilot({ ...settings(), writing: { ...writing, approve: true } })).status,
+    ).toBe(400);
+    expect((await putAutopilot({ ...settings(), writing }, MEMBER_A.id)).status).toBe(403);
+    // Another organization's choices are its own.
+    expect((await getAutopilot(CUSTOMER_B.id)).body.writing.write_ad_ideas).toBe(false);
+  });
 });
 
 describe('Autopilot applying changes', () => {

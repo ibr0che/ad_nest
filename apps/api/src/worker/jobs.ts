@@ -14,6 +14,15 @@ import {
 import { createWorker, type JobHandler } from './runner';
 import { createApprovalService } from '../services/approvalService';
 import { createAutopilotService, type AutopilotRunner } from '../autopilot/service';
+import type { EmailSender } from '../lib/email';
+import type { AiClient } from '../lib/ai';
+import type { AiPrices } from '../billing/aiMetering';
+import { createEntitlementService } from '../entitlements/service';
+import { createWriterStack } from '../autopilot/stack';
+import {
+  APPROVAL_EMAIL_SWEEP_MS,
+  createApprovalEmailService,
+} from '../services/approvalEmailService';
 
 const MINUTE_MS = 60_000;
 
@@ -23,6 +32,14 @@ export type BackgroundDeps = {
   env: Pick<Env, 'GOOGLE_ADS_SYNC_INTERVAL_MINUTES' | 'SHOPIFY_SYNC_INTERVAL_MINUTES'>;
   googleAds?: Omit<GoogleAdsSyncDeps, 'logger'>;
   shopify?: Omit<ShopifyDeps, 'logger'>;
+  /** The AI model, for Autopilot's writing; absent, the worker writes nothing. */
+  ai?: { ai: AiClient };
+  aiPrices?: AiPrices;
+  aiContextRecording?: boolean;
+  /** The email service; absent, no approval emails are sent. */
+  email?: EmailSender;
+  /** The web app's address, for links in emails. */
+  webOrigin?: string;
   now?: () => number;
 };
 
@@ -37,8 +54,15 @@ export function createJobHandlers({
   env,
   googleAds,
   shopify,
+  ai,
+  aiPrices,
+  aiContextRecording,
+  now,
 }: BackgroundDeps): Partial<Record<JobKind, JobHandler>> {
   const handlers: Partial<Record<JobKind, JobHandler>> = {};
+  // What follows a sync once the rules have looked: Autopilot's budget changes, then its
+  // writing. Bound below when Google Ads is configured; a store sync uses the same.
+  let afterSync: (organizationId: string) => Promise<unknown> = async () => undefined;
 
   if (googleAds && env.GOOGLE_ADS_SYNC_INTERVAL_MINUTES > 0) {
     // Autopilot after the rules, through the same approval path as an owner's approval.
@@ -46,7 +70,7 @@ export function createJobHandlers({
     const sync = createGoogleAdsSyncService(repos, {
       ...googleAds,
       logger,
-      afterRules: (organizationId) => runAutopilot(organizationId),
+      afterRules: (organizationId) => afterSync(organizationId),
     });
     const approvals = createApprovalService(
       repos,
@@ -59,6 +83,21 @@ export function createJobHandlers({
       },
     );
     runAutopilot = createAutopilotService(repos).createRunner(approvals, logger);
+    // No one is waiting on a background sync, so the writing is finished inside the job.
+    const runWriter = createWriterStack({
+      repos,
+      ai: ai?.ai ?? null,
+      aiPrices,
+      aiContextRecording,
+      entitlements: createEntitlementService(repos, { logger, now }),
+      logger,
+      googleAds: sync,
+      now,
+    });
+    afterSync = async (organizationId) => {
+      await runAutopilot(organizationId);
+      await runWriter(organizationId);
+    };
     handlers['google_ads.sync'] = {
       provider: 'google_ads',
       intervalMs: env.GOOGLE_ADS_SYNC_INTERVAL_MINUTES * MINUTE_MS,
@@ -81,7 +120,11 @@ export function createJobHandlers({
   }
 
   if (shopify && env.SHOPIFY_SYNC_INTERVAL_MINUTES > 0) {
-    const service = createShopifyService(repos, { ...shopify, logger });
+    const service = createShopifyService(repos, {
+      ...shopify,
+      logger,
+      afterRules: (organizationId) => afterSync(organizationId),
+    });
     handlers['shopify.sync'] = {
       provider: 'shopify',
       intervalMs: env.SHOPIFY_SYNC_INTERVAL_MINUTES * MINUTE_MS,
@@ -109,6 +152,20 @@ export function startBackgroundWorker(deps: BackgroundDeps): () => Promise<void>
     logger: deps.logger,
     handlers: createJobHandlers(deps),
     now: deps.now,
+    periodic: deps.email
+      ? [
+          {
+            name: 'approval emails',
+            everyMs: APPROVAL_EMAIL_SWEEP_MS,
+            run: createApprovalEmailService(deps.repos, {
+              email: deps.email,
+              webOrigin: deps.webOrigin ?? 'http://localhost:5173',
+              logger: deps.logger,
+              now: deps.now,
+            }).sweep,
+          },
+        ]
+      : [],
   });
   return worker.start();
 }

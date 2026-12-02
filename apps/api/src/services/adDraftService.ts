@@ -23,6 +23,7 @@ import { productHandleFromUrl } from '../metrics/productMapping';
 import { fallbackLandingPage } from '../planning/landingPage';
 import type { NewAdDraft, Repositories, StoredAdDraft } from '../repositories/types';
 import type { AuthUser } from '../types/auth';
+import { AUTOPILOT_REASON, type WorkCaller } from '../autopilot/caller';
 
 /** Ordinary writing work: the routine model (lib/ai/models.ts). */
 const AI_TASK: AiTaskType = 'ROUTINE_ANALYSIS';
@@ -82,7 +83,7 @@ export function createAdDraftService(
     }
   }
 
-  return {
+  const service = {
     /** The caller's organization's drafts that are not discarded, newest first. Any member. */
     async list(user: AuthUser, campaignId?: string): Promise<AdDraft[]> {
       const organizationId = requireOrganizationId(user);
@@ -99,7 +100,16 @@ export function createAdDraftService(
      * the ad, so what is approved is exactly this. Nothing is sent to Google here.
      */
     async propose(actor: AuthUser, id: string): Promise<AdDraft> {
-      const organizationId = requireOrgOwner(actor);
+      return service.proposeFor({ organizationId: requireOrgOwner(actor), actorId: actor.id }, id);
+    },
+
+    /**
+     * The same for a caller already resolved: an owner, or Autopilot proposing an ad it wrote
+     * (the request then comes from AdNest's AI, with the reason, and is not audited). Either
+     * way it only waits for an owner's approval.
+     */
+    async proposeFor(caller: WorkCaller, id: string): Promise<AdDraft> {
+      const { organizationId } = caller;
       const draft = await repos.adDrafts.findById(id);
       if (!draft || draft.organization_id !== organizationId) throw notFound('Ad draft not found');
       if (draft.status !== 'draft') {
@@ -145,10 +155,10 @@ export function createAdDraftService(
           currency: campaign.currency,
         },
         note: null,
-        source: 'person',
-        reason: null,
+        source: caller.actorId ? 'person' : 'ai',
+        reason: caller.actorId ? null : (caller.autopilotReason ?? AUTOPILOT_REASON),
         evidence: null,
-        requested_by: actor.id,
+        requested_by: caller.actorId,
       });
       const moved = await repos.adDrafts.setState(
         id,
@@ -156,14 +166,17 @@ export function createAdDraftService(
         ['draft'],
       );
       if (!moved) throw conflict('This draft changed while it was being proposed. Look again.');
-      await repos.auditLog.insert({
-        organization_id: organizationId,
-        actor_id: actor.id,
-        action: 'approval.requested',
-        target_type: 'approval',
-        target_id: request.id,
-        metadata: { kind: request.kind, campaign: campaign.name, ad_draft_id: id },
-      });
+      // Automatic work is logged, not audited.
+      if (caller.actorId) {
+        await repos.auditLog.insert({
+          organization_id: organizationId,
+          actor_id: caller.actorId,
+          action: 'approval.requested',
+          target_type: 'approval',
+          target_id: request.id,
+          metadata: { kind: request.kind, campaign: campaign.name, ad_draft_id: id },
+        });
+      }
       return withName(moved);
     },
 
@@ -197,7 +210,21 @@ export function createAdDraftService(
       actor: AuthUser,
       input: GenerateAdDraftsInput,
     ): Promise<GenerateAdDraftsResponse> {
-      const organizationId = requireOrgOwner(actor);
+      return service.generateFor(
+        { organizationId: requireOrgOwner(actor), actorId: actor.id },
+        input,
+      );
+    },
+
+    /**
+     * The same for a caller already resolved: an owner, or Autopilot writing for the
+     * organization (drafts without an author, not audited). The checks are the same.
+     */
+    async generateFor(
+      caller: WorkCaller,
+      input: GenerateAdDraftsInput,
+    ): Promise<GenerateAdDraftsResponse> {
+      const { organizationId } = caller;
       if (!ai) throw conflict('The AI is not set up on this server');
 
       const campaign = await repos.campaigns.findById(input.campaign_id);
@@ -320,7 +347,7 @@ export function createAdDraftService(
 
       const base = {
         organization_id: organizationId,
-        requested_by: actor.id,
+        requested_by: caller.actorId,
         purpose: AD_DRAFTS_PURPOSE,
         summary: null,
       };
@@ -404,7 +431,7 @@ export function createAdDraftService(
           path2: checked.path2,
           final_url: finalUrl,
           model: result.model,
-          created_by: actor.id,
+          created_by: caller.actorId,
         });
       }
 
@@ -421,17 +448,20 @@ export function createAdDraftService(
         duration_ms: durationMs,
         context: prompt(result.output),
       });
-      await repos.auditLog.insert({
-        organization_id: organizationId,
-        actor_id: actor.id,
-        action: 'ad_drafts.generated',
-        target_type: 'campaign',
-        target_id: campaign.id,
-        metadata: { drafts: stored.length, concepts: stored.map((d) => d.concept) },
-      });
+      if (caller.actorId) {
+        await repos.auditLog.insert({
+          organization_id: organizationId,
+          actor_id: caller.actorId,
+          action: 'ad_drafts.generated',
+          target_type: 'campaign',
+          target_id: campaign.id,
+          metadata: { drafts: stored.length, concepts: stored.map((d) => d.concept) },
+        });
+      }
       return { drafts: stored.map(withName), refused };
     },
   };
+  return service;
 }
 
 export type AdDraftService = ReturnType<typeof createAdDraftService>;

@@ -324,6 +324,12 @@ function DraftCard({ draft, canDiscard }: { draft: AdDraft; canDiscard: boolean 
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
           <Badge variant="secondary">{draft.concept_name}</Badge>
+          {/* No author: Autopilot wrote it after a sync, for the owner's approval. */}
+          {draft.created_by === null ? (
+            <Badge variant="outline" className="ml-2">
+              Written by Autopilot
+            </Badge>
+          ) : null}
           <p className="mt-1 text-xs text-muted-foreground">
             {draft.ad_group_name ? `Ad group ${draft.ad_group_name} · ` : ''}
             {formatDateTime(draft.created_at)}

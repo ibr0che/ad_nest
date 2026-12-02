@@ -50,6 +50,12 @@ export type WorkerOptions = {
   scheduleEveryMs?: number;
   /** How often to tidy up (remove old sync history). */
   housekeepingEveryMs?: number;
+  /**
+   * Work done on a timer rather than per connection (the daily approval emails). Each runs
+   * when the worker starts and then every `everyMs`; it must be safe for several workers to
+   * run at once. A failure is logged and tried again next time.
+   */
+  periodic?: Array<{ name: string; everyMs: number; run: () => Promise<unknown> }>;
 };
 
 /**
@@ -71,7 +77,9 @@ export function createWorker({
   pollMs = 30_000,
   scheduleEveryMs = 5 * 60_000,
   housekeepingEveryMs = DAY_MS,
+  periodic = [],
 }: WorkerOptions) {
+  const lastPeriodic = periodic.map(() => -Infinity);
   const kinds = Object.keys(handlers) as JobKind[];
   let lastScheduled = -Infinity;
   let lastHousekeeping = -Infinity;
@@ -194,6 +202,15 @@ export function createWorker({
     if (now() - lastHousekeeping >= housekeepingEveryMs) {
       lastHousekeeping = now();
       await housekeeping();
+    }
+    for (const [index, task] of periodic.entries()) {
+      if (now() - lastPeriodic[index]! < task.everyMs) continue;
+      lastPeriodic[index] = now();
+      try {
+        await task.run();
+      } catch (error) {
+        logger.warn({ err: error, task: task.name }, 'A periodic task failed');
+      }
     }
     const jobs = await repos.jobs.claim(workerId, batchSize, lockSeconds);
     let failed = 0;

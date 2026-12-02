@@ -46,6 +46,36 @@ const MAX_LINKS = 50;
 
 const oneDecimal = (value: number) => Math.round(value * 10) / 10;
 
+/**
+ * Products that sold in the period and that no campaign advertises, best seller first: what
+ * Autopilot may write a campaign plan for. Left out: a product any campaign is linked to
+ * (whatever the confidence, so a second campaign is never planned for the same product), one
+ * that is sold out or about to be, one that loses money on its own, and the products in
+ * `skip` (planned for recently).
+ */
+export function unadvertisedBestSellers(
+  summary: Pick<BusinessSummary, 'products' | 'product_links' | 'stock_alerts'>,
+  skip: Iterable<string | null>,
+): Array<{ product_id: string; title: string; units_sold: number }> {
+  const taken = new Set<string>([...skip].filter((id): id is string => id !== null));
+  for (const link of summary.product_links) taken.add(link.product_id);
+  for (const alert of summary.stock_alerts) taken.add(alert.product_id);
+  return summary.products
+    .filter(
+      (product) =>
+        product.product_id !== null &&
+        product.units_sold > 0 &&
+        !taken.has(product.product_id) &&
+        (product.contribution_micros === null || product.contribution_micros >= 0),
+    )
+    .sort((a, b) => b.units_sold - a.units_sold || b.sales_micros - a.sales_micros)
+    .map((product) => ({
+      product_id: product.product_id!,
+      title: product.title,
+      units_sold: product.units_sold,
+    }));
+}
+
 export function summarizeBusiness(input: {
   hasStore: boolean;
   /**

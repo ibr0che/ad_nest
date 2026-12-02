@@ -7,8 +7,9 @@ import { startBackgroundWorker } from './worker/jobs';
 
 const env = loadEnv();
 const logger = createLogger(env);
-const { repos, googleAds, shopify, stripe } = createDepsFromEnv(env, logger);
+const { repos, googleAds, shopify, stripe, email, webOrigin } = createDepsFromEnv(env, logger);
 const sandboxes = createSandboxesFromEnv(env, logger);
+const ai = createAiFromEnv(env, logger);
 
 const app = createApp({
   env,
@@ -22,9 +23,10 @@ const app = createApp({
   googleAds,
   shopify,
   stripe,
+  email,
   aiPrices: env.AI_PRICES,
   aiContextRecording: env.AI_CONTEXT_RECORDING,
-  ai: createAiFromEnv(env, logger),
+  ai,
   sandboxes,
 });
 
@@ -36,7 +38,18 @@ const server = app.listen(env.PORT, () => {
 // costs extra (Render's free plan, the owner's choice on 2026-11-27) the API runs it too,
 // and it then only works while the API is awake.
 const stopWorker = env.RUN_WORKER_IN_API
-  ? startBackgroundWorker({ repos, logger, env, googleAds, shopify })
+  ? startBackgroundWorker({
+      repos,
+      logger,
+      env,
+      googleAds,
+      shopify,
+      email,
+      webOrigin,
+      ai,
+      aiPrices: env.AI_PRICES,
+      aiContextRecording: env.AI_CONTEXT_RECORDING,
+    })
   : null;
 
 function shutdown(signal: string) {

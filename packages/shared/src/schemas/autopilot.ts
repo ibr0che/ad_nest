@@ -29,9 +29,29 @@ export const autopilotSettingsSchema = z.object({
 });
 export type AutopilotSettings = z.infer<typeof autopilotSettingsSchema>;
 
+/**
+ * What an owner lets Autopilot write on its own and put in the approval list. Autopilot never
+ * approves any of it: an ad or a campaign it wrote waits for an owner like any other.
+ */
+export const autopilotWritingSchema = z.object({
+  /** New ad ideas for a running campaign whose click rate fell. */
+  write_ad_ideas: z.boolean(),
+  /** A campaign plan for a product that sells and that no campaign advertises. */
+  write_campaign_plans: z.boolean(),
+  /** A second ad for a campaign AdNest created, once it has run for a while. */
+  write_followup_ads: z.boolean(),
+  /** Ad-idea batches Autopilot may write in seven days. */
+  max_idea_batches_per_week: z.number().int().min(1).max(14),
+  /** Campaign plans Autopilot may write in seven days. */
+  max_plans_per_week: z.number().int().min(1).max(7),
+});
+export type AutopilotWriting = z.infer<typeof autopilotWritingSchema>;
+
 /** PUT /org/autopilot. Owners only; turning Autopilot on needs a plan that includes it. */
 export const updateAutopilotSchema = autopilotSettingsSchema
   .omit({ updated_by: true, updated_at: true })
+  // Left out: the writing settings stay as they are.
+  .extend({ writing: autopilotWritingSchema.strict().optional() })
   .strict()
   .refine((s) => !s.allow_budget_increase || s.max_daily_spend_micros !== null, {
     message: 'Automatic budget raises need a maximum daily spend',
@@ -48,6 +68,14 @@ export const autopilotStatusSchema = z.object({
   active: z.boolean(),
   /** The ad account's currency for the amounts (null without Google Ads campaigns). */
   currency: z.string().nullable(),
+  /** What Autopilot may write on its own for the owner's approval. All off until chosen. */
+  writing: autopilotWritingSchema.default({
+    write_ad_ideas: false,
+    write_campaign_plans: false,
+    write_followup_ads: false,
+    max_idea_batches_per_week: 2,
+    max_plans_per_week: 1,
+  }),
   /** Kinds of change Autopilot may make when allowed; everything else needs an owner. */
   automatic_actions: z.array(z.string()),
   /** Always decided by a person, whatever the settings. */

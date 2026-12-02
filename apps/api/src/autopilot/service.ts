@@ -12,6 +12,7 @@ import { requireOrganizationId, requireOrgOwner } from '../lib/orgScope';
 import type { Repositories } from '../repositories/types';
 import type { ApprovalService } from '../services/approvalService';
 import type { AuthUser } from '../types/auth';
+import { DEFAULT_WRITING } from './writer';
 import {
   ALWAYS_NEED_APPROVAL,
   AUTOMATIC_ACTIONS,
@@ -21,7 +22,12 @@ import {
 
 export type AutopilotRepos = Pick<
   Repositories,
-  'autopilotSettings' | 'subscriptions' | 'campaigns' | 'approvals' | 'auditLog'
+  | 'autopilotSettings'
+  | 'autopilotWriting'
+  | 'subscriptions'
+  | 'campaigns'
+  | 'approvals'
+  | 'auditLog'
 >;
 
 async function allCampaigns(repos: AutopilotRepos, organizationId: string): Promise<Campaign[]> {
@@ -52,8 +58,10 @@ export function createAutopilotService(
   }
 
   async function status(organizationId: string): Promise<AutopilotStatus> {
-    const [settings, entitlements, campaigns] = await Promise.all([
+    const [settings, writing, entitlements, campaigns] = await Promise.all([
       repos.autopilotSettings.find(organizationId),
+      // Before its migration is applied the table is missing: shown as everything off.
+      repos.autopilotWriting.find(organizationId).catch(() => null),
       plan(organizationId),
       repos.campaigns.listByOrganization(organizationId, { limit: 100, offset: 0 }),
     ]);
@@ -67,6 +75,7 @@ export function createAutopilotService(
         campaigns.data.find((c) => c.source === 'google_ads')?.currency ??
         campaigns.data[0]?.currency ??
         null,
+      writing: writing ?? DEFAULT_WRITING,
       automatic_actions: [...AUTOMATIC_ACTIONS],
       always_need_approval: [...ALWAYS_NEED_APPROVAL],
     };
@@ -93,11 +102,22 @@ export function createAutopilotService(
           );
         }
       }
+      const { writing, ...limits } = input;
       const before = (await repos.autopilotSettings.find(organizationId)) ?? DEFAULT_SETTINGS;
-      await repos.autopilotSettings.upsert(organizationId, { ...input, updated_by: user.id });
-      const changed = (Object.keys(input) as Array<keyof UpdateAutopilotInput>).filter(
-        (key) => input[key] !== before[key],
+      await repos.autopilotSettings.upsert(organizationId, { ...limits, updated_by: user.id });
+      const changed: string[] = (Object.keys(limits) as Array<keyof typeof limits>).filter(
+        (key) => limits[key] !== before[key],
       );
+      if (writing) {
+        const writingBefore =
+          (await repos.autopilotWriting.find(organizationId).catch(() => null)) ?? DEFAULT_WRITING;
+        await repos.autopilotWriting.upsert(organizationId, writing, user.id);
+        changed.push(
+          ...(Object.keys(writing) as Array<keyof typeof writing>).filter(
+            (key) => writing[key] !== writingBefore[key],
+          ),
+        );
+      }
       await repos.auditLog.insert({
         organization_id: organizationId,
         actor_id: user.id,

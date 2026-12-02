@@ -9,6 +9,7 @@ import {
   ProfilePictureCard,
   SessionCard,
 } from '@/components/AccountCards';
+import { ApprovalEmailsCard } from '@/components/ApprovalEmailsCard';
 import { AutopilotCard } from '@/components/AutopilotCard';
 import { BusinessProfileCard } from '@/components/BusinessProfileCard';
 import { Detail } from '@/components/Detail';
@@ -129,6 +130,7 @@ export function AutopilotSettingsPage() {
     <RequireOrganization>
       <SettingsPage title="Autopilot">
         <AutopilotCard />
+        <ApprovalEmailsCard />
       </SettingsPage>
     </RequireOrganization>
   );

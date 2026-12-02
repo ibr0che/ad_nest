@@ -50,6 +50,12 @@ function Settings({ status, canEdit }: { status: AutopilotStatus; canEdit: boole
   const [ceiling, setCeiling] = useState(
     s.max_daily_spend_micros === null ? '' : String(s.max_daily_spend_micros / 1_000_000),
   );
+  const w = status.writing;
+  const [writeIdeas, setWriteIdeas] = useState(w.write_ad_ideas);
+  const [writePlans, setWritePlans] = useState(w.write_campaign_plans);
+  const [writeFollowUps, setWriteFollowUps] = useState(w.write_followup_ads);
+  const [ideasPerWeek, setIdeasPerWeek] = useState(String(w.max_idea_batches_per_week));
+  const [plansPerWeek, setPlansPerWeek] = useState(String(w.max_plans_per_week));
   const [error, setError] = useState<string | null>(null);
   const locked = !canEdit || save.isPending;
 
@@ -73,6 +79,16 @@ function Settings({ status, canEdit }: { status: AutopilotStatus; canEdit: boole
       setError('Automatic raises need a maximum daily spend.');
       return;
     }
+    const ideas = Number(ideasPerWeek);
+    const plans = Number(plansPerWeek);
+    if (!Number.isInteger(ideas) || ideas < 1 || ideas > 14) {
+      setError('Ad idea batches a week is a whole number from 1 to 14.');
+      return;
+    }
+    if (!Number.isInteger(plans) || plans < 1 || plans > 7) {
+      setError('Campaign plans a week is a whole number from 1 to 7.');
+      return;
+    }
     try {
       await save.mutateAsync({
         enabled,
@@ -81,6 +97,13 @@ function Settings({ status, canEdit }: { status: AutopilotStatus; canEdit: boole
         max_decrease_pct: decrease,
         max_increase_pct: increase,
         max_daily_spend_micros: ceilingMicros,
+        writing: {
+          write_ad_ideas: writeIdeas,
+          write_campaign_plans: writePlans,
+          write_followup_ads: writeFollowUps,
+          max_idea_batches_per_week: ideas,
+          max_plans_per_week: plans,
+        },
       });
       toast.success(enabled ? 'Autopilot settings saved' : 'Autopilot is off');
     } catch (e) {
@@ -159,9 +182,84 @@ function Settings({ status, canEdit }: { status: AutopilotStatus; canEdit: boole
         </label>
       </fieldset>
 
+      <fieldset className="space-y-3 rounded-lg border p-3" disabled={locked}>
+        <legend className="px-1 text-sm font-medium">Write for me</legend>
+        <p className="text-sm text-muted-foreground">
+          Autopilot can write these on its own after a sync and put them in your approval list. It
+          never approves them: a new ad or campaign is only created, paused, once you approve it.
+          Each one uses your plan’s AI allowance like one you asked for.
+        </p>
+        <label className="flex items-start gap-2 text-sm">
+          <input
+            type="checkbox"
+            className="mt-0.5 size-4"
+            checked={writeIdeas}
+            onChange={(e) => setWriteIdeas(e.target.checked)}
+          />
+          <span>
+            Fresh ad ideas
+            <span className="block text-muted-foreground">
+              When a running campaign’s click rate falls, write new ads for it and send one for
+              approval.
+            </span>
+          </span>
+        </label>
+        <label className="flex items-start gap-2 text-sm">
+          <input
+            type="checkbox"
+            className="mt-0.5 size-4"
+            checked={writePlans}
+            onChange={(e) => setWritePlans(e.target.checked)}
+          />
+          <span>
+            Campaigns for best sellers
+            <span className="block text-muted-foreground">
+              When a product sells and no campaign advertises it, write a campaign plan for it and
+              send it for approval.
+            </span>
+          </span>
+        </label>
+        <label className="flex items-start gap-2 text-sm">
+          <input
+            type="checkbox"
+            className="mt-0.5 size-4"
+            checked={writeFollowUps}
+            onChange={(e) => setWriteFollowUps(e.target.checked)}
+          />
+          <span>
+            A second ad for campaigns AdNest created
+            <span className="block text-muted-foreground">
+              Once such a campaign has run for two weeks, write another ad for it and send it for
+              approval.
+            </span>
+          </span>
+        </label>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <label className="space-y-1 text-sm">
+            <span className="text-muted-foreground">Ad idea batches a week, at most</span>
+            <input
+              className={INPUT}
+              inputMode="numeric"
+              value={ideasPerWeek}
+              onChange={(e) => setIdeasPerWeek(e.target.value)}
+            />
+          </label>
+          <label className="space-y-1 text-sm">
+            <span className="text-muted-foreground">Campaign plans a week, at most</span>
+            <input
+              className={INPUT}
+              inputMode="numeric"
+              value={plansPerWeek}
+              onChange={(e) => setPlansPerWeek(e.target.value)}
+            />
+          </label>
+        </div>
+      </fieldset>
+
       <p className="text-sm text-muted-foreground">
         Every automatic change is listed in Approvals → History, marked Autopilot, with the limit it
-        was checked against. AdNest does not send email notifications yet.
+        was checked against. What Autopilot writes waits on the Approvals page, and the approval
+        email below tells the owners about it.
       </p>
       <FormError message={error} />
       {canEdit ? (

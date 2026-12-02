@@ -86,7 +86,11 @@ const SECTIONS: ContentSection[] = [
           <li>our database and sign-in provider, which stores your account and your data;</li>
           <li>Google and Shopify, to read your accounts and apply the changes you approve;</li>
           <li>the AI model provider described above;</li>
-          <li>our hosting and email providers, to run the site and send sign-in emails.</li>
+          <li>
+            our hosting and email providers, to run the site and send sign-in emails and, to an
+            organization’s owners, an email when changes are waiting for their approval (owners can
+            switch that one off in Settings).
+          </li>
         </ul>
         <p>We may also disclose data when the law requires it.</p>
       </>

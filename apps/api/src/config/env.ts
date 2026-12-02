@@ -346,6 +346,18 @@ const envSchema = z
      */
     /** Prices for the internal AI cost estimate (see `aiPrices` above). Optional. */
     AI_PRICES: aiPrices,
+    /**
+     * Email AdNest sends itself (lib/email): the daily "changes are waiting for your approval"
+     * email. Switched on when both are set; one without the other is a mistake. EMAIL_FROM is
+     * the sender, "AdNest <notifications@your-domain>", on a domain verified in Resend.
+     */
+    RESEND_API_KEY: optionalString,
+    EMAIL_FROM: optionalString.refine(
+      (value) => value === undefined || /\S+@\S+\.\S+/.test(value),
+      {
+        error: 'must contain an email address, e.g. AdNest <notifications@example.com>',
+      },
+    ),
     STRIPE_SECRET_KEY: optionalString,
     STRIPE_WEBHOOK_SECRET: optionalString,
     STRIPE_PRICE_PLANS: pricePlans,
@@ -370,6 +382,15 @@ const envSchema = z
           message: `is needed with ${set.join(' and ')}`,
         });
       }
+    }
+    const email = ['RESEND_API_KEY', 'EMAIL_FROM'] as const;
+    const emailSet = email.filter((name) => env[name] !== undefined);
+    if (emailSet.length === 1) {
+      context.addIssue({
+        code: 'custom',
+        path: [email.find((name) => env[name] === undefined)!],
+        message: `is needed with ${emailSet[0]}`,
+      });
     }
     const only = env.OPENROUTER_PROVIDER_ONLY;
     const outside = only

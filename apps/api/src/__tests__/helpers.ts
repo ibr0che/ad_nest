@@ -16,6 +16,7 @@ import type {
   Subscription,
   UsageFeature,
   AutopilotSettings,
+  AutopilotWriting,
   AdReportUpload,
 } from '@adnest/shared';
 import { createApp, type AppDeps } from '../app';
@@ -183,6 +184,8 @@ export function createFakeRepos() {
   const subscriptionChanges: Array<SubscriptionChange & { created_at: string }> = [];
   const limitEvents: Array<LimitEvent & { created_at: string }> = [];
   const autopilotSettings = new Map<string, AutopilotSettings>();
+  const autopilotWriting = new Map<string, AutopilotWriting>();
+  const approvalEmails = new Map<string, { enabled: boolean; last_sent_at: string | null }>();
   const shopifyStoreLog: ShopifyStoreLogRow[] = [];
   /** Uploaded ad reports and their stored days. */
   const adReportUploads: Array<AdReportUpload & { organization_id: string }> = [];
@@ -296,6 +299,10 @@ export function createFakeRepos() {
         [...profiles.values()].filter(
           (p) => p.organization_id === organizationId && p.org_role === 'owner' && !p.disabled_at,
         ).length,
+      listOwners: async (organizationId) =>
+        [...profiles.values()].filter(
+          (p) => p.organization_id === organizationId && p.org_role === 'owner' && !p.disabled_at,
+        ),
       update: async (id, patch) => {
         const existing = profiles.get(id);
         if (!existing) throw new Error('profile not found');
@@ -429,6 +436,22 @@ export function createFakeRepos() {
               a.source !== 'person' && a.created_at >= from,
           )
           .map((a) => ({ source: a.source, status: a.status })),
+      pendingByOrganization: async () => {
+        const byOrganization = new Map<string, { count: number; newest: string }>();
+        for (const a of approvals.values()) {
+          if (a.status !== 'pending') continue;
+          const entry = byOrganization.get(a.organization_id);
+          byOrganization.set(a.organization_id, {
+            count: (entry?.count ?? 0) + 1,
+            newest: entry && entry.newest > a.created_at ? entry.newest : a.created_at,
+          });
+        }
+        return [...byOrganization].map(([organization_id, entry]) => ({
+          organization_id,
+          count: entry.count,
+          newest_created_at: entry.newest,
+        }));
+      },
       decide: async (id, decision) => {
         const existing = approvals.get(id);
         if (!existing || existing.status !== 'pending') return null;
@@ -912,6 +935,39 @@ export function createFakeRepos() {
           query,
         ),
     },
+    approvalEmails: {
+      find: async (organizationId) => approvalEmails.get(organizationId) ?? null,
+      setEnabled: async (organizationId, enabled) => {
+        const stored = {
+          enabled,
+          last_sent_at: approvalEmails.get(organizationId)?.last_sent_at ?? null,
+        };
+        approvalEmails.set(organizationId, stored);
+        return stored;
+      },
+      // No await between the check and the write: atomic, like the database's update.
+      claim: async (organizationId, olderThan, at) => {
+        const existing = approvalEmails.get(organizationId) ?? {
+          enabled: true,
+          last_sent_at: null,
+        };
+        if (!existing.enabled) return false;
+        if (existing.last_sent_at !== null && existing.last_sent_at >= olderThan) return false;
+        approvalEmails.set(organizationId, { ...existing, last_sent_at: at });
+        return true;
+      },
+      restore: async (organizationId, lastSentAt) => {
+        const existing = approvalEmails.get(organizationId);
+        if (existing) approvalEmails.set(organizationId, { ...existing, last_sent_at: lastSentAt });
+      },
+    },
+    autopilotWriting: {
+      find: async (organizationId) => autopilotWriting.get(organizationId) ?? null,
+      upsert: async (organizationId, settings) => {
+        autopilotWriting.set(organizationId, { ...settings });
+        return { ...settings };
+      },
+    },
     autopilotSettings: {
       find: async (organizationId) => autopilotSettings.get(organizationId) ?? null,
       upsert: async (organizationId, settings) => {
@@ -1266,6 +1322,19 @@ export function createFakeRepos() {
           .filter((plan) => plan.organization_id === organizationId && plan.status !== 'discarded')
           .reverse()
           .slice(0, limit),
+      listAutopilotSince: async (organizationId, since) =>
+        campaignPlans
+          .filter(
+            (plan) =>
+              plan.organization_id === organizationId &&
+              plan.created_by === null &&
+              plan.created_at >= since,
+          )
+          .map((plan) => ({
+            product_id: plan.product_id,
+            status: plan.status,
+            created_at: plan.created_at,
+          })),
       discard: async (id) => {
         const plan = campaignPlans.find((p) => p.id === id);
         if (!plan || plan.status !== 'draft') return false;
@@ -1493,6 +1562,15 @@ export function createFakeRepos() {
           const { discarded_at: _at, ...draft } = stored;
           return draft;
         }),
+      listAutopilotSince: async (organizationId, since) =>
+        adDrafts
+          .filter(
+            (d) =>
+              d.organization_id === organizationId &&
+              d.created_by === null &&
+              d.created_at >= since,
+          )
+          .map((d) => ({ campaign_id: d.campaign_id, created_at: d.created_at })),
       listByOrganization: async (organizationId, { campaignId, limit }) =>
         adDrafts
           .filter(
@@ -1690,6 +1768,8 @@ export function createFakeRepos() {
     subscriptionChanges,
     limitEvents,
     autopilotSettings,
+    autopilotWriting,
+    approvalEmails,
     shopifyStoreLog,
     adReportUploads,
     adReportDays,
@@ -1738,6 +1818,7 @@ export async function createTestContext(
     googleAds?: AppDeps['googleAds'];
     shopify?: AppDeps['shopify'];
     stripe?: AppDeps['stripe'];
+    email?: AppDeps['email'];
     ai?: AppDeps['ai'];
     aiPrices?: AppDeps['aiPrices'];
     aiContextRecording?: boolean;
@@ -1761,6 +1842,7 @@ export async function createTestContext(
     googleAds: options.googleAds,
     shopify: options.shopify,
     stripe: options.stripe,
+    email: options.email,
     ai: options.ai,
     aiPrices: options.aiPrices,
     aiContextRecording: options.aiContextRecording,

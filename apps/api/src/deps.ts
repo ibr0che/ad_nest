@@ -1,6 +1,7 @@
 import type { Logger } from 'pino';
 import type { Env } from './config/env';
 import { createAiClientFromEnv } from './lib/ai';
+import { createEmailSenderFromEnv } from './lib/email';
 import { createGoogleAdsClient } from './lib/googleAds';
 import { createSecretBox } from './lib/secretBox';
 import { createShopifyClient } from './lib/shopify';
@@ -75,8 +76,18 @@ export function createDepsFromEnv(env: Env, logger: Logger) {
       : 'Stripe billing is not configured',
   );
 
+  // Email AdNest sends itself: the daily approval email (services/approvalEmailService.ts).
+  const email = createEmailSenderFromEnv(env);
+  logger.info(
+    email
+      ? `Approval emails are enabled (${email.provider})`
+      : 'Approval emails are not configured (no RESEND_API_KEY); none are sent',
+  );
+
   const repos = createSupabaseRepositories(createSupabaseAdmin(env));
-  return { repos, googleAds, shopify, stripe };
+  // Where links in emails lead: the web app's first address.
+  const webOrigin = env.CORS_ORIGIN[0] ?? 'http://localhost:5173';
+  return { repos, googleAds, shopify, stripe, email, webOrigin };
 }
 
 /**

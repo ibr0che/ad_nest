@@ -19,6 +19,7 @@ import { createShopifyWebhookHandler } from './services/shopifyWebhooks';
 import { createEntitlementService } from './entitlements/service';
 import { createStripeWebhookHandler, type PricePlans } from './billing/stripeWebhooks';
 import type { StripeClient } from './lib/stripe';
+import type { EmailSender } from './lib/email';
 import type { AiPrices } from './billing/aiMetering';
 import type { SandboxService } from './services/sandboxService';
 
@@ -52,6 +53,8 @@ export type AppDeps = {
     >;
     pricePlans: PricePlans;
   };
+  /** The email service; absent, AdNest sends no email of its own. */
+  email?: EmailSender;
   /** Model prices for the internal AI cost estimate (AI_PRICES). */
   aiPrices?: AiPrices;
   /** Save each AI call's prompt and answer to ai_contexts (AI_CONTEXT_RECORDING). */
@@ -75,6 +78,7 @@ export function createApp({
   googleAds,
   shopify,
   stripe,
+  email,
   ai,
   aiPrices,
   aiContextRecording = false,
@@ -156,6 +160,7 @@ export function createApp({
       aiContextRecording,
       sandboxes,
       stripe: stripe ? { stripe: stripe.client, pricePlans: stripe.pricePlans } : undefined,
+      email,
       // Invitation links point at the web app, which is the first allowed origin.
       webOrigin: env.CORS_ORIGIN[0] ?? 'http://localhost:5173',
     }),

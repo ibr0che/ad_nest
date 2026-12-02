@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
@@ -309,6 +309,13 @@ const autopilotStatus = (over: Partial<AutopilotStatus> = {}): AutopilotStatus =
   available: false,
   active: false,
   currency: 'USD',
+  writing: {
+    write_ad_ideas: false,
+    write_campaign_plans: false,
+    write_followup_ads: false,
+    max_idea_batches_per_week: 2,
+    max_plans_per_week: 1,
+  },
   automatic_actions: ['Lower a campaign’s daily budget'],
   always_need_approval: ['Creating or launching campaigns'],
   ...over,
@@ -353,8 +360,41 @@ describe('AutopilotCard', () => {
         max_decrease_pct: 12,
         max_increase_pct: 10,
         max_daily_spend_micros: null,
+        // What Autopilot may write goes with the limits; all off until chosen.
+        writing: {
+          write_ad_ideas: false,
+          write_campaign_plans: false,
+          write_followup_ads: false,
+          max_idea_batches_per_week: 2,
+          max_plans_per_week: 1,
+        },
       }),
     );
+  });
+
+  it('lets an owner choose what Autopilot writes for approval, and how often', async () => {
+    org.getAutopilot.mockResolvedValue(autopilotStatus({ available: true }));
+    org.updateAutopilot.mockImplementation(async () => autopilotStatus({ available: true }));
+    renderAs(owner, <AutopilotCard />, '/settings/autopilot');
+    fireEvent.click(await screen.findByLabelText(/Campaigns for best sellers/));
+    fireEvent.click(screen.getByLabelText(/Fresh ad ideas/));
+    // It says plainly that nothing it writes is approved by Autopilot.
+    expect(screen.getByText(/It\s+never approves them/)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText(/Campaign plans a week/), { target: { value: '9' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save Autopilot settings' }));
+    expect(await screen.findByText(/whole number from 1 to 7/)).toBeInTheDocument();
+    expect(org.updateAutopilot).not.toHaveBeenCalled();
+
+    fireEvent.change(screen.getByLabelText(/Campaign plans a week/), { target: { value: '2' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save Autopilot settings' }));
+    await waitFor(() => expect(org.updateAutopilot).toHaveBeenCalledTimes(1));
+    expect(org.updateAutopilot.mock.calls[0]![0].writing).toEqual({
+      write_ad_ideas: true,
+      write_campaign_plans: true,
+      write_followup_ads: false,
+      max_idea_batches_per_week: 2,
+      max_plans_per_week: 2,
+    });
   });
 
   it('shows members the settings without letting them change anything', async () => {

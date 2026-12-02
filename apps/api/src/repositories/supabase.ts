@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type {
   AutopilotSettings,
+  AutopilotWriting,
   LimitKey,
   UsageFeature,
   AiExchange,
@@ -57,6 +58,7 @@ import {
   type ShopifyStoreLogRow,
   type SubscriptionChange,
   type AdReportDayRow,
+  type ApprovalEmailSettings,
 } from './types';
 
 const PROFILE_COLUMNS =
@@ -94,6 +96,8 @@ const METRICS_COLUMNS =
   'campaign_id, date, impressions, clicks, cost_micros, conversions, conversion_value_micros';
 const LANDING_PAGE_COLUMNS =
   'id, organization_id, product_id, concept, content, target_url, status, model, created_by, created_at';
+const AUTOPILOT_WRITING_COLUMNS =
+  'write_ad_ideas, write_campaign_plans, write_followup_ads, max_idea_batches_per_week, max_plans_per_week';
 const AD_DRAFT_COLUMNS =
   'id, organization_id, campaign_id, ad_group_id, ad_group_name, product_id, concept, headlines, descriptions, path1, path2, final_url, status, approval_request_id, google_resource_name, model, created_by, created_at';
 const PRODUCT_METRICS_COLUMNS = `item_id, ${METRICS_COLUMNS}`;
@@ -173,6 +177,18 @@ export function createSupabaseRepositories(db: SupabaseClient): Repositories {
           .is('disabled_at', null);
         if (error) fail('profiles.countOwners', error);
         return count ?? 0;
+      },
+      async listOwners(organizationId) {
+        const { data, error } = await db
+          .from('profiles')
+          .select(PROFILE_COLUMNS)
+          .eq('organization_id', organizationId)
+          .eq('org_role', 'owner')
+          .is('disabled_at', null)
+          .order('created_at', { ascending: true })
+          .limit(50);
+        if (error) fail('profiles.listOwners', error);
+        return (data ?? []) as Profile[];
       },
       async update(id, patch) {
         const { data, error } = await db
@@ -360,6 +376,33 @@ export function createSupabaseRepositories(db: SupabaseClient): Repositories {
           rows.push(...((data ?? []) as MachineProposalFacts[]));
           if ((data ?? []).length < READ_PAGE) return rows;
         }
+      },
+      async pendingByOrganization() {
+        const byOrganization = new Map<string, { count: number; newest: string }>();
+        for (let offset = 0; ; offset += READ_PAGE) {
+          const { data, error } = await db
+            .from('approval_requests')
+            .select('organization_id, created_at')
+            .eq('status', 'pending')
+            .order('created_at', { ascending: true })
+            .order('id', { ascending: true })
+            .range(offset, offset + READ_PAGE - 1);
+          if (error) fail('approval_requests.pendingByOrganization', error);
+          const rows = (data ?? []) as Array<{ organization_id: string; created_at: string }>;
+          for (const row of rows) {
+            const entry = byOrganization.get(row.organization_id);
+            byOrganization.set(row.organization_id, {
+              count: (entry?.count ?? 0) + 1,
+              newest: entry && entry.newest > row.created_at ? entry.newest : row.created_at,
+            });
+          }
+          if (rows.length < READ_PAGE) break;
+        }
+        return [...byOrganization].map(([organization_id, entry]) => ({
+          organization_id,
+          count: entry.count,
+          newest_created_at: entry.newest,
+        }));
       },
     },
     connections: {
@@ -1241,6 +1284,22 @@ export function createSupabaseRepositories(db: SupabaseClient): Repositories {
           if (error) fail('campaign_plans.list', error);
           return (data ?? []) as StoredCampaignPlan[];
         },
+        async listAutopilotSince(organizationId, since) {
+          const { data, error } = await db
+            .from('campaign_plans')
+            .select('product_id, status, created_at')
+            .eq('organization_id', organizationId)
+            .is('created_by', null)
+            .gte('created_at', since)
+            .order('created_at', { ascending: false })
+            .limit(200);
+          if (error) fail('campaign_plans.listAutopilotSince', error);
+          return (data ?? []) as Array<{
+            product_id: string | null;
+            status: string;
+            created_at: string;
+          }>;
+        },
         async discard(id, at) {
           const { data, error } = await db
             .from('campaign_plans')
@@ -1645,6 +1704,88 @@ export function createSupabaseRepositories(db: SupabaseClient): Repositories {
           .select('id');
         if (error) fail('entitlement_overrides.deleteOverride', error);
         return (data ?? []).length > 0;
+      },
+    },
+    approvalEmails: {
+      async find(organizationId) {
+        const { data, error } = await db
+          .from('approval_email_settings')
+          .select('enabled, last_sent_at')
+          .eq('organization_id', organizationId)
+          .maybeSingle();
+        if (error) fail('approval_email_settings.find', error);
+        return (data as ApprovalEmailSettings | null) ?? null;
+      },
+      async setEnabled(organizationId, enabled, updatedBy) {
+        const { data, error } = await db
+          .from('approval_email_settings')
+          .upsert(
+            {
+              organization_id: organizationId,
+              enabled,
+              updated_by: updatedBy,
+              updated_at: new Date().toISOString(),
+            },
+            { onConflict: 'organization_id' },
+          )
+          .select('enabled, last_sent_at')
+          .single();
+        if (error) fail('approval_email_settings.setEnabled', error);
+        return data as ApprovalEmailSettings;
+      },
+      async claim(organizationId, olderThan, now) {
+        // The row has to exist for the conditional update below to be the one decision.
+        const made = await db
+          .from('approval_email_settings')
+          .upsert(
+            { organization_id: organizationId },
+            { onConflict: 'organization_id', ignoreDuplicates: true },
+          );
+        if (made.error) fail('approval_email_settings.claim', made.error);
+        const { data, error } = await db
+          .from('approval_email_settings')
+          .update({ last_sent_at: now })
+          .eq('organization_id', organizationId)
+          .eq('enabled', true)
+          .or(`last_sent_at.is.null,last_sent_at.lt.${olderThan}`)
+          .select('organization_id');
+        if (error) fail('approval_email_settings.claim', error);
+        return (data ?? []).length > 0;
+      },
+      async restore(organizationId, lastSentAt) {
+        const { error } = await db
+          .from('approval_email_settings')
+          .update({ last_sent_at: lastSentAt })
+          .eq('organization_id', organizationId);
+        if (error) fail('approval_email_settings.restore', error);
+      },
+    },
+    autopilotWriting: {
+      async find(organizationId) {
+        const { data, error } = await db
+          .from('autopilot_writing_settings')
+          .select(AUTOPILOT_WRITING_COLUMNS)
+          .eq('organization_id', organizationId)
+          .maybeSingle();
+        if (error) fail('autopilot_writing_settings.find', error);
+        return (data as AutopilotWriting | null) ?? null;
+      },
+      async upsert(organizationId, settings, updatedBy) {
+        const { data, error } = await db
+          .from('autopilot_writing_settings')
+          .upsert(
+            {
+              ...settings,
+              organization_id: organizationId,
+              updated_by: updatedBy,
+              updated_at: new Date().toISOString(),
+            },
+            { onConflict: 'organization_id' },
+          )
+          .select(AUTOPILOT_WRITING_COLUMNS)
+          .single();
+        if (error) fail('autopilot_writing_settings.upsert', error);
+        return data as AutopilotWriting;
       },
     },
     autopilotSettings: {
@@ -2085,6 +2226,18 @@ export function createSupabaseRepositories(db: SupabaseClient): Repositories {
           .limit(limit);
         if (error) fail('ad_drafts.list', error);
         return (data ?? []) as StoredAdDraft[];
+      },
+      async listAutopilotSince(organizationId, since) {
+        const { data, error } = await db
+          .from('ad_drafts')
+          .select('campaign_id, created_at')
+          .eq('organization_id', organizationId)
+          .is('created_by', null)
+          .gte('created_at', since)
+          .order('created_at', { ascending: false })
+          .limit(500);
+        if (error) fail('ad_drafts.listAutopilotSince', error);
+        return (data ?? []) as Array<{ campaign_id: string; created_at: string }>;
       },
       async findById(id) {
         const { data, error } = await db

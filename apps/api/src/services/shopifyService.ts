@@ -75,6 +75,11 @@ export type ShopifyDeps = {
    */
   webhookUri?: string;
   logger: Pick<Logger, 'warn'>;
+  /**
+   * Runs after AdNest's rules have looked at a synced store (Autopilot: the stock rules
+   * propose here, and a new best seller may be worth a campaign). Never fails the sync.
+   */
+  afterRules?: (organizationId: string) => Promise<unknown>;
   now?: () => number;
 };
 
@@ -98,7 +103,7 @@ export function createShopifyService(
   > &
     ProductMappingRepos &
     RuleProposalRepos,
-  { client, box, redirectUri, webhookUri, logger, now = Date.now }: ShopifyDeps,
+  { client, box, redirectUri, webhookUri, logger, now = Date.now, afterRules }: ShopifyDeps,
 ) {
   function readState(raw: string): State | null {
     try {
@@ -514,6 +519,7 @@ export function createShopifyService(
       }
       // Stock may have changed: AdNest's rules look again (they only ever propose).
       await proposeFromRulesQuietly(repos, organizationId, logger, now);
+      await afterRules?.(organizationId).catch(() => undefined);
       await repos.auditLog.insert({
         organization_id: organizationId,
         actor_id: actor.id,
@@ -541,6 +547,7 @@ export function createShopifyService(
       if (!connection?.external_account_id || connection.status !== 'connected') return null;
       const result = await recordedSync(connection, true);
       await proposeFromRulesQuietly(repos, organizationId, logger, now);
+      await afterRules?.(organizationId).catch(() => undefined);
       return result;
     },
 

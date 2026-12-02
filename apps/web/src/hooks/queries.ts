@@ -13,6 +13,7 @@ import type {
   LimitKey,
   PlanId,
   UpdateAutopilotInput,
+  UpdateApprovalEmailsInput,
   ReportPlatform,
   UploadAdReportInput,
   UpdateSubscriptionInput,
@@ -55,6 +56,7 @@ export const queryKeys = {
   orgEntitlements: ['org', 'entitlements'] as const,
   orgBilling: ['org', 'billing'] as const,
   orgAutopilot: ['org', 'autopilot'] as const,
+  orgApprovalEmails: ['org', 'approval-emails'] as const,
   orgAdReports: ['org', 'ad-reports'] as const,
   plans: ['plans'] as const,
   orgAdDrafts: ['org', 'ad-drafts'] as const,
@@ -602,6 +604,21 @@ export function useUpdateAutopilot() {
   return useMutation({
     mutationFn: (input: UpdateAutopilotInput) => api.org.updateAutopilot(input),
     onSuccess: (status) => client.setQueryData(queryKeys.orgAutopilot, status),
+  });
+}
+
+export function useApprovalEmails() {
+  return useQuery({
+    queryKey: queryKeys.orgApprovalEmails,
+    queryFn: () => api.org.getApprovalEmails(),
+  });
+}
+
+export function useUpdateApprovalEmails() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (input: UpdateApprovalEmailsInput) => api.org.updateApprovalEmails(input),
+    onSuccess: (status) => client.setQueryData(queryKeys.orgApprovalEmails, status),
   });
 }
 
