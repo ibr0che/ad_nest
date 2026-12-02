@@ -83,8 +83,14 @@ export function createBusinessService(
       ];
     });
     const productAds = linkData ? productAdSpend(linkData.links, linkData.days) : null;
+    // Whether the store's copy can be trusted: a store whose latest sync failed, or that was
+    // never synced since it was connected, has orders AdNest has not seen.
+    const [storeRun] = store
+      ? await repos.syncRuns.latestByConnections([store.id]).catch(() => [])
+      : [];
     return summarizeBusiness({
       hasStore,
+      storeSynced: storeRun?.status === 'succeeded',
       orders,
       variants,
       adSpend,

@@ -2,6 +2,7 @@ import type { RequestHandler } from 'express';
 import type { BillingService } from '../billing/billingService';
 import {
   generateLandingPagesSchema,
+  performanceQuerySchema,
   startCheckoutSchema,
   landingPageIdParamsSchema,
   campaignPlanIdParamsSchema,
@@ -35,6 +36,7 @@ import type { AdDraftService } from '../services/adDraftService';
 import type { LandingPageService } from '../services/landingPageService';
 import type { BusinessProfileService } from '../services/businessProfileService';
 import type { AuditService } from '../services/auditService';
+import type { PerformanceService } from '../services/performanceService';
 import type { CampaignPlanService } from '../services/campaignPlanService';
 import type { ApprovalService } from '../services/approvalService';
 import type { AttentionService } from '../services/attentionService';
@@ -88,6 +90,7 @@ type MeController = Record<
   | 'getBusiness'
   | 'getAttention'
   | 'getAudit'
+  | 'getPerformance'
   | 'listAdDrafts'
   | 'generateAdDrafts'
   | 'discardAdDraft'
@@ -128,6 +131,7 @@ export function createMeController(services: {
   business: BusinessService;
   attention: AttentionService;
   audit: AuditService;
+  performance: PerformanceService;
   adDrafts: AdDraftService;
   landingPages: LandingPageService;
   campaignPlans: CampaignPlanService;
@@ -312,6 +316,10 @@ export function createMeController(services: {
     },
     async getAudit(req, res) {
       res.json(await services.audit.audit(currentUser(req)));
+    },
+    async getPerformance(req, res) {
+      const { period } = performanceQuerySchema.parse(req.query);
+      res.json(await services.performance.performance(currentUser(req), period));
     },
     async getAttention(req, res) {
       res.json(await services.attention.attention(currentUser(req)));

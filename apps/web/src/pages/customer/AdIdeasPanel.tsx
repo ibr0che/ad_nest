@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Link } from 'react-router';
 import { UsageNote } from '@/components/UsageNote';
 import { UpgradePrompt } from '@/components/UpgradePrompt';
 import type { AdDraft } from '@adnest/shared';
@@ -25,6 +26,8 @@ import {
 } from '@/hooks/queries';
 import { errorMessage, formatDateTime } from '@/lib/format';
 
+/** The Create page's campaign plans tab (`createPath('plans')`; that page imports this one). */
+const PLANS_PATH = '/app/create?view=plans';
 const SELECT =
   'h-9 w-full rounded-md border border-input bg-transparent px-3 text-sm shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
 
@@ -140,6 +143,13 @@ function WriteIdeas({
         : adGroups.length === 0
           ? 'No ad groups found in this campaign'
           : 'Choose an ad group';
+  // A campaign with no ad group cannot take a new ad; a new campaign is the way.
+  const noAdGroup =
+    Boolean(campaignId) &&
+    !details.isLoading &&
+    !details.isError &&
+    Boolean(details.data?.google) &&
+    adGroups.length === 0;
   const generate = useGenerateAdDrafts();
   const [refused, setRefused] = useState<Array<{ concept: string | null; why: string }>>([]);
 
@@ -244,7 +254,19 @@ function WriteIdeas({
               />
             </label>
             <div className="flex flex-wrap items-center gap-3 md:col-span-2">
-              <Button type="submit" disabled={!campaignId || generate.isPending || ideasLeft === 0}>
+              {noAdGroup ? (
+                <p className="w-full rounded-lg border p-3 text-sm">
+                  This campaign has no ad group yet, so a new ad has nowhere to go.{' '}
+                  <Link to={PLANS_PATH} className="font-medium underline">
+                    Build a new campaign
+                  </Link>{' '}
+                  instead: AdNest writes its ad groups, keywords and ads.
+                </p>
+              ) : null}
+              <Button
+                type="submit"
+                disabled={!campaignId || generate.isPending || ideasLeft === 0 || noAdGroup}
+              >
                 {generate.isPending ? 'Writing… (up to a minute)' : 'Write ad ideas'}
               </Button>
               <p className="text-xs text-muted-foreground">

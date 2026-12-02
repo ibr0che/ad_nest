@@ -48,6 +48,12 @@ const oneDecimal = (value: number) => Math.round(value * 10) / 10;
 
 export function summarizeBusiness(input: {
   hasStore: boolean;
+  /**
+   * Whether the store's latest sync succeeded. False (failed, or never synced since it was
+   * connected) means orders may be missing: the reason says so instead of "no orders".
+   * Left out: assumed synced.
+   */
+  storeSynced?: boolean;
   orders: OrderFacts[];
   variants: VariantFacts[];
   /** Total Google Ads spend over the period, and its currency; null without ads. */
@@ -228,7 +234,11 @@ export function summarizeBusiness(input: {
   // The figures that need everything to be known.
   const reasons: string[] = [];
   if (!input.hasStore) reasons.push('no store is connected');
-  else if (orders.length === 0) reasons.push('there are no orders in this period');
+  else if (input.storeSynced === false) {
+    reasons.push(
+      'the store’s orders could not be read: its last sync did not succeed, so sales here may be missing',
+    );
+  } else if (orders.length === 0) reasons.push('there are no orders in this period');
   if (currencies.length > 1) reasons.push('the orders are in more than one currency');
   if (salesWithoutCost > 0) reasons.push('some items sold have no cost entered in Shopify');
   const contribution =

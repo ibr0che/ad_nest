@@ -174,6 +174,67 @@ export function unwrapKeyword(raw: string): {
 const cleanName = (text: string, max: number) => text.replace(/\s+/g, ' ').trim().slice(0, max);
 
 /**
+ * A kept ad group with no ad, fewer headlines or fewer keywords than this is sent back to the
+ * AI once to be completed (Google's own minimum of 3 headlines makes a weak ad).
+ */
+export const COMPLETE_BELOW = { headlines: 6, keywords: 3 } as const;
+/** What a completed ad group should have. */
+export const WANTED = { headlines: 10, descriptions: 3, keywords: 8 } as const;
+
+/** The AI's plan after the checks. */
+export type CheckedPlan = {
+  name: string;
+  adGroups: PlanAdGroup[];
+  negatives: PlanKeyword[];
+  dropped: string[];
+  /** For an ad group whose ad was refused: its lines that did pass, by ad group name. */
+  partialAds: Record<string, { headlines: string[]; descriptions: string[] }>;
+};
+
+/** One keyword through the text and match-type checks; says why when it is dropped. */
+function checkKeyword(
+  raw: { text: string; match_type: string },
+  where: string,
+  dropped: string[],
+): PlanKeyword | null {
+  // Models often write Google's own notation: [exact] and "phrase". One wrapping pair is
+  // taken as the match type and removed; anything else odd is still refused below.
+  const { text, wrapped } = unwrapKeyword(String(raw.text ?? ''));
+  const problem = keywordTextProblem(text);
+  if (problem) {
+    dropped.push(`${where} "${String(raw.text ?? '').slice(0, 60)}": ${problem}`);
+    return null;
+  }
+  const match = wrapped ?? raw.match_type?.toLowerCase();
+  if (match !== 'exact' && match !== 'phrase') {
+    dropped.push(`${where} "${text.slice(0, 60)}": only exact and phrase match are used`);
+    return null;
+  }
+  return { text: normalizeKeywordText(text), match_type: match };
+}
+
+/** The lines with only the first one that has "!" (AdNest allows one in an ad). */
+function oneExclamation(lines: { headlines: string[]; descriptions: string[] }): {
+  lines: { headlines: string[]; descriptions: string[] };
+  removed: string[];
+} {
+  const removed: string[] = [];
+  let found = false;
+  const keep = (line: string) => {
+    if (!line.includes('!')) return true;
+    if (!found) {
+      found = true;
+      return true;
+    }
+    removed.push(line);
+    return false;
+  };
+  const headlines = lines.headlines.filter(keep);
+  const descriptions = lines.descriptions.filter(keep);
+  return { lines: { headlines, descriptions }, removed };
+}
+
+/**
  * Keeps what passes AdNest's checks from the AI's plan: keyword text and match types (exact
  * and phrase only), no keyword twice, negatives that never block the plan's own keywords,
  * and ads that pass the same copy checks as ad ideas. Says what was dropped.
@@ -181,40 +242,19 @@ const cleanName = (text: string, max: number) => text.replace(/\s+/g, ' ').trim(
 export function checkModelPlan(
   model: ModelPlan,
   allowedTexts: Array<string | null | undefined>,
-): {
-  name: string;
-  adGroups: PlanAdGroup[];
-  negatives: PlanKeyword[];
-  dropped: string[];
-} {
+): CheckedPlan {
   const dropped: string[] = [];
   const allowed = allowedFrom(allowedTexts);
   const seen = new Set<string>();
-  const keyword = (
-    raw: { text: string; match_type: string },
-    where: string,
-  ): PlanKeyword | null => {
-    // Models often write Google's own notation: [exact] and "phrase". One wrapping pair is
-    // taken as the match type and removed; anything else odd is still refused below.
-    const { text, wrapped } = unwrapKeyword(raw.text);
-    const problem = keywordTextProblem(text);
-    if (problem) {
-      dropped.push(`${where} "${raw.text.slice(0, 60)}": ${problem}`);
-      return null;
-    }
-    const match = wrapped ?? raw.match_type?.toLowerCase();
-    if (match !== 'exact' && match !== 'phrase') {
-      dropped.push(`${where} "${text.slice(0, 60)}": only exact and phrase match are used`);
-      return null;
-    }
-    return { text: normalizeKeywordText(text), match_type: match };
-  };
+  const partialAds: CheckedPlan['partialAds'] = {};
+  const keyword = (raw: { text: string; match_type: string }, where: string) =>
+    checkKeyword(raw, where, dropped);
 
   const adGroups: PlanAdGroup[] = [];
   /** Each kept group with the negatives the AI gave it, checked once every keyword is known. */
   const groupNegatives: Array<{ group: PlanAdGroup; raw: ModelPlan['negative_keywords'] }> = [];
   for (const group of model.ad_groups) {
-    const name = cleanName(group.name, 100);
+    let name = cleanName(group.name, 100);
     if (!name) {
       dropped.push('an ad group without a name');
       continue;
@@ -222,6 +262,14 @@ export function checkModelPlan(
     if (adGroups.length >= MAX_AD_GROUPS) {
       dropped.push(`ad group "${name}": more than ${MAX_AD_GROUPS} ad groups`);
       continue;
+    }
+    // Google Ads (and the creation check) refuses two ad groups with one name: the later one
+    // gets a number, so the plan never fails on it.
+    const taken = new Set(adGroups.map((g) => g.name.toLowerCase()));
+    if (taken.has(name.toLowerCase())) {
+      let n = 2;
+      while (taken.has(`${name.slice(0, 96)} ${n}`.toLowerCase())) n += 1;
+      name = `${name.slice(0, 96)} ${n}`;
     }
     const keywords: PlanKeyword[] = [];
     for (const raw of group.keywords) {
@@ -243,11 +291,28 @@ export function checkModelPlan(
       dropped.push(`ad group "${name}": none of its keywords passed the checks`);
       continue;
     }
-    const ad = checkAd(group, allowed);
+    let ad = checkAd(group, allowed);
+    // Why each line was dropped, also for an ad that is refused: that is what left it short,
+    // and what the AI is told when it is asked to complete the ad.
+    const lineReasons = [...ad.dropped];
+    if ('refused' in ad) {
+      // More than one "!": the later lines with one are dropped and the rest judged again.
+      const calm = oneExclamation(ad.kept);
+      if (calm.removed.length > 0) {
+        for (const line of calm.removed) {
+          lineReasons.push(`description "${line.slice(0, 60)}": an ad may have only one "!"`);
+        }
+        const again = checkAd({ ...calm.lines, path1: group.path1, path2: group.path2 }, allowed);
+        lineReasons.push(...again.dropped);
+        ad = 'refused' in again ? { ...again, kept: calm.lines } : again;
+      }
+    }
+    for (const why of lineReasons) dropped.push(`in the ad for "${name}", ${why}`);
     let planAd: PlanAdGroup['ad'] = null;
-    if ('refused' in ad) dropped.push(`the ad for "${name}": ${ad.refused}`);
-    else {
-      for (const why of ad.dropped) dropped.push(`in the ad for "${name}", ${why}`);
+    if ('refused' in ad) {
+      dropped.push(`the ad for "${name}": ${ad.refused}`);
+      partialAds[name] = ad.kept;
+    } else {
       planAd = {
         headlines: ad.headlines,
         descriptions: ad.descriptions,
@@ -303,6 +368,157 @@ export function checkModelPlan(
     adGroups,
     negatives,
     dropped,
+    partialAds,
+  };
+}
+
+/** What the AI answers a request to complete a plan with: only the missing words. */
+export type ModelRepair = {
+  ad_groups: Array<{
+    name: string;
+    keywords: Array<{ text: string; match_type: string }>;
+    headlines: string[];
+    descriptions: string[];
+  }>;
+};
+
+/** An ad group the checks left short, and how much is missing. */
+export type PlanGap = {
+  ad_group: string;
+  theme: string;
+  keywords: string[];
+  kept_headlines: string[];
+  kept_descriptions: string[];
+  headlines_to_write: number;
+  descriptions_to_write: number;
+  keywords_to_write: number;
+};
+
+/**
+ * The ad groups the checks left short: no ad, a thin ad or too few keywords. Empty for a plan
+ * that came through whole, which is then never sent back to the AI.
+ */
+export function planGaps(checked: CheckedPlan): PlanGap[] {
+  return checked.adGroups.flatMap((group) => {
+    const lines = group.ad ?? checked.partialAds[group.name] ?? { headlines: [], descriptions: [] };
+    const short =
+      group.ad === null ||
+      lines.headlines.length < COMPLETE_BELOW.headlines ||
+      group.keywords.length < COMPLETE_BELOW.keywords;
+    if (!short) return [];
+    return [
+      {
+        ad_group: group.name,
+        theme: group.theme,
+        keywords: group.keywords.map((k) => k.text),
+        kept_headlines: lines.headlines,
+        kept_descriptions: lines.descriptions,
+        headlines_to_write: Math.max(0, WANTED.headlines - lines.headlines.length),
+        descriptions_to_write: Math.max(0, WANTED.descriptions - lines.descriptions.length),
+        keywords_to_write: Math.max(0, WANTED.keywords - group.keywords.length),
+      },
+    ];
+  });
+}
+
+/**
+ * Completes the short ad groups with the AI's second answer, through the same checks as the
+ * first: a new line or keyword that breaks a rule is dropped, never rewritten; lines that
+ * already passed are kept as they are; ad groups that were whole are not touched. A keyword
+ * one of the plan's negatives would block is not added.
+ */
+export function applyPlanRepair(
+  checked: CheckedPlan,
+  repair: ModelRepair,
+  allowedTexts: Array<string | null | undefined>,
+): CheckedPlan {
+  const allowed = allowedFrom(allowedTexts);
+  const dropped: string[] = [];
+  const repaired = new Set<string>();
+  const partialAds = { ...checked.partialAds };
+  const gaps = new Map(planGaps(checked).map((gap) => [gap.ad_group.toLowerCase(), gap]));
+  const seen = new Set(
+    checked.adGroups.flatMap((g) => g.keywords.map((k) => `${k.match_type}|${k.text}`)),
+  );
+  const negatives = [...checked.negatives, ...checked.adGroups.flatMap((g) => g.negative_keywords)];
+
+  const adGroups = checked.adGroups.map((group): PlanAdGroup => {
+    const gap = gaps.get(group.name.toLowerCase());
+    const extra = repair.ad_groups.find(
+      (g) => cleanName(g.name, 100).toLowerCase() === group.name.toLowerCase(),
+    );
+    if (!gap || !extra) return group;
+
+    const keywords = [...group.keywords];
+    let room = Math.min(gap.keywords_to_write, MAX_KEYWORDS_PER_GROUP - keywords.length);
+    for (const raw of extra.keywords) {
+      if (room <= 0) break;
+      const kept = checkKeyword(raw, 'keyword', dropped);
+      if (!kept) continue;
+      const key = `${kept.match_type}|${kept.text}`;
+      if (seen.has(key)) {
+        dropped.push(`keyword "${kept.text}": already in the plan`);
+        continue;
+      }
+      const blocker = negatives.find((negative) => negativeBlocks(negative, kept.text));
+      if (blocker) {
+        dropped.push(
+          `keyword "${kept.text}": the plan's negative keyword "${blocker.text}" would block it`,
+        );
+        continue;
+      }
+      seen.add(key);
+      keywords.push(kept);
+      room -= 1;
+    }
+
+    let ad = group.ad;
+    if (ad === null || gap.headlines_to_write > 0 || gap.descriptions_to_write > 0) {
+      const result = checkAd(
+        {
+          headlines: [
+            ...gap.kept_headlines,
+            ...(gap.headlines_to_write > 0 ? extra.headlines : []),
+          ],
+          descriptions: [
+            ...gap.kept_descriptions,
+            ...(gap.descriptions_to_write > 0 ? extra.descriptions : []),
+          ],
+          path1: ad?.path1 ?? null,
+          path2: ad?.path2 ?? null,
+        },
+        allowed,
+      );
+      // More good lines than Google takes is not something that went wrong.
+      for (const why of result.dropped) {
+        if (!why.includes("over Google's")) dropped.push(`in the ad for "${group.name}", ${why}`);
+      }
+      if ('refused' in result) {
+        // An ad that was already whole stays as it was.
+        if (ad === null) partialAds[group.name] = oneExclamation(result.kept).lines;
+      } else {
+        ad = {
+          headlines: result.headlines,
+          descriptions: result.descriptions,
+          path1: result.path1,
+          path2: result.path2,
+        };
+        if (group.ad === null) repaired.add(group.name);
+        delete partialAds[group.name];
+      }
+    }
+    return { ...group, keywords, ad };
+  });
+
+  // An ad that was refused and is now whole is no longer something that was removed.
+  const before = checked.dropped.filter(
+    (why) => ![...repaired].some((name) => why.startsWith(`the ad for "${name}":`)),
+  );
+  return {
+    ...checked,
+    adGroups,
+    dropped: [...new Set([...before, ...dropped])],
+    partialAds,
   };
 }
 
@@ -370,9 +586,11 @@ export function planChecks(input: {
   ];
 
   const warnings: string[] = [];
-  if (input.dropped.length > 0) {
+  // Parts the checks removed only need the owner's eye when they left the plan short: a
+  // whole plan is ready to approve as it is (what was removed stays listed with the plan).
+  if (input.dropped.length > 0 && !complete) {
     warnings.push(
-      `AdNest removed ${input.dropped.length} part${input.dropped.length === 1 ? '' : 's'} of the AI's answer that broke its rules (listed below).`,
+      `AdNest removed ${input.dropped.length} part${input.dropped.length === 1 ? '' : 's'} of the AI's answer that broke its rules (listed below), and the plan is not complete without them.`,
     );
   }
 

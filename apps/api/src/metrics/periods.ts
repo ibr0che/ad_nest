@@ -47,7 +47,7 @@ const ratio = (top: number, bottom: number) => (bottom > 0 ? top / bottom : null
 const roundTo = (value: number | null, places: number) =>
   value === null ? null : Math.round(value * 10 ** places) / 10 ** places;
 
-function figures(rows: DailyMetrics[]): PeriodFigures {
+export function figures(rows: DailyMetrics[]): PeriodFigures {
   const sum = (pick: (row: DailyMetrics) => number) => rows.reduce((t, row) => t + pick(row), 0);
   const impressions = sum((r) => r.impressions);
   const clicks = sum((r) => r.clicks);
@@ -72,7 +72,7 @@ function figures(rows: DailyMetrics[]): PeriodFigures {
   };
 }
 
-function change(current: number | null, previous: number | null): number | null {
+export function change(current: number | null, previous: number | null): number | null {
   if (current === null || previous === null || previous === 0) return null;
   return roundTo(((current - previous) / previous) * 100, 1);
 }

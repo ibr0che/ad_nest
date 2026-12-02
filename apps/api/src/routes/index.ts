@@ -34,6 +34,7 @@ import { createLandingPageService } from '../services/landingPageService';
 import { createBudgetService } from '../services/budgetService';
 import { createBusinessProfileService } from '../services/businessProfileService';
 import { createAuditService } from '../services/auditService';
+import { createPerformanceService } from '../services/performanceService';
 import { createCampaignPlanService } from '../services/campaignPlanService';
 import { createBusinessService } from '../services/businessService';
 import { createCampaignService } from '../services/campaignService';
@@ -180,11 +181,18 @@ export function createV1Router({
       },
     }),
     audit,
+    performance: createPerformanceService(repos),
     campaignPlans: createCampaignPlanService(aiRepos, {
       ai: ai.ai,
       business: business.summaryFor,
       logger,
       resolveLocations: googleAdsSync?.resolveLocations,
+      rejectRequest: (actor, approvalId, note) =>
+        approvals.decideApproval(actor, approvalId, { decision: 'reject', note }),
+      // The same two capabilities the propose route asks for.
+      canCreateCampaigns: async (actor) =>
+        (await entitlements.canUse(actor, 'CAMPAIGN_CREATION')) &&
+        (await entitlements.canUse(actor, 'GOOGLE_ADS_WRITE')),
     }),
     landingPages: createLandingPageService(aiRepos, {
       ai: ai.ai,
@@ -336,6 +344,7 @@ export function createV1Router({
   router.get('/org/business', can('SHOPIFY_INTELLIGENCE'), me.getBusiness);
   router.get('/org/attention', can('RECOMMENDATIONS'), me.getAttention);
   router.get('/org/audit', can('GOOGLE_ADS_ANALYSIS'), me.getAudit);
+  router.get('/org/performance', can('GOOGLE_ADS_ANALYSIS'), me.getPerformance);
   router.get('/org/ad-drafts', me.listAdDrafts);
   router.post(
     '/org/ad-drafts/generate',

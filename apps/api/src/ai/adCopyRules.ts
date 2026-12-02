@@ -120,11 +120,74 @@ const CLAIMS = new RegExp(
 );
 
 /**
+ * The same claims in words, for the prompts: a model that is told exactly what the check
+ * refuses writes fewer lines that are dropped. A test checks every one is refused by CLAIMS.
+ */
+export const CLAIM_EXAMPLES = [
+  'best',
+  '#1',
+  'no. 1',
+  'number one',
+  'cheapest',
+  'lowest price',
+  'guarantee',
+  'guaranteed',
+  'award',
+  'official',
+  'top-rated',
+  'trusted',
+  'top quality',
+  'high quality',
+  'free shipping',
+  'fast delivery',
+  'ships today',
+  'ready to ship',
+  'deal',
+  'deals',
+  'sale',
+  'discount',
+  '10% off',
+  'great price',
+  'great value',
+  'bargain',
+  'clearance',
+] as const;
+
+/**
  * Any mention of shipping or delivery. AdNest knows nothing about how a business ships, so
  * these words are refused unless the business's own facts use them (a delivery business may
  * say so).
  */
 const SHIPPING = /\b(?:ship(?:s|ped|ping)?|deliver(?:s|ed|y|ies)?)\b/i;
+
+/**
+ * Small words a line may use twice. Google's rule is against repetition as a gimmick ("Shoes
+ * Shoes Shoes"), not against an ordinary sentence with two "and"s; refusing those cost whole
+ * ads their descriptions (seen 2026-12-01: three of four ad groups in a plan lost their ad).
+ */
+export const SMALL_WORDS: ReadonlySet<string> = new Set([
+  'the',
+  'and',
+  'for',
+  'with',
+  'from',
+  'you',
+  'your',
+  'our',
+  'that',
+  'this',
+  'are',
+  'all',
+  'any',
+  'can',
+  'has',
+  'have',
+  'not',
+  'but',
+  'its',
+  'out',
+  'into',
+]);
 
 /**
  * What the facts allow: the numbers in them, words written in capitals there (brands), and
@@ -193,7 +256,9 @@ export function textProblem(
   if (!allowed.mentionsShipping && SHIPPING.test(text)) {
     return 'it speaks of shipping or delivery, which AdNest has no facts about';
   }
-  const words = text.toLowerCase().match(/\p{L}{3,}/gu) ?? [];
+  const words = (text.toLowerCase().match(/\p{L}{3,}/gu) ?? []).filter(
+    (word) => !SMALL_WORDS.has(word),
+  );
   if (noRepeats && new Set(words).size < words.length) return 'it repeats a word';
   for (const number of text.match(/\d+(?:[.,]\d+)?/g) ?? []) {
     if (!allowed.numbers.has(number.replace(',', '.'))) {
@@ -267,7 +332,14 @@ export type CheckedAd = {
 export function checkAd(
   ad: { headlines: string[]; descriptions: string[]; path1: string | null; path2: string | null },
   allowed: AllowedText,
-): CheckedAd | { refused: string } {
+):
+  | CheckedAd
+  | {
+      refused: string;
+      kept: { headlines: string[]; descriptions: string[] };
+      /** Why its lines were dropped: what left it short. */
+      dropped: string[];
+    } {
   ad = cleanAd(ad);
   const dropped: string[] = [];
   const keep = (lines: string[], kind: 'headline' | 'description', max: number) => {
@@ -290,14 +362,24 @@ export function checkAd(
   const headlines = keep(ad.headlines, 'headline', RSA_LIMITS.maxHeadlines);
   const descriptions = keep(ad.descriptions, 'description', RSA_LIMITS.maxDescriptions);
   const lines = [...headlines, ...descriptions].join(' ');
+  // The lines that did pass, so a refused ad can be completed instead of written again.
+  const kept = { headlines, descriptions };
   if ((lines.match(/!/g) ?? []).length > 1) {
-    return { refused: 'the ad has more than one "!"' };
+    return { refused: 'the ad has more than one "!"', kept, dropped };
   }
   if (headlines.length < RSA_LIMITS.minHeadlines) {
-    return { refused: `fewer than ${RSA_LIMITS.minHeadlines} headlines passed the checks` };
+    return {
+      refused: `fewer than ${RSA_LIMITS.minHeadlines} headlines passed the checks`,
+      kept,
+      dropped,
+    };
   }
   if (descriptions.length < RSA_LIMITS.minDescriptions) {
-    return { refused: `fewer than ${RSA_LIMITS.minDescriptions} descriptions passed the checks` };
+    return {
+      refused: `fewer than ${RSA_LIMITS.minDescriptions} descriptions passed the checks`,
+      kept,
+      dropped,
+    };
   }
 
   let path1 = ad.path1?.trim() || null;

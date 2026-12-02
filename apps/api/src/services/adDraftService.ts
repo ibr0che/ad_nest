@@ -20,6 +20,7 @@ import { requireOrganizationId, requireOrgOwner } from '../lib/orgScope';
 import { checkApproval } from '../policy/changePolicy';
 import { formatAmount } from '../metrics/attention';
 import { productHandleFromUrl } from '../metrics/productMapping';
+import { fallbackLandingPage } from '../planning/landingPage';
 import type { NewAdDraft, Repositories, StoredAdDraft } from '../repositories/types';
 import type { AuthUser } from '../types/auth';
 
@@ -32,6 +33,10 @@ const MAX_KEYWORDS = 20;
 const MAX_LISTED = 50;
 /** Concepts of this many recent drafts of a campaign are left out next time, while others remain. */
 const RECENT_CONCEPTS = 6;
+
+/** Said when ad ideas are asked for a campaign that has no ad group to put an ad in. */
+export const NO_AD_GROUP =
+  'This campaign has no ad group yet, so a new ad has nowhere to go. Build a new campaign under Create, then Campaign plans: AdNest writes its ad groups, keywords and ads.';
 
 export type AdDraftDeps = {
   ai: AiClient | null;
@@ -61,6 +66,8 @@ export function createAdDraftService(
     | 'products'
     | 'productVariants'
     | 'campaignLandingPages'
+    | 'businessProfiles'
+    | 'connections'
     | 'aiRuns'
     | 'auditLog'
     | 'approvals'
@@ -233,6 +240,10 @@ export function createAdDraftService(
         adGroup = adGroups[0]!;
       } else if (adGroups.length > 1) {
         throw conflict('This campaign has several ad groups: choose one');
+      } else if (context) {
+        // Google was read and the campaign has no ad group: an ad would have nowhere to go,
+        // and AdNest cannot add an ad group to a campaign. Said before the AI is asked.
+        throw conflict(NO_AD_GROUP);
       }
       const keywordTexts = [
         ...new Set(
@@ -266,8 +277,21 @@ export function createAdDraftService(
           [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0]?.[0] ?? null;
       }
       if (!finalUrl) {
+        // No ad of this campaign shows a page (a campaign without ads yet): the business's
+        // own addresses, never a made-up one.
+        const [profile, connections] = await Promise.all([
+          repos.businessProfiles.findByOrganization(organizationId),
+          repos.connections.listByOrganization(organizationId),
+        ]);
+        finalUrl = fallbackLandingPage({
+          productHandle: product?.handle,
+          website: profile?.website ?? null,
+          shop: connections.find((c) => c.provider === 'shopify')?.external_account_id,
+        }).url;
+      }
+      if (!finalUrl) {
         throw conflict(
-          'AdNest does not know which page this campaign’s ads lead to yet. Sync Google Ads first.',
+          'AdNest does not know which page these ads should lead to. Add your website in Settings, under Business.',
         );
       }
 

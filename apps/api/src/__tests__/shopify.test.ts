@@ -460,6 +460,20 @@ describe('syncing products', () => {
     expect(ctx.auditEntries).toHaveLength(0);
   });
 
+  it('says so when Shopify refuses access to the store, instead of blaming the request', async () => {
+    shopify.pages = [{ status: 403, body: { errors: 'Forbidden from this address' } }];
+    const res = await sync(CUSTOMER_A.id);
+    expect(res.status).toBe(409);
+    expect(res.body.error.message).toMatch(/Shopify refused AdNest’s access to this store/);
+    // What Shopify said stays in the server log.
+    expect(JSON.stringify(res.body)).not.toMatch(/Forbidden|myshopify/);
+    expect(ctx.syncRuns.at(-1)).toMatchObject({
+      status: 'failed',
+      error: expect.stringMatching(/Shopify refused AdNest’s access/),
+    });
+    expect(ctx.products.size).toBe(0);
+  });
+
   it('treats GraphQL errors in a 200 response as a failure', async () => {
     shopify.pages = [{ body: { errors: [{ message: 'Access denied for products field' }] } }];
     expect((await sync(CUSTOMER_A.id)).status).toBe(500);

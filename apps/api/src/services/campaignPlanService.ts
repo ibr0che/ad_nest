@@ -9,9 +9,13 @@ import type {
   ApprovalRequest,
 } from '@adnest/shared';
 import {
+  CAMPAIGN_PLAN_REPAIR_SYSTEM_PROMPT,
   CAMPAIGN_PLAN_SYSTEM_PROMPT,
+  adTextLimits,
   buildCampaignPlanRequest,
+  buildPlanRepairRequest,
   modelCampaignPlanSchema,
+  modelPlanRepairSchema,
 } from '../ai/campaignPlanPrompt';
 import {
   KNOWLEDGE,
@@ -19,7 +23,7 @@ import {
   selectKnowledge,
   type KnowledgeSignal,
 } from '../knowledge';
-import { cleanAd } from '../ai/adCopyRules';
+import { allowedFrom, cleanAd } from '../ai/adCopyRules';
 import { AiError, modelFor, type AiClient, type AiTaskType } from '../lib/ai';
 import { badRequest, conflict, notFound } from '../lib/errors';
 import { checkApproval } from '../policy/changePolicy';
@@ -27,7 +31,15 @@ import { requireOrganizationId, requireOrgOwner } from '../lib/orgScope';
 import { conversionTracking } from '../metrics/accountSignals';
 import { formatAmount } from '../metrics/attention';
 import { checkPlanEdit } from '../planning/editPlan';
-import { checkModelPlan, decideBidding, decideBudget, planChecks } from '../planning/searchPlan';
+import { storeHomeUrl, storeProductUrl } from '../planning/landingPage';
+import {
+  applyPlanRepair,
+  checkModelPlan,
+  decideBidding,
+  decideBudget,
+  planChecks,
+  planGaps,
+} from '../planning/searchPlan';
 import type { Repositories, StoredCampaignPlan } from '../repositories/types';
 import type { AuthUser } from '../types/auth';
 import { emptyProfile, missingAnswers, storeFigures } from './businessProfileService';
@@ -61,6 +73,19 @@ export type CampaignPlanDeps = {
     organizationId: string,
     names: string[],
   ) => Promise<{ found: Array<{ resource_name: string; name: string }>; unknown: string[] }>;
+  /**
+   * Rejects a waiting request as the owner, through the approval service (so the decision is
+   * recorded and audited like any rejection). Discarding a plan that waits for approval uses
+   * it; without it such a plan must be rejected on the Approvals page first.
+   */
+  rejectRequest?: (actor: AuthUser, approvalId: string, note: string) => Promise<unknown>;
+  /**
+   * Whether the owner's plan allows creating campaigns in Google Ads (approving checks it
+   * again at that moment). With it, a
+   * plan that came through every check is sent for approval as soon as it is written; absent
+   * or false, plans stay drafts until an owner sends them.
+   */
+  canCreateCampaigns?: (actor: AuthUser) => Promise<boolean>;
 };
 
 /** English (Google's language id 1000; the v26 codes and formats page, read 2026-11-28). */
@@ -89,7 +114,15 @@ export function createCampaignPlanService(
     | 'auditLog'
     | 'approvals'
   >,
-  { ai, business, logger, now = Date.now, resolveLocations }: CampaignPlanDeps,
+  {
+    ai,
+    business,
+    logger,
+    now = Date.now,
+    resolveLocations,
+    rejectRequest,
+    canCreateCampaigns,
+  }: CampaignPlanDeps,
 ) {
   async function record(run: Parameters<typeof repos.aiRuns.insert>[0]) {
     try {
@@ -148,7 +181,7 @@ export function createCampaignPlanService(
     };
   }
 
-  return {
+  const service = {
     /** The caller's organization's plans that are not discarded, newest first. Any member. */
     async list(user: AuthUser): Promise<CampaignPlan[]> {
       const organizationId = requireOrganizationId(user);
@@ -296,13 +329,33 @@ export function createCampaignPlanService(
       return toPlan(moved);
     },
 
-    /** Owners only. Discards a draft plan. */
+    /**
+     * Owners only. Discards a plan that is not in Google Ads: a draft, or one waiting for
+     * approval, whose request is rejected first (the plan then is a draft again). A plan
+     * already created in Google Ads cannot be discarded: the campaign exists there.
+     */
     async discard(actor: AuthUser, id: string): Promise<{ id: string; status: 'discarded' }> {
       const organizationId = requireOrgOwner(actor);
       const found = await repos.campaignPlans.findById(id);
       if (!found || found.organization_id !== organizationId) throw notFound('Plan not found');
+      if (found.status === 'created') {
+        throw conflict(
+          'This plan is already created in Google Ads, so it cannot be discarded here. Remove the campaign in Google Ads if you no longer want it.',
+        );
+      }
+      if (found.status === 'proposed') {
+        if (!found.approval_request_id || !rejectRequest) {
+          throw conflict('Reject its request on the Approvals page first, then discard it.');
+        }
+        // Throws when the request is being applied right now or was approved meanwhile.
+        await rejectRequest(actor, found.approval_request_id, 'The plan was discarded.');
+      }
       if (!(await repos.campaignPlans.discard(id, new Date(now()).toISOString()))) {
-        throw conflict('This plan was already discarded');
+        throw conflict(
+          found.status === 'discarded'
+            ? 'This plan was already discarded'
+            : 'This plan changed while it was being discarded. Look again.',
+        );
       }
       await repos.auditLog.insert({
         organization_id: organizationId,
@@ -325,7 +378,17 @@ export function createCampaignPlanService(
       const organizationId = requireOrgOwner(actor);
       const found = await repos.campaignPlans.findById(id);
       if (!found || found.organization_id !== organizationId) throw notFound('Plan not found');
-      if (found.status !== 'draft') throw conflict('Only a draft plan can be changed');
+      // A plan waiting for approval can still be changed: its request is withdrawn (rejected
+      // as this owner) once the changes pass the checks, and the plan is a draft again.
+      const waitingRequest =
+        found.status === 'proposed' && rejectRequest ? found.approval_request_id : null;
+      if (found.status !== 'draft' && !waitingRequest) {
+        throw conflict(
+          found.status === 'proposed'
+            ? 'Reject its request on the Approvals page first, then change it.'
+            : 'Only a draft plan can be changed',
+        );
+      }
       input = {
         ...input,
         ad_groups: input.ad_groups.map((g) => ({ ...g, ad: g.ad ? cleanAd(g.ad) : null })),
@@ -336,6 +399,13 @@ export function createCampaignPlanService(
       const product = found.product_id
         ? await repos.products.findDetails(organizationId, found.product_id)
         : null;
+      // The store's product titles are facts here as they were when the plan was written, so
+      // a line the AI was allowed to write does not turn into a warning on the first edit.
+      const titles = found.product_id
+        ? []
+        : (await repos.products.listCatalog(organizationId, 'shopify').catch(() => []))
+            .map((p) => p.title)
+            .slice(0, MAX_CATALOG_TITLES);
       const checked = checkPlanEdit(input, {
         tracking: facts.tracking,
         conversions30d: facts.conversions30d,
@@ -348,6 +418,7 @@ export function createCampaignPlanService(
           ...profile.locations_served,
           product?.title,
           product?.description,
+          ...titles,
         ],
       });
       if (!checked.ok) throw badRequest(checked.errors.slice(0, 8).join(' '));
@@ -414,6 +485,10 @@ export function createCampaignPlanService(
       checks.warnings = [...checks.warnings, ...warnings];
 
       const editedAt = new Date(now()).toISOString();
+      if (waitingRequest && rejectRequest) {
+        // Throws when the request is being applied right now or was approved meanwhile.
+        await rejectRequest(actor, waitingRequest, 'The plan was changed.');
+      }
       const saved = await repos.campaignPlans.saveEdit(id, {
         plan,
         checks,
@@ -482,10 +557,8 @@ export function createCampaignPlanService(
         let urlBuilt = false;
         if (!url) {
           const shop = connections.find((c) => c.provider === 'shopify')?.external_account_id;
-          if (shop && /^[a-z0-9][a-z0-9-]*\.myshopify\.com$/.test(shop) && details.handle) {
-            url = `https://${shop}/products/${encodeURIComponent(details.handle)}`;
-            urlBuilt = true;
-          }
+          url = storeProductUrl(shop, details.handle);
+          urlBuilt = url !== null;
         }
         product = {
           id: details.id,
@@ -513,8 +586,7 @@ export function createCampaignPlanService(
       // The store's own home page, built from its address, comes before a page some ad
       // happens to use (seen 2026-11-28: a test ad's page was not the business's site).
       const shop = connections.find((c) => c.provider === 'shopify')?.external_account_id;
-      const storeHome =
-        shop && /^[a-z0-9][a-z0-9-]*\.myshopify\.com$/.test(shop) ? `https://${shop}` : null;
+      const storeHome = storeHomeUrl(shop);
       const finalUrl = product?.url ?? profile.website ?? storeHome ?? mostUsed;
       const finalUrlBuilt =
         (finalUrl === product?.url && Boolean(product?.urlBuilt)) ||
@@ -535,23 +607,45 @@ export function createCampaignPlanService(
         networks: 'Google Search only (no search partners, no Display Network)',
         landing_page: finalUrl,
       };
+      const bestSellers = product
+        ? []
+        : (summary?.products ?? []).slice(0, BEST_SELLERS).map((p) => p.title);
+      // AdNest's facts for the ad text: a number or a word in capitals may be used only when
+      // it is in one of these. The store's own product titles are among them, since the model
+      // is told to write about those products.
+      const factTexts = [
+        input.brief,
+        profile.offering,
+        profile.industry,
+        profile.target_customer,
+        profile.conversion_definition,
+        ...profile.locations_served,
+        product?.title,
+        product?.description,
+        product?.price,
+        ...catalogTitles,
+        ...bestSellers,
+      ];
+      const limits = adTextLimits(allowedFrom(factTexts));
+      const businessForModel = {
+        type: profile.business_type,
+        industry: profile.industry,
+        what_they_sell: profile.offering,
+        target_customer: profile.target_customer,
+        main_goal: profile.primary_goal,
+        what_counts_as_a_result: profile.conversion_definition,
+        seasonality: profile.seasonality,
+      };
+      const productForModel = product
+        ? { title: product.title, description: product.description, price: product.price }
+        : null;
       const data = {
         decided_by_adnest: decided,
-        business: {
-          type: profile.business_type,
-          industry: profile.industry,
-          what_they_sell: profile.offering,
-          target_customer: profile.target_customer,
-          main_goal: profile.primary_goal,
-          what_counts_as_a_result: profile.conversion_definition,
-          seasonality: profile.seasonality,
-        },
-        product: product
-          ? { title: product.title, description: product.description, price: product.price }
-          : null,
-        store_best_sellers: product
-          ? []
-          : (summary?.products ?? []).slice(0, BEST_SELLERS).map((p) => p.title),
+        business: businessForModel,
+        product: productForModel,
+        // What the checks on ad text allow, so the model writes lines that pass them.
+        ad_text_limits: limits,
+        store_best_sellers: bestSellers,
         // What the store really sells, so the plan never invents a product line.
         store_products: product ? [] : catalogTitles,
         existing_campaigns: campaigns.map((c) => c.name),
@@ -614,17 +708,76 @@ export function createCampaignPlanService(
       const parsed = modelCampaignPlanSchema.parse(result.output);
 
       // ------------------------------------------------------------ checked by code
-      const checked = checkModelPlan(parsed, [
-        input.brief,
-        profile.offering,
-        profile.industry,
-        profile.target_customer,
-        profile.conversion_definition,
-        ...profile.locations_served,
-        product?.title,
-        product?.description,
-        product?.price,
-      ]);
+      let checked = checkModelPlan(parsed, factTexts);
+
+      // ------------------------------------------------------------ completed once, if short
+      // An ad group the checks left without an ad, with a thin ad or with too few keywords is
+      // sent back once for the missing words only, which pass the same checks. So a plan can
+      // be approved as it is instead of being fixed by hand. A plan that came through whole
+      // makes no second call; a second call that fails leaves the plan as it was.
+      const gaps = planGaps(checked);
+      if (gaps.length > 0) {
+        const repairUser = buildPlanRepairRequest({
+          brief: input.brief,
+          business: businessForModel,
+          product: productForModel,
+          adTextLimits: limits,
+          gaps,
+          campaignKeywords: checked.adGroups.flatMap((g) => g.keywords.map((k) => k.text)),
+          campaignNegatives: [
+            ...checked.negatives,
+            ...checked.adGroups.flatMap((g) => g.negative_keywords),
+          ].map((k) => k.text),
+          removed: checked.dropped.slice(0, 40),
+        });
+        const repairRun = {
+          ...base,
+          proposals_created: 0,
+          proposals_skipped: 0,
+          skipped: [],
+        };
+        const repairStarted = Date.now();
+        try {
+          const repair = await ai.generate({
+            task: AI_TASK,
+            system: CAMPAIGN_PLAN_REPAIR_SYSTEM_PROMPT,
+            user: repairUser,
+            schema: modelPlanRepairSchema,
+          });
+          checked = applyPlanRepair(checked, modelPlanRepairSchema.parse(repair.output), factTexts);
+          await record({
+            ...repairRun,
+            model: repair.model,
+            status: 'succeeded',
+            ...repair.usage,
+            error: null,
+            duration_ms: Date.now() - repairStarted,
+            context: {
+              system: CAMPAIGN_PLAN_REPAIR_SYSTEM_PROMPT,
+              user: repairUser,
+              output: repair.output,
+            },
+          });
+        } catch (error) {
+          // A wrong-shaped answer is treated like a failed call: the plan stays as checked.
+          const failure = error instanceof AiError ? error.failure : 'invalid_output';
+          logger.warn({ failure }, 'Completing a campaign plan failed; kept it as checked');
+          await record({
+            ...repairRun,
+            model: modelFor(ai, AI_TASK),
+            status: 'failed',
+            input_tokens: 0,
+            output_tokens: 0,
+            error: failure,
+            duration_ms: Date.now() - repairStarted,
+            context: {
+              system: CAMPAIGN_PLAN_REPAIR_SYSTEM_PROMPT,
+              user: repairUser,
+              output: null,
+            },
+          });
+        }
+      }
       const modelAssumptions = parsed.assumptions
         .map((a) => a.replace(/\s+/g, ' ').trim().slice(0, 300))
         .filter(Boolean)
@@ -710,9 +863,30 @@ export function createCampaignPlanService(
         target_id: stored.id,
         metadata: { name: plan.name, ad_groups: plan.ad_groups.length },
       });
+      // ------------------------------------------------------------ sent for approval
+      // A plan with everything creation needs goes straight to the owner's approval list, so
+      // approving is the only step left. Anything missing, a plan that does not allow creating
+      // campaigns, or Google not knowing a place leaves it a draft with its buttons; a failure
+      // here never fails the plan that was just written.
+      const ready =
+        Boolean(googleAds) &&
+        Boolean(resolveLocations) &&
+        plan.daily_budget_micros !== null &&
+        plan.locations.length > 0 &&
+        plan.final_url !== null &&
+        plan.ad_groups.every((group) => group.ad !== null) &&
+        checks.warnings.length === 0;
+      if (ready && canCreateCampaigns) {
+        try {
+          if (await canCreateCampaigns(actor)) return await service.propose(actor, stored.id);
+        } catch (error) {
+          logger.warn({ err: error }, 'Could not send the new campaign plan for approval');
+        }
+      }
       return toPlan(stored);
     },
   };
+  return service;
 }
 
 export type CampaignPlanService = ReturnType<typeof createCampaignPlanService>;

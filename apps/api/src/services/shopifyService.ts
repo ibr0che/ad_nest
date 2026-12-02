@@ -41,10 +41,20 @@ export type StoreSync = {
   partialError: string | null;
 };
 
+/** What a sync says when Shopify refuses AdNest's access to the store (401 or 403). */
+export const SHOPIFY_ACCESS_REFUSED =
+  'Shopify refused AdNest’s access to this store, so nothing was copied. Connect the store again; if that does not help, contact AdNest.';
+
 /** Why a store sync failed, in a sentence safe to show the customer. Detail goes to the log. */
 export function shopifySyncErrorMessage(error: unknown): string {
   if (error instanceof AppError) return error.message;
-  if (error instanceof ShopifyError) return 'Shopify refused the request. Try again later.';
+  if (error instanceof ShopifyError) {
+    // 401 / 403: Shopify will not let AdNest into this store at all, so trying again later
+    // does not help (seen 2026-12-01: every request refused with 403 after a reconnect).
+    return error.status === 401 || error.status === 403
+      ? SHOPIFY_ACCESS_REFUSED
+      : 'Shopify refused the request. Try again later.';
+  }
   if (error instanceof TypeError && error.message === 'fetch failed') {
     return 'Shopify could not be reached.';
   }
@@ -485,7 +495,23 @@ export function createShopifyService(
 
       // A part that failed (variants, orders) is in the sync history, shown on the
       // Connections page; the products were copied, so the button reports success.
-      const result = await recordedSync(connection, false);
+      let result: StoreSync;
+      try {
+        result = await recordedSync(connection, false);
+      } catch (error) {
+        const refused =
+          error instanceof ShopifyError && (error.status === 401 || error.status === 403);
+        if (!refused) throw error;
+        // Shopify's own 401 / 403 would otherwise be answered as if the owner's request were
+        // wrong, with nothing in the log. Say what happened, and keep the detail here.
+        logger.warn(
+          { err: error, shop: connection.external_account_id, status: error.status },
+          error.status === 403
+            ? 'Shopify refused a store sync with 403: for a custom-distribution app, check that this server’s address is on the app’s IP allowlist'
+            : 'Shopify refused a store sync',
+        );
+        throw conflict(shopifySyncErrorMessage(error));
+      }
       // Stock may have changed: AdNest's rules look again (they only ever propose).
       await proposeFromRulesQuietly(repos, organizationId, logger, now);
       await repos.auditLog.insert({

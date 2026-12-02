@@ -4,6 +4,7 @@ import { useCurrentUser } from '@/auth/AuthContext';
 import { AccountAuditCard } from '@/components/AccountAuditCard';
 import { AttentionCard } from '@/components/AttentionCard';
 import { BusinessSummaryCard } from '@/components/BusinessSummaryCard';
+import { CampaignPerformanceCard } from '@/components/CampaignPerformanceCard';
 import { GrowBar } from '@/components/GrowBar';
 import { Metric } from '@/components/Metric';
 import { ErrorState, LoadingState } from '@/components/states';
@@ -94,6 +95,8 @@ export function OverviewPage() {
           caption="Google Ads, Shopify"
         />
       </div>
+
+      <CampaignPerformanceCard />
 
       <BusinessSummaryCard />
 

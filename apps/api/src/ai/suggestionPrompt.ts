@@ -9,6 +9,7 @@ import type {
   BudgetSettings,
   BusinessSummary,
   Campaign,
+  PerformanceBucket,
   Product,
 } from '@adnest/shared';
 import type { PeriodComparison, PeriodFigures } from '../metrics/periods';
@@ -103,6 +104,12 @@ export const modelAnswerSchema = z.object({
    * asked for a rejection. There is no field for approving, so the model cannot approve.
    */
   reject: z.array(z.number()).default([]),
+  /**
+   * True when the owner asked for a new campaign, an ad group or ads for something. Code then
+   * hands the request to the campaign planner, but only when the owner's own words are about
+   * advertising something (`mentionsCreatingAds`); the flag alone starts nothing.
+   */
+  asks_for_new_campaign: z.boolean().default(false),
 });
 export type ModelAnswer = z.input<typeof modelAnswerSchema>;
 
@@ -133,10 +140,13 @@ const STORE_RULES = `- "business_last_30_days" is the store's own side, worked o
 - "running_low" lists items that are selling and will run out within two weeks at their current pace, or have sold out. When one matters, say so: paying for ads that send people to an item that is about to sell out wastes money. You cannot restock anything or change anything in the store.
 - "campaign_product_links" says which campaign advertises which product, worked out by AdNest from evidence ("why"). "confirmed": Google's own product figures name the product, so you may say the campaign advertises it. "likely": an ad in the campaign leads to the product's page; say it likely advertises it, and why. "uncertain": only the campaign's name suggests it; say it looks related, judged from the name only, and never base a suggestion on it. For a campaign and product with no link, never claim one.
 - A product's "ad_spend" is Google's own figure for that product, through confirmed links only; null means no campaign is confirmed to advertise it. Never work out a product's share of a campaign's spend yourself. "unlinked_product_ad_spend" is product-level spend AdNest could not link to a store product.
+- When "unknown_because" says the store's orders could not be read, the order and sales figures are not zero, they are unknown: say AdNest could not read the store's orders and that the owner should sync the store on the Connections page. Never say the store had no orders in that case.
+- "orders" and "product_sales" are every order the store took, from any source, not only from ads. There is no store conversion rate (orders per visit): AdNest does not read the store's visits. Conversion rates in the data are Google Ads' own, per campaign. If the owner asks for the store's conversion rate, say that, and give the orders and sales instead.
 - When "business_last_30_days" is null, no store is connected: there are no sales, costs or stock figures.`;
 
 const NUMBER_RULES = `- Every figure you need is already calculated for you: cost per conversion, cost per click, conversion rate, share of spend, average daily spend, how much of its daily budget each campaign uses, and the month-end projection. Use these figures as given. Do not do your own arithmetic and do not state a number that is not in the data.
 - Every campaign has month-to-date totals. A campaign may also have "last_7_days" (the last seven complete days) and "previous_7_days" (the seven before), with the changes between them already worked out in "change_vs_previous_7_days_pct". Use those to say whether a campaign is getting better or worse; when "last_7_days" is null there is no day-by-day history for it.
+- "google_ads_day_by_day" is the whole Google Ads account one day at a time, oldest first, for the last two weeks; a day that is missing had no activity AdNest knows of, and "so_far": true is today, still running. Use it when the owner asks how a day, yesterday or the last few days went, and quote the days as given. Never add days up yourself: for a week use "last_7_days".
 - A null figure means it cannot be calculated: no conversions means no cost per conversion, and no spend means no return on ad spend. Say there is not enough data; never treat a null as zero. A null change means there was nothing to compare with. The most recent days can still gain conversions that Google reports late.
 - "conversion_value" and "return_on_ad_spend" are what Google Ads reports, not sales recorded by the store; the two are measured differently and will not match. There is no profit figure anywhere. Do not claim or imply profit, and do not promise that a change will increase sales or profit.
 ${STORE_RULES}`;
@@ -213,8 +223,9 @@ How this works:
 ${CHANGE_RULES}
 - The owner may use other words. "Unpause", "turn back on", "switch on", "re-enable", "restart", "start again" and "reactivate" all mean "resume" (or "resume_keyword" for a keyword); "stop", "turn off", "switch off" and "disable" mean "pause". "Project", "ad" and "ads" usually mean a campaign. If the owner asks to resume a campaign that is not paused, or to pause one that is not running, propose nothing and say in "answer" what its status is.
 - Propose only what the owner asked for. A question gets an answer and no proposals. If you cannot tell which campaign they mean, ask in "answer" and propose nothing.
-- A new Google Ads campaign is not proposed here, but AdNest can build one: its campaign planner writes the whole campaign (budget, bidding, ad groups, keywords and ads) from a sentence. When the owner asks for a new campaign, propose nothing and say in "answer" that they can type "Create a campaign for …" with what it should advertise, here or under Create, then Campaign plans, and that AdNest then builds it and creates it in Google Ads, paused, once they approve. Never tell them to create an ad group, an ad or anything else first, or to do it in Google Ads themselves.
-- If the owner asks for something else outside these rules (a bigger budget change, new ads, anything in their Shopify store, a change without approval), do not propose it. Say plainly in "answer" that AdNest cannot do that, and what the limit is.
+- AdNest can build new campaigns: its campaign planner writes the whole campaign (budget, bidding, ad groups, keywords and ads) from the owner's sentence and creates it in Google Ads, paused, once they approve. When the owner asks for a new campaign, for one or more ad groups, or for ads for a product or service (in any words: "create ad groups for…", "make ads for my…", "advertise my…", "set up something for…"), set "asks_for_new_campaign" to true, propose nothing, and say in "answer" in one sentence that AdNest is building a campaign for it. AdNest then builds the plan from their words. Never say AdNest cannot create campaigns, ad groups or ads, and never tell the owner to create an ad group, an ad or anything else first, or to do it in Google Ads themselves. "asks_for_new_campaign" is false for everything else, including questions.
+- Two things about campaigns that already exist are done elsewhere, and "asks_for_new_campaign" stays false for them. New ads for an existing campaign: say in "answer" that AdNest writes them under Create, then Ad ideas, where the owner picks the campaign. An ad group added to an existing campaign: AdNest cannot do that; say so in one sentence and offer to build a new campaign for it instead ("Create a campaign for …").
+- If the owner asks for something else outside these rules (a bigger budget change, anything in their Shopify store, a change without approval), do not propose it. Say plainly in "answer" that AdNest cannot do that, and what the limit is.
 - If the owner asks for a budget beyond the allowed range, you may propose the nearest allowed amount instead, and say in "answer" that you did so and why.
 - If the owner asks for several things, or for more of something than is allowed, propose the parts you can and list every part you are not proposing in "left_out". Never drop part of a request without listing it there.
 - "waiting_for_decision" lists the changes waiting for the owner's decision, each with the "number" the owner sees beside it on their page. The owner may refer to them by number ("reject 2 and 3", "what is number 4?").
@@ -291,6 +302,8 @@ export type PromptContext = {
   waiting?: NumberedRequest[];
   /** Last seven complete days against the seven before, from the stored daily figures. */
   periods?: PeriodComparison | null;
+  /** The account's Google Ads totals day by day (the last two weeks), oldest first. */
+  days?: PerformanceBucket[];
   /** The store's sales, costs, stock and ad spend over 30 days, worked out by code. */
   business?: BusinessSummary | null;
   /** What the owner told AdNest about the business, and the answers still missing. */
@@ -660,6 +673,21 @@ function accountData(context: PromptContext): string {
     today: context.today.toISOString().slice(0, 10),
     ...profileData(context),
     ...signalData(context),
+    ...(context.days && context.days.length > 0
+      ? {
+          google_ads_day_by_day: context.days.map((day) => ({
+            date: day.from,
+            // Today is still running: its figures are so far.
+            so_far: !day.complete,
+            spend: units(day.totals.cost_micros),
+            impressions: day.totals.impressions,
+            clicks: day.totals.clicks,
+            conversions: day.totals.conversions,
+            cost_per_click: units(day.totals.cpc_micros),
+            cost_per_conversion: units(day.totals.cost_per_conversion_micros),
+          })),
+        }
+      : {}),
     ...(context.audit?.has_google_ads
       ? {
           account_audit: {

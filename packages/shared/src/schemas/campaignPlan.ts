@@ -161,16 +161,74 @@ const CHANGES_EXISTING =
   /\b(pause|resume|unpause|re-?enable|turn (?:off|on)|switch (?:off|on)|disable|reject|delete|remove)\b/i;
 /** "can I have a new campaign for boots". */
 const A_NEW_CAMPAIGN = /\b(?:a|another)\s+new\s+(?:[\w'&-]+\s+){0,3}campaigns?\b/i;
+/** "new campaign for helmets", typed as a command with no verb. */
+const NEW_CAMPAIGN_FIRST =
+  /^\s*new\s+(?:[\w'&-]+\s+){0,3}campaigns?\s+(?:for|about|on|to|targeting|selling|that)\b/i;
+/**
+ * No article: "create campaign for boots", "make campaigns for each product". Only verbs that
+ * are never part of a campaign's name ("launch campaign" could be the "New product launch
+ * campaign").
+ */
+const CREATE_CAMPAIGN_BARE =
+  /\b(create|make|build|set ?up|generate|design)\b(?:\s+(?:me|us))?\s+(?:(?!(?:the|my|our|this|that|of|existing|a|an)\b)[\w'&-]+\s+){0,3}campaigns?\b(?!\s+(?:budgets?|bids?|status|settings?|names?)\b)/i;
+/**
+ * "create ad groups for boots and helmets", "set up an ad group for wax". An ad group lives in
+ * a campaign, so AdNest builds one as part of a new campaign.
+ */
+const CREATE_AD_GROUP =
+  /\b(create|make|build|set ?up|add|generate|design|need|want|write)\b(?:\s+(?:me|us))?\s+(?:(?:a|an|another|some|new|more|\d+|two|three|four|five)\s+){0,2}ad[ -]?groups?\b/i;
+/** "make ads for my snowboards", "write an ad about our wax", "run ads for the boots". */
+const CREATE_ADS =
+  /\b(create|make|build|set ?up|generate|design|write|run|start)\b(?:\s+(?:me|us))?\s+(?:(?:a|an|another|some|new|more|\d+|google|search|text)\s+){0,3}ads?\s+(?:for|about|on|to sell|selling|promoting)\b/i;
+/** "advertise my snowboards", "I want to promote our boots", typed as a request. */
+const ADVERTISE =
+  /^\s*(?:(?:please|can you|could you|i want to|i would like to|i'd like to|i need to|help me|let's|lets)\s+)*(?:start\s+)?(?:advertis(?:e|ing)|promot(?:e|ing))\s+(?:my|our|the|some|these|this|all)\b/i;
+/** An ad group or ad aimed at a campaign that already exists: the chat answers those. */
+const INTO_EXISTING =
+  /\b(?:to|into|inside|under|within)\s+(?:the|my|our|this|that|an?|existing)\b|\b(?:the|my|our|this|that|existing)\s+(?:[\w'&-]+\s+){0,4}campaigns?\b/i;
+/** A question about campaigns ("why…", "which…", "should I…") is never a request to build one. */
+const QUESTION = /^\s*(?:why|how|what|which|when|where|who|should|is|are|does|do|did|was|were)\b/i;
 
 /**
- * Whether the owner's words ask for a new Google Ads campaign. The AI chat cannot create one;
- * such a request is handed to the campaign planner instead, which writes the ad groups,
- * keywords and ads itself. Word patterns, English only: a miss just reaches the chat, which
- * points to the planner. Only decides what the web shows; the API checks everything again.
+ * Whether the owner's words ask for a new Google Ads campaign, an ad group or ads for
+ * something. The AI chat cannot create these; such a request is handed to the campaign
+ * planner instead, which writes the campaign with its ad groups, keywords and ads. Word
+ * patterns, English only: a miss reaches the chat, which hands it over itself (the API's
+ * `handoff`). `existingCampaigns`: names of the campaigns the account already has; a request
+ * for an ad group or ads that names one is about that campaign, and stays with the chat.
+ * Only decides what the web shows; the API checks everything again.
  */
-export function asksForNewCampaign(message: string): boolean {
+export function asksForNewCampaign(message: string, existingCampaigns: string[] = []): boolean {
   if (OTHER_PLATFORM.test(message) || CHANGES_EXISTING.test(message)) return false;
-  return CREATE_CAMPAIGN.test(message) || A_NEW_CAMPAIGN.test(message);
+  if (QUESTION.test(message)) return false;
+  if (
+    CREATE_CAMPAIGN.test(message) ||
+    A_NEW_CAMPAIGN.test(message) ||
+    NEW_CAMPAIGN_FIRST.test(message) ||
+    CREATE_CAMPAIGN_BARE.test(message)
+  ) {
+    return true;
+  }
+  const lower = message.toLowerCase();
+  const namesExisting = existingCampaigns.some(
+    (name) => name.trim().length >= 4 && lower.includes(name.trim().toLowerCase()),
+  );
+  if (namesExisting || INTO_EXISTING.test(message)) return false;
+  return CREATE_AD_GROUP.test(message) || CREATE_ADS.test(message) || ADVERTISE.test(message);
+}
+
+const ADS_WORD =
+  /\b(campaigns?|ad[ -]?groups?|ads?|adverts?|advertis\w*|promot\w*|google|marketing|ppc)\b/i;
+
+/**
+ * A loose check that the owner's own words are about advertising something, and are not a
+ * question, another platform or a change to a campaign that exists. The API hands a chat
+ * request to the campaign planner only when the model says the owner asked for a new campaign
+ * and this agrees, so the model's word alone never starts one.
+ */
+export function mentionsCreatingAds(message: string): boolean {
+  if (OTHER_PLATFORM.test(message) || CHANGES_EXISTING.test(message)) return false;
+  return !QUESTION.test(message) && ADS_WORD.test(message);
 }
 
 /** Ad groups an edited plan may have. */

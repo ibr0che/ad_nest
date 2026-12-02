@@ -34,6 +34,22 @@ const line = (variantId: string | null, quantity: number, unit: number, kept = q
   discounted_total_micros: quantity * unit,
 });
 
+describe('a store AdNest could not read', () => {
+  const base = { hasStore: true, variants: [], adSpend: null, period: PERIOD };
+
+  it('says the orders could not be read, never that there were none', () => {
+    const summary = summarizeBusiness({ ...base, orders: [], storeSynced: false });
+    expect(summary.unknown_because).toMatch(/orders could not be read/);
+    expect(summary.unknown_because).not.toMatch(/no orders in this period/);
+    expect(summary.estimated_contribution_micros).toBeNull();
+  });
+
+  it('still says there were no orders when the store was read and had none', () => {
+    const summary = summarizeBusiness({ ...base, orders: [], storeSynced: true });
+    expect(summary.unknown_because).toMatch(/no orders in this period/);
+  });
+});
+
 describe('the business summary (pure)', () => {
   it('works out sales, cost of goods and contribution before and after ads', () => {
     const summary = summarizeBusiness({

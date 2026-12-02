@@ -414,6 +414,152 @@ describe('creating a campaign from a plan', () => {
     expect(ctx.campaignPlans[0]!.status).toBe('proposed');
   });
 
+  describe('a plan that passes every check', () => {
+    const saveProfile = async () =>
+      request(ctx.app)
+        .put('/api/v1/org/business-profile')
+        .set(await as(CUSTOMER_A.id))
+        .send({
+          business_type: 'online_store',
+          industry: 'Snowboards',
+          website: 'https://boards.example.com',
+          offering: 'snowboards for beginners',
+          target_customer: null,
+          primary_goal: 'online_sales',
+          conversion_definition: null,
+          locations_served: ['United States'],
+          currency: 'USD',
+          monthly_ad_budget_micros: 912_000_000,
+          average_order_value_micros: null,
+          gross_margin_pct: 40,
+          customer_lifetime_value_micros: null,
+          seasonality: null,
+          competitors: [],
+        });
+    const write = () =>
+      post(CUSTOMER_A.id, '/org/campaign-plans/generate', { brief: 'Beginner snowboards' });
+    const requests = () => [...ctx.approvals.values()].filter((a) => a.kind === 'campaign.create');
+
+    it('stays a draft while something creation needs is missing', () => {
+      // The plan written in beforeEach: no budget, no locations, no page yet.
+      expect(ctx.campaignPlans[0]!.status).toBe('draft');
+      expect(requests()).toEqual([]);
+    });
+
+    it('is sent for approval as soon as it is written, and nothing reaches Google', async () => {
+      expect((await saveProfile()).status).toBe(200);
+      const made = await write();
+      expect(made.status).toBe(201);
+      expect(made.body.status).toBe('proposed');
+      const [waiting] = requests();
+      expect(waiting).toMatchObject({ status: 'pending', campaign_id: null });
+      expect(made.body.approval_request_id).toBe(waiting!.id);
+      expect(waiting!.proposed.campaign!.geo_targets).toEqual([
+        { resource_name: 'geoTargetConstants/2840', name: 'United States' },
+      ]);
+      // Still the owner's decision: nothing is created until they approve.
+      expect(google.mutates).toEqual([]);
+      expect(ctx.auditEntries.slice(-2).map((e) => e.action)).toEqual([
+        'campaign_plan.generated',
+        'approval.requested',
+      ]);
+    });
+
+    it('stays a draft on a plan that cannot create campaigns', async () => {
+      await saveProfile();
+      ctx.subscriptions.set(ORG_A.id, { ...ctx.subscriptions.get(ORG_A.id)!, plan_id: 'starter' });
+      const made = await write();
+      expect(made.status).toBe(201);
+      expect(made.body.status).toBe('draft');
+      expect(requests()).toEqual([]);
+    });
+
+    it('stays a draft when Google does not know a place, and the plan is still written', async () => {
+      await saveProfile();
+      await request(ctx.app)
+        .put('/api/v1/org/business-profile')
+        .set(await as(CUSTOMER_A.id))
+        .send({
+          business_type: 'online_store',
+          industry: 'Snowboards',
+          website: 'https://boards.example.com',
+          offering: 'snowboards for beginners',
+          target_customer: null,
+          primary_goal: 'online_sales',
+          conversion_definition: null,
+          locations_served: ['Atlantis'],
+          currency: 'USD',
+          monthly_ad_budget_micros: 912_000_000,
+          average_order_value_micros: null,
+          gross_margin_pct: 40,
+          customer_lifetime_value_micros: null,
+          seasonality: null,
+          competitors: [],
+        });
+      const made = await write();
+      expect(made.status).toBe(201);
+      expect(made.body.status).toBe('draft');
+      expect(requests()).toEqual([]);
+    });
+
+    it('can still be edited while it waits: its request is withdrawn first', async () => {
+      await saveProfile();
+      const made = await write();
+      planId = made.body.id;
+      const [waiting] = requests();
+      // A change that fails the checks withdraws nothing.
+      const bad = await putEdit(
+        edit({ bidding: { strategy: 'maximize_conversions', target_cpa_micros: null } }),
+      );
+      expect(bad.status).toBe(400);
+      expect(ctx.approvals.get(waiting!.id)!.status).toBe('pending');
+
+      const saved = await putEdit(edit({ daily_budget_micros: 12_000_000 }));
+      expect(saved.status).toBe(200);
+      expect(saved.body).toMatchObject({ status: 'draft', approval_request_id: null });
+      expect(saved.body.plan.daily_budget_micros).toBe(12_000_000);
+      expect(ctx.approvals.get(waiting!.id)).toMatchObject({
+        status: 'rejected',
+        decision_note: 'The plan was changed.',
+      });
+      expect(google.mutates).toEqual([]);
+    });
+  });
+
+  it('discards a plan waiting for approval by rejecting its request first', async () => {
+    await putEdit(edit());
+    await post(CUSTOMER_A.id, `/org/campaign-plans/${planId}/propose`);
+    const [waiting] = [...ctx.approvals.values()].filter((a) => a.kind === 'campaign.create');
+    // Members cannot, and nothing changes when they try.
+    expect((await post(MEMBER_A.id, `/org/campaign-plans/${planId}/discard`)).status).toBe(403);
+    expect(ctx.approvals.get(waiting!.id)!.status).toBe('pending');
+
+    const res = await post(CUSTOMER_A.id, `/org/campaign-plans/${planId}/discard`);
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ id: planId, status: 'discarded' });
+    expect(ctx.approvals.get(waiting!.id)).toMatchObject({
+      status: 'rejected',
+      decision_note: 'The plan was discarded.',
+    });
+    expect(ctx.campaignPlans[0]!.status).toBe('discarded');
+    expect(google.mutates).toEqual([]);
+    expect(ctx.auditEntries.slice(-2).map((e) => e.action)).toEqual([
+      'approval.rejected',
+      'campaign_plan.discarded',
+    ]);
+  });
+
+  it('refuses to discard a plan already created in Google Ads', async () => {
+    await putEdit(edit());
+    await post(CUSTOMER_A.id, `/org/campaign-plans/${planId}/propose`);
+    const [create] = [...ctx.approvals.values()].filter((a) => a.kind === 'campaign.create');
+    await post(CUSTOMER_A.id, `/org/approvals/${create!.id}/decision`, { decision: 'approve' });
+    const res = await post(CUSTOMER_A.id, `/org/campaign-plans/${planId}/discard`);
+    expect(res.status).toBe(409);
+    expect(res.body.error.message).toMatch(/already created in Google Ads/);
+    expect(ctx.campaignPlans[0]!.status).toBe('created');
+  });
+
   it('launches a created campaign only once conversion tracking records, judged again on approval', async () => {
     await putEdit(edit());
     await post(CUSTOMER_A.id, `/org/campaign-plans/${planId}/propose`);

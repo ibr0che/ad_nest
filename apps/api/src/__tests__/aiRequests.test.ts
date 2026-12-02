@@ -132,8 +132,53 @@ describe('POST /org/approvals/ask', () => {
 
   it('points a request for a new campaign to the planner, never to an ad group first', () => {
     expect(REQUEST_SYSTEM_PROMPT).toMatch(/campaign planner writes the whole campaign/);
-    expect(REQUEST_SYSTEM_PROMPT).toMatch(/Never tell them to create an ad group/);
-    expect(REQUEST_SYSTEM_PROMPT).not.toMatch(/\(a bigger budget change, a new campaign/);
+    expect(REQUEST_SYSTEM_PROMPT).toMatch(/never tell the owner to create an ad group/);
+    expect(REQUEST_SYSTEM_PROMPT).toMatch(/Never say AdNest cannot create campaigns, ad groups/);
+    // New ads are no longer listed among the things AdNest cannot do.
+    expect(REQUEST_SYSTEM_PROMPT).not.toMatch(/\(a bigger budget change, (a new campaign|new ads)/);
+  });
+
+  describe('a request for something new that the web’s word patterns missed', () => {
+    const flagged = (text: string, ...proposals: Proposal[]) => {
+      answer = { answer: text, proposals, asks_for_new_campaign: true };
+    };
+
+    it('is handed to the campaign planner, in words written by code', async () => {
+      flagged('AdNest can’t create ad groups.');
+      const res = await ask('I’d love some ad groups for our mugs and teapots');
+      expect(res.status).toBe(200);
+      expect(res.body.handoff).toBe('campaign_plan');
+      // The model's own sentence (here a refusal) is not what the owner reads.
+      expect(res.body.answer).toMatch(/AdNest can build that as a new campaign/);
+      expect(res.body.answer).not.toMatch(/can’t create/);
+      expect(res.body.created).toEqual([]);
+    });
+
+    it('never happens on the model’s word alone', async () => {
+      // The owner asked a question; a model that sets the flag anyway starts nothing, and
+      // its "I am building it" is replaced by how to ask, since nothing is being built.
+      flagged('AdNest is building a campaign for that now.');
+      const question = await ask('why is Summer sale expensive?');
+      expect(question.body.handoff).toBeNull();
+      expect(question.body.answer).toMatch(/Type "Create a campaign for …"/);
+      expect(question.body.answer).not.toMatch(/is building/);
+      // Nor for another platform, which AdNest cannot build for.
+      flagged('Building it.');
+      expect((await ask('make some ads for Instagram')).body.handoff).toBeNull();
+    });
+
+    it('never happens beside a change the owner asked for', async () => {
+      flagged('Done.', {
+        campaign_id: brand.id,
+        action: 'pause',
+        daily_budget: null,
+        reason: 'You asked to stop the ads.',
+      });
+      const res = await ask('hold the Brand search ads for now');
+      expect(res.status).toBe(200);
+      expect(res.body.created).toHaveLength(1);
+      expect(res.body.handoff).toBeNull();
+    });
   });
 
   it('shows the model the request, the account data and the request rules', async () => {
@@ -185,6 +230,7 @@ describe('POST /org/approvals/ask', () => {
       created: [],
       skipped: [],
       rejected: [],
+      handoff: null,
     });
   });
 

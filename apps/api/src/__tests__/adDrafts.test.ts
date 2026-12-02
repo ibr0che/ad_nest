@@ -43,6 +43,9 @@ describe('ad copy rules (pure)', () => {
     expect(why('The Best Mugs')).toMatch(/claim/);
     expect(why('#1 Mug Store')).toMatch(/claim/);
     expect(why('Mugs mugs everywhere')).toMatch(/repeats a word/);
+    // Small words may repeat in a line; a repeated word that carries meaning may not.
+    expect(why('Mugs for you and gifts for friends', 'description')).toBeNull();
+    expect(why('Order online from our online store', 'description')).toMatch(/repeats a word/);
     expect(why('Save 20% on Mugs')).toMatch(/number 20/);
     expect(why('Visit www.shop.com')).toBeTruthy();
     expect(why('A Good Mug for Coffee')).toBeNull();
@@ -66,8 +69,11 @@ describe('ad copy rules (pure)', () => {
       expect.stringMatching(/^headline "Best Mug Ever": it makes a claim/),
       expect.stringMatching(/^headline "Shop the Blue Mug": it is a duplicate/),
     ]);
+    // A refused ad also says which lines did pass (a campaign plan completes it from them).
     expect(checkAd({ ...good, headlines: good.headlines.slice(0, 2) }, none)).toEqual({
       refused: 'fewer than 3 headlines passed the checks',
+      kept: { headlines: good.headlines.slice(0, 2), descriptions: good.descriptions },
+      dropped: [],
     });
     expect(
       checkAd(
@@ -77,7 +83,7 @@ describe('ad copy rules (pure)', () => {
         },
         none,
       ),
-    ).toEqual({ refused: 'the ad has more than one "!"' });
+    ).toMatchObject({ refused: 'the ad has more than one "!"' });
   });
 
   it('replaces look-alike characters with plain ones before checking', () => {
@@ -235,10 +241,79 @@ describe('ad drafts through the API', () => {
     expect((await get(MEMBER_A.id, '/org/ad-drafts')).body.data).toHaveLength(1);
   });
 
-  it('says so when it does not know where the ads lead', async () => {
+  it('says so when it does not know where the ads lead, and where to add it', async () => {
     await ctx.repos.campaignLandingPages.replaceAll(ORG_A.id, [], new Date().toISOString());
     const res = await post(CUSTOMER_A.id, '/org/ad-drafts/generate', { campaign_id: campaignId });
     expect(res.status).toBe(409);
+    expect(res.body.error.message).toMatch(/Add your website in Settings, under Business/);
+    // Syncing would not help: the campaign has no ads to read a page from.
+    expect(res.body.error.message).not.toMatch(/Sync Google Ads/);
+    expect(generate).not.toHaveBeenCalled();
+  });
+
+  it('uses the business’s website for a campaign whose ads show no page yet', async () => {
+    await ctx.repos.campaignLandingPages.replaceAll(ORG_A.id, [], new Date().toISOString());
+    const saved = await request(ctx.app)
+      .put('/api/v1/org/business-profile')
+      .set({ Authorization: await ctx.bearer(CUSTOMER_A.id) })
+      .send({
+        business_type: 'online_store',
+        industry: 'Mugs',
+        website: 'https://mugs.example.com',
+        offering: 'handmade mugs',
+        target_customer: null,
+        primary_goal: 'online_sales',
+        conversion_definition: null,
+        locations_served: ['United States'],
+        currency: 'USD',
+        monthly_ad_budget_micros: null,
+        average_order_value_micros: null,
+        gross_margin_pct: null,
+        customer_lifetime_value_micros: null,
+        seasonality: null,
+        competitors: [],
+      });
+    expect(saved.status).toBe(200);
+    answer([
+      {
+        concept: 'benefit_first',
+        headlines: ['Handmade Mugs', 'Mugs Made By Hand', 'Shop Mugs Online'],
+        descriptions: ['Mugs shaped and glazed by hand.', 'Find a mug you will keep using.'],
+        path1: null,
+        path2: null,
+      },
+    ]);
+    const res = await post(CUSTOMER_A.id, '/org/ad-drafts/generate', { campaign_id: campaignId });
+    expect(res.status).toBe(201);
+    expect(res.body.drafts[0].final_url).toBe('https://mugs.example.com');
+  });
+
+  it('refuses a campaign with no ad group before asking the AI, and points to a new campaign', async () => {
+    const { createAdDraftService, NO_AD_GROUP } = await import('../services/adDraftService');
+    const service = createAdDraftService(ctx.repos, {
+      ai,
+      // Google was read: the account has an ad group, but none in this campaign.
+      keywords: async () => ({
+        keywords: [],
+        adGroups: [{ id: '1', name: 'Other', campaign_external_id: '999' }],
+        negatives: [],
+        searchTerms: [],
+      }),
+      logger: { warn: vi.fn(), error: vi.fn() },
+    });
+    const owner = {
+      id: CUSTOMER_A.id,
+      email: CUSTOMER_A.email,
+      fullName: null,
+      role: 'customer' as const,
+      organizationId: ORG_A.id,
+      orgRole: 'owner' as const,
+    };
+    await expect(service.generate(owner, { campaign_id: campaignId })).rejects.toMatchObject({
+      status: 409,
+      message: NO_AD_GROUP,
+    });
+    expect(NO_AD_GROUP).toMatch(/Campaign plans/);
     expect(generate).not.toHaveBeenCalled();
   });
 

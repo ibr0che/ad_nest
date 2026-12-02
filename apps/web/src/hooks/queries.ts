@@ -8,6 +8,7 @@ import {
 import { useEffect } from 'react';
 import { MAX_WAITING_LISTED } from '@adnest/shared';
 import type {
+  PerformancePeriod,
   Capability,
   LimitKey,
   PlanId,
@@ -50,6 +51,7 @@ export const queryKeys = {
   orgBusinessProfile: ['org', 'business-profile'] as const,
   orgAttention: ['org', 'attention'] as const,
   orgAudit: ['org', 'audit'] as const,
+  orgPerformance: (period: PerformancePeriod) => ['org', 'performance', period] as const,
   orgEntitlements: ['org', 'entitlements'] as const,
   orgBilling: ['org', 'billing'] as const,
   orgAutopilot: ['org', 'autopilot'] as const,
@@ -429,7 +431,12 @@ export function useAskAi() {
     mutationFn: ({ message, waiting }: { message: string; waiting?: string[] }) =>
       api.org.askAi(message, waiting),
     // A request can reject waiting changes as well as add them, so the lists refresh too.
-    onSuccess: () => refreshOrg(client, ['ai-conversation']),
+    // A request handed to the campaign planner changed nothing yet: the plan starts at once,
+    // without waiting for the refresh.
+    onSuccess: (result) => {
+      const refreshed = refreshOrg(client, ['ai-conversation']);
+      return result.handoff ? undefined : refreshed;
+    },
   });
 }
 
@@ -509,6 +516,15 @@ export function useBusinessSummary() {
 /** The account audit: what most affects the business in Google Ads, most important first. */
 export function useAccountAudit() {
   return useQuery({ queryKey: queryKeys.orgAudit, queryFn: () => api.org.getAudit() });
+}
+
+/** Campaign figures by day, week or month, from AdNest's synced copy. */
+export function useCampaignPerformance(period: PerformancePeriod) {
+  return useQuery({
+    queryKey: queryKeys.orgPerformance(period),
+    queryFn: () => api.org.getPerformance(period),
+    placeholderData: keepPreviousData,
+  });
 }
 
 /**
@@ -657,11 +673,12 @@ export function useGenerateCampaignPlan() {
   const client = useQueryClient();
   return useMutation({
     mutationFn: (input: GenerateCampaignPlanInput) => api.org.generateCampaignPlan(input),
-    onSuccess: () =>
-      Promise.all([
-        client.invalidateQueries({ queryKey: queryKeys.orgCampaignPlans }),
-        client.invalidateQueries({ queryKey: ['org', 'activity'] }),
-      ]),
+    // A plan that passes every check is sent for approval at once: the approvals change too.
+    // The rest of the workspace refreshes behind the answer, which is shown without waiting.
+    onSuccess: () => {
+      void refreshOrg(client);
+      return client.invalidateQueries({ queryKey: queryKeys.orgCampaignPlans });
+    },
   });
 }
 
@@ -670,10 +687,11 @@ export function useEditCampaignPlan() {
   return useMutation({
     mutationFn: ({ id, input }: { id: string; input: UpdateCampaignPlanInput }) =>
       api.org.editCampaignPlan(id, input),
+    // Changing a plan that waits for approval withdraws its request: the approvals change too.
     onSuccess: () =>
       Promise.all([
         client.invalidateQueries({ queryKey: queryKeys.orgCampaignPlans }),
-        client.invalidateQueries({ queryKey: ['org', 'activity'] }),
+        refreshOrg(client),
       ]),
   });
 }
@@ -695,10 +713,11 @@ export function useDiscardCampaignPlan() {
   const client = useQueryClient();
   return useMutation({
     mutationFn: (id: string) => api.org.discardCampaignPlan(id),
+    // A plan waiting for approval has its request rejected too: the approvals change.
     onSuccess: () =>
       Promise.all([
         client.invalidateQueries({ queryKey: queryKeys.orgCampaignPlans }),
-        client.invalidateQueries({ queryKey: ['org', 'activity'] }),
+        refreshOrg(client),
       ]),
   });
 }

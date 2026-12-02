@@ -9,7 +9,7 @@ import type { AiContextRepository, AiRunRepository, Repositories } from '../repo
  * Raise by one whenever a system prompt, the account data's layout or a model answer's
  * shape changes, so a recorded context says which prompts it was made with.
  */
-export const AI_PROMPT_VERSION = 1;
+export const AI_PROMPT_VERSION = 2;
 
 /** How long recorded AI contexts are kept (about 13 months). */
 export const AI_CONTEXT_RETENTION_DAYS = 395;

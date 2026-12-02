@@ -1,12 +1,14 @@
 import request from 'supertest';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BusinessProfile, Campaign } from '@adnest/shared';
-import type { AiClient } from '../lib/ai';
+import { AiError, type AiClient } from '../lib/ai';
 import {
+  applyPlanRepair,
   checkModelPlan,
   decideBidding,
   decideBudget,
   planChecks,
+  planGaps,
   type ModelPlan,
 } from '../planning/searchPlan';
 import { emptyProfile } from '../services/businessProfileService';
@@ -371,5 +373,295 @@ describe('shipping and quality wording', () => {
     }
     const delivery = allowedFrom(['Pizza delivery in Austin']);
     expect(lineProblem('Pizza Delivered Hot', 'headline', delivery)).toBeNull();
+  });
+});
+
+/** A plan every part of which passes the checks: nothing for a second call to complete. */
+const wholePlan = (): ModelPlan => ({
+  name: 'Snowboards - US',
+  summary: 'Two groups.',
+  assumptions: [],
+  negative_keywords: [{ text: 'jobs', match_type: 'phrase' }],
+  ad_groups: [
+    {
+      name: 'Beginner boards',
+      theme: 'boards for beginners',
+      keywords: [
+        { text: 'beginner snowboard', match_type: 'phrase' },
+        { text: 'buy beginner snowboard', match_type: 'exact' },
+        { text: 'snowboard for beginners', match_type: 'phrase' },
+      ],
+      negative_keywords: [],
+      headlines: [
+        'Beginner Snowboards',
+        'Boards For New Riders',
+        'Shop Snowboards Online',
+        'Your First Snowboard',
+        'Learn On The Right Board',
+        'Snowboards Made For Learning',
+      ],
+      descriptions: ['Snowboards picked for first days on the snow.', 'Find a board for learning.'],
+      path1: 'boards',
+      path2: null,
+    },
+    {
+      name: 'Kids boards',
+      theme: 'boards for children',
+      keywords: [
+        { text: 'kids snowboard', match_type: 'phrase' },
+        { text: 'buy kids snowboard', match_type: 'exact' },
+        { text: 'youth snowboard', match_type: 'phrase' },
+      ],
+      negative_keywords: [],
+      headlines: [
+        'Kids Snowboards',
+        'Boards For Young Riders',
+        'Shop Youth Snowboards',
+        'A First Board For Kids',
+        'Snowboards Sized For Children',
+        'Start Them On Snow',
+      ],
+      descriptions: [
+        'Boards sized for young riders learning the basics.',
+        'Pick a snowboard your child can grow with.',
+      ],
+      path1: null,
+      path2: null,
+    },
+  ],
+});
+
+describe('plans that pass without editing', () => {
+  const facts = ['snowboards for beginners'];
+
+  it('tells the model only claim words the check really refuses', async () => {
+    const { CLAIM_EXAMPLES, lineProblem, allowedFrom } = await import('../ai/adCopyRules');
+    // "10" is allowed here so "10% off" is judged as a claim, not as an unknown number.
+    const allowed = allowedFrom(['10 snowboards']);
+    for (const claim of CLAIM_EXAMPLES) {
+      expect(lineProblem(`Boards ${claim}`, 'description', allowed), claim).toMatch(/claim/);
+    }
+  });
+
+  it('leaves a whole plan alone: no gaps, nothing dropped', () => {
+    const checked = checkModelPlan(wholePlan(), facts);
+    expect(checked.dropped).toEqual([]);
+    expect(planGaps(checked)).toEqual([]);
+  });
+
+  it('numbers a second ad group with the same name instead of failing at creation', () => {
+    const plan = wholePlan();
+    plan.ad_groups[1]!.name = 'beginner  BOARDS';
+    const checked = checkModelPlan(plan, facts);
+    expect(checked.adGroups.map((g) => g.name)).toEqual(['Beginner boards', 'beginner BOARDS 2']);
+  });
+
+  it('drops a second line with "!" instead of losing the whole ad', () => {
+    const plan = wholePlan();
+    plan.ad_groups[0]!.descriptions = [
+      'Snowboards picked for first days on the snow!',
+      'Find a board for learning!',
+      'Gear chosen with new riders in mind.',
+    ];
+    const checked = checkModelPlan(plan, facts);
+    expect(checked.adGroups[0]!.ad!.descriptions).toEqual([
+      'Snowboards picked for first days on the snow!',
+      'Gear chosen with new riders in mind.',
+    ]);
+    expect(checked.dropped.join(' ')).toMatch(/only one "!"/);
+  });
+
+  it('completes a short ad group from a second answer, through the same checks', () => {
+    const plan = wholePlan();
+    // Three headlines break rules, so the ad is refused; one keyword is left.
+    plan.ad_groups[0]!.headlines = [
+      'Beginner Snowboards',
+      'Save 50% Today',
+      'Best Boards In Town',
+      'This headline is far too long to be shown by Google',
+    ];
+    plan.ad_groups[0]!.keywords = [{ text: 'beginner snowboard', match_type: 'phrase' }];
+    const checked = checkModelPlan(plan, facts);
+    expect(checked.adGroups[0]!.ad).toBeNull();
+    const gaps = planGaps(checked);
+    expect(gaps).toHaveLength(1);
+    expect(gaps[0]).toMatchObject({
+      ad_group: 'Beginner boards',
+      kept_headlines: ['Beginner Snowboards'],
+      headlines_to_write: 9,
+      descriptions_to_write: 1,
+      keywords_to_write: 7,
+    });
+
+    const repaired = applyPlanRepair(
+      checked,
+      {
+        ad_groups: [
+          {
+            name: 'beginner boards',
+            keywords: [
+              { text: 'first snowboard', match_type: 'phrase' },
+              { text: 'snowboard jobs', match_type: 'phrase' },
+              { text: 'kids snowboard', match_type: 'phrase' },
+              { text: 'learner snowboard', match_type: 'broad' },
+              { text: '[easy snowboard]', match_type: 'phrase' },
+            ],
+            headlines: [
+              'Boards For New Riders',
+              'Your First Snowboard',
+              'Beginner snowboards',
+              'Top-Rated Snowboards',
+              'Learn On The Right Board',
+            ],
+            descriptions: ['Gear chosen with new riders in mind.'],
+          },
+          // An ad group that was whole is never touched, whatever the model sends for it.
+          { name: 'Kids boards', keywords: [], headlines: ['Sneaked In'], descriptions: [] },
+        ],
+      },
+      facts,
+    );
+    const [first, second] = repaired.adGroups;
+    expect(first!.ad!.headlines).toEqual([
+      'Beginner Snowboards',
+      'Boards For New Riders',
+      'Your First Snowboard',
+      'Learn On The Right Board',
+    ]);
+    expect(first!.ad!.descriptions).toHaveLength(3);
+    expect(first!.keywords).toEqual([
+      { text: 'beginner snowboard', match_type: 'phrase' },
+      { text: 'first snowboard', match_type: 'phrase' },
+      { text: 'easy snowboard', match_type: 'exact' },
+    ]);
+    expect(second!.ad!.headlines).not.toContain('Sneaked In');
+    const dropped = repaired.dropped.join(' | ');
+    expect(dropped).toMatch(/negative keyword "jobs" would block it/);
+    expect(dropped).toMatch(/"kids snowboard": already in the plan/);
+    expect(dropped).toMatch(/Top-Rated Snowboards/);
+    // The refusal of the first ad is no longer listed: the ad is whole now.
+    expect(dropped).not.toMatch(/the ad for "Beginner boards": fewer than/);
+    expect(planGaps(repaired).map((g) => g.ad_group)).toEqual(['Beginner boards']);
+  });
+});
+
+describe('writing a plan that needs no editing', () => {
+  const generate = vi.fn<AiClient['generate']>();
+  const ai = {
+    provider: 'ollama',
+    local: true,
+    model: 'test-model',
+    generate,
+  } as unknown as AiClient;
+  let ctx: Awaited<ReturnType<typeof createTestContext>>;
+  const write = async () =>
+    request(ctx.app)
+      .post('/api/v1/org/campaign-plans/generate')
+      .set({ Authorization: await ctx.bearer(CUSTOMER_A.id) })
+      .send({ brief: 'More online orders for beginner snowboards' });
+  const completing = (call: Parameters<AiClient['generate']>[0]) =>
+    call.system.startsWith('You are completing');
+  const answer = (output: unknown) => ({
+    output: output as never,
+    model: 'test-model-1',
+    usage: { input_tokens: 900, output_tokens: 700 },
+  });
+
+  beforeEach(async () => {
+    generate.mockReset();
+    ctx = await createTestContext({ ai: { ai, now: () => new Date('2026-11-28T12:00:00Z') } });
+    await request(ctx.app)
+      .put('/api/v1/org/business-profile')
+      .set({ Authorization: await ctx.bearer(CUSTOMER_A.id) })
+      .send({
+        business_type: 'online_store',
+        industry: 'Snowboards',
+        website: 'https://boards.example.com',
+        offering: 'snowboards for beginners',
+        target_customer: null,
+        primary_goal: 'online_sales',
+        conversion_definition: null,
+        locations_served: ['United States'],
+        currency: 'USD',
+        monthly_ad_budget_micros: 912_000_000,
+        average_order_value_micros: null,
+        gross_margin_pct: 40,
+        customer_lifetime_value_micros: null,
+        seasonality: null,
+        competitors: [],
+      });
+  });
+
+  it('makes one call when the plan comes through whole, and tells the model its limits', async () => {
+    generate.mockImplementation(async () => answer(wholePlan()));
+    const res = await write();
+    expect(res.status).toBe(201);
+    expect(generate).toHaveBeenCalledTimes(1);
+    expect(res.body.checks.dropped).toEqual([]);
+    expect(res.body.checks.warnings).toEqual([]);
+    const { system, user } = generate.mock.calls[0]![0];
+    expect(user).toContain('"ad_text_limits"');
+    expect(user).toContain('"may_mention_shipping_or_delivery": false');
+    expect(system).toContain('top-rated');
+  });
+
+  it('completes what the checks removed with one more call, so nothing is left to edit', async () => {
+    generate.mockImplementation(async (call) =>
+      completing(call)
+        ? answer({
+            ad_groups: [
+              {
+                name: 'Beginner boards',
+                keywords: [
+                  { text: 'first snowboard', match_type: 'phrase' },
+                  { text: 'buy beginner snowboard', match_type: 'exact' },
+                ],
+                headlines: [
+                  'Your First Snowboard',
+                  'Learn On The Right Board',
+                  'Snowboards Made For Learning',
+                  'BEST Boards',
+                ],
+                descriptions: ['Gear chosen with new riders in mind.'],
+              },
+            ],
+          })
+        : answer(modelPlan()),
+    );
+    const res = await write();
+    expect(res.status).toBe(201);
+    expect(generate).toHaveBeenCalledTimes(2);
+    const [group] = res.body.plan.ad_groups;
+    expect(group.ad.headlines).toHaveLength(6);
+    expect(group.ad.descriptions).toHaveLength(3);
+    expect(group.keywords.map((k: { text: string }) => k.text)).toEqual([
+      'beginner snowboard',
+      'first snowboard',
+      'buy beginner snowboard',
+    ]);
+    // What was removed stays listed, but a whole plan carries no warning to act on.
+    expect(res.body.checks.dropped.join(' ')).toMatch(/Save 50% Today/);
+    expect(res.body.checks.warnings).toEqual([]);
+    // The second request says what is missing and why the first lines were removed.
+    const second = generate.mock.calls[1]![0];
+    expect(second.task).toBe('COMPLEX_ANALYSIS');
+    expect(second.user).toContain('"headlines_to_write": 7');
+    expect(second.user).toContain('Save 50% Today');
+    // Both calls are recorded; one plan was made.
+    const runs = ctx.aiRuns.filter((r) => r.purpose === 'campaign_plan');
+    expect(runs.map((r) => r.proposals_created)).toEqual([0, 1]);
+    expect(ctx.campaignPlans).toHaveLength(1);
+  });
+
+  it('keeps the plan as checked when the completing call fails', async () => {
+    generate.mockImplementation(async (call) => {
+      if (completing(call)) throw new AiError('unavailable', 'down');
+      return answer(modelPlan());
+    });
+    const res = await write();
+    expect(res.status).toBe(201);
+    expect(res.body.plan.ad_groups[0].ad.headlines).toHaveLength(3);
+    const runs = ctx.aiRuns.filter((r) => r.purpose === 'campaign_plan');
+    expect(runs.map((r) => r.status)).toEqual(['failed', 'succeeded']);
   });
 });

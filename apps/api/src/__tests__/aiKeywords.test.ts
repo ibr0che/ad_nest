@@ -436,6 +436,24 @@ describe('what the AI is shown about recent days', () => {
     });
     // Read from AdNest: Google was not asked for the figures by day.
     expect(queries.some((query) => query.includes('segments.date BETWEEN'))).toBe(false);
+
+    // The same days one by one, so the AI can say how a single day went: days with nothing
+    // stored after the first one are zeros, and today is marked as still running.
+    const days = shown().google_ads_day_by_day as Array<Record<string, unknown>>;
+    expect(days[0]).toMatchObject({
+      date: '2026-11-12',
+      so_far: false,
+      spend: 60,
+      clicks: 40,
+      conversions: 3,
+      cost_per_conversion: 20,
+    });
+    expect(days.find((d) => d.date === '2026-11-13')).toMatchObject({ spend: 0, clicks: 0 });
+    expect(days.find((d) => d.date === '2026-11-20')).toMatchObject({
+      spend: 90,
+      cost_per_conversion: null,
+    });
+    expect(days.at(-1)).toMatchObject({ date: '2026-11-24', so_far: true });
   });
 
   it('says there is no day-by-day history before any figures are stored', async () => {

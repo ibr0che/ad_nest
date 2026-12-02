@@ -146,6 +146,34 @@ describe('the AI chat and new campaigns', () => {
     );
   });
 
+  it('sends a request for ad groups or ads for something new to the planner too', async () => {
+    renderChat();
+    type('Create ad groups for my snowboards and ski wax');
+    await waitFor(() => expect(org.generateCampaignPlan).toHaveBeenCalledTimes(1));
+    expect(org.askAi).not.toHaveBeenCalled();
+    expect(await screen.findByText('Snowboards - US')).toBeInTheDocument();
+  });
+
+  it('builds the plan when the chat itself says the request is for a new campaign', async () => {
+    // Words the patterns do not know; the API hands the request over.
+    org.askAi.mockResolvedValue({
+      answer: 'AdNest can build that as a new campaign.',
+      skipped: [],
+      created: [],
+      rejected: [],
+      handoff: 'campaign_plan',
+    });
+    renderChat();
+    type('could we get something going on Google for our helmets');
+    await waitFor(() => expect(org.askAi).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(org.generateCampaignPlan).toHaveBeenCalledTimes(1));
+    // Built from the owner's own words, not the model's.
+    expect(org.generateCampaignPlan.mock.calls[0]![0]).toEqual({
+      brief: 'could we get something going on Google for our helmets',
+    });
+    expect(await screen.findByText('Snowboards - US')).toBeInTheDocument();
+  });
+
   it('keeps other requests with the chat', async () => {
     org.askAi.mockResolvedValue({ answer: 'Fine.', skipped: [], created: [], rejected: [] });
     renderChat();

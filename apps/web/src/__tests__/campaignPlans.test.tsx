@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CampaignPlan, MeResponse } from '@adnest/shared';
+import { MemoryRouter } from 'react-router';
 import { CurrentUserContext } from '@/auth/AuthContext';
 import type * as ApiModule from '@/lib/api';
 import { CampaignPlansPanel } from '@/pages/customer/CampaignPlansPanel';
@@ -10,6 +11,7 @@ import { parseKeywordLines } from '@/pages/customer/PlanEditor';
 const org = vi.hoisted(() => ({
   listCampaignPlans: vi.fn(),
   editCampaignPlan: vi.fn(),
+  discardCampaignPlan: vi.fn(),
   listProducts: vi.fn(),
 }));
 vi.mock('@/lib/api', async (importOriginal) => {
@@ -102,7 +104,9 @@ function renderAs(role: 'owner' | 'member') {
   render(
     <QueryClientProvider client={client}>
       <CurrentUserContext.Provider value={me(role)}>
-        <CampaignPlansPanel />
+        <MemoryRouter>
+          <CampaignPlansPanel />
+        </MemoryRouter>
       </CurrentUserContext.Provider>
     </QueryClientProvider>,
   );
@@ -134,6 +138,34 @@ describe('CampaignPlansPanel', () => {
       'data-variant',
       'reject',
     );
+  });
+
+  it('lets an owner discard a plan waiting for approval, after confirming', async () => {
+    org.listCampaignPlans.mockResolvedValue({ data: [{ ...PLAN, status: 'proposed' }] });
+    org.discardCampaignPlan.mockResolvedValue({ id: PLAN.id, status: 'discarded' });
+    renderAs('owner');
+    fireEvent.click(await screen.findByRole('button', { name: 'Discard' }));
+    expect(screen.getByText(/request waiting for approval is rejected/)).toBeInTheDocument();
+    expect(org.discardCampaignPlan).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Discard plan' }));
+    await waitFor(() => expect(org.discardCampaignPlan).toHaveBeenCalledWith(PLAN.id));
+  });
+
+  it('keeps editing open for a plan waiting for approval, and says what saving does', async () => {
+    org.listCampaignPlans.mockResolvedValue({ data: [{ ...PLAN, status: 'proposed' }] });
+    renderAs('owner');
+    expect(await screen.findByText(/takes the plan off the approval list/)).toBeInTheDocument();
+    // Already sent: there is nothing left to press but approve, on the Approvals page.
+    expect(screen.queryByRole('button', { name: 'Create in Google Ads (paused)' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Edit plan' }));
+    expect(screen.getByLabelText('Campaign name')).toHaveValue('Snowboards - US');
+  });
+
+  it('offers no discard once the plan is created in Google Ads', async () => {
+    org.listCampaignPlans.mockResolvedValue({ data: [{ ...PLAN, status: 'created' }] });
+    renderAs('owner');
+    expect(await screen.findByText('Snowboards - US')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Discard' })).toBeNull();
   });
 
   it('lets a member read plans but not build or discard them', async () => {

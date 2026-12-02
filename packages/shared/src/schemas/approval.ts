@@ -321,6 +321,11 @@ export const aiAnswerResponseSchema = z.object({
   skipped: z.array(aiSkippedSuggestionSchema),
   /** Waiting requests rejected because the owner asked for it in this message. */
   rejected: z.array(approvalRequestSchema).default([]),
+  /**
+   * 'campaign_plan': the owner asked for a new campaign, ad group or ads in words the web did
+   * not recognise; the web then builds a campaign plan from the same words.
+   */
+  handoff: z.enum(['campaign_plan']).nullable().default(null),
 });
 export type AiAnswerResponse = z.infer<typeof aiAnswerResponseSchema>;
 

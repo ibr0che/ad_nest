@@ -14,11 +14,13 @@ import {
 } from '@adnest/shared';
 import { useCurrentUser } from '@/auth/AuthContext';
 import { UpgradePrompt } from '@/components/UpgradePrompt';
+import { DiscardPlanButton } from '@/components/DiscardPlanButton';
 import { Button } from '@/components/ui/button';
 import {
   useAiConversation,
   useAiSuggestionStatus,
   useAskAi,
+  useCampaigns,
   useCampaignPlans,
   useGenerateCampaignPlan,
   usePlanAllows,
@@ -147,6 +149,7 @@ function PlanExchange({ entry, plan: written }: { entry: AiEntry; plan: Campaign
               </Button>
             )
           ) : null}
+          <DiscardPlanButton plan={record} />
           <Link to={PLANS_PATH} className="text-xs font-medium underline">
             See or edit the whole plan
           </Link>
@@ -220,6 +223,8 @@ function Assistant() {
   const suggest = useSuggestApprovals();
   const ask = useAskAi();
   const generatePlan = useGenerateCampaignPlan();
+  // Their names tell a request for a new campaign from one about a campaign that exists.
+  const campaigns = useCampaigns({ limit: 100, offset: 0 });
   const conversation = useAiConversation(true);
   // The waiting changes in the order the page numbers them, sent with each request so that
   // "reject 2" means the second one on screen.
@@ -290,46 +295,57 @@ function Assistant() {
     if (thread.current) thread.current.scrollTop = thread.current.scrollHeight;
   }, [newest, count, busy]);
 
+  /** Builds a campaign plan from the owner's words and shows it in the conversation. */
+  function buildPlan(text: string) {
+    generatePlan.mutate(
+      { brief: text.slice(0, CAMPAIGN_PLAN_BRIEF_MAX) },
+      {
+        onSuccess: (plan) => {
+          setPlanEntries((list) => [
+            ...list,
+            {
+              created_at: new Date().toISOString(),
+              model: plan.model,
+              request: text,
+              text: null,
+              skipped: [],
+              created: 0,
+              plan,
+            },
+          ]);
+          setMessage('');
+          toast.success(
+            plan.status === 'proposed'
+              ? 'Campaign plan built and sent for your approval'
+              : 'Campaign plan ready to review',
+          );
+        },
+        onError: (error) => {
+          setFailure({
+            created_at: new Date().toISOString(),
+            model: ai.data?.model ?? 'AI',
+            request: text,
+            text: errorMessage(error),
+            skipped: [],
+            created: 0,
+            failed: true,
+          });
+          toast.error(errorMessage(error));
+        },
+      },
+    );
+  }
+
   function send() {
     const text = message.trim();
     if (!text || busy || aiOff) return;
     setFailure(null);
     // The chat cannot create a campaign; the campaign planner writes all of it (ad groups,
-    // keywords, ads), so a request for one goes there. The API checks and meters it as usual.
-    if (asksForNewCampaign(text)) {
-      generatePlan.mutate(
-        { brief: text.slice(0, CAMPAIGN_PLAN_BRIEF_MAX) },
-        {
-          onSuccess: (plan) => {
-            setPlanEntries((list) => [
-              ...list,
-              {
-                created_at: new Date().toISOString(),
-                model: plan.model,
-                request: text,
-                text: null,
-                skipped: [],
-                created: 0,
-                plan,
-              },
-            ]);
-            setMessage('');
-            toast.success('Campaign plan ready to review');
-          },
-          onError: (error) => {
-            setFailure({
-              created_at: new Date().toISOString(),
-              model: ai.data?.model ?? 'AI',
-              request: text,
-              text: errorMessage(error),
-              skipped: [],
-              created: 0,
-              failed: true,
-            });
-            toast.error(errorMessage(error));
-          },
-        },
-      );
+    // keywords, ads), so a request for one, or for ad groups or ads for something new, goes
+    // there. The API checks and meters it as usual.
+    const names = campaigns.data?.data.map((campaign) => campaign.name) ?? [];
+    if (asksForNewCampaign(text, names)) {
+      buildPlan(text);
       return;
     }
     const listed = waiting.data?.data.map((request) => request.id);
@@ -337,6 +353,12 @@ function Assistant() {
       { message: text, waiting: listed && listed.length > 0 ? listed : undefined },
       {
         onSuccess: (result) => {
+          // Words the patterns above did not recognise, but the AI did: the API says the
+          // request is for a new campaign, so the planner builds it from the same words.
+          if (result.handoff === 'campaign_plan') {
+            buildPlan(text);
+            return;
+          }
           setFreshExchange({
             created_at: new Date().toISOString(),
             model: ai.data?.model ?? 'AI',

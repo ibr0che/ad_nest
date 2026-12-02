@@ -36,6 +36,8 @@ import {
   type UpdateSubscriptionInput,
   type CreateEntitlementOverrideInput,
   accountAuditSchema,
+  campaignPerformanceSchema,
+  type PerformancePeriod,
   businessSummarySchema,
   businessProfileResponseSchema,
   type UpdateBusinessProfileInput,
@@ -244,6 +246,8 @@ export function createApiClient(options: {
         }),
       getAttention: () => request('/org/attention', attentionSchema),
       getAudit: () => request('/org/audit', accountAuditSchema),
+      getPerformance: (period: PerformancePeriod) =>
+        request('/org/performance', campaignPerformanceSchema, { query: { period } }),
       getEntitlements: () => request('/org/entitlements', entitlementsSchema),
       getBilling: () => request('/org/billing', billingStatusSchema),
       startCheckout: (plan: PlanId, returnTo?: string) =>

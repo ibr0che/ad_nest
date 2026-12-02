@@ -23,3 +23,4 @@ export * from './schemas/billing';
 export * from './schemas/autopilot';
 export * from './schemas/adReports';
 export * from './schemas/aiContext';
+export * from './schemas/performance';

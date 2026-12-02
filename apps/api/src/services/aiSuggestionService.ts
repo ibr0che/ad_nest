@@ -12,8 +12,11 @@ import type {
   ApprovalAiReview,
   ApprovalRequest,
   BusinessSummary,
+  PerformanceBucket,
 } from '@adnest/shared';
+import { mentionsCreatingAds } from '@adnest/shared';
 import type { KeywordContext } from '../ai/keywords';
+import { groupPerformance } from '../metrics/performance';
 import { comparePeriods, comparisonStart, type PeriodComparison } from '../metrics/periods';
 import {
   asksToReject,
@@ -147,6 +150,14 @@ function shapeProblem(error: z.ZodError): string {
   return `the answer was not in the expected shape${issue ? ` (${where ? `${where}: ` : ''}${issue.message})` : ''}`;
 }
 
+/** What the chat says when it hands a request to the campaign planner; written by code. */
+const HANDOFF_ANSWER =
+  'AdNest can build that as a new campaign, with its ad groups, keywords and ads. Building the plan now.';
+
+/** Said instead of the model's "building it" when code did not hand the request over. */
+const HOW_TO_ASK_FOR_A_CAMPAIGN =
+  'AdNest can build a new Google Ads campaign for you, with its ad groups, keywords and ads. Type "Create a campaign for …" with what it should advertise, and it is built and sent for your approval.';
+
 /** A model's answer once our own schema has accepted it. */
 type Answer = {
   text: string;
@@ -154,6 +165,8 @@ type Answer = {
   leftOut?: LeftOut[];
   /** Numbers of waiting requests the model says the owner asked to reject. */
   reject?: number[];
+  /** The model says the owner asked for a new campaign, ad group or ads. */
+  asksForNewCampaign?: boolean;
 };
 
 type Outcome = {
@@ -161,6 +174,8 @@ type Outcome = {
   created: ApprovalRequest[];
   skipped: AiSkippedSuggestion[];
   rejected: ApprovalRequest[];
+  /** Set when the request should go to the campaign planner instead (see `run`). */
+  handoff: 'campaign_plan' | null;
 };
 
 /**
@@ -268,10 +283,20 @@ export function createAiSuggestionService(
     const today = now();
     const isoToday = today.toISOString().slice(0, 10);
     let periods: PeriodComparison | null = null;
+    // The same days one by one (account totals), so the AI can say how a single day went.
+    let days: PerformanceBucket[] = [];
     if (campaigns.some((campaign) => campaign.source === 'google_ads')) {
       try {
         const daily = await repos.metricsDaily.listSince(organizationId, comparisonStart(isoToday));
         periods = daily.length > 0 ? comparePeriods(daily, isoToday) : null;
+        const googleIds = new Set(
+          campaigns.filter((c) => c.source === 'google_ads').map((c) => c.id),
+        );
+        days = groupPerformance(
+          daily.filter((row) => googleIds.has(row.campaign_id) && row.date <= isoToday),
+          isoToday,
+          'day',
+        ).buckets;
       } catch (error) {
         logger.warn({ err: error }, 'Could not read the daily figures for the AI');
       }
@@ -344,6 +369,7 @@ export function createAiSuggestionService(
       pending: pendingPage.data,
       decided: decidedPage.data,
       periods,
+      days,
       business,
       profile,
       signals,
@@ -377,6 +403,7 @@ export function createAiSuggestionService(
                     proposals: parsed.data.proposals,
                     leftOut: parsed.data.left_out,
                     reject: parsed.data.reject,
+                    asksForNewCampaign: parsed.data.asks_for_new_campaign,
                   }
                 : shapeProblem(parsed.error);
             },
@@ -596,11 +623,30 @@ export function createAiSuggestionService(
       request !== null && answer.proposals.length > 0
         ? outcomeText(created, skipped.length, answer.leftOut)
         : '';
+    // A request for a new campaign, ad group or ads that the web's word patterns missed: the
+    // web hands it to the campaign planner. Two keys: the model says the owner asked for one,
+    // and the owner's own words are about advertising something. Never beside a change.
+    const handoff =
+      request !== null &&
+      answer.asksForNewCampaign === true &&
+      created.length === 0 &&
+      rejected.length === 0 &&
+      mentionsCreatingAds(request)
+        ? ('campaign_plan' as const)
+        : null;
+    // The model said it is building a campaign, but the owner's words did not pass the check:
+    // nothing is being built, so its sentence must not say so. The owner is told how to ask.
+    const notHandedOff =
+      request !== null && answer.asksForNewCampaign === true && handoff === null && !decisions;
     const text = (
-      decisions || proposals
-        ? [decisions, proposals].filter(Boolean).join('\n')
-        : // A typed request always gets a reply, even when the model sent no words at all.
-          answer.text.trim() || (request === null ? '' : NO_ANSWER)
+      handoff
+        ? HANDOFF_ANSWER
+        : notHandedOff && created.length === 0
+          ? HOW_TO_ASK_FOR_A_CAMPAIGN
+          : decisions || proposals
+            ? [decisions, proposals].filter(Boolean).join('\n')
+            : // A typed request always gets a reply, even when the model sent no words at all.
+              answer.text.trim() || (request === null ? '' : NO_ANSWER)
     ).slice(0, MAX_SUMMARY_LENGTH);
     await record({
       ...base,
@@ -641,7 +687,7 @@ export function createAiSuggestionService(
 
     // Not awaited: the owner gets the answer now; Autopilot's changes show in History.
     if (created.length > 0 && onProposed) void onProposed(organizationId);
-    return { text, created, skipped, rejected: rejected.map((item) => item.request) };
+    return { text, created, skipped, rejected: rejected.map((item) => item.request), handoff };
   }
 
   return {
@@ -669,8 +715,8 @@ export function createAiSuggestionService(
 
     /** "Ask the AI": the owner typed a request or a question. Owners only. */
     async ask(actor: AuthUser, message: string, listed?: string[]): Promise<AiAnswerResponse> {
-      const { text, created, skipped, rejected } = await run(actor, message, listed);
-      return { answer: text, created, skipped, rejected };
+      const { text, created, skipped, rejected, handoff } = await run(actor, message, listed);
+      return { answer: text, created, skipped, rejected, handoff };
     },
 
     /** The organization's most recent typed requests and their answers, newest first. */

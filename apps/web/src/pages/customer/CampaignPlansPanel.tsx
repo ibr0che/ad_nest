@@ -7,13 +7,13 @@ import { Link } from 'react-router';
 import { toast } from 'sonner';
 import { useCurrentUser } from '@/auth/AuthContext';
 import { DataState } from '@/components/states';
+import { DiscardPlanButton } from '@/components/DiscardPlanButton';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import {
   useCampaignPlans,
   useCreateApproval,
-  useDiscardCampaignPlan,
   useProposeCampaignPlan,
   useGenerateCampaignPlan,
   useProducts,
@@ -79,9 +79,13 @@ function WritePlan() {
     generate.mutate(
       { brief: brief.trim(), product_id: productId || null },
       {
-        onSuccess: () => {
+        onSuccess: (plan) => {
           setBrief('');
-          toast.success('Campaign plan ready to review');
+          toast.success(
+            plan.status === 'proposed'
+              ? 'Campaign plan written and sent for approval: approve it on the Approvals page'
+              : 'Campaign plan ready to review',
+          );
         },
         onError: (error) => toast.error(errorMessage(error)),
       },
@@ -166,7 +170,6 @@ function Keywords({ list }: { list: CampaignPlan['plan']['negative_keywords'] })
 
 function PlanCard({ plan: record, canDiscard }: { plan: CampaignPlan; canDiscard: boolean }) {
   const canCreateInGoogle = usePlanAllows('CAMPAIGN_CREATION', 'GOOGLE_ADS_WRITE');
-  const discard = useDiscardCampaignPlan();
   const [editing, setEditing] = useState(false);
   const propose = useProposeCampaignPlan();
   const { plan, checks } = record;
@@ -351,13 +354,26 @@ function PlanCard({ plan: record, canDiscard }: { plan: CampaignPlan; canDiscard
             </details>
 
             {record.status === 'proposed' ? (
-              <p className="text-sm">
-                Waiting for an owner's approval on the{' '}
-                <Link to="/app/approvals" className="underline">
-                  Approvals
-                </Link>{' '}
-                page. Nothing has been created in Google Ads yet.
-              </p>
+              <div className="space-y-2">
+                <p className="text-sm">
+                  Waiting for an owner's approval on the{' '}
+                  <Link to="/app/approvals" className="underline">
+                    Approvals
+                  </Link>{' '}
+                  page. Nothing has been created in Google Ads yet.
+                </p>
+                {canDiscard ? (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button size="sm" variant="outline" onClick={() => setEditing(true)}>
+                      Edit plan
+                    </Button>
+                    <DiscardPlanButton plan={record} />
+                    <p className="basis-full text-xs text-muted-foreground">
+                      Saving a change takes the plan off the approval list until you send it again.
+                    </p>
+                  </div>
+                ) : null}
+              </div>
             ) : null}
             {record.status === 'created' ? <LaunchSection plan={record} /> : null}
             {canDiscard && record.status === 'draft' ? (
@@ -385,19 +401,7 @@ function PlanCard({ plan: record, canDiscard }: { plan: CampaignPlan; canDiscard
                     {propose.isPending ? 'Checking with Google…' : 'Create in Google Ads (paused)'}
                   </Button>
                 )}
-                <Button
-                  variant="reject"
-                  size="sm"
-                  disabled={discard.isPending}
-                  onClick={() =>
-                    discard.mutate(record.id, {
-                      onSuccess: () => toast.success('Plan discarded'),
-                      onError: (error) => toast.error(errorMessage(error)),
-                    })
-                  }
-                >
-                  Discard
-                </Button>
+                <DiscardPlanButton plan={record} />
               </div>
             ) : null}
           </CardContent>
