@@ -273,7 +273,7 @@ export function createV1Router({
           error: text(req.query.error),
         })
       : 'failed';
-    res.redirect(303, `${webOrigin}/app/connections?google_ads=${outcome}`);
+    res.redirect(303, `${webOrigin}/settings/connections?google_ads=${outcome}`);
   });
 
   // Shopify sends the owner's browser back here after they install the app on their store.
@@ -285,7 +285,7 @@ export function createV1Router({
     }
     const rawQuery = req.originalUrl.split('?')[1] ?? '';
     const outcome = shopifyService ? await shopifyService.complete(query, rawQuery) : 'failed';
-    res.redirect(303, `${webOrigin}/app/connections?shopify=${outcome}`);
+    res.redirect(303, `${webOrigin}/settings/connections?shopify=${outcome}`);
   });
 
   // The plan catalog for the pricing page: public, from the plan module, no customer data.

@@ -93,10 +93,10 @@ export function ProductsPanel() {
             <EmptyState
               icon={<ShoppingBagIcon className="size-8 text-muted-foreground" aria-hidden />}
               title="No products yet"
-              description="Connect your Shopify store and sync it on the Connections page to see your products here."
+              description="Connect your Shopify store and sync it in Settings, under Connections, to see your products here."
               action={
                 <Button asChild variant="outline" size="sm">
-                  <Link to="/app/connections">View connections</Link>
+                  <Link to="/settings/connections">View connections</Link>
                 </Button>
               }
             />

@@ -15,7 +15,7 @@ import {
 } from './helpers';
 
 const REDIRECT_URI = 'http://localhost:4000/api/v1/connections/google-ads/callback';
-const WEB = 'http://localhost:5173/app/connections?google_ads=';
+const WEB = 'http://localhost:5173/settings/connections?google_ads=';
 const box = createSecretBox(randomBytes(32).toString('base64'));
 
 type Context = Awaited<ReturnType<typeof createTestContext>>;

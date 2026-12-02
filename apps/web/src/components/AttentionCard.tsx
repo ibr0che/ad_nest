@@ -7,7 +7,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { useAttention } from '@/hooks/queries';
 
 const REVIEW_PATH: Record<AttentionItem['review'], string> = {
-  connections: '/app/connections',
+  connections: '/settings/connections',
   products: '/app/campaigns?view=products',
   approvals: '/app/approvals',
   campaigns: '/app/campaigns',

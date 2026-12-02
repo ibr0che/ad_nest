@@ -94,8 +94,10 @@ export function Rail({ items }: { items: NavItem[] }) {
           }
         >
           <Icon className="size-5 shrink-0 md:size-[18px]" aria-hidden />
-          {/* On phones a long label wraps onto a second line rather than being cut off. */}
-          <span className="max-w-full text-center leading-tight md:truncate md:leading-none">
+          {/* On phones a long label wraps onto a second line rather than being cut off. The
+              line is a little taller than the letters: `truncate` hides what overflows, and
+              with no spare height it cut the tails off g and p ("Campaigns"). */}
+          <span className="max-w-full text-center leading-tight md:truncate md:leading-normal">
             {label}
           </span>
         </NavLink>

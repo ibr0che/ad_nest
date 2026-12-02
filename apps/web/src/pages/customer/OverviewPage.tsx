@@ -5,6 +5,7 @@ import { AccountAuditCard } from '@/components/AccountAuditCard';
 import { AttentionCard } from '@/components/AttentionCard';
 import { BusinessSummaryCard } from '@/components/BusinessSummaryCard';
 import { CampaignPerformanceCard } from '@/components/CampaignPerformanceCard';
+import { ConnectionsNote } from '@/components/ConnectionsNote';
 import { GrowBar } from '@/components/GrowBar';
 import { Metric } from '@/components/Metric';
 import { ErrorState, LoadingState } from '@/components/states';
@@ -65,6 +66,9 @@ export function OverviewPage() {
     <>
       <Heading firstName={firstName} />
 
+      {/* Shown only while nothing is connected: Connections lives in Settings. */}
+      <ConnectionsNote className="mb-4" />
+
       <AttentionCard />
 
       <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
@@ -111,7 +115,7 @@ export function OverviewPage() {
             {topSpenders.length === 0 ? (
               <p className="py-6 text-center text-sm text-muted-foreground">
                 No campaigns yet.{' '}
-                <Link to="/app/connections" className="font-medium text-foreground underline">
+                <Link to="/settings/connections" className="font-medium text-foreground underline">
                   Connect Google Ads
                 </Link>{' '}
                 to see them here.

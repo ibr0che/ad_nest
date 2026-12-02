@@ -180,7 +180,7 @@ describe('the business card on the Overview', () => {
 
     expect(await screen.findByRole('link', { name: 'Connect Shopify' })).toHaveAttribute(
       'href',
-      '/app/connections',
+      '/settings/connections',
     );
   });
 });

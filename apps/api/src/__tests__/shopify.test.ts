@@ -19,7 +19,7 @@ import {
 const SHOP = 'my-store.myshopify.com';
 const SECRET = 'shopify-secret';
 const REDIRECT_URI = 'http://localhost:4000/api/v1/connections/shopify/callback';
-const WEB = 'http://localhost:5173/app/connections?shopify=';
+const WEB = 'http://localhost:5173/settings/connections?shopify=';
 const box = createSecretBox(randomBytes(32).toString('base64'));
 
 type Context = Awaited<ReturnType<typeof createTestContext>>;

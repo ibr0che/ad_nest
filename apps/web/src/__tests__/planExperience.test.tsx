@@ -429,7 +429,7 @@ describe('limits', () => {
     renderAs(
       owner,
       <AccountLimitNotice limit="maxGoogleAdsAccounts" label="Google Ads accounts" />,
-      '/app/connections',
+      '/settings/connections',
     );
     expect(await screen.findByText(/Current plan: Starter/)).toBeInTheDocument();
     expect(screen.getByText(/Google Ads accounts: 1 of 1/)).toBeInTheDocument();

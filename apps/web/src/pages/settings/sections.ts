@@ -4,10 +4,14 @@ import {
   Building2Icon,
   CreditCardIcon,
   PaletteIcon,
+  PlugIcon,
   ShieldCheckIcon,
   UserRoundIcon,
 } from '@/components/icons';
 import type { ComponentType } from 'react';
+
+/** Where Google Ads and Shopify are connected: a Settings section. */
+export const CONNECTIONS_PATH = '/settings/connections';
 
 export type SettingsSection = {
   /** The page's address under /settings. */
@@ -46,6 +50,13 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
     path: 'organization',
     label: 'Organization & team',
     icon: Building2Icon,
+    group: 'Organization',
+    needsOrganization: true,
+  },
+  {
+    path: 'connections',
+    label: 'Connections',
+    icon: PlugIcon,
     group: 'Organization',
     needsOrganization: true,
   },

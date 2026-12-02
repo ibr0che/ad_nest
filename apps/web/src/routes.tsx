@@ -13,7 +13,7 @@ import { CenteredCard, PublicLayout } from '@/layouts/PublicLayout';
 import { ActivityPage } from '@/pages/customer/ActivityPage';
 import { ApprovalsPage } from '@/pages/customer/ApprovalsPage';
 import { AdsAndProductsPage } from '@/pages/customer/AdsAndProductsPage';
-import { ConnectionsPage } from '@/pages/customer/ConnectionsPage';
+import { AssistantPage } from '@/pages/customer/AssistantPage';
 import { CreatePage } from '@/pages/customer/CreatePage';
 import { OverviewPage } from '@/pages/customer/OverviewPage';
 import { NotFoundPage } from '@/pages/NotFoundPage';
@@ -22,7 +22,11 @@ import { ForgotPasswordPage } from '@/pages/public/ForgotPasswordPage';
 import { LoginPage } from '@/pages/public/LoginPage';
 import { ResetPasswordPage } from '@/pages/public/ResetPasswordPage';
 import { SignUpPage } from '@/pages/public/SignUpPage';
-import { OldSettingsRedirect, SettingsLayout } from '@/pages/settings/SettingsLayout';
+import {
+  OldConnectionsRedirect,
+  OldSettingsRedirect,
+  SettingsLayout,
+} from '@/pages/settings/SettingsLayout';
 // Types only: the pages themselves load on demand.
 import type * as SettingsPages from '@/pages/settings/SettingsPages';
 
@@ -91,6 +95,7 @@ export const routes: RouteObject[] = [
           { path: 'appearance', lazy: settings('AppearanceSettingsPage') },
           { path: 'security', lazy: settings('SecuritySettingsPage') },
           { path: 'organization', lazy: settings('OrganizationSettingsPage') },
+          { path: 'connections', lazy: settings('ConnectionsSettingsPage') },
           { path: 'business', lazy: settings('BusinessSettingsPage') },
           { path: 'plan', lazy: settings('PlanSettingsPage') },
           { path: 'autopilot', lazy: settings('AutopilotSettingsPage') },
@@ -113,7 +118,10 @@ export const routes: RouteObject[] = [
               },
               // Ad ideas, landing pages and campaign plans.
               { path: 'create', element: <CreatePage /> },
-              { path: 'connections', element: <ConnectionsPage /> },
+              // Connections is a Settings section now; old links still arrive.
+              { path: 'connections', element: <OldConnectionsRedirect /> },
+              // The AI chat; what it proposes waits on Approvals.
+              { path: 'assistant', element: <AssistantPage /> },
               { path: 'approvals', element: <ApprovalsPage /> },
               { path: 'activity', element: <ActivityPage /> },
               // Settings has its own page now (/settings); old links still arrive.

@@ -10,7 +10,11 @@ import { Avatar } from '@/components/Avatar';
 import { ThemeProvider } from '@/components/theme-provider';
 import type * as ApiModule from '@/lib/api';
 import type * as AvatarModule from '@/lib/avatar';
-import { OldSettingsRedirect, SettingsLayout } from '@/pages/settings/SettingsLayout';
+import {
+  OldConnectionsRedirect,
+  OldSettingsRedirect,
+  SettingsLayout,
+} from '@/pages/settings/SettingsLayout';
 
 const calls = vi.hoisted(() => ({
   setAvatar: vi.fn(),
@@ -77,6 +81,7 @@ function renderAt(path: string, as: MeResponse, page = <Where />) {
         children: [{ path: '*', element: page }],
       },
       { path: '/app/settings', element: <OldSettingsRedirect /> },
+      { path: '/app/connections', element: <OldConnectionsRedirect /> },
       { path: '/admin/settings', element: <OldSettingsRedirect /> },
     ],
     { initialEntries: [path] },
@@ -116,6 +121,7 @@ describe('the Settings page', () => {
       '/settings/appearance',
       '/settings/security',
       '/settings/organization',
+      '/settings/connections',
       '/settings/business',
       '/settings/plan',
       '/settings/autopilot',
@@ -144,6 +150,24 @@ describe('the Settings page', () => {
     renderAt('/app/settings?upgrade=growth&return=%2Fapp%2Fapprovals#plan', owner);
     expect(
       await screen.findByText('at /settings/plan?upgrade=growth&return=%2Fapp%2Fapprovals'),
+    ).toBeInTheDocument();
+  });
+
+  it('sends the old Connections address to its Settings section, keeping what came back', async () => {
+    const first = renderAt('/app/connections?google_ads=connected', owner);
+    expect(
+      await screen.findByText('at /settings/connections?google_ads=connected'),
+    ).toBeInTheDocument();
+    expect(
+      within(screen.getByRole('navigation', { name: 'Settings' })).getByRole('link', {
+        name: 'Connections',
+      }),
+    ).toHaveAttribute('aria-current', 'page');
+    first.unmount();
+
+    renderAt('/app/connections?shop=my-store.myshopify.com&hmac=abc', owner);
+    expect(
+      await screen.findByText('at /settings/connections?shop=my-store.myshopify.com&hmac=abc'),
     ).toBeInTheDocument();
   });
 

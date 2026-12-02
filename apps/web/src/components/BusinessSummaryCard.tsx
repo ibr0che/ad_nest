@@ -30,7 +30,7 @@ export function BusinessSummaryCard() {
 function NoStore() {
   return (
     <p className="py-4 text-sm text-muted-foreground">
-      <Link to="/app/connections" className="font-medium text-foreground underline">
+      <Link to="/settings/connections" className="font-medium text-foreground underline">
         Connect Shopify
       </Link>{' '}
       to see your sales, what your goods cost and what is running low, next to your ad spend.

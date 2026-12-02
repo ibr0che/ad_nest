@@ -6,7 +6,7 @@ import { ShellHeader } from '@/components/AppShell';
 import { NotificationsButton } from '@/components/NotificationsButton';
 import { SiteFooter } from '@/components/SiteFooter';
 import { cn } from '@/lib/utils';
-import { SETTINGS_SECTIONS, type SettingsSection } from './sections';
+import { CONNECTIONS_PATH, SETTINGS_SECTIONS, type SettingsSection } from './sections';
 
 /** The sections this person may open: organization sections only for someone in one. */
 function useSections(): SettingsSection[] {
@@ -91,6 +91,16 @@ export function SettingsLayout() {
 export function RequireOrganization({ children }: { children: ReactNode }) {
   const { organization } = useCurrentUser();
   return organization ? children : <Navigate to="/settings/profile" replace />;
+}
+
+/**
+ * Connections used to be a page of the app (/app/connections). Bookmarks, and a round trip to
+ * Google or Shopify started before the move, still arrive there: the query (the outcome, or
+ * Shopify's `shop`) is kept.
+ */
+export function OldConnectionsRedirect() {
+  const { search } = useLocation();
+  return <Navigate to={`${CONNECTIONS_PATH}${search}`} replace />;
 }
 
 /**

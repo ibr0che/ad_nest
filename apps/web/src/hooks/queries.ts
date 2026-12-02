@@ -101,7 +101,7 @@ const PREFETCH_FRESH_MS = 30_000;
  * page to page shows the page at once instead of a loading state while the API answers.
  * Each entry must ask for exactly what its page asks for first (same key, same numbers),
  * otherwise the page fetches again and nothing is gained. The AI chat is left out on
- * purpose: it is only loaded on the Approvals page.
+ * purpose: it is only loaded on the Assistant page.
  */
 export function usePrefetchWorkspace() {
   const client = useQueryClient();

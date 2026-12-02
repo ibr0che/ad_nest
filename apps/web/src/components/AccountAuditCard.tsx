@@ -19,7 +19,7 @@ const REVIEW_PATH: Record<AuditFinding['review'], string> = {
   products: '/app/campaigns?view=products',
   ideas: '/app/create',
   approvals: '/app/approvals',
-  connections: '/app/connections',
+  connections: '/settings/connections',
   settings: '/settings/business',
 };
 

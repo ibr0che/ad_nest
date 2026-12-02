@@ -32,10 +32,10 @@ import {
   TbDeviceMobile,
   TbDeviceTv,
   TbFileText,
+  TbHome,
   TbHourglass,
   TbInbox,
   TbInfoCircle,
-  TbLayoutDashboard,
   TbListCheck,
   TbLoader2,
   TbLogout,
@@ -113,9 +113,9 @@ export const ClockIcon = tabler(TbClock, 'ClockIcon');
 export const CoinsIcon = tabler(TbCoins, 'CoinsIcon');
 export const CreditCardIcon = tabler(TbCreditCard, 'CreditCardIcon');
 export const ExternalLinkIcon = tabler(TbExternalLink, 'ExternalLinkIcon');
+export const HomeIcon = tabler(TbHome, 'HomeIcon');
 export const InboxIcon = tabler(TbInbox, 'InboxIcon');
 export const InfoIcon = tabler(TbInfoCircle, 'InfoIcon');
-export const LayoutDashboardIcon = tabler(TbLayoutDashboard, 'LayoutDashboardIcon');
 export const LayoutTemplateIcon = tabler(TbTemplate, 'LayoutTemplateIcon');
 export const LightbulbIcon = tabler(TbBulb, 'LightbulbIcon');
 export const ListChecksIcon = tabler(TbListCheck, 'ListChecksIcon');

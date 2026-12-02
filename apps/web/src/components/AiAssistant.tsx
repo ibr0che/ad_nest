@@ -229,6 +229,7 @@ function Assistant() {
   // The waiting changes in the order the page numbers them, sent with each request so that
   // "reject 2" means the second one on screen.
   const waiting = useWaitingApprovals();
+  const waitingCount = waiting.data?.total ?? 0;
   const [message, setMessage] = useState('');
   /** What was just received, shown until the saved copy of it has been fetched. */
   const [freshReview, setFreshReview] = useState<AiReview | null>(null);
@@ -443,8 +444,9 @@ function Assistant() {
           <SparklesIcon className="size-4" aria-hidden />
         </span>
         <div className="min-w-0">
-          <h2 id="ai-heading" className="text-sm leading-tight font-semibold">
-            AdNest AI
+          {/* The page's own title already says "AdNest AI"; this one is for screen readers. */}
+          <h2 id="ai-heading" className="sr-only">
+            Conversation
           </h2>
           <p className="text-xs text-pretty text-muted-foreground" aria-live="polite">
             {aiOff
@@ -503,20 +505,25 @@ function Assistant() {
         }}
         className="space-y-2 border-t px-4 py-3"
       >
-        <Button
-          type="button"
-          size="sm"
-          variant="outline"
-          className="w-full rounded-full"
-          disabled={busy || aiOff}
-          onClick={reviewAll}
-        >
-          {suggest.isPending
-            ? `Reviewing your campaigns… ${elapsed}s`
-            : review
-              ? 'Review again with AI'
-              : 'Get AI suggestions'}
-        </Button>
+        <div className="flex gap-2">
+          {/* Has the AI review every campaign. */}
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            className="min-w-0 flex-1 rounded-full"
+            disabled={busy || aiOff}
+            onClick={reviewAll}
+          >
+            {suggest.isPending ? `Reviewing your campaigns… ${elapsed}s` : 'Review'}
+          </Button>
+          {/* Where what the AI proposes waits for a decision. */}
+          <Button asChild size="sm" variant="outline" className="min-w-0 flex-1 rounded-full">
+            <Link to="/app/approvals">
+              {waitingCount > 0 ? `Approvals (${waitingCount} waiting)` : 'Approvals'}
+            </Link>
+          </Button>
+        </div>
         <div className="flex items-end gap-2 rounded-2xl border bg-background p-2 focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50">
           <label htmlFor="ai-request" className="sr-only">
             Your request
@@ -552,7 +559,11 @@ function Assistant() {
         </div>
         <p className="text-xs text-muted-foreground">
           Works from this month’s totals. Each request is read on its own. Waiting changes can be
-          named by number: “reject 2”, “reject all”, “which should I approve?”
+          named by their number on the{' '}
+          <Link to="/app/approvals" className="underline">
+            Approvals page
+          </Link>
+          : “reject 2”, “reject all”, “which should I approve?”
         </p>
         <UsageNote limit="maxAIUsage" label="AI requests" className="text-xs" />
       </form>
@@ -561,7 +572,7 @@ function Assistant() {
 }
 
 /**
- * The AI, as a chat that sits beside every page. Owners only: it proposes changes to the
+ * The AI, as a chat (the Assistant page). Owners only: it proposes changes to the
  * approval queue, and only owners decide those. Renders nothing for anyone else.
  */
 export function AiAssistant() {

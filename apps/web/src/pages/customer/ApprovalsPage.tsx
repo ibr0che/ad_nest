@@ -3,7 +3,6 @@ import { ClockIcon, ListChecksIcon } from '@/components/icons';
 import { toast } from 'sonner';
 import type { ApprovalListItem } from '@adnest/shared';
 import { useCurrentUser } from '@/auth/AuthContext';
-import { AiAssistant } from '@/components/AiAssistant';
 import { UpgradePrompt } from '@/components/UpgradePrompt';
 import { CollapsibleSection } from '@/components/CollapsibleSection';
 import { Metric } from '@/components/Metric';
@@ -314,8 +313,7 @@ export function ApprovalsPage() {
   const { user } = useCurrentUser();
   const isOwner = user.org_role === 'owner';
   const [offset, setOffset] = useState(0);
-  // Both lists start hidden (the owner's choice); their bars still show the counts. With the
-  // waiting list hidden the AI chat takes the whole width.
+  // Both lists start hidden (the owner's choice); their bars still show the counts.
   const [waitingOpen, setWaitingOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const pending = useWaitingApprovals();
@@ -375,14 +373,7 @@ export function ApprovalsPage() {
         />
       </div>
 
-      {/* Owners get the AI chat beside the waiting list, which is where it proposes into.
-          The chat has the larger share, and all of the width when the list is hidden. */}
-      <div
-        className={cn(
-          'grid items-start gap-4',
-          isOwner && waitingOpen && 'lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]',
-        )}
-      >
+      <div>
         <div className="min-w-0">
           <CollapsibleSection
             title="Waiting for a decision"
@@ -440,11 +431,6 @@ export function ApprovalsPage() {
             )}
           </CollapsibleSection>
         </div>
-        {isOwner ? (
-          <aside className="h-[min(46rem,calc(100svh-11rem))] min-h-[30rem] overflow-hidden rounded-3xl border bg-card shadow-xs lg:sticky lg:top-0">
-            <AiAssistant />
-          </aside>
-        ) : null}
       </div>
 
       <CollapsibleSection

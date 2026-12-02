@@ -57,7 +57,7 @@ describe('the attention card on the Overview', () => {
     expect(screen.getByLabelText('Urgent')).toBeInTheDocument();
     const links = screen.getAllByRole('link', { name: 'Review' });
     expect(links.map((link) => link.getAttribute('href'))).toEqual([
-      '/app/connections',
+      '/settings/connections',
       '/app/campaigns?view=products',
     ]);
   });

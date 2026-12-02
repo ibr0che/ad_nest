@@ -112,10 +112,10 @@ describe('the customer shell', () => {
     const links = within(nav).getAllByRole('link');
     expect(links.map((link) => link.textContent)).toEqual([
       'Overview',
+      'AdNest AI',
+      'Approvals',
       'Campaigns',
       'Create',
-      'Connections',
-      'Approvals',
       'Activity',
       // Settings: an icon with no words, named for screen readers and on hover.
       '',
@@ -258,9 +258,26 @@ describe('the customer shell', () => {
     const paths = JSON.stringify(routes);
     expect(paths).not.toContain('"budget"');
     expect(paths).toContain('"approvals"');
+    expect(paths).toContain('"assistant"');
   });
 
-  it('carries no AI chat: that lives on the Approvals page', async () => {
+  it('links owners to the AdNest AI page, and leaves it out for members', () => {
+    setWide(true);
+    const { unmount } = renderShell(owner);
+    expect(
+      within(screen.getByRole('navigation', { name: 'Main' })).getByRole('link', {
+        name: 'AdNest AI',
+      }),
+    ).toHaveAttribute('href', '/app/assistant');
+    unmount();
+
+    renderShell({ ...owner, user: { ...owner.user, org_role: 'member' } });
+    const nav = screen.getByRole('navigation', { name: 'Main' });
+    expect(within(nav).queryByRole('link', { name: 'AdNest AI' })).not.toBeInTheDocument();
+    expect(within(nav).getByRole('link', { name: 'Approvals' })).toBeInTheDocument();
+  });
+
+  it('carries no AI chat: that lives on the Assistant page', async () => {
     setWide(true);
     renderShell(owner);
 
@@ -287,10 +304,10 @@ describe('the customer shell', () => {
     const items = within(menu).getAllByRole('menuitem');
     expect(items.map((item) => item.textContent)).toEqual([
       'Overview',
+      'AdNest AI',
+      'Approvals',
       'Campaigns',
       'Create',
-      'Connections',
-      'Approvals',
       'Activity',
       'Settings',
     ]);

@@ -175,10 +175,10 @@ export function CampaignsPanel() {
             <EmptyState
               icon={<MegaphoneIcon className="size-8 text-muted-foreground" aria-hidden />}
               title="No campaigns yet"
-              description="Connect your Google Ads account and sync it on the Connections page to see your campaigns here."
+              description="Connect your Google Ads account and sync it in Settings, under Connections, to see your campaigns here."
               action={
                 <Button asChild variant="outline" size="sm">
-                  <Link to="/app/connections">View connections</Link>
+                  <Link to="/settings/connections">View connections</Link>
                 </Button>
               }
             />

@@ -14,11 +14,13 @@ import type {
 } from '@adnest/shared';
 import { CurrentUserContext } from '@/auth/AuthContext';
 import { ProfileCard } from '@/components/AccountCards';
+import { ConnectionsNote } from '@/components/ConnectionsNote';
 import { TeamCard } from '@/components/TeamCard';
 import { ApiError } from '@/lib/api';
 import type * as ApiModule from '@/lib/api';
 import { describeApproval } from '@/lib/approvals';
 import { ApprovalsPage } from '@/pages/customer/ApprovalsPage';
+import { AssistantPage } from '@/pages/customer/AssistantPage';
 import { AdIdeasPanel } from '@/pages/customer/AdIdeasPanel';
 import { LandingPagesPanel } from '@/pages/customer/LandingPagesPanel';
 import { AdsAndProductsPage } from '@/pages/customer/AdsAndProductsPage';
@@ -192,7 +194,7 @@ describe('the campaigns list', () => {
     expect(await screen.findByText('No campaigns yet')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'View connections' })).toHaveAttribute(
       'href',
-      '/app/connections',
+      '/settings/connections',
     );
   });
 
@@ -526,8 +528,6 @@ describe('ApprovalsPage', () => {
     await waitFor(() => expect(history).toHaveTextContent('1'));
     expect(screen.queryByRole('button', { name: /^Approve:/ })).not.toBeInTheDocument();
     expect(screen.queryByText('Pause the campaign')).not.toBeInTheDocument();
-    // The chat is there from the start, with the page to itself.
-    expect(screen.getByRole('heading', { name: 'AdNest AI' })).toBeInTheDocument();
 
     fireEvent.click(waiting);
     expect(waiting).toHaveAttribute('aria-expanded', 'true');
@@ -539,8 +539,6 @@ describe('ApprovalsPage', () => {
     fireEvent.click(waiting);
     expect(waiting).toHaveAttribute('aria-expanded', 'false');
     expect(screen.queryByRole('button', { name: /^Approve:/ })).not.toBeInTheDocument();
-    // The chat stays, with the page to itself.
-    expect(screen.getByRole('heading', { name: 'AdNest AI' })).toBeInTheDocument();
 
     fireEvent.click(history);
     expect(screen.queryByText('Pause the campaign')).not.toBeInTheDocument();
@@ -790,7 +788,7 @@ describe('ApprovalsPage', () => {
     );
   });
 
-  it('refreshes the lists after a decision without asking the AI chat again', async () => {
+  it('refreshes the lists after a decision without asking for the AI chat', async () => {
     withRequests();
     org.decideApproval.mockResolvedValue(approval({ status: 'approved' }));
     renderAs(owner, <ApprovalsPage />);
@@ -800,9 +798,9 @@ describe('ApprovalsPage', () => {
 
     // The waiting list and the history are fetched again...
     await waitFor(() => expect(org.listApprovals.mock.calls.length).toBeGreaterThan(2));
-    // ...the chat's status and conversation are not: the decision did not change them.
-    expect(org.getSuggestionStatus).toHaveBeenCalledTimes(1);
-    expect(org.listAiRequests).toHaveBeenCalledTimes(1);
+    // ...the chat's status and conversation are not: the chat is on its own page.
+    expect(org.getSuggestionStatus).not.toHaveBeenCalled();
+    expect(org.listAiRequests).not.toHaveBeenCalled();
   });
 
   it('gives a member no way to decide', async () => {
@@ -813,7 +811,7 @@ describe('ApprovalsPage', () => {
     expect(await screen.findByText('Waiting for an owner')).toBeInTheDocument();
     expect(screen.getByText(/Only an owner of your organization can approve/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^(Approve|Reject):/ })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Get AI suggestions' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Review' })).not.toBeInTheDocument();
     expect(
       screen.queryByRole('button', { name: 'Add a note to your decision' }),
     ).not.toBeInTheDocument();
@@ -851,9 +849,9 @@ describe('ApprovalsPage', () => {
       created: [approval({ source: 'ai', requested_by: null })],
       skipped: [{ campaign_name: 'Summer sale', why: 'the change is larger than 20%' }],
     });
-    renderAs(owner, <ApprovalsPage />);
+    renderAs(owner, <AssistantPage />);
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Get AI suggestions' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Review' }));
 
     expect(await screen.findByText('Brand search is the strongest campaign.')).toBeInTheDocument();
     expect(
@@ -862,7 +860,7 @@ describe('ApprovalsPage', () => {
     expect(screen.getByText(/Nothing changes until you approve/)).toBeInTheDocument();
     expect(org.suggestApprovals).toHaveBeenCalledTimes(1);
     // The waiting list is fetched again so the new suggestions appear.
-    await waitFor(() => expect(org.listApprovals.mock.calls.length).toBeGreaterThan(2));
+    await waitFor(() => expect(org.listApprovals.mock.calls.length).toBeGreaterThan(1));
   });
 
   it('says which model is used and shows the saved review after a reload', async () => {
@@ -877,7 +875,7 @@ describe('ApprovalsPage', () => {
         },
       }),
     );
-    renderAs(owner, <ApprovalsPage />);
+    renderAs(owner, <AssistantPage />);
 
     expect(await screen.findByText('Spending is on pace for the month.')).toBeInTheDocument();
     expect(screen.getByText(/2 changes added for approval/)).toBeInTheDocument();
@@ -885,34 +883,34 @@ describe('ApprovalsPage', () => {
       screen.getByText('Left out: Summer sale, the change is larger than 20%'),
     ).toBeInTheDocument();
     expect(screen.getByText(/Uses llama3.1:8b, running locally/)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Review again with AI' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Review' })).toBeEnabled();
   });
 
   it('disables the button and says why when the server has no AI model', async () => {
     org.getSuggestionStatus.mockResolvedValue(
       aiStatus({ enabled: false, provider: null, local: false, model: null }),
     );
-    renderAs(owner, <ApprovalsPage />);
+    renderAs(owner, <AssistantPage />);
 
     expect(
       await screen.findByText('AI suggestions are not set up on this server.'),
     ).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Get AI suggestions' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Review' })).toBeDisabled();
   });
 
   it('keeps the button usable when the status cannot be loaded', async () => {
     org.getSuggestionStatus.mockRejectedValue(new ApiError(500, 'internal', 'Boom'));
-    renderAs(owner, <ApprovalsPage />);
+    renderAs(owner, <AssistantPage />);
 
-    expect(await screen.findByRole('button', { name: 'Get AI suggestions' })).toBeEnabled();
+    expect(await screen.findByRole('button', { name: 'Review' })).toBeEnabled();
   });
 
   it('counts the seconds while the model is working', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
       org.suggestApprovals.mockReturnValue(new Promise(() => {}));
-      renderAs(owner, <ApprovalsPage />);
-      fireEvent.click(await screen.findByRole('button', { name: 'Get AI suggestions' }));
+      renderAs(owner, <AssistantPage />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Review' }));
 
       expect(
         await screen.findByRole('button', { name: 'Reviewing your campaigns… 0s' }),
@@ -934,7 +932,7 @@ describe('ApprovalsPage', () => {
       skipped: [{ campaign_name: 'Brand search', why: 'the change is larger than 20%' }],
       rejected: [],
     });
-    renderAs(owner, <ApprovalsPage />);
+    renderAs(owner, <AssistantPage />);
 
     const send = await screen.findByRole('button', { name: 'Send' });
     expect(send).toBeDisabled();
@@ -954,7 +952,7 @@ describe('ApprovalsPage', () => {
     ).toBeInTheDocument();
     expect(screen.getByLabelText('Your request')).toHaveValue('');
     // The waiting list is fetched again so the new change appears.
-    await waitFor(() => expect(org.listApprovals.mock.calls.length).toBeGreaterThan(2));
+    await waitFor(() => expect(org.listApprovals.mock.calls.length).toBeGreaterThan(1));
   });
 
   it('numbers the waiting changes and sends that order with a request to the AI', async () => {
@@ -969,14 +967,29 @@ describe('ApprovalsPage', () => {
       skipped: [],
       rejected: [{ ...two, status: 'rejected' }],
     });
-    renderAs(owner, <ApprovalsPage />);
+    const approvals = renderAs(owner, <ApprovalsPage />);
     await showWaiting();
 
     // Each waiting change shows the number the owner can name.
     expect(await screen.findByLabelText('Number 1')).toHaveTextContent('1');
     expect(screen.getByLabelText('Number 2')).toHaveTextContent('2');
+    approvals.unmount();
 
-    fireEvent.change(screen.getByLabelText('Your request'), { target: { value: 'reject 2' } });
+    // The chat is on its own page, and sends the same order.
+    renderAs(owner, <AssistantPage />);
+    expect(screen.getByRole('link', { name: 'Approvals page' })).toHaveAttribute(
+      'href',
+      '/app/approvals',
+    );
+    fireEvent.change(await screen.findByLabelText('Your request'), {
+      target: { value: 'reject 2' },
+    });
+    await waitFor(() => expect(org.listApprovals.mock.calls.length).toBeGreaterThan(2));
+    // Beside Review, a button to the page where they wait, saying how many.
+    expect(await screen.findByRole('link', { name: 'Approvals (2 waiting)' })).toHaveAttribute(
+      'href',
+      '/app/approvals',
+    );
     fireEvent.click(screen.getByRole('button', { name: 'Send' }));
 
     await waitFor(() => expect(org.askAi).toHaveBeenCalledWith('reject 2', [one.id, two.id]));
@@ -1010,13 +1023,16 @@ describe('ApprovalsPage', () => {
           : [],
       ),
     );
-    renderAs(owner, <ApprovalsPage />);
-    await showWaiting();
+    const assistant = renderAs(owner, <AssistantPage />);
 
     expect(
       await screen.findByText('Its cost per conversion is the highest in the account.'),
     ).toBeInTheDocument();
     expect(screen.getByText(/No changes proposed/)).toBeInTheDocument();
+    assistant.unmount();
+
+    renderAs(owner, <ApprovalsPage />);
+    await showWaiting();
     expect(await screen.findByText(/You asked: “pause Summer sale”/)).toBeInTheDocument();
   });
 
@@ -1040,7 +1056,7 @@ describe('ApprovalsPage', () => {
       skipped: [],
       rejected: [],
     });
-    renderAs(owner, <ApprovalsPage />);
+    renderAs(owner, <AssistantPage />);
 
     fireEvent.change(await screen.findByLabelText('Your request'), {
       target: { value: 'a new question' },
@@ -1053,7 +1069,7 @@ describe('ApprovalsPage', () => {
 
   it('sends on Enter, and starts a new line on Shift+Enter', async () => {
     org.askAi.mockResolvedValue({ answer: 'Done.', created: [], skipped: [], rejected: [] });
-    renderAs(owner, <ApprovalsPage />);
+    renderAs(owner, <AssistantPage />);
 
     const box = await screen.findByLabelText('Your request');
     fireEvent.change(box, { target: { value: 'pause Summer sale' } });
@@ -1089,7 +1105,7 @@ describe('ApprovalsPage', () => {
         },
       ],
     });
-    renderAs(owner, <ApprovalsPage />);
+    renderAs(owner, <AssistantPage />);
 
     const log = await screen.findByRole('log');
     expect(await within(log).findByText('Newest answer.')).toBeInTheDocument();
@@ -1101,16 +1117,29 @@ describe('ApprovalsPage', () => {
   });
 
   it('hides the Ask box from members and never loads the conversation for them', async () => {
-    renderAs(member, <ApprovalsPage />);
+    renderAs(member, <AssistantPage />);
+
+    expect(
+      await screen.findByText('Only an owner of your organization can ask AdNest AI.'),
+    ).toBeInTheDocument();
+    expect(screen.queryByLabelText('Your request')).not.toBeInTheDocument();
+    expect(org.listAiRequests).not.toHaveBeenCalled();
+    expect(org.getSuggestionStatus).not.toHaveBeenCalled();
+  });
+
+  it('carries no AI chat on the Approvals page: that has its own page', async () => {
+    renderAs(owner, <ApprovalsPage />);
 
     expect(await screen.findByText('Waiting for a decision')).toBeInTheDocument();
     expect(screen.queryByText('AdNest AI')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Your request')).not.toBeInTheDocument();
     expect(org.listAiRequests).not.toHaveBeenCalled();
+    expect(org.getSuggestionStatus).not.toHaveBeenCalled();
   });
 
   it('keeps the typed request when the AI cannot answer', async () => {
     org.askAi.mockRejectedValue(new ApiError(409, 'conflict', 'The AI could not be reached.'));
-    renderAs(owner, <ApprovalsPage />);
+    renderAs(owner, <AssistantPage />);
 
     fireEvent.change(await screen.findByLabelText('Your request'), {
       target: { value: 'pause Summer sale' },
@@ -1126,7 +1155,7 @@ describe('ApprovalsPage', () => {
     org.askAi.mockRejectedValueOnce(
       new ApiError(409, 'conflict', 'The AI could not be reached. What went wrong: Ollama is off'),
     );
-    renderAs(owner, <ApprovalsPage />);
+    renderAs(owner, <AssistantPage />);
 
     fireEvent.change(await screen.findByLabelText('Your request'), {
       target: { value: 'unpause Summer sale' },
@@ -1151,9 +1180,9 @@ describe('ApprovalsPage', () => {
     org.suggestApprovals.mockRejectedValue(
       new ApiError(409, 'conflict', 'AI suggestions are not set up on this server'),
     );
-    renderAs(owner, <ApprovalsPage />);
+    renderAs(owner, <AssistantPage />);
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Get AI suggestions' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Review' }));
 
     // In the conversation, where it stays, not only as a passing notice.
     const log = await screen.findByRole('log');
@@ -1162,7 +1191,7 @@ describe('ApprovalsPage', () => {
       within(log).getByText('AI suggestions are not set up on this server'),
     ).toBeInTheDocument();
     expect(within(log).queryByText(/still in the box/)).not.toBeInTheDocument();
-    expect(await screen.findByRole('button', { name: 'Get AI suggestions' })).not.toBeDisabled();
+    expect(await screen.findByRole('button', { name: 'Review' })).not.toBeDisabled();
   });
 
   it('shows an error state when requests cannot be loaded', async () => {
@@ -1384,7 +1413,7 @@ describe('ConnectionsPage', () => {
     ['no_accounts', 'That Google sign-in has no Google Ads accounts. Sign in with one that does.'],
     ['failed', 'Google Ads could not be connected. Please try again.'],
   ])('reports the outcome "%s" after returning from Google', async (outcome, text) => {
-    renderAs(owner, <ConnectionsPage />, `/app/connections?google_ads=${outcome}`);
+    renderAs(owner, <ConnectionsPage />, `/settings/connections?google_ads=${outcome}`);
     expect(await screen.findByText(text)).toBeInTheDocument();
   });
 
@@ -1458,7 +1487,11 @@ describe('Shopify on the Connections page', () => {
 
   it('prefills the store when Shopify opens the page after an install there', async () => {
     org.listConnections.mockResolvedValue(connectionsPage([], ['shopify']));
-    renderAs(owner, <ConnectionsPage />, '/app/connections?shop=my-store.myshopify.com&hmac=abc');
+    renderAs(
+      owner,
+      <ConnectionsPage />,
+      '/settings/connections?shop=my-store.myshopify.com&hmac=abc',
+    );
 
     expect(await screen.findByLabelText('Store address')).toHaveValue('my-store.myshopify.com');
     expect(screen.getByText(/Click Connect to finish linking it/)).toBeInTheDocument();
@@ -1468,7 +1501,7 @@ describe('Shopify on the Connections page', () => {
 
   it('ignores a store in the address that is not a Shopify store', async () => {
     org.listConnections.mockResolvedValue(connectionsPage([], ['shopify']));
-    renderAs(owner, <ConnectionsPage />, '/app/connections?shop=evil.com');
+    renderAs(owner, <ConnectionsPage />, '/settings/connections?shop=evil.com');
     expect(await screen.findByLabelText('Store address')).toHaveValue('');
   });
 
@@ -1528,8 +1561,34 @@ describe('Shopify on the Connections page', () => {
     ['denied', 'Shopify was not connected because access was not approved.'],
     ['failed', 'Shopify could not be connected. Please try again.'],
   ])('reports the outcome "%s" after returning from Shopify', async (outcome, text) => {
-    renderAs(owner, <ConnectionsPage />, `/app/connections?shopify=${outcome}`);
+    renderAs(owner, <ConnectionsPage />, `/settings/connections?shopify=${outcome}`);
     expect(await screen.findByText(text)).toBeInTheDocument();
+  });
+
+  it('on the Overview, points to Connections in Settings while nothing is connected', async () => {
+    org.listConnections.mockResolvedValue(connectionsPage([], ['google_ads', 'shopify']));
+    const first = renderAs(owner, <ConnectionsNote />);
+    expect(await screen.findByText('Nothing is connected yet')).toBeInTheDocument();
+    expect(screen.getByText(/^Connect Google Ads and your Shopify store/)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Open Connections' })).toHaveAttribute(
+      'href',
+      '/settings/connections',
+    );
+    first.unmount();
+
+    renderAs(member, <ConnectionsNote />);
+    expect(
+      await screen.findByText(/^An owner of your organization can connect/),
+    ).toBeInTheDocument();
+  });
+
+  it('on the Overview, says nothing about Connections once something is connected', async () => {
+    org.listConnections.mockResolvedValue(connectionsPage([store()], ['shopify']));
+    renderAs(owner, <ConnectionsNote />);
+    await waitFor(() => expect(org.listConnections).toHaveBeenCalled());
+    await Promise.resolve();
+    expect(screen.queryByText('Nothing is connected yet')).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Open Connections' })).not.toBeInTheDocument();
   });
 });
 
@@ -1540,7 +1599,7 @@ describe('the products list', () => {
     expect(await screen.findByText('No products yet')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'View connections' })).toHaveAttribute(
       'href',
-      '/app/connections',
+      '/settings/connections',
     );
   });
 
@@ -2078,7 +2137,7 @@ describe('loading the other pages ahead of the click', () => {
     expect(org.listApprovals).toHaveBeenCalledWith({ state: 'pending', limit: 5, offset: 0 });
     expect(org.listApprovals).toHaveBeenCalledWith({ state: 'pending', limit: 100, offset: 0 });
     expect(org.listApprovals).toHaveBeenCalledWith({ state: 'decided', limit: 25, offset: 0 });
-    // The AI chat is only ever loaded on the Approvals page.
+    // The AI chat is only ever loaded on the Assistant page.
     expect(org.getSuggestionStatus).not.toHaveBeenCalled();
     expect(org.listAiRequests).not.toHaveBeenCalled();
   });

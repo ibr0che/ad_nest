@@ -18,6 +18,7 @@ import { PlanUsageCard } from '@/components/PlanUsageCard';
 import { TeamCard } from '@/components/TeamCard';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { useRenameOrganization } from '@/hooks/queries';
+import { ConnectionsPage } from '@/pages/customer/ConnectionsPage';
 import { RequireOrganization } from './SettingsLayout';
 
 /** The organization's name: owners can change it, members only see it. */
@@ -101,6 +102,15 @@ export function OrganizationSettingsPage() {
         <OrganizationCard />
         <TeamCard />
       </SettingsPage>
+    </RequireOrganization>
+  );
+}
+
+/** Google Ads, Shopify and uploaded ad reports. The page brings its own title. */
+export function ConnectionsSettingsPage() {
+  return (
+    <RequireOrganization>
+      <ConnectionsPage />
     </RequireOrganization>
   );
 }
