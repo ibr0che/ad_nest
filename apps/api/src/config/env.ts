@@ -232,6 +232,47 @@ const envSchema = z
       z.coerce.number().int().min(0).max(10).default(0),
     ),
     /**
+     * How many requests one Zapier connection may make a minute (`/api/v1/zapier/*`).
+     * Default 120. Counted per connection in this process's memory.
+     */
+    ZAPIER_RATE_LIMIT_PER_MINUTE: z.preprocess(
+      (value) => (value === '' ? undefined : value),
+      z.coerce.number().int().min(1).max(6000).default(120),
+    ),
+    /**
+     * Zapier connects with OAuth 2.0, and AdNest is the authorization server for this one
+     * client. All three or none; without them nothing can connect. The id and secret are
+     * values AdNest's owner makes up and types into Zapier's developer platform (the secret
+     * at least 32 characters, random). The redirect addresses are the ones Zapier shows for
+     * the integration, comma-separated, each https and compared as exact text.
+     */
+    ZAPIER_OAUTH_CLIENT_ID: optionalString.pipe(z.string().max(200).optional()),
+    ZAPIER_OAUTH_CLIENT_SECRET: optionalString.pipe(
+      z.string().min(32, { error: 'must be at least 32 characters' }).max(500).optional(),
+    ),
+    ZAPIER_OAUTH_REDIRECT_URIS: z
+      .string()
+      .optional()
+      .transform((value) => {
+        const list = (value ?? '')
+          .split(',')
+          .map((uri) => uri.trim())
+          .filter(Boolean);
+        return list.length > 0 ? list : undefined;
+      })
+      .refine(
+        (list) =>
+          list === undefined ||
+          list.every(
+            (uri) =>
+              uri.length <= 2000 &&
+              URL.canParse(uri) &&
+              new URL(uri).protocol === 'https:' &&
+              new URL(uri).hash === '',
+          ),
+        { error: 'must be https addresses without a #fragment, separated by commas' },
+      ),
+    /**
      * Which model provider answers AI requests. Optional: when not set, the first provider
      * below whose settings are filled in is used (OpenRouter, then Ollama, then Anthropic,
      * then OpenAI-compatible). The list of providers lives in lib/ai/index.ts.
@@ -380,6 +421,21 @@ const envSchema = z
           code: 'custom',
           path: [name],
           message: `is needed with ${set.join(' and ')}`,
+        });
+      }
+    }
+    const zapier = [
+      'ZAPIER_OAUTH_CLIENT_ID',
+      'ZAPIER_OAUTH_CLIENT_SECRET',
+      'ZAPIER_OAUTH_REDIRECT_URIS',
+    ] as const;
+    const zapierSet = zapier.filter((name) => env[name] !== undefined);
+    if (zapierSet.length > 0 && zapierSet.length < zapier.length) {
+      for (const name of zapier.filter((n) => env[n] === undefined)) {
+        context.addIssue({
+          code: 'custom',
+          path: [name],
+          message: `is needed with ${zapierSet.join(' and ')}`,
         });
       }
     }

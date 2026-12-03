@@ -19,7 +19,11 @@ import { useCurrentUser } from '@/auth/AuthContext';
 import { AccountAuditCard } from '@/components/AccountAuditCard';
 import { AttentionCard } from '@/components/AttentionCard';
 import { BusinessSummaryCard } from '@/components/BusinessSummaryCard';
-import { CampaignPerformanceCard } from '@/components/CampaignPerformanceCard';
+import {
+  CampaignPerformanceCard,
+  conversionsByOrigin,
+  originParts,
+} from '@/components/CampaignPerformanceCard';
 import { ConnectionsNote } from '@/components/ConnectionsNote';
 import { GrowBar } from '@/components/GrowBar';
 import { Metric } from '@/components/Metric';
@@ -94,6 +98,9 @@ export function OverviewPage() {
     performance.data.buckets.length > 1
       ? performance.data.buckets
       : null;
+  // Only when AdNest created one of the campaigns: its conversions apart from the rest.
+  const origin =
+    daily && performance.data ? conversionsByOrigin(performance.data.campaigns, daily) : null;
 
   return (
     <>
@@ -152,10 +159,17 @@ export function OverviewPage() {
               format={wholeOrDecimal}
               caption="last 30 days"
               chart={
-                <Sparkline
-                  values={daily.map((b) => b.totals.conversions)}
-                  color={SERIES_COLORS[2]}
-                />
+                origin ? (
+                  <div className="space-y-2">
+                    <SegmentedBar label="Conversions" parts={originParts(origin)} />
+                    <ChartLegend items={originParts(origin)} />
+                  </div>
+                ) : (
+                  <Sparkline
+                    values={daily.map((b) => b.totals.conversions)}
+                    color={SERIES_COLORS[2]}
+                  />
+                )
               }
             />
           </>
@@ -265,7 +279,7 @@ export function OverviewPage() {
               </ul>
             )}
             <Link
-              to="/app/approvals"
+              to="/app/campaigns"
               className="mt-4 inline-flex items-center gap-1.5 rounded-full border border-border px-3 py-1.5 text-xs font-medium hover:bg-foreground/5"
             >
               {waiting > approvals.data.data.length ? `See all ${waiting}` : 'Open approvals'}

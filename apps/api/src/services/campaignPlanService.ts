@@ -358,7 +358,7 @@ export function createCampaignPlanService(
       }
       if (found.status === 'proposed') {
         if (!found.approval_request_id || !rejectRequest) {
-          throw conflict('Reject its request on the Approvals page first, then discard it.');
+          throw conflict('Reject its request on the Campaigns page first, then discard it.');
         }
         // Throws when the request is being applied right now or was approved meanwhile.
         await rejectRequest(actor, found.approval_request_id, 'The plan was discarded.');
@@ -398,7 +398,7 @@ export function createCampaignPlanService(
       if (found.status !== 'draft' && !waitingRequest) {
         throw conflict(
           found.status === 'proposed'
-            ? 'Reject its request on the Approvals page first, then change it.'
+            ? 'Reject its request on the Campaigns page first, then change it.'
             : 'Only a draft plan can be changed',
         );
       }

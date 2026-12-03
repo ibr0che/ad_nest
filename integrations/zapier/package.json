@@ -1,0 +1,16 @@
+{
+  "name": "adnest-zapier",
+  "version": "1.0.0",
+  "description": "Send business events to AdNest and hear what happened in AdNest. Reports only: nothing here approves or changes a campaign.",
+  "private": true,
+  "main": "index.js",
+  "scripts": {
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "zapier-platform-core": "19.3.0"
+  }
+}

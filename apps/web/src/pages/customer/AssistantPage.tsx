@@ -4,7 +4,7 @@ import { PageHeader } from '@/components/PageHeader';
 
 /**
  * The AI chat, on a page of its own. Owners only: it proposes changes into the approval queue,
- * and only owners decide those. What it proposes waits on the Approvals page.
+ * and only owners decide those. What it proposes waits on the Campaigns page.
  */
 export function AssistantPage() {
   const { user } = useCurrentUser();

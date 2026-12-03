@@ -37,6 +37,9 @@ export function describeRequest(request: ApprovalRequest): string {
     }
     return `${proposed.status === 'paused' ? 'Pause' : 'Resume'} keyword ${keyword}`;
   }
+  if (request.kind === 'campaign.remove') {
+    return `Delete the campaign ${campaign} from Google Ads (permanent)`;
+  }
   if (proposed.daily_budget_micros !== undefined) {
     return previous.daily_budget_micros === null
       ? `Set a daily budget of ${money(proposed.daily_budget_micros)} for ${campaign}`

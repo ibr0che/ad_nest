@@ -3,6 +3,10 @@ import { z } from 'zod';
 export const ATTENTION_KINDS = [
   'connection_needs_reconnect',
   'sync_failed',
+  'google_account_stopped',
+  'account_budget_used_up',
+  'ads_stopped_showing',
+  'account_budget_low',
   'sold_out',
   'approvals_waiting',
   'running_low',

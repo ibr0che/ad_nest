@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type {
   AutopilotSettings,
+  AutopilotRemoval,
   AutopilotWriting,
   LimitKey,
   UsageFeature,
@@ -16,6 +17,7 @@ import type {
   Product,
   Organization,
   PaginationQuery,
+  ExternalEvent,
   Profile,
   SyncRun,
   EntitlementOverride,
@@ -42,6 +44,7 @@ import {
   type AccountSignalRepository,
   type CampaignPlanRepository,
   type StoredCampaignPlan,
+  type StoredAccountStatus,
   type StoredCampaignState,
   type StoredConversionAction,
   type StoredRecommendation,
@@ -56,7 +59,22 @@ import {
   type ShopifyStoreLogRow,
   type SubscriptionChange,
   type ApprovalEmailSettings,
+  type ExternalEventFacts,
+  type StoredOAuthCode,
+  type StoredOAuthGrant,
+  type StoredOAuthToken,
 } from './types';
+
+// Never the key hash: nothing reads it back.
+/** What the API reads of a connection, a code and a token: never a hash. */
+const OAUTH_GRANT_COLUMNS =
+  'id, organization_id, client_id, authorized_by, scopes, created_at, last_used_at, revoked_at';
+const OAUTH_CODE_COLUMNS =
+  'organization_id, user_id, client_id, redirect_uri, scopes, code_challenge, expires_at, used_at, grant_id';
+const OAUTH_TOKEN_COLUMNS = 'id, grant_id, kind, expires_at, superseded_at';
+// Never the customer hash or the click id.
+const EXTERNAL_EVENT_COLUMNS =
+  'id, type, source_app, external_id, occurred_at, received_at, amount_micros, currency, quantity, sku, title, has_customer, attribution, campaign_id, utm_source, utm_medium, utm_campaign';
 
 const PROFILE_COLUMNS =
   'id, organization_id, email, full_name, role, org_role, disabled_at, avatar_path, created_at';
@@ -93,6 +111,7 @@ const METRICS_COLUMNS =
   'campaign_id, date, impressions, clicks, cost_micros, conversions, conversion_value_micros';
 const LANDING_PAGE_COLUMNS =
   'id, organization_id, product_id, concept, content, target_url, status, model, created_by, created_at';
+const AUTOPILOT_REMOVAL_COLUMNS = 'remove_wasteful_campaigns, only_adnest_campaigns';
 const AUTOPILOT_WRITING_COLUMNS =
   'write_ad_ideas, write_campaign_plans, write_followup_ads, max_idea_batches_per_week, max_plans_per_week';
 const AD_DRAFT_COLUMNS =
@@ -1374,6 +1393,28 @@ export function createSupabaseRepositories(db: SupabaseClient): Repositories {
         return (data ?? []) as T[];
       }
       const repo: AccountSignalRepository = {
+        async saveAccountStatus(organizationId, connectionId, status, syncedAt) {
+          const { error } = await db.from('google_account_status').upsert(
+            {
+              ...status,
+              connection_id: connectionId,
+              organization_id: organizationId,
+              synced_at: syncedAt,
+            },
+            { onConflict: 'connection_id' },
+          );
+          if (error) fail('google_account_status.save', error);
+        },
+        async accountStatus(organizationId) {
+          const { data, error } = await db
+            .from('google_account_status')
+            .select('account_status, budget_limit_micros, budget_served_micros, synced_at')
+            .eq('organization_id', organizationId)
+            .order('synced_at', { ascending: false })
+            .limit(1);
+          if (error) fail('google_account_status.find', error);
+          return ((data ?? [])[0] as StoredAccountStatus | undefined) ?? null;
+        },
         replaceCampaignStates: (organizationId, rows, syncedAt) =>
           replace('google_campaign_states', 'campaign_id', organizationId, rows, syncedAt),
         replaceConversionActions: (organizationId, connectionId, rows, syncedAt) =>
@@ -1700,6 +1741,201 @@ export function createSupabaseRepositories(db: SupabaseClient): Repositories {
         return (data ?? []).length > 0;
       },
     },
+    oauthGrants: {
+      async create(grant) {
+        const { data, error } = await db
+          .from('oauth_grants')
+          .insert(grant)
+          .select(OAUTH_GRANT_COLUMNS)
+          .single();
+        if (error) fail('oauth_grants.create', error);
+        return data as StoredOAuthGrant;
+      },
+      async findById(id) {
+        const { data, error } = await db
+          .from('oauth_grants')
+          .select(OAUTH_GRANT_COLUMNS)
+          .eq('id', id)
+          .maybeSingle();
+        if (error) fail('oauth_grants.findById', error);
+        return (data as StoredOAuthGrant | null) ?? null;
+      },
+      async listActive(organizationId) {
+        const { data, error } = await db
+          .from('oauth_grants')
+          .select(OAUTH_GRANT_COLUMNS)
+          .eq('organization_id', organizationId)
+          .is('revoked_at', null)
+          .order('created_at', { ascending: false })
+          .limit(100);
+        if (error) fail('oauth_grants.listActive', error);
+        return (data ?? []) as StoredOAuthGrant[];
+      },
+      async revoke(organizationId, id, revokedBy, at) {
+        const { data, error } = await db
+          .from('oauth_grants')
+          .update({ revoked_at: at, revoked_by: revokedBy })
+          .eq('organization_id', organizationId)
+          .eq('id', id)
+          .is('revoked_at', null)
+          .select('id');
+        if (error) fail('oauth_grants.revoke', error);
+        return (data ?? []).length > 0;
+      },
+      async revokeAll(organizationId, revokedBy, at) {
+        const { data, error } = await db
+          .from('oauth_grants')
+          .update({ revoked_at: at, revoked_by: revokedBy })
+          .eq('organization_id', organizationId)
+          .is('revoked_at', null)
+          .select('id');
+        if (error) fail('oauth_grants.revokeAll', error);
+        return ((data ?? []) as Array<{ id: string }>).map((row) => row.id);
+      },
+      async touch(id, at) {
+        const { error } = await db.from('oauth_grants').update({ last_used_at: at }).eq('id', id);
+        if (error) fail('oauth_grants.touch', error);
+      },
+    },
+    oauthCodes: {
+      async create(code) {
+        const { error } = await db.from('oauth_authorization_codes').insert(code);
+        if (error) fail('oauth_authorization_codes.create', error);
+      },
+      async findByHash(codeHash) {
+        const { data, error } = await db
+          .from('oauth_authorization_codes')
+          .select(OAUTH_CODE_COLUMNS)
+          .eq('code_hash', codeHash)
+          .maybeSingle();
+        if (error) fail('oauth_authorization_codes.findByHash', error);
+        return (data as StoredOAuthCode | null) ?? null;
+      },
+      async consume(codeHash, grantId, now) {
+        // One statement decides who gets the code: only a row still unused and not expired
+        // is changed, and only the caller whose update changed it sees a row come back.
+        const { data, error } = await db
+          .from('oauth_authorization_codes')
+          .update({ used_at: now, grant_id: grantId })
+          .eq('code_hash', codeHash)
+          .is('used_at', null)
+          .gt('expires_at', now)
+          .select('id');
+        if (error) fail('oauth_authorization_codes.consume', error);
+        return (data ?? []).length > 0;
+      },
+      async deleteExpired(before) {
+        const { error } = await db
+          .from('oauth_authorization_codes')
+          .delete()
+          .lt('expires_at', before);
+        if (error) fail('oauth_authorization_codes.deleteExpired', error);
+      },
+    },
+    oauthTokens: {
+      async create(tokens) {
+        if (tokens.length === 0) return;
+        const { error } = await db.from('oauth_tokens').insert(tokens);
+        if (error) fail('oauth_tokens.create', error);
+      },
+      async findByHash(tokenHash) {
+        const { data, error } = await db
+          .from('oauth_tokens')
+          .select(OAUTH_TOKEN_COLUMNS)
+          .eq('token_hash', tokenHash)
+          .maybeSingle();
+        if (error) fail('oauth_tokens.findByHash', error);
+        return (data as StoredOAuthToken | null) ?? null;
+      },
+      async supersede(id, at) {
+        const { data, error } = await db
+          .from('oauth_tokens')
+          .update({ superseded_at: at })
+          .eq('id', id)
+          .eq('kind', 'refresh')
+          .is('superseded_at', null)
+          .select('id');
+        if (error) fail('oauth_tokens.supersede', error);
+        return (data ?? []).length > 0;
+      },
+      async deleteByGrants(grantIds) {
+        if (grantIds.length === 0) return;
+        const { error } = await db.from('oauth_tokens').delete().in('grant_id', grantIds);
+        if (error) fail('oauth_tokens.deleteByGrants', error);
+      },
+      async deleteExpired(grantId, before) {
+        const { error } = await db
+          .from('oauth_tokens')
+          .delete()
+          .eq('grant_id', grantId)
+          .eq('kind', 'access')
+          .lt('expires_at', before);
+        if (error) fail('oauth_tokens.deleteExpired', error);
+      },
+    },
+    externalEvents: {
+      async insert(event) {
+        // The unique key (organization, source_app, external_id) decides: a repeat inserts
+        // nothing and returns no row, and the stored event is read instead.
+        const { data, error } = await db
+          .from('external_events')
+          .upsert(event, {
+            onConflict: 'organization_id,source_app,external_id',
+            ignoreDuplicates: true,
+          })
+          .select(EXTERNAL_EVENT_COLUMNS);
+        if (error) fail('external_events.insert', error);
+        const stored = (data ?? [])[0] as ExternalEvent | undefined;
+        if (stored) return { event: stored, duplicate: false };
+        const existing = await db
+          .from('external_events')
+          .select(EXTERNAL_EVENT_COLUMNS)
+          .eq('organization_id', event.organization_id)
+          .eq('source_app', event.source_app)
+          .eq('external_id', event.external_id)
+          .single();
+        if (existing.error) fail('external_events.insert', existing.error);
+        return { event: existing.data as ExternalEvent, duplicate: true };
+      },
+      async listByOrganization(organizationId, { limit, offset }) {
+        const { data, error, count } = await db
+          .from('external_events')
+          .select(EXTERNAL_EVENT_COLUMNS, { count: 'exact' })
+          .eq('organization_id', organizationId)
+          .order('received_at', { ascending: false })
+          .order('id', { ascending: false })
+          .range(offset, offset + limit - 1);
+        if (error) fail('external_events.list', error);
+        return { data: (data ?? []) as ExternalEvent[], total: count ?? 0 };
+      },
+      async latestReceivedAt(organizationId) {
+        const { data, error } = await db
+          .from('external_events')
+          .select('received_at')
+          .eq('organization_id', organizationId)
+          .order('received_at', { ascending: false })
+          .limit(1)
+          .maybeSingle();
+        if (error) fail('external_events.latestReceivedAt', error);
+        return (data as { received_at: string } | null)?.received_at ?? null;
+      },
+      async listSince(organizationId, since) {
+        const rows: ExternalEventFacts[] = [];
+        for (let offset = 0; ; offset += READ_PAGE) {
+          const { data, error } = await db
+            .from('external_events')
+            .select('type, currency, amount_micros, attribution')
+            .eq('organization_id', organizationId)
+            .gte('received_at', since)
+            .order('received_at', { ascending: true })
+            .order('id', { ascending: true })
+            .range(offset, offset + READ_PAGE - 1);
+          if (error) fail('external_events.listSince', error);
+          rows.push(...((data ?? []) as ExternalEventFacts[]));
+          if ((data ?? []).length < READ_PAGE) return rows;
+        }
+      },
+    },
     approvalEmails: {
       async find(organizationId) {
         const { data, error } = await db
@@ -1752,6 +1988,34 @@ export function createSupabaseRepositories(db: SupabaseClient): Repositories {
           .update({ last_sent_at: lastSentAt })
           .eq('organization_id', organizationId);
         if (error) fail('approval_email_settings.restore', error);
+      },
+    },
+    autopilotRemoval: {
+      async find(organizationId) {
+        const { data, error } = await db
+          .from('autopilot_removal_settings')
+          .select(AUTOPILOT_REMOVAL_COLUMNS)
+          .eq('organization_id', organizationId)
+          .maybeSingle();
+        if (error) fail('autopilot_removal_settings.find', error);
+        return (data as AutopilotRemoval | null) ?? null;
+      },
+      async upsert(organizationId, settings, updatedBy) {
+        const { data, error } = await db
+          .from('autopilot_removal_settings')
+          .upsert(
+            {
+              ...settings,
+              organization_id: organizationId,
+              updated_by: updatedBy,
+              updated_at: new Date().toISOString(),
+            },
+            { onConflict: 'organization_id' },
+          )
+          .select(AUTOPILOT_REMOVAL_COLUMNS)
+          .single();
+        if (error) fail('autopilot_removal_settings.upsert', error);
+        return data as AutopilotRemoval;
       },
     },
     autopilotWriting: {

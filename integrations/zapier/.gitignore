@@ -1,0 +1,7 @@
+node_modules/
+build/
+# Local values for `zapier-platform invoke`; never committed.
+.env
+.environment
+# .zapierapprc is NOT ignored: Zapier's CLI docs say to check it into source control
+# (it holds the integration's id and key, no secret).

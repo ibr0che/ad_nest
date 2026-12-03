@@ -26,6 +26,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { VividCard } from '@/components/VividCard';
+import { ZapierCard } from '@/components/ZapierCard';
 import {
   useConnections,
   useDisconnectGoogleAds,
@@ -437,6 +438,7 @@ export function ConnectionsPage() {
             );
           }}
         </DataState>
+        <ZapierCard />
         <p className="text-sm text-muted-foreground">
           Only owners can connect, change or disconnect accounts. Stored sign-ins are encrypted.
         </p>

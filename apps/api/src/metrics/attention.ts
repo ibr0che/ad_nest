@@ -7,6 +7,7 @@
 import type { AttentionItem, Connection, StockAlert, SyncRun } from '@adnest/shared';
 import type { DailyMetrics } from '../repositories/types';
 import type { CreativeSignal } from '../rules/creativeSignals';
+import { findFundsItems, type FundsInput } from './funds';
 import { comparePeriods } from './periods';
 
 /** A campaign needs this many clicks in a week before "no conversions" means something. */
@@ -22,13 +23,17 @@ const PROVIDER_NAMES: Record<Connection['provider'], string> = {
 const ORDER: Record<AttentionItem['kind'], number> = {
   connection_needs_reconnect: 0,
   sync_failed: 1,
-  sold_out: 2,
-  approvals_waiting: 3,
-  running_low: 4,
-  no_conversions_recorded: 5,
-  spend_without_conversions: 6,
-  fresh_creative: 7,
-  ad_spend_over_plan: 8,
+  google_account_stopped: 2,
+  account_budget_used_up: 3,
+  ads_stopped_showing: 4,
+  account_budget_low: 5,
+  sold_out: 6,
+  approvals_waiting: 7,
+  running_low: 8,
+  no_conversions_recorded: 9,
+  spend_without_conversions: 10,
+  fresh_creative: 11,
+  ad_spend_over_plan: 12,
 };
 
 /** "$12.50", "€8.00": the amount in its own currency. */
@@ -51,8 +56,12 @@ export function findAttention(input: {
   latestRuns: Pick<SyncRun, 'connection_id' | 'status' | 'error'>[];
   waitingApprovals: number;
   stockAlerts: StockAlert[];
-  /** Google Ads campaigns: AdNest id, name and currency. */
-  campaigns: Array<{ id: string; name: string; currency: string }>;
+  /** Google Ads campaigns: AdNest id, name and currency (and status, for the funds checks). */
+  campaigns: Array<{ id: string; name: string; currency: string; status?: string }>;
+  /** What Google says about the account itself (metrics/funds.ts); absent: not checked. */
+  account?: FundsInput['account'];
+  /** When the campaigns' figures were last copied from Google Ads. */
+  figuresSyncedAt?: string | null;
   /** Stored daily figures from at least CONVERSION_TRACKING_DAYS days before `today`. */
   daily: DailyMetrics[];
   /** yyyy-mm-dd */
@@ -89,6 +98,17 @@ export function findAttention(input: {
       });
     }
   }
+
+  // Ads stopped, or about to stop, for lack of funds.
+  items.push(
+    ...findFundsItems({
+      account: input.account ?? null,
+      campaigns: input.campaigns,
+      daily: input.daily,
+      today: input.today,
+      figuresSyncedAt: input.figuresSyncedAt ?? null,
+    }),
+  );
 
   // Stock that is selling and running out.
   for (const alert of input.stockAlerts) {

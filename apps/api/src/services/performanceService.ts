@@ -7,12 +7,13 @@ import {
 import { requireOrganizationId } from '../lib/orgScope';
 import { groupPerformance, performanceStart } from '../metrics/performance';
 import { sampleDailyMetrics } from '../metrics/samplePerformance';
+import { createdByAdNest } from '../policy/changePolicy';
 import type { Repositories } from '../repositories/types';
 import type { AuthUser } from '../types/auth';
 
 const isoDate = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 
-type PerformanceRepos = Pick<Repositories, 'campaigns' | 'metricsDaily'>;
+type PerformanceRepos = Pick<Repositories, 'campaigns' | 'metricsDaily' | 'campaignPlans'>;
 
 /**
  * Day-by-day, week-by-week and month-by-month campaign figures for the Overview. Read only
@@ -67,12 +68,15 @@ export function createPerformanceService(
       }
 
       const ids = new Set(google.map((c) => c.id));
-      const stored =
+      const [metrics, plans] =
         google.length === 0
-          ? []
-          : (await repos.metricsDaily.listSince(organizationId, start)).filter(
-              (row) => ids.has(row.campaign_id) && row.date <= today,
-            );
+          ? [[], []]
+          : await Promise.all([
+              repos.metricsDaily.listSince(organizationId, start),
+              // Which campaigns AdNest created itself, so the page can tell them apart.
+              repos.campaignPlans.listByOrganization(organizationId, 100),
+            ]);
+      const stored = metrics.filter((row) => ids.has(row.campaign_id) && row.date <= today);
       const grouped = groupPerformance([...stored, ...sampleRows], today, period);
       const syncedAt = google.reduce<string | null>(
         (latest, c) => (latest === null || c.synced_at > latest ? c.synced_at : latest),
@@ -85,7 +89,12 @@ export function createPerformanceService(
         currency: shown[0]!.currency,
         data_from: grouped.data_from,
         synced_at: syncedAt,
-        campaigns: shown.map((c) => ({ id: c.id, name: c.name, status: c.status })),
+        campaigns: shown.map((c) => ({
+          id: c.id,
+          name: c.name,
+          status: c.status,
+          created_by_adnest: createdByAdNest(c, plans),
+        })),
         buckets: grouped.buckets,
       };
     },

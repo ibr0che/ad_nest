@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AuditLogEntry, MeResponse, Profile } from '@adnest/shared';
+import { MemoryRouter } from 'react-router';
 import { CurrentUserContext } from '@/auth/AuthContext';
 import { TeamCard } from '@/components/TeamCard';
 import { ApiError, createApiClient } from '@/lib/api';
@@ -54,7 +55,9 @@ function renderWithUser(ui: React.ReactNode, as: MeResponse = current) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={client}>
-      <CurrentUserContext.Provider value={as}>{ui}</CurrentUserContext.Provider>
+      <CurrentUserContext.Provider value={as}>
+        <MemoryRouter>{ui}</MemoryRouter>
+      </CurrentUserContext.Provider>
     </QueryClientProvider>,
   );
 }

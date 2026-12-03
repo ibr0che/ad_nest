@@ -16,9 +16,9 @@ import { formatMoney } from '@/lib/money';
 
 const REVIEW_PATH: Record<AuditFinding['review'], string> = {
   campaigns: '/app/campaigns',
-  products: '/app/campaigns?view=products',
+  products: '/app/campaigns',
   ideas: '/app/create',
-  approvals: '/app/approvals',
+  approvals: '/app/campaigns',
   connections: '/settings/connections',
   settings: '/settings/business',
 };

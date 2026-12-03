@@ -54,7 +54,7 @@ export function NotificationsButton() {
         ) : (
           requests.map((request) => (
             <DropdownMenuItem key={request.id} asChild>
-              <Link to="/app/approvals" className="flex flex-col items-start gap-0.5">
+              <Link to="/app/campaigns" className="flex flex-col items-start gap-0.5">
                 <span className="text-sm font-medium">{describeApproval(request)}</span>
                 <span className="max-w-full truncate text-xs text-muted-foreground">
                   {request.campaign_name} · waiting for a decision
@@ -67,8 +67,8 @@ export function NotificationsButton() {
           <>
             <DropdownMenuSeparator />
             <DropdownMenuItem asChild>
-              <Link to="/app/approvals" className="font-medium">
-                {total > requests.length ? `See all ${total} in Approvals` : 'Open Approvals'}
+              <Link to="/app/campaigns" className="font-medium">
+                {total > requests.length ? `See all ${total} on Campaigns` : 'Review on Campaigns'}
               </Link>
             </DropdownMenuItem>
           </>

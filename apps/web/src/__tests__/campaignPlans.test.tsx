@@ -1,15 +1,20 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { CampaignPlan, MeResponse } from '@adnest/shared';
+import type { ApprovalListItem, CampaignPlan, MeResponse } from '@adnest/shared';
 import { MemoryRouter } from 'react-router';
 import { CurrentUserContext } from '@/auth/AuthContext';
 import type * as ApiModule from '@/lib/api';
+import { planStanding } from '@/lib/planGroups';
 import { CampaignPlansPanel } from '@/pages/customer/CampaignPlansPanel';
+import { CampaignsPanel } from '@/pages/customer/CampaignsPage';
 import { parseKeywordLines } from '@/pages/customer/PlanEditor';
 
 const org = vi.hoisted(() => ({
   listCampaignPlans: vi.fn(),
+  listCampaigns: vi.fn(),
+  listApprovals: vi.fn(),
+  listMembers: vi.fn(),
   editCampaignPlan: vi.fn(),
   discardCampaignPlan: vi.fn(),
   listProducts: vi.fn(),
@@ -99,14 +104,13 @@ const PLAN: CampaignPlan = {
   },
 };
 
-function renderAs(role: 'owner' | 'member') {
+/** The Campaigns page's list, where the plans are shown. */
+function renderAs(role: 'owner' | 'member', ui: React.ReactNode = <CampaignsPanel />) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={client}>
       <CurrentUserContext.Provider value={me(role)}>
-        <MemoryRouter>
-          <CampaignPlansPanel />
-        </MemoryRouter>
+        <MemoryRouter>{ui}</MemoryRouter>
       </CurrentUserContext.Provider>
     </QueryClientProvider>,
   );
@@ -115,18 +119,137 @@ function renderAs(role: 'owner' | 'member') {
 beforeEach(() => {
   org.listCampaignPlans.mockReset().mockResolvedValue({ data: [PLAN] });
   org.listProducts.mockReset().mockResolvedValue({ data: [], total: 0 });
+  org.listCampaigns.mockReset().mockResolvedValue({ data: [], total: 0 });
+  org.listApprovals.mockReset().mockResolvedValue({ data: [], total: 0 });
+  org.listMembers.mockReset().mockResolvedValue({ data: [], total: 0 });
 });
 
-describe('CampaignPlansPanel', () => {
-  it('shows what code decided, the ad groups and the launch checklist', async () => {
+/** The group (a section named by its heading) a plan is listed in. */
+const group = (name: RegExp) => screen.getByRole('region', { name });
+
+describe('planned campaigns on the Campaigns page', () => {
+  it('shows a plan as one short row, and the whole plan only when asked', async () => {
     renderAs('owner');
     expect(await screen.findByText('Snowboards - US')).toBeInTheDocument();
+    expect(screen.getByText('$30.00 a day · United States · 1 ad, 2 keywords')).toBeInTheDocument();
+    // The bidding, keywords and checks stay out of the way until the plan is opened.
+    expect(screen.queryByText('Maximize clicks')).toBeNull();
+    expect(screen.queryByText(/Confidence/)).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'View plan' }));
     expect(screen.getByText('$30.00 a day')).toBeInTheDocument();
     expect(screen.getByText('Maximize clicks')).toBeInTheDocument();
     expect(screen.getByText('"beginner snowboard"')).toBeInTheDocument();
     expect(screen.getByText('[snowboard for beginners]')).toBeInTheDocument();
     expect(screen.getByText('Ready to launch: 1 of 2')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Hide plan' }));
+    expect(screen.queryByText('Maximize clicks')).toBeNull();
+  });
+
+  it('sorts plans into ready, needing attention and already in Google Ads', async () => {
+    const plan = (n: number, name: string, rest: Partial<CampaignPlan> = {}): CampaignPlan => ({
+      ...PLAN,
+      id: `aaaaaaaa-0000-4000-8000-00000000000${n}`,
+      ...rest,
+      plan: { ...PLAN.plan, ...rest.plan, name },
+    });
+    org.listCampaignPlans.mockResolvedValue({
+      data: [
+        plan(1, 'Ready one'),
+        plan(2, 'Sent one', { status: 'proposed' }),
+        plan(3, 'No budget', { plan: { ...PLAN.plan, daily_budget_micros: null } }),
+        plan(4, 'Made one', { status: 'created' }),
+      ],
+    });
+    renderAs('owner');
+
+    const ready = within(await screen.findByRole('region', { name: /^Ready to approve/ }));
+    expect(ready.getByText('Ready one')).toBeInTheDocument();
+    expect(ready.getByText('Sent one')).toBeInTheDocument();
+    expect(ready.getByText('Waiting for your approval')).toBeInTheDocument();
+
+    const attention = within(group(/^Needs attention before approving/));
+    expect(attention.getByText('No budget')).toBeInTheDocument();
+    expect(attention.getByText('It has no daily budget yet.')).toBeInTheDocument();
+    // It cannot be sent as it is: fixing it comes first.
+    expect(attention.queryByRole('button', { name: 'Create in Google Ads (paused)' })).toBeNull();
+    expect(attention.getByRole('button', { name: 'Edit plan' })).toBeInTheDocument();
+
+    const made = within(group(/^Already in Google Ads/));
+    expect(made.getByText('Made one')).toBeInTheDocument();
+    expect(made.getByText(/spends nothing until it is launched/)).toBeInTheDocument();
+  });
+
+  it('shows a plan waiting for approval inside its request, with Approve and the plan', async () => {
+    const REQUEST_ID = 'cccccccc-0000-4000-8000-000000000001';
+    const request: ApprovalListItem = {
+      id: REQUEST_ID,
+      organization_id: ORG_ID,
+      campaign_id: null,
+      campaign_name: 'Snowboards - US',
+      kind: 'campaign.create',
+      proposed: {},
+      previous: { daily_budget_micros: null, status: 'paused', currency: 'USD' },
+      note: null,
+      source: 'person',
+      reason: 'Creates the campaign paused.',
+      evidence: null,
+      status: 'pending',
+      requested_by: null,
+      decided_by: null,
+      decided_at: null,
+      decision_note: null,
+      created_at: '2026-11-28T12:00:00.000Z',
+      attempts: [],
+    } as unknown as ApprovalListItem;
+    org.listCampaignPlans.mockResolvedValue({
+      data: [{ ...PLAN, status: 'proposed', approval_request_id: REQUEST_ID }],
+    });
+    org.listApprovals.mockResolvedValue({ data: [request], total: 1 });
+    renderAs('owner');
+
+    const ready = within(await screen.findByRole('region', { name: /^Ready to approve/ }));
+    expect(await ready.findByRole('button', { name: /^Approve:/ })).toBeInTheDocument();
+    expect(ready.getByRole('button', { name: /^Reject:/ })).toBeInTheDocument();
+    expect(ready.getByText('Creates the campaign paused.')).toBeInTheDocument();
+    // The plan is part of that card, not listed a second time.
+    expect(ready.getAllByRole('listitem')).toHaveLength(1);
+    fireEvent.click(ready.getByRole('button', { name: 'View plan' }));
+    expect(ready.getByText('Maximize clicks')).toBeInTheDocument();
+    expect(ready.getByRole('button', { name: 'Edit plan' })).toBeInTheDocument();
+  });
+
+  it('puts a plan AdNest’s checks warned about under needs attention, still sendable', () => {
+    const warned = { ...PLAN, checks: { ...PLAN.checks, warnings: ['Check the budget.'] } };
+    expect(planStanding(PLAN)).toMatchObject({ group: 'ready', blockers: [] });
+    expect(planStanding(warned)).toMatchObject({ group: 'attention', blockers: [] });
+    expect(
+      planStanding({
+        ...PLAN,
+        plan: {
+          ...PLAN.plan,
+          locations: [],
+          final_url: null,
+          ad_groups: [{ ...PLAN.plan.ad_groups[0]!, ad: null }],
+        },
+      }).blockers,
+    ).toEqual([
+      'It does not say where to show the ads.',
+      'It has no page for the ads to lead to.',
+      'No ad is written for “Beginner boards”.',
+    ]);
+  });
+
+  it('keeps the form for a new campaign on the Create page, pointing here for the plans', async () => {
+    renderAs('owner', <CampaignPlansPanel />);
     expect(screen.getByRole('button', { name: 'Build the plan' })).toBeInTheDocument();
+    expect(await screen.findByText(/1 planned campaign is on the/)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Campaigns' })).toHaveAttribute(
+      'href',
+      '/app/campaigns',
+    );
+    expect(screen.queryByText('Snowboards - US')).toBeNull();
   });
 
   it('makes creating the plan in Google green and discarding it red', async () => {
@@ -168,10 +291,12 @@ describe('CampaignPlansPanel', () => {
     expect(screen.queryByRole('button', { name: 'Discard' })).toBeNull();
   });
 
-  it('lets a member read plans but not build or discard them', async () => {
+  it('lets a member read plans but not send, change or discard them', async () => {
     renderAs('member');
     expect(await screen.findByText('Snowboards - US')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Build the plan' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'View plan' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Edit plan' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Create in Google Ads (paused)' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Discard' })).toBeNull();
   });
 });

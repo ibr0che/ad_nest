@@ -23,6 +23,12 @@ import {
   type UpdateAutopilotInput,
   approvalEmailStatusSchema,
   type UpdateApprovalEmailsInput,
+  zapierStatusSchema,
+  externalEventPageSchema,
+  oauthConsentSchema,
+  oauthDecisionResultSchema,
+  type OAuthAuthorizeRequest,
+  type OAuthDecisionInput,
   type PlanId,
   attentionSchema,
   entitlementsSchema,
@@ -92,6 +98,15 @@ const supabaseToken: TokenProvider = async () => {
   const { data } = await supabase.auth.getSession();
   return data.session?.access_token ?? null;
 };
+
+/** Leaves out what was not given, so an absent value is not sent as "undefined". */
+function definedOnly(values: Record<string, string | undefined>): Record<string, string> {
+  const result: Record<string, string> = {};
+  for (const [key, value] of Object.entries(values)) {
+    if (value !== undefined) result[key] = value;
+  }
+  return result;
+}
 
 /** Builds the typed API client. Dependencies are injectable for tests. */
 export function createApiClient(options: {
@@ -256,6 +271,23 @@ export function createApiClient(options: {
       getApprovalEmails: () => request('/org/approval-emails', approvalEmailStatusSchema),
       updateApprovalEmails: (input: UpdateApprovalEmailsInput) =>
         request('/org/approval-emails', approvalEmailStatusSchema, { method: 'PUT', body: input }),
+      getZapierStatus: () => request('/org/zapier', zapierStatusSchema),
+      /** Ends one connection Zapier made; what was already received is kept. */
+      revokeZapierGrant: (id: string) =>
+        requestEmpty(`/org/zapier/grants/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+      /** Ends every connection; what was already received is kept. */
+      disconnectZapier: () => requestEmpty('/org/zapier', { method: 'DELETE' }),
+      /** What the consent page shows for the request in its address. */
+      getOAuthConsent: (input: OAuthAuthorizeRequest) =>
+        request('/org/oauth/authorize', oauthConsentSchema, { query: definedOnly(input) }),
+      /** Allow or deny; the answer says where the browser goes next. */
+      decideOAuth: (input: OAuthDecisionInput) =>
+        request('/org/oauth/authorize', oauthDecisionResultSchema, {
+          method: 'POST',
+          body: input,
+        }),
+      listZapierEvents: (page: PageParams) =>
+        request('/org/zapier/events', externalEventPageSchema, { query: page }),
       updateAutopilot: (input: UpdateAutopilotInput) =>
         request('/org/autopilot', autopilotStatusSchema, { method: 'PUT', body: input }),
       openBillingPortal: () =>

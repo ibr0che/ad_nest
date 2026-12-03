@@ -9,6 +9,7 @@ import type {
   AiReview,
   AiSkippedSuggestion,
   ApprovalListQuery,
+  AutopilotRemoval,
   AutopilotWriting,
   ApprovalRequest,
   AuditLogEntry,
@@ -26,6 +27,7 @@ import type {
   NewAuditLogEntry,
   Organization,
   PaginationQuery,
+  ExternalEvent,
   Profile,
   Role,
   Product,
@@ -726,7 +728,30 @@ export type StoredRecommendation = {
   recommended_budget_micros: number | null;
 };
 
+/**
+ * Whether Google lets the account show ads, and its account budget when it has one (monthly
+ * invoicing). Google does not report a prepaid balance, so there is none here.
+ */
+export type StoredAccountStatus = {
+  /** Google's CustomerStatus (ENABLED, SUSPENDED, CANCELED, CLOSED); null: not read. */
+  account_status: string | null;
+  /** The running account budget's spending limit; null: no budget, or no limit. */
+  budget_limit_micros: number | null;
+  /** What Google has served against that budget; null with no limit. */
+  budget_served_micros: number | null;
+  synced_at: string;
+};
+
 export interface AccountSignalRepository {
+  /** Replaces what is stored about the connection's account itself. */
+  saveAccountStatus(
+    organizationId: string,
+    connectionId: string,
+    status: Omit<StoredAccountStatus, 'synced_at'>,
+    syncedAt: string,
+  ): Promise<void>;
+  /** The organization's Google Ads account status as last copied (null: never). */
+  accountStatus(organizationId: string): Promise<StoredAccountStatus | null>;
   /** Each replaces the organization's stored rows of that kind with `rows`. */
   replaceCampaignStates(
     organizationId: string,
@@ -1144,6 +1169,19 @@ export interface AutopilotWritingRepository {
   ): Promise<AutopilotWriting>;
 }
 
+/**
+ * Whether Autopilot may delete wasteful campaigns, and which campaigns AdNest AI and Autopilot
+ * may pick (`autopilot_removal_settings`). No row: never, and only AdNest's own.
+ */
+export interface AutopilotRemovalRepository {
+  find(organizationId: string): Promise<AutopilotRemoval | null>;
+  upsert(
+    organizationId: string,
+    settings: AutopilotRemoval,
+    updatedBy: string,
+  ): Promise<AutopilotRemoval>;
+}
+
 /** Whether an organization's owners get the approval email, and when the last one went. */
 export type ApprovalEmailSettings = { enabled: boolean; last_sent_at: string | null };
 
@@ -1170,7 +1208,147 @@ export interface AutopilotSettingsRepository {
   upsert(organizationId: string, settings: AutopilotSettingsWrite): Promise<AutopilotSettings>;
 }
 
+/** A connection an owner allowed (`oauth_grants`). Kept once ended, with `revoked_at`. */
+export type StoredOAuthGrant = {
+  id: string;
+  organization_id: string;
+  client_id: string;
+  authorized_by: string | null;
+  scopes: string[];
+  created_at: string;
+  last_used_at: string | null;
+  revoked_at: string | null;
+};
+
+export type NewOAuthGrant = {
+  /** Chosen by the API, so the code that made it can name it in the same statement. */
+  id: string;
+  organization_id: string;
+  client_id: string;
+  authorized_by: string;
+  scopes: string[];
+};
+
+/** `oauth_grants`. */
+export interface OAuthGrantRepository {
+  create(grant: NewOAuthGrant): Promise<StoredOAuthGrant>;
+  /** Ended ones too: the caller decides what an ended connection means. */
+  findById(id: string): Promise<StoredOAuthGrant | null>;
+  /** The organization's connections that are not ended, newest first. */
+  listActive(organizationId: string): Promise<StoredOAuthGrant[]>;
+  /**
+   * Ends one connection. False when the organization has no such connection that is still
+   * active. `revokedBy` is null when no person did it (Zapier, or a token used twice).
+   */
+  revoke(
+    organizationId: string,
+    id: string,
+    revokedBy: string | null,
+    at: string,
+  ): Promise<boolean>;
+  /** Ends every active connection of the organization. Returns their ids. */
+  revokeAll(organizationId: string, revokedBy: string, at: string): Promise<string[]>;
+  touch(id: string, at: string): Promise<void>;
+}
+
+/** A one-time authorization code (`oauth_authorization_codes`); only its hash is stored. */
+export type NewOAuthCode = {
+  /** SHA-256 of the code, hex. */
+  code_hash: string;
+  organization_id: string;
+  user_id: string;
+  client_id: string;
+  redirect_uri: string;
+  scopes: string[];
+  code_challenge: string | null;
+  expires_at: string;
+};
+
+export type StoredOAuthCode = Omit<NewOAuthCode, 'code_hash'> & {
+  used_at: string | null;
+  /** The connection the code made, once it was used. */
+  grant_id: string | null;
+};
+
+export interface OAuthCodeRepository {
+  create(code: NewOAuthCode): Promise<void>;
+  findByHash(codeHash: string): Promise<StoredOAuthCode | null>;
+  /**
+   * Takes the code, in one statement: true for exactly one caller, and only while the code
+   * is unused and not expired at `now`. Records the connection it is about to make.
+   */
+  consume(codeHash: string, grantId: string, now: string): Promise<boolean>;
+  /** Housekeeping: removes codes that expired before `before`. */
+  deleteExpired(before: string): Promise<void>;
+}
+
+/** An access or refresh token (`oauth_tokens`); only its hash is stored. */
+export type NewOAuthToken = {
+  grant_id: string;
+  kind: 'access' | 'refresh';
+  /** SHA-256 of the whole token, hex. */
+  token_hash: string;
+  /** Null for a refresh token. */
+  expires_at: string | null;
+};
+
+export type StoredOAuthToken = {
+  id: string;
+  grant_id: string;
+  kind: 'access' | 'refresh';
+  expires_at: string | null;
+  superseded_at: string | null;
+};
+
+export interface OAuthTokenRepository {
+  create(tokens: NewOAuthToken[]): Promise<void>;
+  findByHash(tokenHash: string): Promise<StoredOAuthToken | null>;
+  /**
+   * Marks a refresh token as used, once: true for the caller that did it, false when it
+   * already was (its first `superseded_at` is kept).
+   */
+  supersede(id: string, at: string): Promise<boolean>;
+  /** Removes every token of these connections (they were ended). */
+  deleteByGrants(grantIds: string[]): Promise<void>;
+  /** Housekeeping: removes a connection's access tokens that expired before `before`. */
+  deleteExpired(grantId: string, before: string): Promise<void>;
+}
+
+/** An event from another tool as it is stored (`external_events`). */
+export type NewExternalEvent = Omit<ExternalEvent, 'id' | 'received_at' | 'has_customer'> & {
+  organization_id: string;
+  /** The connection it arrived with. */
+  oauth_grant_id: string | null;
+  /** A salted one-way hash of the sending tool's customer id; never the id. */
+  customer_hash: string | null;
+  gclid: string | null;
+  google_campaign_id: string | null;
+};
+
+/** What the summary of an organization's events needs from each. */
+export type ExternalEventFacts = Pick<
+  ExternalEvent,
+  'type' | 'currency' | 'amount_micros' | 'attribution'
+>;
+
+export interface ExternalEventRepository {
+  /**
+   * Stores the event unless the organization already has one with the same source_app and
+   * external_id: then nothing changes and the stored one comes back with `duplicate` true.
+   */
+  insert(event: NewExternalEvent): Promise<{ event: ExternalEvent; duplicate: boolean }>;
+  /** Newest received first. */
+  listByOrganization(organizationId: string, page: PaginationQuery): Promise<Page<ExternalEvent>>;
+  latestReceivedAt(organizationId: string): Promise<string | null>;
+  /** Every event received since `since` (an ISO time). */
+  listSince(organizationId: string, since: string): Promise<ExternalEventFacts[]>;
+}
+
 export type Repositories = {
+  oauthGrants: OAuthGrantRepository;
+  oauthCodes: OAuthCodeRepository;
+  oauthTokens: OAuthTokenRepository;
+  externalEvents: ExternalEventRepository;
   profiles: ProfileRepository;
   organizations: OrganizationRepository;
   auditLog: AuditLogRepository;
@@ -1204,6 +1382,7 @@ export type Repositories = {
   limitEvents: LimitEventRepository;
   autopilotSettings: AutopilotSettingsRepository;
   autopilotWriting: AutopilotWritingRepository;
+  autopilotRemoval: AutopilotRemovalRepository;
   approvalEmails: ApprovalEmailRepository;
   shopifyStores: ShopifyStoreLogRepository;
   avatarFiles: AvatarFileStore;

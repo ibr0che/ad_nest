@@ -160,10 +160,24 @@ describe('GET /org/performance', () => {
       has_google_ads: true,
       currency: 'EUR',
       data_from: today,
-      campaigns: [{ id: campaign.id, name: 'Search', status: 'enabled' }],
+      campaigns: [{ id: campaign.id, name: 'Search', status: 'enabled', created_by_adnest: false }],
     });
     expect(month.body.buckets).toHaveLength(1);
     expect(month.body.buckets[0].totals.cost_micros).toBe(7_000_000);
+
+    // Once one of AdNest's plans is recorded as having created it, it is marked as AdNest's.
+    ctx.campaignPlans.push({
+      id: 'aaaaaaaa-0000-4000-8000-000000000999',
+      organization_id: ORG_A.id,
+      status: 'created',
+      google_resource_name: 'customers/1000000001/campaigns/g-1',
+    } as never);
+    const marked = await request(ctx.app)
+      .get('/api/v1/org/performance')
+      .set(await as(MEMBER_A.id));
+    expect(marked.body.campaigns).toEqual([
+      { id: campaign.id, name: 'Search', status: 'enabled', created_by_adnest: true },
+    ]);
 
     // Another organization sees none of it.
     const other = await request(ctx.app)

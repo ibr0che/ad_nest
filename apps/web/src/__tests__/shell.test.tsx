@@ -113,7 +113,6 @@ describe('the customer shell', () => {
     expect(links.map((link) => link.textContent)).toEqual([
       'Overview',
       'AdNest AI',
-      'Approvals',
       'Campaigns',
       'Create',
       'Activity',
@@ -203,9 +202,9 @@ describe('the customer shell', () => {
     fireEvent.keyDown(bell, { key: 'Enter' });
     const menu = await screen.findByRole('menu');
     expect(within(menu).getByText('Pause the campaign')).toBeInTheDocument();
-    expect(within(menu).getByRole('menuitem', { name: 'See all 7 in Approvals' })).toHaveAttribute(
+    expect(within(menu).getByRole('menuitem', { name: 'See all 7 on Campaigns' })).toHaveAttribute(
       'href',
-      '/app/approvals',
+      '/app/campaigns',
     );
   });
 
@@ -274,7 +273,9 @@ describe('the customer shell', () => {
     renderShell({ ...owner, user: { ...owner.user, org_role: 'member' } });
     const nav = screen.getByRole('navigation', { name: 'Main' });
     expect(within(nav).queryByRole('link', { name: 'AdNest AI' })).not.toBeInTheDocument();
-    expect(within(nav).getByRole('link', { name: 'Approvals' })).toBeInTheDocument();
+    // Approvals are decided on the Campaigns page: there is no page of their own.
+    expect(within(nav).queryByRole('link', { name: 'Approvals' })).toBeNull();
+    expect(within(nav).getByRole('link', { name: 'Campaigns' })).toBeInTheDocument();
   });
 
   it('carries no AI chat: that lives on the Assistant page', async () => {
@@ -305,7 +306,6 @@ describe('the customer shell', () => {
     expect(items.map((item) => item.textContent)).toEqual([
       'Overview',
       'AdNest AI',
-      'Approvals',
       'Campaigns',
       'Create',
       'Activity',

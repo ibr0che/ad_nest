@@ -190,6 +190,7 @@ export const APPROVAL_CAPABILITIES: Readonly<Record<ApprovalKind, readonly Capab
   'keyword.set_status': ['GOOGLE_ADS_WRITE'],
   'keyword.set_bid': ['GOOGLE_ADS_WRITE'],
   'keyword.add': ['GOOGLE_ADS_WRITE', 'SEARCH_TERM_OPTIMIZATION'],
+  'campaign.remove': ['GOOGLE_ADS_WRITE'],
   'keyword.add_negative': ['GOOGLE_ADS_WRITE', 'SEARCH_TERM_OPTIMIZATION'],
   'ad.create_rsa': ['GOOGLE_ADS_WRITE', 'CREATIVE_STUDIO'],
 };

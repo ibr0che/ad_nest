@@ -123,6 +123,12 @@ insert into public.google_conversion_actions
   select id, organization_id, '7', 'Purchase ' || provider || ' ' || organization_id, 'ENABLED', now()
     from public.connections where provider = 'google_ads';
 
+insert into public.google_account_status
+  (connection_id, organization_id, account_status, budget_limit_micros, budget_served_micros,
+   synced_at)
+  select id, organization_id, 'ENABLED', 500000000, 100000000, now()
+    from public.connections where provider = 'google_ads';
+
 insert into public.google_recommendations
   (connection_id, organization_id, resource_name, type, synced_at)
   select id, organization_id, 'customers/1/recommendations/' || left(organization_id::text, 8),
@@ -799,6 +805,19 @@ select results_eq(
   'customer A sees only their own organization''s recommendations'
 );
 
+select results_eq(
+  $$ select organization_id from public.google_account_status $$,
+  $$ values ('11111111-1111-4111-8111-111111111111'::uuid) $$,
+  'customer A sees only their own organization''s Google Ads account status'
+);
+
+select throws_ok(
+  $$ delete from public.google_account_status $$,
+  '42501',
+  null,
+  'customers cannot change the account status directly'
+);
+
 select throws_ok(
   $$ delete from public.google_recommendations $$,
   '42501',
@@ -937,6 +956,65 @@ select throws_ok(
   '42501',
   null,
   'customers cannot read the AI context opt-outs'
+);
+
+select hasnt_table('public', 'api_keys', 'API keys are gone: Zapier connects with OAuth');
+
+select hasnt_column('public', 'external_events', 'api_key_id', 'events no longer name an API key');
+
+select throws_ok(
+  $$ select 1 from public.oauth_grants $$,
+  '42501',
+  null,
+  'customers cannot read OAuth connections'
+);
+
+select throws_ok(
+  $$ select 1 from public.oauth_authorization_codes $$,
+  '42501',
+  null,
+  'customers cannot read OAuth authorization codes'
+);
+
+select throws_ok(
+  $$ select 1 from public.oauth_tokens $$,
+  '42501',
+  null,
+  'customers cannot read OAuth tokens'
+);
+
+select throws_ok(
+  $$ select oauth_grant_id from public.external_events $$,
+  '42501',
+  null,
+  'customers cannot read which connection an event arrived with'
+);
+
+select throws_ok(
+  $$ select customer_hash from public.external_events $$,
+  '42501',
+  null,
+  'customers cannot read the customer hash of an event from another tool'
+);
+
+select throws_ok(
+  $$ select gclid from public.external_events $$,
+  '42501',
+  null,
+  'customers cannot read the click id of an event from another tool'
+);
+
+select lives_ok(
+  $$ select id, type, has_customer, attribution from public.external_events $$,
+  'customers can read their own organization''s events from other tools'
+);
+
+select throws_ok(
+  $$ insert into public.external_events (organization_id, type, source_app, external_id, occurred_at)
+     values ('11111111-1111-4111-8111-111111111111', 'lead', 'Test', 'x-1', now()) $$,
+  '42501',
+  null,
+  'customers cannot add events directly'
 );
 
 select throws_ok(

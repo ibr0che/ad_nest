@@ -65,6 +65,13 @@ services:
         sync: false
       - key: EMAIL_FROM
         sync: false
+      # Zapier's OAuth client (optional; all three or none; see docs/DEPLOYMENT.md).
+      - key: ZAPIER_OAUTH_CLIENT_ID
+        sync: false
+      - key: ZAPIER_OAUTH_CLIENT_SECRET
+        sync: false
+      - key: ZAPIER_OAUTH_REDIRECT_URIS
+        sync: false
       - key: STRIPE_SECRET_KEY
         sync: false
       - key: STRIPE_WEBHOOK_SECRET

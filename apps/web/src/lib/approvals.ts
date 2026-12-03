@@ -28,6 +28,9 @@ export function describeApproval(request: ApprovalRequest): string {
     }
     return `${proposed.status === 'paused' ? 'Pause' : 'Resume'} keyword ${keyword}`;
   }
+  if (request.kind === 'campaign.remove') {
+    return 'Delete this campaign from Google Ads (permanent: it cannot be switched back on)';
+  }
   if (proposed.daily_budget_micros !== undefined) {
     const to = formatMoney(proposed.daily_budget_micros, previous.currency);
     return previous.daily_budget_micros === null

@@ -4,7 +4,7 @@ import { useForm } from 'react-hook-form';
 import { useSearchParams } from 'react-router';
 import { toast } from 'sonner';
 import type { Connection } from '@adnest/shared';
-import { SyncButton, SyncedPageLink } from '@/components/ConnectionParts';
+import { SyncButton } from '@/components/ConnectionParts';
 import { FormError, FormField } from '@/components/FormField';
 import {
   AlertDialog,
@@ -125,7 +125,6 @@ export function ShopifyDetails({
             : 'Products have not been synced yet.'}
         </p>
       </div>
-      <SyncedPageLink to="/app/campaigns?view=products">View products</SyncedPageLink>
       {connection.status === 'error' ? (
         <FormError message="Shopify access has expired or was removed. Disconnect, then connect the store again." />
       ) : null}

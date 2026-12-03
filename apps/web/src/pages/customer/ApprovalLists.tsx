@@ -1,12 +1,8 @@
-import { useState } from 'react';
-import { ClockIcon, ListChecksIcon } from '@/components/icons';
+import { useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import type { ApprovalListItem } from '@adnest/shared';
 import { useCurrentUser } from '@/auth/AuthContext';
 import { UpgradePrompt } from '@/components/UpgradePrompt';
-import { CollapsibleSection } from '@/components/CollapsibleSection';
-import { Metric } from '@/components/Metric';
-import { PageHeader } from '@/components/PageHeader';
 import { PAGE_SIZE, Pagination } from '@/components/Pagination';
 import { DataState } from '@/components/states';
 import { Badge } from '@/components/ui/badge';
@@ -45,6 +41,7 @@ function PendingRequest({
   disabled,
   canApply,
   onDecide,
+  children,
 }: {
   /** Its place in the waiting list, which the owner can name to the AI ("reject 2"). */
   number: number;
@@ -60,6 +57,8 @@ function PendingRequest({
   canApply: boolean;
   /** Absent for members, who cannot decide. */
   onDecide?: (decision: 'approve' | 'reject', note: string | undefined) => void;
+  /** More about what is being approved (a planned campaign's own controls), under the rest. */
+  children?: ReactNode;
 }) {
   const [noteOpen, setNoteOpen] = useState(false);
   const [note, setNote] = useState('');
@@ -202,6 +201,7 @@ function PendingRequest({
           </button>
         )
       ) : null}
+      {children}
     </li>
   );
 }
@@ -244,8 +244,17 @@ function DecisionMode({ request }: { request: ApprovalListItem }) {
       <Badge className="mb-1">Autopilot</Badge>
       {record ? (
         <span className="block max-w-56 text-xs text-muted-foreground">
-          Budget {record.direction} of {Math.abs(record.change_pct)}%; your limit is{' '}
-          {record.limit_pct}%.
+          {'action' in record ? (
+            <>
+              Deleted: {record.clicks} clicks and no sales or leads in {record.days} days, as you
+              allowed in Settings.
+            </>
+          ) : (
+            <>
+              Budget {record.direction} of {Math.abs(record.change_pct)}%; your limit is{' '}
+              {record.limit_pct}%.
+            </>
+          )}
         </span>
       ) : null}
     </span>
@@ -273,15 +282,20 @@ function AttemptSummary({ request }: { request: ApprovalListItem }) {
   );
 }
 
-export function ApprovalsPage() {
+/**
+ * The changes waiting for a decision, each with a short description of what would change and
+ * why, numbered so an owner can name one to the AI ("reject 2"). Owners approve or reject
+ * here; members only read. Shown on the Campaigns page, under "Ready to approve".
+ */
+export function WaitingApprovals({
+  extra,
+}: {
+  /** More to show inside one request's card, such as the planned campaign behind it. */
+  extra?: (request: ApprovalListItem) => ReactNode;
+}) {
   const { user } = useCurrentUser();
   const isOwner = user.org_role === 'owner';
-  const [offset, setOffset] = useState(0);
-  // Both lists start hidden (the owner's choice); their bars still show the counts.
-  const [waitingOpen, setWaitingOpen] = useState(false);
-  const [historyOpen, setHistoryOpen] = useState(false);
   const pending = useWaitingApprovals();
-  const decided = useApprovals({ state: 'decided', limit: PAGE_SIZE, offset });
   const { nameOf } = useMemberNames();
   const decide = useDecideApproval();
   const plan = useEntitlements();
@@ -307,175 +321,151 @@ export function ApprovalsPage() {
   }
 
   return (
-    <>
-      <PageHeader title="Approvals" />
+    <div className="space-y-3">
       {paymentReturnPending() ? (
-        <p className="mb-4 rounded-lg bg-muted px-3 py-2 text-sm" role="status">
+        <p className="rounded-lg bg-muted px-3 py-2 text-sm" role="status">
           Thank you. Your plan updates as soon as Stripe confirms the payment, and Approve appears
           here then.
         </p>
       ) : null}
       {isOwner && someNeedUpgrade ? (
-        <UpgradePrompt capabilities={['GOOGLE_ADS_WRITE']} className="mb-4">
+        <UpgradePrompt capabilities={['GOOGLE_ADS_WRITE']}>
           Your plan gets AdNest’s full analysis and recommendations. With an upgrade you approve
           them here and AdNest applies them in Google Ads, checked first and read back after.
         </UpgradePrompt>
       ) : null}
-
-      <div className="mb-6 grid gap-3 sm:grid-cols-2">
-        <Metric
-          title="Waiting"
-          icon={<ClockIcon className="size-4" />}
-          value={pending.data?.total ?? 0}
-          display={pending.data ? undefined : '—'}
-        />
-        <Metric
-          title="Decided"
-          icon={<ListChecksIcon className="size-4" />}
-          value={decided.data?.total ?? 0}
-          display={decided.data ? undefined : '—'}
-        />
-      </div>
-
-      <div>
-        <div className="min-w-0">
-          <CollapsibleSection
-            title="Waiting for a decision"
-            count={pending.data?.total}
-            open={waitingOpen}
-            onOpenChange={setWaitingOpen}
-          >
-            <DataState
-              query={pending}
-              loadingRows={2}
-              isEmpty={(page) => page.data.length === 0}
-              empty={{
-                title: 'Nothing to approve',
-                description:
-                  'Changes proposed from the Campaigns page, or suggested by AdNest AI, wait here for a decision.',
-              }}
-            >
-              {(page) => (
-                <>
-                  {page.total > page.data.length ? (
-                    <p className="mb-3 text-sm text-muted-foreground">
-                      Showing the {page.data.length} most recent of {page.total} waiting requests.
-                      Decide some to see the rest.
-                    </p>
-                  ) : null}
-                  <ul className="space-y-3">
-                    {page.data.map((request, index) => (
-                      <PendingRequest
-                        key={request.id}
-                        number={index + 1}
-                        request={request}
-                        proposer={nameOf(request.requested_by)}
-                        disabled={decide.isPending}
-                        canApply={canApply(request)}
-                        deciding={
-                          decide.isPending && decide.variables?.id === request.id
-                            ? decide.variables.input.decision
-                            : null
-                        }
-                        onDecide={
-                          isOwner
-                            ? (decision, note) => decideRequest(request, decision, note)
-                            : undefined
-                        }
-                      />
-                    ))}
-                  </ul>
-                </>
-              )}
-            </DataState>
-            {isOwner ? null : (
-              <p className="mt-3 text-sm text-muted-foreground">
-                Only an owner of your organization can approve or reject changes.
-              </p>
-            )}
-          </CollapsibleSection>
-        </div>
-      </div>
-
-      <CollapsibleSection
-        title="History"
-        count={decided.data?.total}
-        open={historyOpen}
-        onOpenChange={setHistoryOpen}
-        className="mt-4"
+      <DataState
+        query={pending}
+        loadingRows={2}
+        isEmpty={(page) => page.data.length === 0}
+        empty={{
+          title: 'Nothing to approve',
+          description:
+            'Changes proposed for a campaign, or suggested by AdNest AI, wait here for a decision.',
+        }}
       >
-        <DataState
-          query={decided}
-          loadingRows={2}
-          isEmpty={(page) => page.data.length === 0}
-          empty={{ title: 'No decisions yet' }}
-        >
-          {(page) => (
-            <>
-              <div className="rounded-lg border">
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>Decided</TableHead>
-                      <TableHead>Campaign</TableHead>
-                      <TableHead>Change</TableHead>
-                      <TableHead>Proposed by</TableHead>
-                      <TableHead>Decision</TableHead>
-                      <TableHead>Decided by</TableHead>
-                      <TableHead>Mode</TableHead>
-                      <TableHead>In Google Ads</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {page.data.map((request) => (
-                      <TableRow key={request.id}>
-                        <TableCell className="whitespace-nowrap tabular-nums">
-                          {request.decided_at ? formatDateTime(request.decided_at) : '—'}
-                        </TableCell>
-                        <TableCell className="font-medium whitespace-normal">
-                          {request.campaign_name}
-                        </TableCell>
-                        <TableCell className="whitespace-normal text-muted-foreground">
-                          {describeApproval(request)}
-                        </TableCell>
-                        <TableCell>
-                          {request.source === 'ai'
-                            ? 'AdNest AI'
-                            : request.source === 'rule'
-                              ? 'AdNest rules'
-                              : nameOf(request.requested_by)}
-                        </TableCell>
-                        <TableCell>
-                          <Badge variant={request.status === 'approved' ? 'default' : 'secondary'}>
-                            {request.status === 'approved' ? 'Approved' : 'Rejected'}
-                          </Badge>
-                          {request.decision_note ? (
-                            <p className="mt-1 max-w-xs text-sm whitespace-normal text-muted-foreground">
-                              “{request.decision_note}”
-                            </p>
-                          ) : null}
-                        </TableCell>
-                        <TableCell>
-                          {request.decided_mode === 'autopilot'
-                            ? 'Autopilot'
-                            : nameOf(request.decided_by)}
-                        </TableCell>
-                        <TableCell className="whitespace-normal">
-                          <DecisionMode request={request} />
-                        </TableCell>
-                        <TableCell className="max-w-xs whitespace-normal text-sm">
-                          <AttemptSummary request={request} />
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              </div>
-              <Pagination offset={offset} total={page.total} onChange={setOffset} />
-            </>
-          )}
-        </DataState>
-      </CollapsibleSection>
-    </>
+        {(page) => (
+          <>
+            {page.total > page.data.length ? (
+              <p className="mb-3 text-sm text-muted-foreground">
+                Showing the {page.data.length} most recent of {page.total} waiting requests. Decide
+                some to see the rest.
+              </p>
+            ) : null}
+            <ul className="space-y-3">
+              {page.data.map((request, index) => (
+                <PendingRequest
+                  key={request.id}
+                  number={index + 1}
+                  request={request}
+                  proposer={nameOf(request.requested_by)}
+                  disabled={decide.isPending}
+                  canApply={canApply(request)}
+                  deciding={
+                    decide.isPending && decide.variables?.id === request.id
+                      ? decide.variables.input.decision
+                      : null
+                  }
+                  onDecide={
+                    isOwner ? (decision, note) => decideRequest(request, decision, note) : undefined
+                  }
+                >
+                  {extra?.(request)}
+                </PendingRequest>
+              ))}
+            </ul>
+          </>
+        )}
+      </DataState>
+      {isOwner ? null : (
+        <p className="text-sm text-muted-foreground">
+          Only an owner of your organization can approve or reject changes.
+        </p>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Every change that was approved or rejected, newest first: who proposed and decided it, how
+ * (an owner, or Autopilot within its limits) and what happened in Google Ads. Shown on the
+ * Activity page.
+ */
+export function ApprovalHistory() {
+  const [offset, setOffset] = useState(0);
+  const decided = useApprovals({ state: 'decided', limit: PAGE_SIZE, offset });
+  const { nameOf } = useMemberNames();
+  return (
+    <DataState
+      query={decided}
+      loadingRows={2}
+      isEmpty={(page) => page.data.length === 0}
+      empty={{ title: 'No decisions yet' }}
+    >
+      {(page) => (
+        <>
+          <div className="rounded-lg border">
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Decided</TableHead>
+                  <TableHead>Campaign</TableHead>
+                  <TableHead>Change</TableHead>
+                  <TableHead>Proposed by</TableHead>
+                  <TableHead>Decision</TableHead>
+                  <TableHead>Decided by</TableHead>
+                  <TableHead>Mode</TableHead>
+                  <TableHead>In Google Ads</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {page.data.map((request) => (
+                  <TableRow key={request.id}>
+                    <TableCell className="whitespace-nowrap tabular-nums">
+                      {request.decided_at ? formatDateTime(request.decided_at) : '—'}
+                    </TableCell>
+                    <TableCell className="font-medium whitespace-normal">
+                      {request.campaign_name}
+                    </TableCell>
+                    <TableCell className="whitespace-normal text-muted-foreground">
+                      {describeApproval(request)}
+                    </TableCell>
+                    <TableCell>
+                      {request.source === 'ai'
+                        ? 'AdNest AI'
+                        : request.source === 'rule'
+                          ? 'AdNest rules'
+                          : nameOf(request.requested_by)}
+                    </TableCell>
+                    <TableCell>
+                      <Badge variant={request.status === 'approved' ? 'default' : 'secondary'}>
+                        {request.status === 'approved' ? 'Approved' : 'Rejected'}
+                      </Badge>
+                      {request.decision_note ? (
+                        <p className="mt-1 max-w-xs text-sm whitespace-normal text-muted-foreground">
+                          “{request.decision_note}”
+                        </p>
+                      ) : null}
+                    </TableCell>
+                    <TableCell>
+                      {request.decided_mode === 'autopilot'
+                        ? 'Autopilot'
+                        : nameOf(request.decided_by)}
+                    </TableCell>
+                    <TableCell className="whitespace-normal">
+                      <DecisionMode request={request} />
+                    </TableCell>
+                    <TableCell className="max-w-xs whitespace-normal text-sm">
+                      <AttemptSummary request={request} />
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </div>
+          <Pagination offset={offset} total={page.total} onChange={setOffset} />
+        </>
+      )}
+    </DataState>
   );
 }

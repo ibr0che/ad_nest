@@ -6,6 +6,7 @@ import type {
   ApprovalRequest,
   BudgetSettings,
   BusinessSummary,
+  ExternalEventSummary,
   Campaign,
   PerformanceBucket,
   Product,
@@ -15,6 +16,7 @@ import type { KeywordContext } from './keywords';
 import { describeRequest, type NumberedRequest } from './outcome';
 import { accountFigures, campaignFigures, monthProgress } from './suggestionMetrics';
 import { CHANGE_LIMITS } from '../policy/changePolicy';
+import { WASTE_RULE } from '../rules/wastefulCampaigns';
 import {
   campaignState,
   conversionTracking,
@@ -47,6 +49,7 @@ const proposalSchema = z.object({
     'set_daily_budget',
     'pause',
     'resume',
+    'remove',
     'pause_keyword',
     'resume_keyword',
     'set_keyword_bid',
@@ -118,6 +121,7 @@ const MAX_AUDIT_FINDINGS = 5;
 export const MAX_PAST_DECISIONS = 10;
 
 const CHANGE_RULES = `- For a campaign you can suggest: set its daily budget ("set_daily_budget"), pause it when it is enabled ("pause"), or resume it when it is paused ("resume"). Keyword changes are described further down. Nothing else can be suggested.
+- Deleting a campaign ("remove") is permanent: Google Ads never switches a removed campaign back on. You may propose "remove" only for a campaign whose "removal_allowed" is true: AdNest's own rule found that it is running, has spent money on at least ${WASTE_RULE.minClicks} clicks over the last ${WASTE_RULE.days} days and brought no conversions while conversion tracking was recording. For any other campaign never propose "remove": its "why_removal_not_allowed" is the reason to give the owner, and you may propose "pause" instead when that fits. Say in the reason that deleting is permanent.
 - Suggest at most ${SUGGESTION_LIMITS.maxProposals} changes in total, and at most one campaign change per campaign. Do not suggest a campaign change for a campaign whose "has_change_waiting_for_decision" is true.
 - A new daily budget must be between the campaign's "daily_budget_lowest_allowed" and "daily_budget_highest_allowed", with at most two decimal places. A campaign whose daily budget is null cannot be given one. A campaign whose "budget_change_allowed" is false has had too few clicks in the last 14 days to judge: do not suggest changing its budget, and say so if the owner asks.
 - Keywords: when the data has a "keywords" list you can also pause an enabled keyword ("pause_keyword"), resume a paused one ("resume_keyword"), change a keyword's bid ("set_keyword_bid"), add a keyword to an ad group ("add_keyword"), or add a negative keyword to a campaign ("add_negative_keyword"). When there is no "keywords" list, do not suggest keyword changes.
@@ -207,6 +211,7 @@ How this works:
 - You cannot change anything. Each change you propose is checked by AdNest's code and, if it passes, put in the owner's approval list, where they approve or reject it. Proposals that break a rule below are discarded, so stay inside the rules.
 ${CHANGE_RULES}
 - The owner may use other words. "Unpause", "turn back on", "switch on", "re-enable", "restart", "start again" and "reactivate" all mean "resume" (or "resume_keyword" for a keyword); "stop", "turn off", "switch off" and "disable" mean "pause". "Project", "ad" and "ads" usually mean a campaign. If the owner asks to resume a campaign that is not paused, or to pause one that is not running, propose nothing and say in "answer" what its status is.
+- "Delete", "remove", "get rid of" or "kill" a campaign means "remove". When the owner asks which campaigns are not needed or are wasting money, or asks you to delete those, name the campaigns whose "removal_allowed" is true with their figures and propose "remove" for them only if the owner asked for them to be deleted; when none qualifies, say so and why. Deleting a campaign is never a "reject": "reject" is only for waiting changes.
 - Propose only what the owner asked for. A question gets an answer and no proposals. If you cannot tell which campaign they mean, ask in "answer" and propose nothing.
 - AdNest can build new campaigns: its campaign planner writes the whole campaign (budget, bidding, ad groups, keywords and ads) from the owner's sentence and creates it in Google Ads, paused, once they approve. When the owner asks for a new campaign, for one or more ad groups, or for ads for a product or service (in any words: "create ad groups for…", "make ads for my…", "advertise my…", "set up something for…"), set "asks_for_new_campaign" to true, propose nothing, and say in "answer" in one sentence that AdNest is building a campaign for it. AdNest then builds the plan from their words. Never say AdNest cannot create campaigns, ad groups or ads, and never tell the owner to create an ad group, an ad or anything else first, or to do it in Google Ads themselves. "asks_for_new_campaign" is false for everything else, including questions.
 - Two things about campaigns that already exist are done elsewhere, and "asks_for_new_campaign" stays false for them. New ads for an existing campaign: say in "answer" that AdNest writes them under Create, then Ad ideas, where the owner picks the campaign. An ad group added to an existing campaign: AdNest cannot do that; say so in one sentence and offer to build a new campaign for it instead ("Create a campaign for …").
@@ -264,6 +269,7 @@ function describeChange(request: ApprovalRequest): string {
     }
     return `${proposed.status === 'paused' ? 'pause' : 'resume'} keyword ${keyword}`;
   }
+  if (request.kind === 'campaign.remove') return 'delete the campaign (permanent)';
   if (proposed.daily_budget_micros !== undefined) {
     return `daily budget ${units(previous.daily_budget_micros)} → ${units(proposed.daily_budget_micros)} ${previous.currency}`;
   }
@@ -285,6 +291,11 @@ export type PromptContext = {
    * where the owner can name them; a review of every campaign does not get them.
    */
   waiting?: NumberedRequest[];
+  /**
+   * Whether each campaign may be picked for deletion (AdNest id → why not, or null when it
+   * may), worked out by code (services/campaignRemoval.ts). Missing: none may.
+   */
+  removal?: ReadonlyMap<string, { problem: string | null }>;
   /** Last seven complete days against the seven before, from the stored daily figures. */
   periods?: PeriodComparison | null;
   /** The account's Google Ads totals day by day (the last two weeks), oldest first. */
@@ -295,6 +306,8 @@ export type PromptContext = {
   profile?: { profile: BusinessProfile; missing: BusinessProfileResponse['missing'] } | null;
   /** AdNest's own audit of the account (the Overview's list), most important first. */
   audit?: AccountAudit | null;
+  /** What other tools sent in through Zapier over the last 30 days, counted by code. */
+  otherEvents?: ExternalEventSummary | null;
   /** What Google Ads says about the account beyond figures, as the last sync copied it. */
   signals?: {
     campaignStates: StoredCampaignState[];
@@ -433,6 +446,28 @@ function keywordData(context: PromptContext) {
 }
 
 /** The store's side as the model sees it: money in units, every figure already worked out. */
+/**
+ * Leads, sales and other events that other tools sent in through Zapier: the counts per type
+ * and currency only, and only when there are any. Kept apart from the store's figures: these
+ * amounts are never part of the estimated contribution.
+ */
+function otherEventsData(summary: ExternalEventSummary | null) {
+  if (!summary || summary.total === 0) return {};
+  return {
+    other_business_events: {
+      note: `Events from the last ${summary.days} days that the owner's other tools sent to AdNest through Zapier, counted by AdNest. They are separate from "business_last_30_days" and not included in it. Attribution is exactly as the sending tool gave it: "attributed_to_campaign" events named one of this account's Google Ads campaigns, and events without attribution must not be credited to any campaign or to advertising. Amounts in different currencies are never added together.`,
+      rows: summary.rows.map((row) => ({
+        type: row.type,
+        count: row.count,
+        amount: units(row.amount_micros),
+        currency: row.currency,
+        attributed_to_campaign: row.attributed_to_campaign,
+        without_attribution: row.unattributed,
+      })),
+    },
+  };
+}
+
 function businessData(business: BusinessSummary | null) {
   if (!business?.has_store) return null;
   const store = business.currency;
@@ -666,6 +701,13 @@ function accountData(context: PromptContext): string {
           : { last_7_days: null };
       })(),
       has_change_waiting_for_decision: pendingCampaignIds.has(campaign.id),
+      // AdNest's own rule for deleting (rules/wastefulCampaigns.ts). Code still checks it.
+      removal_allowed: context.removal?.get(campaign.id)?.problem === null,
+      why_removal_not_allowed:
+        context.removal?.get(campaign.id)?.problem === null
+          ? null
+          : (context.removal?.get(campaign.id)?.problem ??
+            'AdNest could not judge whether it is wasting money'),
       ...(context.signals && campaign.source === 'google_ads'
         ? {
             google_status: campaignState(
@@ -687,6 +729,7 @@ function accountData(context: PromptContext): string {
     ...waitingData(context),
     ...keywordData(context),
     business_last_30_days: businessData(context.business ?? null),
+    ...otherEventsData(context.otherEvents ?? null),
     products_in_store: context.productTotal,
     ...(context.productTotal > Math.min(context.products.length, MAX_PRODUCTS_SHOWN)
       ? {

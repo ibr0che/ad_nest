@@ -14,6 +14,7 @@ export const APPROVAL_KINDS = [
   'campaign.set_daily_budget',
   'campaign.set_status',
   'campaign.create',
+  'campaign.remove',
   'keyword.set_status',
   'keyword.set_bid',
   'keyword.add',
@@ -140,7 +141,7 @@ export const approvalCampaignCreateSchema = z.object({
 });
 export type ApprovalCampaignCreate = z.infer<typeof approvalCampaignCreateSchema>;
 
-/** The statuses a change may ask for. Removing a campaign is not something to propose. */
+/** The statuses a change may ask for. Removing a campaign is its own kind ('campaign.remove'). */
 const proposableStatusSchema = z.enum(['enabled', 'paused']);
 
 const noteSchema = z.string().trim().min(1).max(500);
@@ -167,6 +168,11 @@ export const approvalRequestSchema = z.object({
     ad: approvalAdSchema.optional(),
     /** A Search campaign to create (kind 'campaign.create'), paused. */
     campaign: approvalCampaignCreateSchema.optional(),
+    /**
+     * Kind 'campaign.remove': delete the campaign in Google Ads. Permanent: Google never
+     * switches a removed campaign back on.
+     */
+    remove: z.literal(true).optional(),
   }),
   /** The campaign's values when the change was proposed. */
   previous: z.object({
@@ -240,6 +246,13 @@ export const createApprovalSchema = z.discriminatedUnion('kind', [
       kind: z.literal('campaign.set_status'),
       campaign_id: uuidSchema,
       status: proposableStatusSchema,
+      note: noteSchema.optional(),
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal('campaign.remove'),
+      campaign_id: uuidSchema,
       note: noteSchema.optional(),
     })
     .strict(),

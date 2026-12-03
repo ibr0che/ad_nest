@@ -56,6 +56,9 @@ function Settings({ status, canEdit }: { status: AutopilotStatus; canEdit: boole
   const [writeFollowUps, setWriteFollowUps] = useState(w.write_followup_ads);
   const [ideasPerWeek, setIdeasPerWeek] = useState(String(w.max_idea_batches_per_week));
   const [plansPerWeek, setPlansPerWeek] = useState(String(w.max_plans_per_week));
+  const r = status.removal;
+  const [removeWasteful, setRemoveWasteful] = useState(r.remove_wasteful_campaigns);
+  const [onlyAdNest, setOnlyAdNest] = useState(r.only_adnest_campaigns);
   const [error, setError] = useState<string | null>(null);
   const locked = !canEdit || save.isPending;
 
@@ -103,6 +106,10 @@ function Settings({ status, canEdit }: { status: AutopilotStatus; canEdit: boole
           write_followup_ads: writeFollowUps,
           max_idea_batches_per_week: ideas,
           max_plans_per_week: plans,
+        },
+        removal: {
+          remove_wasteful_campaigns: removeWasteful,
+          only_adnest_campaigns: onlyAdNest,
         },
       });
       toast.success(enabled ? 'Autopilot settings saved' : 'Autopilot is off');
@@ -256,10 +263,52 @@ function Settings({ status, canEdit }: { status: AutopilotStatus; canEdit: boole
         </div>
       </fieldset>
 
+      <fieldset className="space-y-3 rounded-lg border p-3" disabled={locked}>
+        <legend className="px-1 text-sm font-medium">Delete campaigns that waste money</legend>
+        <p className="text-sm text-muted-foreground">
+          AdNest counts a campaign as wasting money only when it is running, has been running for
+          more than {status.removal_rule.days} days, spent money on at least{' '}
+          {status.removal_rule.min_clicks} clicks in the last {status.removal_rule.days} days and
+          brought no sales or leads, while conversion tracking was recording them. Deleting is
+          permanent: Google Ads never switches a removed campaign back on.
+        </p>
+        <label className="flex items-start gap-2 text-sm">
+          <input
+            type="checkbox"
+            className="mt-0.5 size-4"
+            checked={removeWasteful}
+            onChange={(e) => setRemoveWasteful(e.target.checked)}
+          />
+          <span>
+            Let Autopilot delete them without asking
+            <span className="block text-muted-foreground">
+              At most one campaign a day. Left off, a deletion always waits for your approval on the
+              Campaigns page.
+            </span>
+          </span>
+        </label>
+        <label className="flex items-start gap-2 text-sm">
+          <input
+            type="checkbox"
+            className="mt-0.5 size-4"
+            checked={onlyAdNest}
+            onChange={(e) => setOnlyAdNest(e.target.checked)}
+          />
+          <span>
+            Only campaigns AdNest created
+            <span className="block text-muted-foreground">
+              Ticked, AdNest AI and Autopilot never pick a campaign you built yourself. Unticked,
+              they may pick any campaign in the account. Your own Delete button works on any
+              campaign either way.
+            </span>
+          </span>
+        </label>
+      </fieldset>
+
       <p className="text-sm text-muted-foreground">
-        Every automatic change is listed in Approvals → History, marked Autopilot, with the limit it
-        was checked against. What Autopilot writes waits on the Approvals page, and the approval
-        email below tells the owners about it.
+        Every automatic change is listed in Activity → Approval history, marked Autopilot, with the
+        limit it was checked against. What Autopilot writes waits on the Campaigns page, and the
+        approval email below tells the owners about it.
       </p>
       <FormError message={error} />
       {canEdit ? (

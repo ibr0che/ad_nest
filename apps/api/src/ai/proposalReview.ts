@@ -49,6 +49,9 @@ export function proposalRisk(proposal: AcceptedProposal, context: RiskContext): 
 
   if (kind === 'campaign.set_status') {
     triggers.push(proposed.status === 'paused' ? 'campaign_pause' : 'campaign_activation');
+  } else if (kind === 'campaign.remove') {
+    // Permanent, so always looked at twice.
+    triggers.push('campaign_removal');
   } else if (kind === 'campaign.create') {
     triggers.push('campaign_creation');
   } else if (kind === 'campaign.set_daily_budget') {

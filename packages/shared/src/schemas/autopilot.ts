@@ -47,11 +47,36 @@ export const autopilotWritingSchema = z.object({
 });
 export type AutopilotWriting = z.infer<typeof autopilotWritingSchema>;
 
+/**
+ * Deleting campaigns that waste money. Removing a campaign in Google Ads is permanent, so
+ * both switches start on the careful side. What counts as wasting money is fixed in the
+ * API's code (apps/api/src/rules/wastefulCampaigns.ts), never chosen by a model.
+ */
+export const autopilotRemovalSchema = z.object({
+  /** Autopilot may delete a campaign that meets AdNest's rule, without asking. */
+  remove_wasteful_campaigns: z.boolean(),
+  /**
+   * AdNest AI and Autopilot may only pick campaigns AdNest created. Off: any campaign in the
+   * account. An owner's own Delete button is not affected.
+   */
+  only_adnest_campaigns: z.boolean(),
+});
+export type AutopilotRemoval = z.infer<typeof autopilotRemovalSchema>;
+
+export const DEFAULT_AUTOPILOT_REMOVAL: AutopilotRemoval = {
+  remove_wasteful_campaigns: false,
+  only_adnest_campaigns: true,
+};
+
 /** PUT /org/autopilot. Owners only; turning Autopilot on needs a plan that includes it. */
 export const updateAutopilotSchema = autopilotSettingsSchema
   .omit({ updated_by: true, updated_at: true })
   // Left out: the writing settings stay as they are.
-  .extend({ writing: autopilotWritingSchema.strict().optional() })
+  .extend({
+    writing: autopilotWritingSchema.strict().optional(),
+    // Left out: the removal settings stay as they are.
+    removal: autopilotRemovalSchema.strict().optional(),
+  })
   .strict()
   .refine((s) => !s.allow_budget_increase || s.max_daily_spend_micros !== null, {
     message: 'Automatic budget raises need a maximum daily spend',
@@ -76,6 +101,12 @@ export const autopilotStatusSchema = z.object({
     max_idea_batches_per_week: 2,
     max_plans_per_week: 1,
   }),
+  /** Whether Autopilot may delete wasteful campaigns, and which ones may be picked. */
+  removal: autopilotRemovalSchema.default(DEFAULT_AUTOPILOT_REMOVAL),
+  /** The rule a campaign must meet to be deleted for wasting money, as numbers to show. */
+  removal_rule: z
+    .object({ days: z.number().int(), min_clicks: z.number().int() })
+    .default({ days: 30, min_clicks: 100 }),
   /** Kinds of change Autopilot may make when allowed; everything else needs an owner. */
   automatic_actions: z.array(z.string()),
   /** Always decided by a person, whatever the settings. */
@@ -84,13 +115,30 @@ export const autopilotStatusSchema = z.object({
 export type AutopilotStatus = z.infer<typeof autopilotStatusSchema>;
 
 /** What Autopilot checked when it applied a change itself, kept with the request. */
-export const autopilotRecordSchema = z.object({
+export const autopilotBudgetRecordSchema = z.object({
   direction: z.enum(['increase', 'decrease']),
   change_pct: z.number(),
   limit_pct: z.number().int(),
   max_daily_spend_micros: z.number().int().nullable(),
   daily_spend_after_micros: z.number().int().nullable(),
 });
+export type AutopilotBudgetRecord = z.infer<typeof autopilotBudgetRecordSchema>;
+
+/** A campaign Autopilot deleted: the figures the rule judged it on. */
+export const autopilotRemovalRecordSchema = z.object({
+  action: z.literal('remove'),
+  days: z.number().int(),
+  clicks: z.number().int(),
+  cost_micros: z.number().int(),
+  conversions: z.number(),
+  only_adnest_campaigns: z.boolean(),
+});
+export type AutopilotRemovalRecord = z.infer<typeof autopilotRemovalRecordSchema>;
+
+export const autopilotRecordSchema = z.union([
+  autopilotRemovalRecordSchema,
+  autopilotBudgetRecordSchema,
+]);
 export type AutopilotRecord = z.infer<typeof autopilotRecordSchema>;
 
 /** GET /api/v1/plans: the plan catalog for the pricing page, from the API's plan module. */

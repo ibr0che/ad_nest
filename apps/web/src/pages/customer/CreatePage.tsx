@@ -19,7 +19,8 @@ export const createPath = (view: CreateView = 'ideas') =>
 
 /**
  * Everything AdNest drafts for the business, on one page: new ads for its campaigns, landing
- * pages for its products, and plans for new Search campaigns. The tab is kept in the address
+ * pages for its products, and new Search campaigns (the plans it writes are listed on the
+ * Campaigns page). The tab is kept in the address
  * (`?view=pages`, `?view=plans`) so a link can open any of them.
  */
 export function CreatePage() {
@@ -49,7 +50,7 @@ export function CreatePage() {
           </TabsTrigger>
           <TabsTrigger value="plans" className="gap-2 rounded-full px-4 py-1.5">
             <ClipboardListIcon aria-hidden />
-            Campaign plans
+            New campaign
           </TabsTrigger>
         </TabsList>
         <TabsContent value="ideas" className="text-base">

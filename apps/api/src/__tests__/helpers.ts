@@ -16,6 +16,7 @@ import type {
   Subscription,
   UsageFeature,
   AutopilotSettings,
+  AutopilotRemoval,
   AutopilotWriting,
 } from '@adnest/shared';
 import { createApp, type AppDeps } from '../app';
@@ -37,6 +38,7 @@ import {
   type NewAiContext,
   type Repositories,
   type KeywordDataRepository,
+  type StoredAccountStatus,
   type StoredCampaignState,
   type StoredCampaignPlan,
   type StoredConversionAction,
@@ -50,6 +52,11 @@ import {
   type LimitEvent,
   type ShopifyStoreLogRow,
   type SubscriptionChange,
+  type NewOAuthCode,
+  type NewOAuthGrant,
+  type NewOAuthToken,
+  type NewExternalEvent,
+  type StoredOAuthGrant,
 } from '../repositories/types';
 import type { ProductDay, ProductLink } from '../metrics/productMapping';
 import type { AiRunFacts } from '../metrics/aiUsage';
@@ -183,6 +190,7 @@ export function createFakeRepos() {
   const limitEvents: Array<LimitEvent & { created_at: string }> = [];
   const autopilotSettings = new Map<string, AutopilotSettings>();
   const autopilotWriting = new Map<string, AutopilotWriting>();
+  const autopilotRemoval = new Map<string, AutopilotRemoval>();
   const approvalEmails = new Map<string, { enabled: boolean; last_sent_at: string | null }>();
   const shopifyStoreLog: ShopifyStoreLogRow[] = [];
   /** Every subscription read, by organization, to check caching. */
@@ -231,6 +239,8 @@ export function createFakeRepos() {
       StoredConversionAction & { organization_id: string; synced_at: string }
     >,
     recommendations: [] as Array<StoredRecommendation & { organization_id: string }>,
+    /** By organization. */
+    accountStatus: new Map<string, StoredAccountStatus>(),
   };
   /** Copied ad groups, keywords and their daily figures, as the sync stores them. */
   const keywordStore = {
@@ -278,7 +288,199 @@ export function createFakeRepos() {
     total: items.length,
   });
 
+  /** OAuth connections as the database keeps them: kept once ended. */
+  const oauthGrants: Array<
+    NewOAuthGrant & {
+      created_at: string;
+      last_used_at: string | null;
+      revoked_at: string | null;
+      revoked_by: string | null;
+    }
+  > = [];
+  /** One-time authorization codes: only their hashes. */
+  const oauthCodes: Array<NewOAuthCode & { used_at: string | null; grant_id: string | null }> = [];
+  /** Access and refresh tokens: only their hashes. */
+  const oauthTokens: Array<NewOAuthToken & { id: string; superseded_at: string | null }> = [];
+  /** Events from other tools, oldest first. */
+  const externalEvents: Array<NewExternalEvent & { id: string; received_at: string }> = [];
+  const listedGrant = (row: (typeof oauthGrants)[number]): StoredOAuthGrant => ({
+    id: row.id,
+    organization_id: row.organization_id,
+    client_id: row.client_id,
+    authorized_by: row.authorized_by,
+    scopes: row.scopes,
+    created_at: row.created_at,
+    last_used_at: row.last_used_at,
+    revoked_at: row.revoked_at,
+  });
+  const listedExternalEvent = (row: (typeof externalEvents)[number]) => ({
+    id: row.id,
+    type: row.type,
+    source_app: row.source_app,
+    external_id: row.external_id,
+    occurred_at: row.occurred_at,
+    received_at: row.received_at,
+    amount_micros: row.amount_micros,
+    currency: row.currency,
+    quantity: row.quantity,
+    sku: row.sku,
+    title: row.title,
+    has_customer: row.customer_hash !== null,
+    attribution: row.attribution,
+    campaign_id: row.campaign_id,
+    utm_source: row.utm_source,
+    utm_medium: row.utm_medium,
+    utm_campaign: row.utm_campaign,
+  });
+
   const repos: Repositories = {
+    oauthGrants: {
+      create: async (grant) => {
+        const row = {
+          ...grant,
+          created_at: new Date(clock.now()).toISOString(),
+          last_used_at: null,
+          revoked_at: null,
+          revoked_by: null,
+        };
+        oauthGrants.push(row);
+        return listedGrant(row);
+      },
+      findById: async (id) => {
+        const row = oauthGrants.find((g) => g.id === id);
+        return row ? listedGrant(row) : null;
+      },
+      listActive: async (organizationId) =>
+        oauthGrants
+          .filter((g) => g.organization_id === organizationId && g.revoked_at === null)
+          .map(listedGrant)
+          .reverse(),
+      revoke: async (organizationId, id, revokedBy, at) => {
+        const row = oauthGrants.find(
+          (g) => g.organization_id === organizationId && g.id === id && g.revoked_at === null,
+        );
+        if (!row) return false;
+        row.revoked_at = at;
+        row.revoked_by = revokedBy;
+        return true;
+      },
+      revokeAll: async (organizationId, revokedBy, at) => {
+        const rows = oauthGrants.filter(
+          (g) => g.organization_id === organizationId && g.revoked_at === null,
+        );
+        for (const row of rows) {
+          row.revoked_at = at;
+          row.revoked_by = revokedBy;
+        }
+        return rows.map((row) => row.id);
+      },
+      touch: async (id, at) => {
+        const row = oauthGrants.find((g) => g.id === id);
+        if (row) row.last_used_at = at;
+      },
+    },
+    oauthCodes: {
+      create: async (code) => {
+        oauthCodes.push({ ...code, used_at: null, grant_id: null });
+      },
+      findByHash: async (codeHash) => {
+        const row = oauthCodes.find((c) => c.code_hash === codeHash);
+        if (!row) return null;
+        const { code_hash: _hash, ...rest } = row;
+        return { ...rest };
+      },
+      consume: async (codeHash, grantId, now) => {
+        const row = oauthCodes.find(
+          (c) => c.code_hash === codeHash && c.used_at === null && c.expires_at > now,
+        );
+        if (!row) return false;
+        row.used_at = now;
+        row.grant_id = grantId;
+        return true;
+      },
+      deleteExpired: async (before) => {
+        for (let i = oauthCodes.length - 1; i >= 0; i -= 1) {
+          if (oauthCodes[i]!.expires_at < before) oauthCodes.splice(i, 1);
+        }
+      },
+    },
+    oauthTokens: {
+      create: async (tokens) => {
+        for (const token of tokens) {
+          oauthTokens.push({ ...token, id: crypto.randomUUID(), superseded_at: null });
+        }
+      },
+      findByHash: async (tokenHash) => {
+        const row = oauthTokens.find((t) => t.token_hash === tokenHash);
+        if (!row) return null;
+        const { token_hash: _hash, ...rest } = row;
+        return { ...rest };
+      },
+      supersede: async (id, at) => {
+        const row = oauthTokens.find(
+          (t) => t.id === id && t.kind === 'refresh' && t.superseded_at === null,
+        );
+        if (!row) return false;
+        row.superseded_at = at;
+        return true;
+      },
+      deleteByGrants: async (grantIds) => {
+        for (let i = oauthTokens.length - 1; i >= 0; i -= 1) {
+          if (grantIds.includes(oauthTokens[i]!.grant_id)) oauthTokens.splice(i, 1);
+        }
+      },
+      deleteExpired: async (grantId, before) => {
+        for (let i = oauthTokens.length - 1; i >= 0; i -= 1) {
+          const token = oauthTokens[i]!;
+          if (
+            token.grant_id === grantId &&
+            token.kind === 'access' &&
+            token.expires_at !== null &&
+            token.expires_at < before
+          ) {
+            oauthTokens.splice(i, 1);
+          }
+        }
+      },
+    },
+    externalEvents: {
+      insert: async (event) => {
+        const existing = externalEvents.find(
+          (e) =>
+            e.organization_id === event.organization_id &&
+            e.source_app === event.source_app &&
+            e.external_id === event.external_id,
+        );
+        if (existing) return { event: listedExternalEvent(existing), duplicate: true };
+        const row = {
+          ...event,
+          id: crypto.randomUUID(),
+          received_at: new Date(clock.now()).toISOString(),
+        };
+        externalEvents.push(row);
+        return { event: listedExternalEvent(row), duplicate: false };
+      },
+      listByOrganization: async (organizationId, query) =>
+        page(
+          externalEvents
+            .filter((e) => e.organization_id === organizationId)
+            .map(listedExternalEvent)
+            .reverse(),
+          query,
+        ),
+      latestReceivedAt: async (organizationId) =>
+        externalEvents.filter((e) => e.organization_id === organizationId).at(-1)?.received_at ??
+        null,
+      listSince: async (organizationId, since) =>
+        externalEvents
+          .filter((e) => e.organization_id === organizationId && e.received_at >= since)
+          .map(({ type, currency, amount_micros, attribution }) => ({
+            type,
+            currency,
+            amount_micros,
+            attribution,
+          })),
+    },
     profiles: {
       findById: async (id) => profiles.get(id) ?? null,
       findByEmail: async (email) => [...profiles.values()].find((p) => p.email === email) ?? null,
@@ -881,6 +1083,13 @@ export function createFakeRepos() {
         if (existing) approvalEmails.set(organizationId, { ...existing, last_sent_at: lastSentAt });
       },
     },
+    autopilotRemoval: {
+      find: async (organizationId) => autopilotRemoval.get(organizationId) ?? null,
+      upsert: async (organizationId, settings) => {
+        autopilotRemoval.set(organizationId, { ...settings });
+        return { ...settings };
+      },
+    },
     autopilotWriting: {
       find: async (organizationId) => autopilotWriting.get(organizationId) ?? null,
       upsert: async (organizationId, settings) => {
@@ -1280,6 +1489,11 @@ export function createFakeRepos() {
       },
     },
     accountSignals: {
+      saveAccountStatus: async (organizationId, _connectionId, status, syncedAt) => {
+        signalStore.accountStatus.set(organizationId, { ...status, synced_at: syncedAt });
+      },
+      accountStatus: async (organizationId) =>
+        signalStore.accountStatus.get(organizationId) ?? null,
       replaceCampaignStates: async (organizationId, rows) => {
         signalStore.campaignStates = [
           ...signalStore.campaignStates.filter((row) => row.organization_id !== organizationId),
@@ -1689,7 +1903,12 @@ export function createFakeRepos() {
     limitEvents,
     autopilotSettings,
     autopilotWriting,
+    autopilotRemoval,
     approvalEmails,
+    oauthGrants,
+    oauthCodes,
+    oauthTokens,
+    externalEvents,
     shopifyStoreLog,
     subscriptionReads,
     jobs,
@@ -1741,6 +1960,12 @@ export async function createTestContext(
     aiPrices?: AppDeps['aiPrices'];
     aiContextRecording?: boolean;
     sandboxes?: AppDeps['sandboxes'];
+    /** Requests one Zapier connection may make a minute (the app's default when absent). */
+    zapierRateLimitPerMinute?: number;
+    /** The OAuth client Zapier connects as; absent, OAuth is not set up. */
+    zapierOAuth?: AppDeps['zapierOAuth'];
+    /** A logger to read the log lines from; silent when absent. */
+    logger?: AppDeps['logger'];
   } = {},
 ) {
   const trusted = await generateKeyPair('ES256');
@@ -1750,10 +1975,12 @@ export async function createTestContext(
   const fakes = createFakeRepos();
   const app = createApp({
     env: { NODE_ENV: 'test', CORS_ORIGIN: ['http://localhost:5173'] },
-    logger: pino({ level: 'silent' }),
+    logger: options.logger ?? pino({ level: 'silent' }),
     repos: fakes.repos,
     verifyToken: createTokenVerifier({ issuer: ISSUER, keys: createLocalJWKSet({ keys: [jwk] }) }),
     rateLimit: options.rateLimit,
+    zapierRateLimitPerMinute: options.zapierRateLimitPerMinute,
+    zapierOAuth: options.zapierOAuth,
     profileCacheMs: options.profileCacheMs,
     entitlementCacheMs: options.entitlementCacheMs,
     now: options.now,

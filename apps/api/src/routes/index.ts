@@ -1,4 +1,4 @@
-import { Router, type RequestHandler } from 'express';
+import express, { Router, type RequestHandler } from 'express';
 import type { Logger } from 'pino';
 import { createAdminController } from '../controllers/adminController';
 import { getHealth } from '../controllers/healthController';
@@ -15,14 +15,30 @@ import type { EmailSender } from '../lib/email';
 import { createWriterStack } from '../autopilot/stack';
 import type { AutopilotWriter } from '../autopilot/writerService';
 import { createApprovalEmailService } from '../services/approvalEmailService';
+import { createZapierService } from '../zapier/service';
+import {
+  createAccessTokenAuth,
+  createFailedTokenLimiter,
+  createGrantRateLimiter,
+  createOAuthEndpointLimiter,
+  currentPrincipal,
+  requireScope,
+} from '../zapier/auth';
+import { createOAuthService, OAuthProblem, type ZapierOAuthConfig } from '../zapier/oauth';
 import { planCatalog } from '../entitlements/catalog';
 import {
   updateAutopilotSchema,
   updateApprovalEmailsSchema,
   updateAiContextRecordingSchema,
   organizationIdParamsSchema,
+  oauthAuthorizeRequestSchema,
+  oauthDecisionSchema,
+  oauthGrantIdParamsSchema,
+  externalEventListQuerySchema,
+  inboundEventSchema,
+  outboundEventParamsSchema,
 } from '@adnest/shared';
-import { conflict } from '../lib/errors';
+import { badRequest, conflict, notFound } from '../lib/errors';
 import type { SandboxService } from '../services/sandboxService';
 import { currentUser } from '../controllers/currentUser';
 import type { EntitlementService } from '../entitlements/service';
@@ -76,6 +92,11 @@ type Deps = {
   stripe?: Omit<BillingDeps, 'webOrigin'>;
   /** The email service; absent, approval emails are not sent (the setting is still kept). */
   email?: EmailSender;
+  /** Requests one Zapier connection may make a minute; absent, the default. */
+  zapierRateLimitPerMinute?: number;
+  /** The OAuth client Zapier connects as; absent, nothing can connect. */
+  zapierOAuth?: ZapierOAuthConfig;
+  now?: () => number;
 };
 
 /** All `/api/v1` routes. Routes only wire middleware to controllers. */
@@ -93,6 +114,9 @@ export function createV1Router({
   stripe,
   email,
   sandboxes,
+  zapierRateLimitPerMinute,
+  zapierOAuth,
+  now,
 }: Deps): Router {
   const approvalEmails = createApprovalEmailService(repos, { email, webOrigin, logger });
   // Autopilot runs after proposals appear; bound once the approval service exists below.
@@ -138,6 +162,14 @@ export function createV1Router({
   const campaigns = createCampaignService(repos);
   const business = createBusinessService(repos);
   const audit = createAuditService(repos, { business: business.summaryFor });
+  const oauth = createOAuthService(repos, { config: zapierOAuth, logger, now });
+  const zapier = createZapierService(repos, {
+    audit: audit.auditFor,
+    webOrigin,
+    oauth,
+    logger,
+    now,
+  });
   const businessProfiles = createBusinessProfileService(repos, {
     summaryFor: business.summaryFor,
   });
@@ -172,6 +204,8 @@ export function createV1Router({
       business: business.summaryFor,
       // AdNest's own audit, the same the Overview shows.
       audit: audit.auditFor,
+      // What other tools sent in through Zapier over 30 days, counted by code.
+      otherEvents: zapier.summaryFor,
       onProposed: (organizationId) => runAutopilot(organizationId),
     }),
     googleAdsSync,
@@ -288,6 +322,75 @@ export function createV1Router({
     res.json(planCatalog());
   });
 
+  // OAuth's token endpoints: public, called by Zapier's servers with the client id and
+  // secret, never a session. Bodies arrive form-encoded (read only here) or as JSON. Every
+  // answer says not to keep it, and refusals use OAuth's own error shape (RFC 6749 5.2),
+  // which is what OAuth clients read. Nothing sent here is ever logged.
+  const oauthRouter = Router();
+  oauthRouter.use((_req, res, next) => {
+    res.set('Cache-Control', 'no-store');
+    res.set('Pragma', 'no-cache');
+    next();
+  });
+  oauthRouter.use(express.urlencoded({ extended: false, limit: '10kb' }));
+  oauthRouter.use(createOAuthEndpointLimiter());
+  const oauthAnswer =
+    (work: (authorization: string | undefined, body: unknown) => Promise<object>): RequestHandler =>
+    async (req, res) => {
+      try {
+        res.json(await work(req.headers.authorization, req.body));
+      } catch (error) {
+        if (!(error instanceof OAuthProblem)) throw error;
+        if (error.status === 401) res.set('WWW-Authenticate', 'Basic realm="AdNest OAuth"');
+        res.status(error.status).json({ error: error.error, error_description: error.message });
+      }
+    };
+  oauthRouter.post('/token', oauthAnswer(oauth.token));
+  oauthRouter.post(
+    '/revoke',
+    oauthAnswer(async (authorization, body) => {
+      await oauth.revoke(authorization, body);
+      return {};
+    }),
+  );
+  // Nothing else under /oauth falls through to the session routes.
+  oauthRouter.use((req) => {
+    throw notFound(`No route for ${req.method} ${req.originalUrl.split('?')[0]}`);
+  });
+  router.use('/oauth', oauthRouter);
+
+  // Zapier: called with an access token of a connection an owner allowed, never a session.
+  // Wrong tokens are slowed per address, working ones limited per connection. The
+  // organization comes from the connection.
+  const zapierRouter = Router();
+  zapierRouter.use(createFailedTokenLimiter());
+  zapierRouter.use(
+    createAccessTokenAuth({
+      oauthTokens: repos.oauthTokens,
+      oauthGrants: repos.oauthGrants,
+      logger,
+      now,
+    }),
+  );
+  zapierRouter.use(createGrantRateLimiter(zapierRateLimitPerMinute));
+  zapierRouter.get('/me', requireScope('events:read'), async (req, res) => {
+    res.json(await zapier.me(currentPrincipal(req)));
+  });
+  zapierRouter.post('/events', requireScope('events:write'), async (req, res) => {
+    if (Array.isArray(req.body)) throw badRequest('Send one event per request, not a list');
+    const result = await zapier.ingest(currentPrincipal(req), inboundEventSchema.parse(req.body));
+    res.status(result.duplicate ? 200 : 201).json(result);
+  });
+  zapierRouter.get('/triggers/:type', requireScope('events:read'), async (req, res) => {
+    const { type } = outboundEventParamsSchema.parse(req.params);
+    res.json(await zapier.triggers(currentPrincipal(req), type));
+  });
+  // Nothing else under /zapier falls through to the session routes.
+  zapierRouter.use((req) => {
+    throw notFound(`No route for ${req.method} ${req.originalUrl.split('?')[0]}`);
+  });
+  router.use('/zapier', zapierRouter);
+
   // Everything below requires a valid token.
   router.use(authenticate);
   router.get('/me', me.getMe);
@@ -307,6 +410,35 @@ export function createV1Router({
   router.put('/org/approval-emails', async (req, res) => {
     res.json(
       await approvalEmails.update(currentUser(req), updateApprovalEmailsSchema.parse(req.body)),
+    );
+  });
+  // The consent page of "Connect Zapier" (the web app's /oauth/authorize) asks what is being
+  // asked for, then sends the decision. Any member may look and deny; only an owner allows.
+  // The answers carry a one-time code, so they are never kept by a browser or proxy.
+  router.get('/org/oauth/authorize', async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    res.json(await oauth.consent(currentUser(req), oauthAuthorizeRequestSchema.parse(req.query)));
+  });
+  router.post('/org/oauth/authorize', async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    res.json(await oauth.decide(currentUser(req), oauthDecisionSchema.parse(req.body)));
+  });
+  // Zapier: any member reads; owners end connections. Every plan may use it.
+  router.get('/org/zapier', async (req, res) => {
+    res.json(await zapier.status(currentUser(req)));
+  });
+  router.delete('/org/zapier/grants/:id', async (req, res) => {
+    const { id } = oauthGrantIdParamsSchema.parse(req.params);
+    await zapier.revokeGrant(currentUser(req), id);
+    res.status(204).end();
+  });
+  router.delete('/org/zapier', async (req, res) => {
+    await zapier.disconnect(currentUser(req));
+    res.status(204).end();
+  });
+  router.get('/org/zapier/events', async (req, res) => {
+    res.json(
+      await zapier.listEvents(currentUser(req), externalEventListQuerySchema.parse(req.query)),
     );
   });
   router.get('/org/autopilot', async (req, res) => {

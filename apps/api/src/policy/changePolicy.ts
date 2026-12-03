@@ -52,7 +52,9 @@ export const CHANGE_LIMITS = {
 /** A change to a campaign itself (keyword changes are checked in the AI policy). */
 export type CampaignChange =
   | { kind: 'campaign.set_daily_budget'; daily_budget_micros: number }
-  | { kind: 'campaign.set_status'; status: 'enabled' | 'paused' };
+  | { kind: 'campaign.set_status'; status: 'enabled' | 'paused' }
+  /** Deleting the campaign in Google Ads: permanent. */
+  | { kind: 'campaign.remove' };
 
 /** Whether `next` is within `pct` percent of `current`. Integers only: no rounding. */
 export function withinPct(current: number, next: number, pct: number): boolean {
@@ -95,6 +97,7 @@ export function checkProposal(
     source,
     now = Date.now(),
     recentClicks,
+    removal,
   }: {
     pending: ApprovalRequest[];
     source: ApprovalRequest['source'];
@@ -104,6 +107,13 @@ export function checkProposal(
      * stored daily figures. Needed for an AI budget change; missing counts as none.
      */
     recentClicks?: number;
+    /**
+     * For a removal the AI or AdNest's rule proposes: why this campaign may not be picked
+     * (it does not meet the waste rule in rules/wastefulCampaigns.ts, or the owner's setting
+     * leaves it out), or null when it may. Missing counts as "not judged": refused. A person
+     * may propose deleting any campaign, so it is not looked at for them.
+     */
+    removal?: { problem: string | null };
   },
 ): string | null {
   if (campaign.status === 'removed') return 'the campaign has been removed';
@@ -121,6 +131,11 @@ export function checkProposal(
     now - Date.parse(campaign.synced_at) > CHANGE_LIMITS.maxDataAgeHours * 3_600_000
   ) {
     return `its figures are more than ${CHANGE_LIMITS.maxDataAgeHours} hours old; sync Google Ads first`;
+  }
+  if (change.kind === 'campaign.remove') {
+    if (source === 'person') return null;
+    if (!removal) return 'AdNest could not judge whether it is wasting money';
+    return removal.problem;
   }
   if (change.kind === 'campaign.set_daily_budget') {
     if (
@@ -347,6 +362,9 @@ export function checkApproval(request: ApprovalRequest): string | null {
   }
   if (request.kind === 'campaign.set_status' && proposed.status === undefined) {
     return 'it has no new status';
+  }
+  if (request.kind === 'campaign.remove' && proposed.remove !== true) {
+    return 'it does not say to delete the campaign';
   }
   return null;
 }

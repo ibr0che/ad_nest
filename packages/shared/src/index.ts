@@ -24,3 +24,4 @@ export * from './schemas/autopilot';
 export * from './schemas/approvalEmails';
 export * from './schemas/aiContext';
 export * from './schemas/performance';
+export * from './schemas/zapier';

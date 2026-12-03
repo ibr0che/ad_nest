@@ -142,7 +142,7 @@ describe('the AI chat and new campaigns', () => {
     );
     expect(screen.getByRole('link', { name: 'See or edit the whole plan' })).toHaveAttribute(
       'href',
-      '/app/create?view=plans',
+      '/app/campaigns',
     );
   });
 

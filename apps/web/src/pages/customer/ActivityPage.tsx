@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { ActivityIcon } from '@/components/icons';
+import { ActivityIcon, ListChecksIcon } from '@/components/icons';
+import { useSearchParams } from 'react-router';
 import type { AuditAction, AuditLogEntry, Profile } from '@adnest/shared';
 import { Metric } from '@/components/Metric';
 import { PageHeader } from '@/components/PageHeader';
@@ -13,8 +14,10 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useMemberNames, useOrgActivity } from '@/hooks/queries';
 import { formatDateTime } from '@/lib/format';
+import { ApprovalHistory } from './ApprovalLists';
 
 const ACTION_LABELS: Record<AuditAction, string> = {
   'user.invited': 'Team member invited',
@@ -55,6 +58,9 @@ const ACTION_LABELS: Record<AuditAction, string> = {
   'billing.portal_opened': 'Billing portal opened',
   'autopilot.updated': 'Autopilot settings changed',
   'approval_emails.updated': 'Approval emails switched on or off',
+  'zapier.connected': 'Zapier connected',
+  'zapier.connection_revoked': 'Zapier connection ended',
+  'zapier.disconnected': 'Zapier disconnected',
   'entitlement_override.added': 'Plan exception added',
   'entitlement_override.removed': 'Plan exception removed',
   // Past entries only: uploading reports was removed.
@@ -139,7 +145,13 @@ function describeEntry(entry: AuditLogEntry, members: Profile[]): string {
   return typeof name === 'string' ? name : '—';
 }
 
+/**
+ * What happened in the organization: the recorded events, and (`?view=approvals`) every
+ * change that was approved or rejected, which used to be the Approvals page's History.
+ */
 export function ActivityPage() {
+  const [params, setParams] = useSearchParams();
+  const view = params.get('view') === 'approvals' ? 'approvals' : 'events';
   const [offset, setOffset] = useState(0);
   const activity = useOrgActivity({ limit: PAGE_SIZE, offset });
   const { team, nameOf: actorLabel } = useMemberNames();
@@ -155,47 +167,70 @@ export function ActivityPage() {
           display={activity.data ? undefined : '—'}
         />
       </div>
-      <DataState
-        query={activity}
-        isEmpty={(page) => page.data.length === 0}
-        empty={{
-          title: 'No activity yet',
-          description:
-            'Invitations and changes to your team and budget appear here as they happen.',
-        }}
+      <Tabs
+        value={view}
+        onValueChange={(next) =>
+          setParams(next === 'events' ? {} : { view: next }, { replace: true })
+        }
+        className="gap-4"
       >
-        {(page) => (
-          <>
-            <div className="rounded-lg border">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>When</TableHead>
-                    <TableHead>What</TableHead>
-                    <TableHead>Details</TableHead>
-                    <TableHead>By</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {page.data.map((entry) => (
-                    <TableRow key={entry.id}>
-                      <TableCell className="whitespace-nowrap tabular-nums">
-                        {formatDateTime(entry.created_at)}
-                      </TableCell>
-                      <TableCell className="font-medium">{labelOf(entry.action)}</TableCell>
-                      <TableCell className="text-muted-foreground">
-                        {describeEntry(entry, team)}
-                      </TableCell>
-                      <TableCell>{actorLabel(entry.actor_id, entry.actor_kind)}</TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </div>
-            <Pagination offset={offset} total={page.total} onChange={setOffset} />
-          </>
-        )}
-      </DataState>
+        <TabsList className="h-auto max-w-full justify-start overflow-x-auto rounded-full p-1 [scrollbar-width:none] group-data-horizontal/tabs:h-auto *:shrink-0">
+          <TabsTrigger value="events" className="gap-2 rounded-full px-4 py-1.5">
+            <ActivityIcon aria-hidden />
+            Events
+          </TabsTrigger>
+          <TabsTrigger value="approvals" className="gap-2 rounded-full px-4 py-1.5">
+            <ListChecksIcon aria-hidden />
+            Approval history
+          </TabsTrigger>
+        </TabsList>
+        <TabsContent value="approvals" className="text-base">
+          <ApprovalHistory />
+        </TabsContent>
+        <TabsContent value="events" className="text-base">
+          <DataState
+            query={activity}
+            isEmpty={(page) => page.data.length === 0}
+            empty={{
+              title: 'No activity yet',
+              description:
+                'Invitations and changes to your team and budget appear here as they happen.',
+            }}
+          >
+            {(page) => (
+              <>
+                <div className="rounded-lg border">
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>When</TableHead>
+                        <TableHead>What</TableHead>
+                        <TableHead>Details</TableHead>
+                        <TableHead>By</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {page.data.map((entry) => (
+                        <TableRow key={entry.id}>
+                          <TableCell className="whitespace-nowrap tabular-nums">
+                            {formatDateTime(entry.created_at)}
+                          </TableCell>
+                          <TableCell className="font-medium">{labelOf(entry.action)}</TableCell>
+                          <TableCell className="text-muted-foreground">
+                            {describeEntry(entry, team)}
+                          </TableCell>
+                          <TableCell>{actorLabel(entry.actor_id, entry.actor_kind)}</TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </div>
+                <Pagination offset={offset} total={page.total} onChange={setOffset} />
+              </>
+            )}
+          </DataState>
+        </TabsContent>
+      </Tabs>
     </>
   );
 }

@@ -1,4 +1,5 @@
 import type {
+  StoredAccountStatus,
   StoredCampaignState,
   StoredConversionAction,
   StoredRecommendation,
@@ -44,6 +45,35 @@ export const RECOMMENDATIONS_QUERY = `
          recommendation.campaigns
   FROM recommendation
   WHERE recommendation.dismissed = FALSE`;
+
+/*
+ * Whether Google lets the account show ads at all, and its account budget. Checked against
+ * Google's v26 reference and Google Ads Help on 2026-12-03:
+ * - CustomerStatus: ENABLED, SUSPENDED ("unable to serve ads. May only be activated by Google
+ *   support"), CANCELED ("Can be reactivated by an admin user"), CLOSED (permanent; test
+ *   accounts are CLOSED too).
+ * - An account budget is a spend cap across all campaigns: when costs reach it "all ads in
+ *   the account will stop running". Google's billing guide ties account budgets to monthly
+ *   invoicing; whether the query answers with no rows or an error on other accounts is not
+ *   stated, so a refusal is treated as "no budget".
+ * - Google reports no prepaid balance anywhere in the API, and no status reason about
+ *   payments: those accounts are covered by the figures instead (metrics/funds.ts).
+ */
+export const ACCOUNT_STATUS_QUERY = `
+  SELECT customer.id, customer.status
+  FROM customer
+  LIMIT 1`;
+
+export const ACCOUNT_BUDGET_QUERY = `
+  SELECT account_budget.id, account_budget.status,
+         account_budget.approved_spending_limit_micros,
+         account_budget.approved_spending_limit_type,
+         account_budget.adjusted_spending_limit_micros,
+         account_budget.adjusted_spending_limit_type,
+         account_budget.amount_served_micros,
+         account_budget.approved_start_date_time, account_budget.approved_end_date_time
+  FROM account_budget
+  WHERE account_budget.status = 'APPROVED'`;
 
 /** The most conversion actions and recommendations kept for one account. */
 export const MAX_CONVERSION_ACTIONS = 500;
@@ -100,6 +130,45 @@ export function parseCampaignStates(rows: Row[], campaigns: CampaignIds): Stored
       },
     ];
   });
+}
+
+/**
+ * The account's status and its running account budget (started, not ended, the latest one
+ * when Google sends several). `today` is yyyy-mm-dd. A budget without a limit is no budget
+ * here: nothing can run out.
+ */
+export function parseAccountStatus(
+  customerRows: Row[],
+  budgetRows: Row[],
+  today: string,
+): Omit<StoredAccountStatus, 'synced_at'> {
+  const amount = (value: unknown) => {
+    const number = toNumber(value);
+    return number !== null && number >= 0 ? Math.round(number) : null;
+  };
+  const running = budgetRows
+    .flatMap((row) => {
+      const budget = row.accountBudget;
+      if (!budget || budget.status !== 'APPROVED') return [];
+      const start = leadingDate(budget.approvedStartDateTime);
+      const end = leadingDate(budget.approvedEndDateTime);
+      if ((start !== null && start > today) || (end !== null && end < today)) return [];
+      const limit =
+        budget.adjustedSpendingLimitType === 'INFINITE'
+          ? null
+          : (amount(budget.adjustedSpendingLimitMicros) ??
+            (budget.approvedSpendingLimitType === 'INFINITE'
+              ? null
+              : amount(budget.approvedSpendingLimitMicros)));
+      return [{ start: start ?? '', limit, served: amount(budget.amountServedMicros) }];
+    })
+    .sort((a, b) => (a.start < b.start ? 1 : -1))[0];
+  const known = running !== undefined && running.limit !== null && running.served !== null;
+  return {
+    account_status: enumName(customerRows[0]?.customer?.status),
+    budget_limit_micros: known ? running.limit : null,
+    budget_served_micros: known ? running.served : null,
+  };
 }
 
 export function parseConversionActions(rows: Row[]): StoredConversionAction[] {

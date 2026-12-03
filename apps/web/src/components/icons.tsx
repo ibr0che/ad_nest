@@ -7,6 +7,7 @@ import {
   TbArrowLeft,
   TbArrowRight,
   TbArrowUp,
+  TbArrowsExchange,
   TbBell,
   TbBolt,
   TbBriefcase,
@@ -27,6 +28,7 @@ import {
   TbClipboardList,
   TbClock,
   TbCoins,
+  TbCopy,
   TbCreditCard,
   TbDeviceDesktop,
   TbDeviceMobile,
@@ -36,6 +38,7 @@ import {
   TbHourglass,
   TbInbox,
   TbInfoCircle,
+  TbKey,
   TbListCheck,
   TbLoader2,
   TbLogout,
@@ -94,6 +97,7 @@ export const ActivityIcon = tabler(TbActivity, 'ActivityIcon');
 export const ArrowLeftIcon = tabler(TbArrowLeft, 'ArrowLeftIcon');
 export const ArrowRightIcon = tabler(TbArrowRight, 'ArrowRightIcon');
 export const ArrowUpIcon = tabler(TbArrowUp, 'ArrowUpIcon');
+export const ArrowsExchangeIcon = tabler(TbArrowsExchange, 'ArrowsExchangeIcon');
 export const BellIcon = tabler(TbBell, 'BellIcon');
 export const BotIcon = tabler(TbRobot, 'BotIcon');
 export const BriefcaseBusinessIcon = tabler(TbBriefcase, 'BriefcaseBusinessIcon');
@@ -111,11 +115,13 @@ export const ClipboardCheckIcon = tabler(TbClipboardCheck, 'ClipboardCheckIcon')
 export const ClipboardListIcon = tabler(TbClipboardList, 'ClipboardListIcon');
 export const ClockIcon = tabler(TbClock, 'ClockIcon');
 export const CoinsIcon = tabler(TbCoins, 'CoinsIcon');
+export const CopyIcon = tabler(TbCopy, 'CopyIcon');
 export const CreditCardIcon = tabler(TbCreditCard, 'CreditCardIcon');
 export const ExternalLinkIcon = tabler(TbExternalLink, 'ExternalLinkIcon');
 export const HomeIcon = tabler(TbHome, 'HomeIcon');
 export const InboxIcon = tabler(TbInbox, 'InboxIcon');
 export const InfoIcon = tabler(TbInfoCircle, 'InfoIcon');
+export const KeyIcon = tabler(TbKey, 'KeyIcon');
 export const LayoutTemplateIcon = tabler(TbTemplate, 'LayoutTemplateIcon');
 export const LightbulbIcon = tabler(TbBulb, 'LightbulbIcon');
 export const ListChecksIcon = tabler(TbListCheck, 'ListChecksIcon');

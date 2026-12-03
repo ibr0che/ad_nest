@@ -34,7 +34,9 @@ function data(period: PerformancePeriod): CampaignPerformance {
     currency: 'USD',
     data_from: '2026-11-29',
     synced_at: '2026-12-01T09:00:00.000Z',
-    campaigns: [{ id: CAMPAIGN, name: 'Brand search', status: 'enabled' }],
+    campaigns: [
+      { id: CAMPAIGN, name: 'Brand search', status: 'enabled', created_by_adnest: false },
+    ],
     buckets: [
       {
         from: '2026-11-29',
@@ -137,7 +139,10 @@ describe('CampaignPerformanceCard', () => {
     const base = data('day');
     getPerformance.mockResolvedValue({
       ...base,
-      campaigns: [...base.campaigns, { id: OTHER, name: 'Summer sale', status: 'enabled' }],
+      campaigns: [
+        ...base.campaigns,
+        { id: OTHER, name: 'Summer sale', status: 'enabled', created_by_adnest: false },
+      ],
       buckets: base.buckets.map((bucket) => ({
         ...bucket,
         campaigns: [...bucket.campaigns, { campaign_id: OTHER, ...figures(2_000_000, 4, 0) }],
@@ -148,6 +153,37 @@ describe('CampaignPerformanceCard', () => {
     const key = screen.getAllByRole('list').at(-1)!;
     expect(within(key).getByText('Brand search')).toBeInTheDocument();
     expect(within(key).getByText('Summer sale')).toBeInTheDocument();
+    // Nothing AdNest created: no split.
+    expect(screen.queryByText('Conversions by who made the campaign')).toBeNull();
+  });
+
+  it('splits conversions between campaigns AdNest created and the rest', async () => {
+    const OURS = '00000000-0000-4000-8000-000000000003';
+    const base = data('day');
+    getPerformance.mockResolvedValue({
+      ...base,
+      campaigns: [
+        ...base.campaigns,
+        { id: OURS, name: 'Snowboards', status: 'enabled', created_by_adnest: true },
+      ],
+      buckets: base.buckets.map((bucket) => ({
+        ...bucket,
+        campaigns: [...bucket.campaigns, { campaign_id: OURS, ...figures(2_000_000, 4, 1) }],
+      })),
+    });
+    renderCard();
+    expect(await screen.findByText('Conversions by who made the campaign')).toBeInTheDocument();
+    // The chosen day is 30 Nov: 1 from AdNest's campaign, 3 from the other.
+    expect(
+      screen.getByRole('img', {
+        name: 'Conversions by who made the campaign: Campaigns AdNest created 1 (25%), Your other campaigns 3 (75%)',
+      }),
+    ).toBeInTheDocument();
+    const row = screen.getByRole('cell', { name: /Snowboards/ });
+    expect(within(row).getByText('AdNest')).toBeInTheDocument();
+    expect(
+      within(screen.getByRole('cell', { name: /Brand search/ })).queryByText('AdNest'),
+    ).toBeNull();
   });
 
   it('shows no key for a single campaign', async () => {

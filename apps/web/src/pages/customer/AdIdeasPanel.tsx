@@ -26,7 +26,7 @@ import {
 } from '@/hooks/queries';
 import { errorMessage, formatDateTime } from '@/lib/format';
 
-/** The Create page's campaign plans tab (`createPath('plans')`; that page imports this one). */
+/** The Create page's "New campaign" tab (`createPath('plans')`; that page imports this one). */
 const PLANS_PATH = '/app/create?view=plans';
 const SELECT =
   'h-9 w-full rounded-md border border-input bg-transparent px-3 text-sm shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
@@ -353,7 +353,7 @@ function DraftCard({ draft, canDiscard }: { draft: AdDraft; canDiscard: boolean 
                 title={draft.ad_group_id ? undefined : 'This draft has no ad group'}
                 onClick={() =>
                   propose.mutate(draft.id, {
-                    onSuccess: () => toast.success('Waiting for approval on the Approvals page'),
+                    onSuccess: () => toast.success('Waiting for approval on the Campaigns page'),
                     onError: (error) => toast.error(errorMessage(error)),
                   })
                 }

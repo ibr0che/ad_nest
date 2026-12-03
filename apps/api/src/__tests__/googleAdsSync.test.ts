@@ -195,8 +195,17 @@ const googleFetch = vi.fn<typeof fetch>(async (input, init) => {
     if (google.mutateStatus !== 200) return json(google.mutateStatus, google.mutateError);
     if (body.validateOnly === true || google.forgetChanges) return json(200, {});
     // Keep the change, so reading the campaign back shows it.
-    for (const operation of body.operations as Array<{ update: Record<string, string> }>) {
-      const { resourceName, status, amountMicros } = operation.update;
+    for (const operation of body.operations as Array<{
+      update?: Record<string, string>;
+      remove?: string;
+    }>) {
+      if (operation.remove) {
+        for (const row of liveCampaigns()) {
+          if (row.campaign.resourceName === operation.remove) row.campaign.status = 'REMOVED';
+        }
+        continue;
+      }
+      const { resourceName, status, amountMicros } = operation.update!;
       for (const row of liveCampaigns()) {
         if (mutate[1] === 'campaigns' && row.campaign.resourceName === resourceName) {
           row.campaign.status = status!;
@@ -576,6 +585,57 @@ describe('approving a change to a Google Ads campaign', () => {
     expect(res.body.error.message).toMatch(/no longer exists in Google Ads/);
     expect(mutations()).toHaveLength(0);
     expect(ctx.approvals.get(id)?.status).toBe('pending');
+  });
+
+  it('deletes the campaign in Google Ads after a dry run, reads it back and marks it removed', async () => {
+    const id = await propose({ kind: 'campaign.remove' });
+    expect(ctx.approvals.get(id)).toMatchObject({
+      kind: 'campaign.remove',
+      proposed: { remove: true },
+      source: 'person',
+    });
+    const res = await decide(id, 'approve');
+
+    expect(res.status).toBe(200);
+    const operations = [{ remove: `customers/${CLIENT}/campaigns/11` }];
+    expect(dryRuns()).toHaveLength(1);
+    expect(dryRuns()[0]!.body.operations).toEqual(operations);
+    expect(mutations()).toHaveLength(1);
+    expect(mutations()[0]).toMatchObject({
+      url: `https://googleads.googleapis.com/v26/customers/${CLIENT}/campaigns:mutate`,
+      body: { operations },
+    });
+    expect(live('11').campaign.status).toBe('REMOVED');
+    expect(ctx.campaigns.get(campaignId)?.status).toBe('removed');
+    expect(ctx.auditEntries.at(-1)).toMatchObject({
+      action: 'approval.approved',
+      metadata: { kind: 'campaign.remove', verified: true, already_applied: false },
+    });
+  });
+
+  it('records a deletion Google already has without sending anything', async () => {
+    const id = await propose({ kind: 'campaign.remove' });
+    live('11').campaign.status = 'REMOVED';
+    const res = await decide(id, 'approve');
+
+    expect(res.status).toBe(200);
+    expect(dryRuns()).toHaveLength(0);
+    expect(mutations()).toHaveLength(0);
+    expect(ctx.campaigns.get(campaignId)?.status).toBe('removed');
+  });
+
+  it('keeps a deletion waiting when Google refuses it, and only owners decide it', async () => {
+    const id = await propose({ kind: 'campaign.remove' });
+    expect(
+      (await post(MEMBER_A.id, `/org/approvals/${id}/decision`, { decision: 'approve' })).status,
+    ).toBe(403);
+    google.mutateStatus = 400;
+    const res = await decide(id, 'approve');
+
+    expect(res.status).toBe(409);
+    expect(ctx.approvals.get(id)?.status).toBe('pending');
+    expect(live('11').campaign.status).not.toBe('REMOVED');
+    expect(ctx.campaigns.get(campaignId)?.status).not.toBe('removed');
   });
 
   it('records a change Google already has without sending it again', async () => {

@@ -6,10 +6,17 @@ import type {
   PerformanceFigures,
   PerformancePeriod,
 } from '@adnest/shared';
-import { ChartLegend, OTHER_COLOR, SERIES_COLORS, Sparkline } from '@/components/charts';
+import {
+  ChartLegend,
+  OTHER_COLOR,
+  SegmentedBar,
+  SERIES_COLORS,
+  Sparkline,
+} from '@/components/charts';
 import { ArrowLeftIcon, ArrowRightIcon } from '@/components/icons';
 import type { GraphRow } from '@/components/PerformanceGraphs';
 import { DataState } from '@/components/states';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -91,6 +98,40 @@ const monthTickFormat = new Intl.DateTimeFormat(undefined, { month: 'short', tim
 /** Under the graph's axis: "30 Nov" for a day or a week (its first day), "Nov" for a month. */
 export function tickLabel(bucket: Pick<PerformanceBucket, 'from'>, period: PerformancePeriod) {
   return (period === 'month' ? monthTickFormat : shortFormat).format(utc(bucket.from));
+}
+
+/** The two kinds of campaign the conversions are split between, as the page names them. */
+export const ORIGIN_LABELS = {
+  adnest: 'Campaigns AdNest created',
+  other: 'Your other campaigns',
+} as const;
+
+/**
+ * The conversions in `buckets` split by who made the campaign: AdNest (from one of its
+ * campaign plans) or anyone else (made in Google Ads itself, or elsewhere). Null when AdNest
+ * created none of the campaigns, so there is nothing to tell apart.
+ */
+export function conversionsByOrigin(
+  campaigns: CampaignPerformance['campaigns'],
+  buckets: PerformanceBucket[],
+): { adnest: number; other: number } | null {
+  const ours = new Set(campaigns.filter((c) => c.created_by_adnest).map((c) => c.id));
+  if (ours.size === 0) return null;
+  const split = { adnest: 0, other: 0 };
+  for (const bucket of buckets) {
+    for (const c of bucket.campaigns) {
+      split[ours.has(c.campaign_id) ? 'adnest' : 'other'] += c.conversions;
+    }
+  }
+  return split;
+}
+
+/** The split as the parts of a bar and its key. */
+export function originParts(split: { adnest: number; other: number }) {
+  return [
+    { name: ORIGIN_LABELS.adnest, value: split.adnest, color: SERIES_COLORS[0] },
+    { name: ORIGIN_LABELS.other, value: split.other, color: OTHER_COLOR },
+  ].map((part) => ({ ...part, display: count(part.value) }));
 }
 
 const count = (n: number) => n.toLocaleString(undefined, { maximumFractionDigits: 2 });
@@ -196,6 +237,8 @@ function Performance({ data, metric }: { data: CampaignPerformance; metric: Metr
   const index = Math.min(chosen ?? defaultIndex(buckets), buckets.length - 1);
   const bucket = buckets[index]!;
   const names = new Map(data.campaigns.map((c) => [c.id, c.name]));
+  const ours = new Set(data.campaigns.filter((c) => c.created_by_adnest).map((c) => c.id));
+  const origin = conversionsByOrigin(data.campaigns, [bucket]);
   const money = (micros: number | null) => (micros === null ? '–' : formatMoney(micros, currency));
   const { pick, money: inMoney } = METRICS[metric];
   const series = campaignSeries(data, pick);
@@ -320,6 +363,16 @@ function Performance({ data, metric }: { data: CampaignPerformance; metric: Metr
             Changes are against {BEFORE[period]}.
           </p>
         ) : null}
+        {origin ? (
+          <div className="mt-4 space-y-2">
+            <p className="text-xs text-muted-foreground">Conversions by who made the campaign</p>
+            <SegmentedBar
+              label="Conversions by who made the campaign"
+              parts={originParts(origin)}
+            />
+            <ChartLegend items={originParts(origin)} />
+          </div>
+        ) : null}
         {!bucket.covered ? (
           <p className="mt-2 text-xs text-muted-foreground">
             AdNest&apos;s copy starts on {shortFormat.format(utc(data.data_from!))}, so this covers
@@ -346,8 +399,15 @@ function Performance({ data, metric }: { data: CampaignPerformance; metric: Metr
             <tbody className="divide-y">
               {bucket.campaigns.map((c) => (
                 <tr key={c.campaign_id}>
-                  <td className="max-w-56 truncate py-2 pr-3 font-medium">
-                    {names.get(c.campaign_id) ?? 'Campaign'}
+                  <td className="max-w-56 py-2 pr-3 font-medium">
+                    <span className="flex items-center gap-2">
+                      <span className="truncate">{names.get(c.campaign_id) ?? 'Campaign'}</span>
+                      {ours.has(c.campaign_id) ? (
+                        <Badge variant="outline" title="AdNest created this campaign">
+                          AdNest
+                        </Badge>
+                      ) : null}
+                    </span>
                   </td>
                   <td className="py-2 pr-3 text-right tabular-nums">{money(c.cost_micros)}</td>
                   <td className="py-2 pr-3 text-right tabular-nums">{count(c.clicks)}</td>

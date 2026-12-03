@@ -22,6 +22,7 @@ import type { StripeClient } from './lib/stripe';
 import type { EmailSender } from './lib/email';
 import type { AiPrices } from './billing/aiMetering';
 import type { SandboxService } from './services/sandboxService';
+import type { ZapierOAuthConfig } from './zapier/oauth';
 
 export type AppDeps = {
   env: Pick<Env, 'NODE_ENV' | 'CORS_ORIGIN'> & Partial<Pick<Env, 'TRUST_PROXY'>>;
@@ -63,6 +64,10 @@ export type AppDeps = {
   ai?: { ai: AiClient; now?: () => Date };
   /** Sandboxes for running generated code (admin test endpoint only, for now). */
   sandboxes?: SandboxService;
+  /** Requests one Zapier connection may make a minute (ZAPIER_RATE_LIMIT_PER_MINUTE). */
+  zapierRateLimitPerMinute?: number;
+  /** The OAuth client Zapier connects as (ZAPIER_OAUTH_*); absent, nothing can connect. */
+  zapierOAuth?: ZapierOAuthConfig;
 };
 
 /** Builds the Express app. All I/O dependencies are injected so tests can replace them. */
@@ -83,6 +88,8 @@ export function createApp({
   aiPrices,
   aiContextRecording = false,
   sandboxes,
+  zapierRateLimitPerMinute,
+  zapierOAuth,
 }: AppDeps): Express {
   const app = express();
   const profileCache =
@@ -131,7 +138,16 @@ export function createApp({
       allowedHeaders: ['Authorization', 'Content-Type'],
     }),
   );
-  app.use(createRateLimiter(rateLimit));
+  // Zapier calls from addresses it shares between all its users, so `/zapier` (limited per
+  // connection, and per address for wrong tokens) and the OAuth token endpoints under
+  // `/oauth` have limits of their own in their routers instead of this one.
+  app.use(
+    createRateLimiter({
+      ...rateLimit,
+      skip: (req) =>
+        req.path.startsWith('/api/v1/zapier/') || req.path.startsWith('/api/v1/oauth/'),
+    }),
+  );
   app.use(createRequestLogger(logger));
   // A profile picture arrives as the image file itself (checked again in the service).
   app.use(
@@ -159,6 +175,9 @@ export function createApp({
       sandboxes,
       stripe: stripe ? { stripe: stripe.client, pricePlans: stripe.pricePlans } : undefined,
       email,
+      zapierRateLimitPerMinute,
+      zapierOAuth,
+      now,
       // Invitation links point at the web app, which is the first allowed origin.
       webOrigin: env.CORS_ORIGIN[0] ?? 'http://localhost:5173',
     }),

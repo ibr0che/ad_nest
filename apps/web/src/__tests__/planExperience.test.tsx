@@ -16,7 +16,7 @@ import { AutopilotCard } from '@/components/AutopilotCard';
 import { UsageNote } from '@/components/UsageNote';
 import type * as ApiModule from '@/lib/api';
 import { lowestPlanWith, usageLevel } from '@/lib/plan';
-import { ApprovalsPage } from '@/pages/customer/ApprovalsPage';
+import { ApprovalHistory, WaitingApprovals } from '@/pages/customer/ApprovalLists';
 
 const mocks = vi.hoisted(() => ({
   org: {
@@ -187,6 +187,19 @@ const approval = (over: Partial<ApprovalListItem> = {}): ApprovalListItem => ({
   ...over,
 });
 
+/**
+ * The two approval lists together: the waiting changes (shown on the Campaigns page) and the
+ * decided ones (shown on the Activity page).
+ */
+function ApprovalsPage() {
+  return (
+    <>
+      <WaitingApprovals />
+      <ApprovalHistory />
+    </>
+  );
+}
+
 function renderAs(as: MeResponse, ui: React.ReactNode, path = '/app/approvals') {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
@@ -217,13 +230,9 @@ beforeEach(() => {
   );
 });
 
-const openWaiting = async () =>
-  fireEvent.click(await screen.findByRole('button', { name: /^Waiting for a decision/ }));
-
 describe('Advisor and Copilot on the Approvals page', () => {
   it('shows a Starter owner the recommendation and Reject, an upgrade note, and no Approve', async () => {
     renderAs(owner, <ApprovalsPage />);
-    await openWaiting();
     expect(await screen.findByText('Cost per conversion rose 35%.')).toBeInTheDocument();
     expect(await screen.findByText('Recommendation only on your plan')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^Approve:/ })).toBeNull();
@@ -242,7 +251,6 @@ describe('Advisor and Copilot on the Approvals page', () => {
       entitlements(GROWTH, { plan: 'growth', plan_name: 'Growth' }),
     );
     renderAs(owner, <ApprovalsPage />);
-    await openWaiting();
     // Approve is the green button, Reject the red one.
     expect(await screen.findByRole('button', { name: /^Approve:/ })).toHaveAttribute(
       'data-variant',
@@ -286,7 +294,6 @@ describe('Advisor and Copilot on the Approvals page', () => {
           },
     );
     renderAs(owner, <ApprovalsPage />);
-    fireEvent.click(await screen.findByRole('button', { name: /^History/ }));
     const rows = await screen.findAllByRole('row');
     const auto = rows.find((r) => within(r).queryByText('Applied by Autopilot', { exact: false }))!;
     expect(within(auto).getAllByText('Autopilot').length).toBeGreaterThan(0);
@@ -316,6 +323,8 @@ const autopilotStatus = (over: Partial<AutopilotStatus> = {}): AutopilotStatus =
     max_idea_batches_per_week: 2,
     max_plans_per_week: 1,
   },
+  removal: { remove_wasteful_campaigns: false, only_adnest_campaigns: true },
+  removal_rule: { days: 30, min_clicks: 100 },
   automatic_actions: ['Lower a campaign’s daily budget'],
   always_need_approval: ['Creating or launching campaigns'],
   ...over,
@@ -368,8 +377,31 @@ describe('AutopilotCard', () => {
           max_idea_batches_per_week: 2,
           max_plans_per_week: 1,
         },
+        // Deleting campaigns: off, and only AdNest's own, until chosen.
+        removal: { remove_wasteful_campaigns: false, only_adnest_campaigns: true },
       }),
     );
+  });
+
+  it('lets an owner allow automatic deletion and choose which campaigns may be picked', async () => {
+    org.getAutopilot.mockResolvedValue(autopilotStatus({ available: true }));
+    org.updateAutopilot.mockImplementation(async () => autopilotStatus({ available: true }));
+    renderAs(owner, <AutopilotCard />, '/settings/autopilot');
+    const allow = await screen.findByLabelText(/Let Autopilot delete them without asking/);
+    const onlyOurs = screen.getByLabelText(/Only campaigns AdNest created/);
+    expect(allow).not.toBeChecked();
+    expect(onlyOurs).toBeChecked();
+    // It says what counts as wasting money, and that deleting is permanent.
+    expect(screen.getByText(/at least 100 clicks in the last 30 days/)).toBeInTheDocument();
+    expect(screen.getByText(/Deleting is permanent/)).toBeInTheDocument();
+    fireEvent.click(allow);
+    fireEvent.click(onlyOurs);
+    fireEvent.click(screen.getByRole('button', { name: 'Save Autopilot settings' }));
+    await waitFor(() => expect(org.updateAutopilot).toHaveBeenCalledTimes(1));
+    expect(org.updateAutopilot.mock.calls[0]![0].removal).toEqual({
+      remove_wasteful_campaigns: true,
+      only_adnest_campaigns: false,
+    });
   });
 
   it('lets an owner choose what Autopilot writes for approval, and how often', async () => {

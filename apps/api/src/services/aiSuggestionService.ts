@@ -11,6 +11,7 @@ import type {
   ApprovalAiReview,
   ApprovalRequest,
   BusinessSummary,
+  ExternalEventSummary,
   PerformanceBucket,
 } from '@adnest/shared';
 import { mentionsCreatingAds } from '@adnest/shared';
@@ -30,6 +31,7 @@ import { suggestionTask } from '../ai/taskRouting';
 import { selectProductsForAi } from '../ai/productSelection';
 import { conversionTracking } from '../metrics/accountSignals';
 import { launchBlockers } from './launchReadiness';
+import { removalStandings } from './campaignRemoval';
 import {
   REQUEST_SYSTEM_PROMPT,
   SUGGESTION_SYSTEM_PROMPT,
@@ -72,6 +74,11 @@ export type AiSuggestionDeps = {
    * Absent, or failing: the model works from the account data alone.
    */
   audit?: (organizationId: string) => Promise<AccountAudit>;
+  /**
+   * What other tools sent in through Zapier over the last 30 days, counted by code. Absent,
+   * failing or empty: the model is told nothing about them.
+   */
+  otherEvents?: (organizationId: string) => Promise<ExternalEventSummary>;
   /** After the AI queued changes: Autopilot applies what it may (in the background). */
   onProposed?: (organizationId: string) => Promise<unknown>;
 };
@@ -214,6 +221,7 @@ export function createAiSuggestionService(
     | 'businessProfiles'
     | 'accountSignals'
     | 'campaignPlans'
+    | 'autopilotRemoval'
   >,
   {
     ai,
@@ -223,6 +231,7 @@ export function createAiSuggestionService(
     rejectApproval,
     business: loadBusiness,
     audit: loadAudit,
+    otherEvents: loadOtherEvents,
     onProposed,
   }: AiSuggestionDeps,
 ) {
@@ -336,6 +345,26 @@ export function createAiSuggestionService(
       }
     }
 
+    // Leads, sales and the like that other tools sent in through Zapier: counts only.
+    let otherEvents: ExternalEventSummary | null = null;
+    if (loadOtherEvents) {
+      try {
+        otherEvents = await loadOtherEvents(organizationId);
+      } catch (error) {
+        logger.warn({ err: error }, 'Could not read the events from other tools for the AI');
+      }
+    }
+
+    // Which campaigns may be picked for deletion: AdNest's own rule and the owner's setting,
+    // worked out by code. If it cannot be worked out, none may.
+    let removal: Awaited<ReturnType<typeof removalStandings>>['standings'] | undefined;
+    try {
+      removal = (await removalStandings(repos, organizationId, campaigns, today.getTime()))
+        .standings;
+    } catch (error) {
+      logger.warn({ err: error }, 'Could not judge which campaigns waste money for the AI');
+    }
+
     // Only a typed request can name waiting changes by number; a review never rejects.
     const waiting = request === null ? undefined : numberWaiting(pendingPage.data, listed);
 
@@ -351,11 +380,13 @@ export function createAiSuggestionService(
       pending: pendingPage.data,
       decided: decidedPage.data,
       periods,
+      removal,
       days,
       business,
       profile,
       signals,
       audit,
+      otherEvents,
       today,
     };
     /** `read` trusts the answer only once our own schema accepts it; otherwise it says why not. */
@@ -510,6 +541,7 @@ export function createAiSuggestionService(
       keywords,
       now: today.getTime(),
       recentClicks,
+      removal,
     });
 
     // High-risk suggestions (by AdNest's rules) get one second look, all in one call. Low and

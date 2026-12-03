@@ -26,7 +26,13 @@ const formatMicros = (micros: number, currency: string) =>
 export function createAttentionService(
   repos: Pick<
     Repositories,
-    'connections' | 'syncRuns' | 'approvals' | 'campaigns' | 'metricsDaily' | 'adDrafts'
+    | 'connections'
+    | 'syncRuns'
+    | 'approvals'
+    | 'campaigns'
+    | 'metricsDaily'
+    | 'adDrafts'
+    | 'accountSignals'
   >,
   {
     business,
@@ -45,7 +51,7 @@ export function createAttentionService(
       const todayMs = now();
       const today = isoDate(todayMs);
 
-      const [connections, waiting, campaigns, daily, summary] = await Promise.all([
+      const [connections, waiting, campaigns, daily, summary, account] = await Promise.all([
         repos.connections.listByOrganization(organizationId),
         repos.approvals.listByOrganization(organizationId, {
           state: 'pending',
@@ -58,6 +64,8 @@ export function createAttentionService(
           isoDate(todayMs - CONVERSION_TRACKING_DAYS * DAY_MS),
         ),
         business(organizationId),
+        // Missing or unreadable: the funds checks that need it are skipped.
+        repos.accountSignals.accountStatus(organizationId).catch(() => null),
       ]);
       // Campaigns with ad ideas written recently: no need to suggest more yet.
       const recentFrom = new Date(todayMs - RECENT_IDEAS_DAYS * DAY_MS).toISOString();
@@ -90,6 +98,12 @@ export function createAttentionService(
         daily,
         today,
         creative,
+        account,
+        figuresSyncedAt:
+          campaigns
+            .map((c) => c.synced_at)
+            .sort()
+            .at(-1) ?? null,
       });
       // Over the plan's ad spend threshold: told, never paused or limited.
       const spend = adSpend ? await adSpend(organizationId).catch(() => null) : null;
@@ -108,7 +122,13 @@ export function createAttentionService(
   };
 
   async function googleCampaigns(organizationId: string) {
-    const found: Array<{ id: string; name: string; currency: string; status: string }> = [];
+    const found: Array<{
+      id: string;
+      name: string;
+      currency: string;
+      status: string;
+      synced_at: string;
+    }> = [];
     for (let offset = 0; ; offset += 100) {
       const page = await repos.campaigns.listByOrganization(organizationId, {
         limit: 100,
@@ -116,7 +136,13 @@ export function createAttentionService(
       });
       for (const c of page.data) {
         if (c.source === 'google_ads' && c.status !== 'removed') {
-          found.push({ id: c.id, name: c.name, currency: c.currency, status: c.status });
+          found.push({
+            id: c.id,
+            name: c.name,
+            currency: c.currency,
+            status: c.status,
+            synced_at: c.synced_at,
+          });
         }
       }
       if (page.data.length < 100 || offset + 100 >= page.total) return found;

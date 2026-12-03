@@ -31,8 +31,8 @@ import {
 import { errorMessage, formatDateTime } from '@/lib/format';
 import { formatMoney } from '@/lib/money';
 
-/** The Create page's campaign plans tab (`createPath('plans')`; that page loads on demand). */
-const PLANS_PATH = '/app/create?view=plans';
+/** Where campaign plans are listed and edited: the Campaigns page. */
+const PLANS_PATH = '/app/campaigns';
 
 /** Things to ask when the conversation is empty. Pressing one fills the box; nothing is sent. */
 const STARTERS = [
@@ -75,7 +75,7 @@ type AiEntry = {
 /**
  * A request for a new campaign, answered by the campaign planner rather than the chat: the
  * plan in short, with the button that asks for it to be created in Google Ads, paused.
- * Reads the plan list so its status follows what happens on the Create page.
+ * Reads the plan list so its status follows what happens on the Campaigns page.
  */
 function PlanExchange({ entry, plan: written }: { entry: AiEntry; plan: CampaignPlan }) {
   const plans = useCampaignPlans();
@@ -121,7 +121,7 @@ function PlanExchange({ entry, plan: written }: { entry: AiEntry; plan: Campaign
           </div>
         ) : null}
         {record.status === 'proposed' ? (
-          <p>Waiting for your approval in the list on this page. Nothing is in Google Ads yet.</p>
+          <p>Waiting for your approval on the Campaigns page. Nothing is in Google Ads yet.</p>
         ) : record.status === 'created' ? (
           <p>Created in Google Ads, paused. Launch it from the plan when you are ready.</p>
         ) : record.status === 'discarded' ? (
@@ -140,7 +140,8 @@ function PlanExchange({ entry, plan: written }: { entry: AiEntry; plan: Campaign
                 disabled={propose.isPending}
                 onClick={() =>
                   propose.mutate(record.id, {
-                    onSuccess: () => toast.success('Sent for approval: approve it on this page'),
+                    onSuccess: () =>
+                      toast.success('Sent for approval: approve it on the Campaigns page'),
                     onError: (error) => toast.error(errorMessage(error)),
                   })
                 }
@@ -207,7 +208,7 @@ function Exchange({ entry }: { entry: AiEntry }) {
           {entry.created === 0 ? (
             'No changes proposed.'
           ) : (
-            <Link to="/app/approvals" className="font-medium text-foreground underline">
+            <Link to="/app/campaigns" className="font-medium text-foreground underline">
               {entry.created} {entry.created === 1 ? 'change' : 'changes'} added for approval.
             </Link>
           )}{' '}
@@ -238,7 +239,7 @@ function Assistant() {
   const [failure, setFailure] = useState<AiEntry | null>(null);
   /**
    * Campaign plans written from this chat since the page opened. Not part of the saved
-   * conversation: the plans themselves stay under Create, then Campaign plans.
+   * conversation: the plans themselves are listed on the Campaigns page.
    */
   const [planEntries, setPlanEntries] = useState<AiEntry[]>([]);
   const thread = useRef<HTMLDivElement>(null);
@@ -519,8 +520,8 @@ function Assistant() {
           </Button>
           {/* Where what the AI proposes waits for a decision. */}
           <Button asChild size="sm" variant="outline" className="min-w-0 flex-1 rounded-full">
-            <Link to="/app/approvals">
-              {waitingCount > 0 ? `Approvals (${waitingCount} waiting)` : 'Approvals'}
+            <Link to="/app/campaigns">
+              {waitingCount > 0 ? `Approve changes (${waitingCount} waiting)` : 'Campaigns'}
             </Link>
           </Button>
         </div>
@@ -560,8 +561,8 @@ function Assistant() {
         <p className="text-xs text-muted-foreground">
           Works from this month’s totals. Each request is read on its own. Waiting changes can be
           named by their number on the{' '}
-          <Link to="/app/approvals" className="underline">
-            Approvals page
+          <Link to="/app/campaigns" className="underline">
+            Campaigns page
           </Link>
           : “reject 2”, “reject all”, “which should I approve?”
         </p>

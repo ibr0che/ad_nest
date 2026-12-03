@@ -1,11 +1,5 @@
 import { useCurrentUser } from '@/auth/AuthContext';
-import {
-  ActivityIcon,
-  CircleCheckIcon,
-  HomeIcon,
-  MegaphoneIcon,
-  WandSparklesIcon,
-} from '@/components/icons';
+import { ActivityIcon, HomeIcon, MegaphoneIcon, WandSparklesIcon } from '@/components/icons';
 import { AppShell, type NavItem } from '@/components/AppShell';
 import { BrandLogo } from '@/components/BrandName';
 import { NotificationsButton } from '@/components/NotificationsButton';
@@ -23,9 +17,7 @@ const ITEMS: NavItem[] = [
   { to: '/app', label: 'Overview', icon: HomeIcon, end: true },
   // The AI chat. Owners only: see MEMBER_ITEMS.
   { to: ASSISTANT, label: 'AdNest AI', icon: AssistantIcon },
-  // Where what the AI (or anyone) proposes waits for a decision.
-  { to: '/app/approvals', label: 'Approvals', icon: CircleCheckIcon },
-  // Campaigns and products share one page.
+  // The campaigns, and where what the AI (or anyone) proposes waits for a decision.
   { to: '/app/campaigns', label: 'Campaigns', icon: MegaphoneIcon },
   // Ad ideas, landing pages and campaign plans.
   { to: '/app/create', label: 'Create', icon: WandSparklesIcon },

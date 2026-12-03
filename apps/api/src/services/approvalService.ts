@@ -224,7 +224,9 @@ export function createApprovalService(
       const change: CampaignChange =
         input.kind === 'campaign.set_daily_budget'
           ? { kind: input.kind, daily_budget_micros: input.daily_budget_micros }
-          : { kind: input.kind, status: input.status };
+          : input.kind === 'campaign.remove'
+            ? { kind: input.kind }
+            : { kind: input.kind, status: input.status };
       // The one policy every proposal passes, the AI's included.
       const pending = await repos.approvals.listByOrganization(organizationId, {
         state: 'pending',
@@ -242,7 +244,9 @@ export function createApprovalService(
       const proposed: ApprovalRequest['proposed'] =
         change.kind === 'campaign.set_daily_budget'
           ? { daily_budget_micros: change.daily_budget_micros }
-          : { status: change.status };
+          : change.kind === 'campaign.remove'
+            ? { remove: true }
+            : { status: change.status };
 
       const request = await repos.approvals.create({
         organization_id: organizationId,
@@ -324,7 +328,10 @@ export function createApprovalService(
       }
       return decide(organizationId, request, {
         approving: true,
-        note: `Applied by Autopilot: a ${Math.abs(record.change_pct)}% budget ${record.direction}, within your ${record.limit_pct}% limit.`,
+        note:
+          'action' in record
+            ? `Deleted by Autopilot: ${record.clicks} clicks and no conversions in ${record.days} days, as you allowed in Settings.`
+            : `Applied by Autopilot: a ${Math.abs(record.change_pct)}% budget ${record.direction}, within your ${record.limit_pct}% limit.`,
         actorId: null,
         mode: 'autopilot',
         autopilot: record,
@@ -376,6 +383,8 @@ export function createApprovalService(
         patch.daily_budget_micros = request.proposed.daily_budget_micros;
       }
       if (request.proposed.status !== undefined) patch.status = request.proposed.status;
+      // Deleted in Google Ads: AdNest's copy says so until the next sync drops it.
+      if (request.kind === 'campaign.remove') patch.status = 'removed';
     }
 
     let outcome: PushOutcome | null = null;

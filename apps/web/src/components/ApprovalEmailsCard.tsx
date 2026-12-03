@@ -47,7 +47,7 @@ export function ApprovalEmailsCard() {
                   Email the owners when changes are waiting for approval
                   <span className="block text-muted-foreground">
                     At most one email a day, only when something new is waiting. It lists the
-                    changes and links to the Approvals page; nothing is approved by email.
+                    changes and links to the Campaigns page; nothing is approved by email.
                   </span>
                 </span>
               </label>

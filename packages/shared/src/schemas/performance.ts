@@ -71,7 +71,18 @@ export const campaignPerformanceSchema = z.object({
   data_from: isoDate.nullable(),
   /** When the campaign figures were last copied from Google Ads. */
   synced_at: timestampSchema.nullable(),
-  campaigns: z.array(z.object({ id: uuidSchema, name: z.string(), status: campaignStatusSchema })),
+  campaigns: z.array(
+    z.object({
+      id: uuidSchema,
+      name: z.string(),
+      status: campaignStatusSchema,
+      /**
+       * True for a campaign AdNest created in Google Ads from one of its campaign plans;
+       * false for one made in Google Ads itself or anywhere else (and for samples).
+       */
+      created_by_adnest: z.boolean(),
+    }),
+  ),
   /** Oldest first; the last one is the day, week or month running now. */
   buckets: z.array(performanceBucketSchema),
 });

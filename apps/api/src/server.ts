@@ -28,6 +28,16 @@ const app = createApp({
   aiContextRecording: env.AI_CONTEXT_RECORDING,
   ai,
   sandboxes,
+  zapierRateLimitPerMinute: env.ZAPIER_RATE_LIMIT_PER_MINUTE,
+  // All three or none (config/env.ts refuses anything in between).
+  zapierOAuth:
+    env.ZAPIER_OAUTH_CLIENT_ID && env.ZAPIER_OAUTH_CLIENT_SECRET && env.ZAPIER_OAUTH_REDIRECT_URIS
+      ? {
+          clientId: env.ZAPIER_OAUTH_CLIENT_ID,
+          clientSecret: env.ZAPIER_OAUTH_CLIENT_SECRET,
+          redirectUris: env.ZAPIER_OAUTH_REDIRECT_URIS,
+        }
+      : undefined,
 });
 
 const server = app.listen(env.PORT, () => {

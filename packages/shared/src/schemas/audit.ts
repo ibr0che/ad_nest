@@ -47,6 +47,9 @@ export const AUDIT_ACTIONS = [
   'ad_report.uploaded',
   'ad_report.removed',
   'ai_context_recording.updated',
+  'zapier.connected',
+  'zapier.connection_revoked',
+  'zapier.disconnected',
 ] as const;
 export const auditActionSchema = z.enum(AUDIT_ACTIONS);
 export type AuditAction = z.infer<typeof auditActionSchema>;

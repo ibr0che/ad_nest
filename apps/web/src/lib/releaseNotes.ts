@@ -1,0 +1,120 @@
+import type { Role } from '@adnest/shared';
+
+/**
+ * What changed in AdNest, for the "What's new" pop-up (components/WhatsNew.tsx): each
+ * signed-in person sees, once, every note added since the last one they closed.
+ *
+ * **To announce a change, add a note at the top of `RELEASE_NOTES`.** It is shown from the
+ * deploy that contains it. Write for the people using the app: what they can now do, in
+ * plain words, one to five short points. Fixes and internal work get no note, and a deploy
+ * without a new note shows no pop-up.
+ *
+ * - `id` starts with the note's date and is never reused or changed once deployed: it is
+ *   what a person's account remembers, and "newer" is worked out by comparing ids as text.
+ *   Two notes on one day differ after the date ("2026-12-02-graphs", "2026-12-02-plans").
+ * - `for` limits a note to customers or to admins; without it everyone signed in sees it.
+ * - An old note can be deleted at any time; nobody is shown anything again because of it.
+ */
+export type ReleaseNote = {
+  id: string;
+  /** The day it shipped, yyyy-mm-dd. */
+  date: string;
+  title: string;
+  points: string[];
+  for?: 'customers' | 'admins';
+};
+
+/** Newest first. */
+export const RELEASE_NOTES: ReleaseNote[] = [
+  {
+    id: '2026-12-04-delete-campaigns',
+    date: '2026-12-04',
+    title: 'Delete campaigns that waste money',
+    for: 'customers',
+    points: [
+      'Every campaign on the Campaigns page now has a Delete button. The deletion waits under “Ready to approve” until an owner approves it.',
+      'Ask AdNest AI which campaigns are wasting money. It proposes deleting only those that spent on at least 100 clicks in 30 days and brought no sales or leads while tracking was recording.',
+      'In Settings → Autopilot you can let Autopilot delete such campaigns on its own, at most one a day, and choose whether it may only pick campaigns AdNest created.',
+      'Deleting is permanent in Google Ads. To stop a campaign for now, pause it instead.',
+    ],
+  },
+  {
+    id: '2026-12-03-zapier',
+    date: '2026-12-03',
+    title: 'Connect your other tools with Zapier',
+    for: 'customers',
+    points: [
+      'Send leads, sales, bookings, expenses and stock from the tools you already use to AdNest. To connect, add an AdNest step in Zapier, sign in to AdNest and press Allow: there is no key or password to copy.',
+      'Owners see each Zapier connection in Settings, under Connections, and can end one at any time. The AdNest app in Zapier is by invitation for now; ask us for yours.',
+      'Zapier can tell your other tools when a campaign is created, paused or resumed, when a budget changes, and when AdNest has an alert or a recommendation.',
+      'Zapier only passes information along. It can never approve or change anything in Google Ads.',
+    ],
+  },
+  {
+    id: '2026-12-03-simpler-campaigns',
+    date: '2026-12-03',
+    title: 'A simpler Campaigns page',
+    for: 'customers',
+    points: [
+      'Campaigns are now in three groups: ready to approve, needs attention before approving, and already in Google Ads.',
+      'You approve and reject changes on the Campaigns page now, under “Ready to approve”. The Approvals page is gone; its history is on the Activity page, under “Approval history”.',
+      'Each campaign is one short row: what it costs a day, what it spent, its clicks and its sales or leads. The month’s totals are on the Overview.',
+      'Campaigns AdNest planned for you are listed here too. Press “View plan” to see the keywords, ads and checks behind one, and what to fix before it can be approved.',
+      'The products list is no longer shown. To plan a new campaign, go to Create, then New campaign.',
+    ],
+  },
+  {
+    id: '2026-12-03-funds-warning',
+    date: '2026-12-03',
+    title: 'A warning when your ads stop for lack of funds',
+    for: 'customers',
+    points: [
+      'The Overview now tells you when your ads have stopped showing for two days, so you can check your payments in Google Ads.',
+      'If your Google Ads account has an account budget, AdNest warns you when it is running low and when it is used up.',
+      'You are also told if Google suspends or cancels the account.',
+    ],
+  },
+  {
+    id: '2026-12-03-conversions-by-origin',
+    date: '2026-12-03',
+    title: 'See which conversions came from AdNest’s campaigns',
+    for: 'customers',
+    points: [
+      'Once AdNest has created a campaign for you, the Overview shows its conversions apart from those of your other campaigns.',
+      'Campaigns AdNest created are marked “AdNest” in the Campaign performance table.',
+    ],
+  },
+  {
+    id: '2026-12-02-overview-graphs',
+    date: '2026-12-02',
+    title: 'Graphs on your Overview',
+    for: 'customers',
+    points: [
+      'Spend history shows what your campaigns spent in each of the last six months.',
+      'Campaign performance is now a graph coloured by campaign. Switch it between spend, clicks and conversions, by day, week or month.',
+      'Press a column, or use the arrows beside the date, to see that day, week or month in detail.',
+      'The figures at the top of the page now show their trend at a glance.',
+    ],
+  },
+];
+
+/**
+ * The notes a person has not seen yet, newest first: newer than the last one they closed
+ * (`seen`, a note's id, or null if they never closed one), dated after the day their account
+ * was created (someone new is not greeted with old news), and meant for their role.
+ */
+export function unseenNotes(
+  notes: ReleaseNote[],
+  { seen, accountCreated, role }: { seen: string | null; accountCreated: string; role: Role },
+): ReleaseNote[] {
+  const createdDay = accountCreated.slice(0, 10);
+  const audience = role === 'admin' ? 'admins' : 'customers';
+  return notes
+    .filter(
+      (note) =>
+        (seen === null || note.id > seen) &&
+        note.date > createdDay &&
+        (note.for === undefined || note.for === audience),
+    )
+    .sort((a, b) => (a.id < b.id ? 1 : -1));
+}

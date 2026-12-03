@@ -7,12 +7,12 @@ import {
   RoleHomeRedirect,
   VisitorsOnly,
 } from '@/auth/guards';
+import { OAUTH_AUTHORIZE_PATH } from '@/auth/paths';
 import { AdminLayout } from '@/layouts/AdminLayout';
 import { CustomerLayout } from '@/layouts/CustomerLayout';
 import { CenteredCard, PublicLayout } from '@/layouts/PublicLayout';
 import { ActivityPage } from '@/pages/customer/ActivityPage';
-import { ApprovalsPage } from '@/pages/customer/ApprovalsPage';
-import { AdsAndProductsPage } from '@/pages/customer/AdsAndProductsPage';
+import { AdsAndProductsPage, OldApprovalsRedirect } from '@/pages/customer/AdsAndProductsPage';
 import { AssistantPage } from '@/pages/customer/AssistantPage';
 import { CreatePage } from '@/pages/customer/CreatePage';
 import { OverviewPage } from '@/pages/customer/OverviewPage';
@@ -85,6 +85,12 @@ export const routes: RouteObject[] = [
     children: [
       { path: '/home', element: <RoleHomeRedirect /> },
       {
+        // Where Zapier sends the browser to ask "may I connect?". Signed in, any role, outside
+        // the app's frame; a signed-out visitor signs in and comes back with the query intact.
+        path: OAUTH_AUTHORIZE_PATH,
+        lazy: page(() => import('@/pages/public/OAuthAuthorizePage'), 'OAuthAuthorizePage'),
+      },
+      {
         // Settings, for customers and admins: its own page with its own navigation. The
         // sections load on demand (the plan, billing and Autopilot cards are only needed here).
         path: '/settings',
@@ -110,19 +116,18 @@ export const routes: RouteObject[] = [
             element: <CustomerLayout />,
             children: [
               { index: true, element: <OverviewPage /> },
-              // Campaigns and products are one page; the old Products address still works.
+              // Campaigns, and approving changes to them. The products list is not shown any
+              // more; its old address arrives here.
               { path: 'campaigns', element: <AdsAndProductsPage /> },
-              {
-                path: 'products',
-                element: <Navigate to="/app/campaigns?view=products" replace />,
-              },
+              { path: 'products', element: <Navigate to="/app/campaigns" replace /> },
               // Ad ideas, landing pages and campaign plans.
               { path: 'create', element: <CreatePage /> },
               // Connections is a Settings section now; old links still arrive.
               { path: 'connections', element: <OldConnectionsRedirect /> },
-              // The AI chat; what it proposes waits on Approvals.
+              // The AI chat; what it proposes waits on the Campaigns page.
               { path: 'assistant', element: <AssistantPage /> },
-              { path: 'approvals', element: <ApprovalsPage /> },
+              // Approvals are decided on the Campaigns page now; old links still arrive.
+              { path: 'approvals', element: <OldApprovalsRedirect /> },
               { path: 'activity', element: <ActivityPage /> },
               // Settings has its own page now (/settings); old links still arrive.
               { path: 'settings', element: <OldSettingsRedirect /> },

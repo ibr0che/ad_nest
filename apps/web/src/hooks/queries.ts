@@ -14,6 +14,8 @@ import type {
   PlanId,
   UpdateAutopilotInput,
   UpdateApprovalEmailsInput,
+  OAuthAuthorizeRequest,
+  OAuthDecisionInput,
   UpdateSubscriptionInput,
   UpdateAiContextRecordingInput,
   CreateEntitlementOverrideInput,
@@ -55,6 +57,9 @@ export const queryKeys = {
   orgBilling: ['org', 'billing'] as const,
   orgAutopilot: ['org', 'autopilot'] as const,
   orgApprovalEmails: ['org', 'approval-emails'] as const,
+  orgZapier: ['org', 'zapier'] as const,
+  orgZapierEvents: (page: PageParams) => ['org', 'zapier-events', page] as const,
+  oauthConsent: (request: OAuthAuthorizeRequest | null) => ['oauth-consent', request] as const,
   plans: ['plans'] as const,
   orgAdDrafts: ['org', 'ad-drafts'] as const,
   orgLandingPages: ['org', 'landing-pages'] as const,
@@ -381,7 +386,7 @@ export function useApprovals(params: ApprovalListParams) {
 }
 
 /**
- * The changes waiting for a decision, newest first. The Approvals page numbers them in this
+ * The changes waiting for a decision, newest first. The Campaigns page numbers them in this
  * order and the AI chat sends the same order with a request, so "number 3" means the same
  * change to both. One query, shared by the two.
  */
@@ -591,6 +596,64 @@ export function useUpdateApprovalEmails() {
   });
 }
 
+/** Zapier's connections, when an event last arrived and what arrived lately. */
+export function useZapier() {
+  return useQuery({ queryKey: queryKeys.orgZapier, queryFn: () => api.org.getZapierStatus() });
+}
+
+/** The events other tools sent through Zapier, newest first. */
+export function useZapierEvents(page: PageParams) {
+  return useQuery({
+    queryKey: queryKeys.orgZapierEvents(page),
+    queryFn: () => api.org.listZapierEvents(page),
+    placeholderData: keepPreviousData,
+  });
+}
+
+/** Ends one connection Zapier made; the events already received stay. */
+export function useRevokeZapierGrant() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.org.revokeZapierGrant(id),
+    onSuccess: () => refreshOrg(client),
+  });
+}
+
+/** Ends every connection; the events already received stay. */
+export function useDisconnectZapier() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: () => api.org.disconnectZapier(),
+    onSuccess: () => refreshOrg(client),
+  });
+}
+
+/**
+ * What a tool asking to connect (Zapier) is asking for, for the consent page. Asked fresh
+ * every time the page opens and never shared between two different requests: the request
+ * is the key, and nothing is kept once the page is left.
+ */
+export function useOAuthConsent(request: OAuthAuthorizeRequest | null) {
+  return useQuery({
+    queryKey: queryKeys.oauthConsent(request),
+    queryFn: () => api.org.getOAuthConsent(request!),
+    enabled: request !== null,
+    staleTime: 0,
+    gcTime: 0,
+    retry: false,
+    refetchOnWindowFocus: false,
+  });
+}
+
+/** Allow or deny. The caller sends the browser where the answer says. */
+export function useDecideOAuth() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (input: OAuthDecisionInput) => api.org.decideOAuth(input),
+    onSuccess: () => refreshOrg(client),
+  });
+}
+
 /** A Stripe Checkout page for a plan; the caller sends the browser there. */
 export function useStartCheckout() {
   return useMutation({
@@ -766,7 +829,7 @@ export function useGenerateAdDrafts() {
   });
 }
 
-/** Proposes putting an ad idea live: it then waits on the Approvals page like any change. */
+/** Proposes putting an ad idea live: it then waits on the Campaigns page like any change. */
 export function useProposeAdDraft() {
   const client = useQueryClient();
   return useMutation({

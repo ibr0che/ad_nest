@@ -43,9 +43,12 @@ import {
   storedKeywordContext,
 } from './googleAdsKeywordData';
 import {
+  ACCOUNT_BUDGET_QUERY,
+  ACCOUNT_STATUS_QUERY,
   CAMPAIGN_STATES_QUERY,
   CONVERSION_ACTIONS_QUERY,
   RECOMMENDATIONS_QUERY,
+  parseAccountStatus,
   parseCampaignStates,
   parseConversionActions,
   parseRecommendations,
@@ -612,11 +615,28 @@ export function createGoogleAdsSyncService(
         return null;
       }
     };
-    const [stateRows, actionRows, recommendationRows] = await Promise.all([
-      ask('campaign status', CAMPAIGN_STATES_QUERY),
-      ask('conversion actions', CONVERSION_ACTIONS_QUERY),
-      ask('recommendations', RECOMMENDATIONS_QUERY),
-    ]);
+    /**
+     * The account's own status and budget. An account without an account budget may be
+     * refused the budget query, so neither is ever a failed sync: what was not read is
+     * stored as unknown.
+     */
+    const askQuietly = async (what: string, query: string): Promise<Row[]> => {
+      try {
+        return (await client.search(target, query)) as Row[];
+      } catch (error) {
+        logger.warn({ err: error, organizationId }, `Google Ads did not answer the ${what} query`);
+        return [];
+      }
+    };
+    const [stateRows, actionRows, recommendationRows, customerRows, budgetRows] = await Promise.all(
+      [
+        ask('campaign status', CAMPAIGN_STATES_QUERY),
+        ask('conversion actions', CONVERSION_ACTIONS_QUERY),
+        ask('recommendations', RECOMMENDATIONS_QUERY),
+        askQuietly('account status', ACCOUNT_STATUS_QUERY),
+        askQuietly('account budget', ACCOUNT_BUDGET_QUERY),
+      ],
+    );
     const campaigns = new Map(
       (await repos.campaigns.listExternalIds(organizationId, PROVIDER)).map((c) => [
         c.external_id,
@@ -626,6 +646,17 @@ export function createGoogleAdsSyncService(
     const syncedAt = new Date(now()).toISOString();
     const failed: string[] = [];
     let rows = 0;
+    try {
+      await repos.accountSignals.saveAccountStatus(
+        organizationId,
+        connection.id,
+        parseAccountStatus(customerRows, budgetRows, isoDate(now())),
+        syncedAt,
+      );
+    } catch (error) {
+      // Never a reason to fail the sync (for one, the table may not be migrated yet).
+      logger.warn({ err: error, organizationId }, 'The Google Ads account status was not saved');
+    }
     if (stateRows) {
       const states = parseCampaignStates(stateRows, campaigns);
       await repos.accountSignals.replaceCampaignStates(organizationId, states, syncedAt);
@@ -1681,6 +1712,19 @@ export function createGoogleAdsSyncService(
             daily_budget_micros: live.budget,
             budget_shared: live.shared,
           };
+        }
+        if (request.kind === 'campaign.remove') {
+          if (proposed.remove !== true) throw conflict('This change is not one AdNest can apply.');
+          // Already gone (a retry after an unanswered call, or deleted in Google Ads itself).
+          if (live?.status === 'removed') return done(true);
+          if (!live) {
+            throw conflict('This campaign could not be found in Google Ads. Sync and try again.');
+          }
+          // Permanent: Google never switches a removed campaign back on.
+          await applyChecked(target, 'campaigns', [{ remove: live.resourceName }], sent);
+          stage = 'confirming';
+          if ((await readCampaign())?.status !== 'removed') throw notConfirmed(context);
+          return done(false);
         }
         if (!live || live.status === 'removed') {
           throw conflict('This campaign no longer exists in Google Ads. Sync and try again.');

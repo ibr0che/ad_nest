@@ -16,6 +16,7 @@ import {
 } from './keywords';
 import { CHANGE_LIMITS, checkProposal, type CampaignChange } from '../policy/changePolicy';
 import { buildEvidence, buildKeywordEvidence } from './suggestionMetrics';
+import { wasteEvidence, type WasteVerdict } from '../rules/wastefulCampaigns';
 import type { ModelProposal } from './suggestionPrompt';
 
 /**
@@ -68,6 +69,11 @@ export type PolicyContext = {
    * services/launchReadiness.ts). Resuming one is skipped with that reason.
    */
   launchBlocked?: ReadonlyMap<string, string>;
+  /**
+   * Whether each campaign may be picked for deletion (AdNest id → why not, and the rule's
+   * verdict; services/campaignRemoval.ts). A campaign missing from it may not.
+   */
+  removal?: ReadonlyMap<string, { problem: string | null; verdict: WasteVerdict }>;
 };
 
 const isCampaignKind = (kind: ApprovalRequest['kind']) => kind.startsWith('campaign.');
@@ -319,7 +325,8 @@ export function reviewProposals(
     const isKeywordAction =
       proposal.action !== 'set_daily_budget' &&
       proposal.action !== 'pause' &&
-      proposal.action !== 'resume';
+      proposal.action !== 'resume' &&
+      proposal.action !== 'remove';
     const reason = proposal.reason.trim();
 
     if (isKeywordAction) {
@@ -394,6 +401,8 @@ export function reviewProposals(
         continue;
       }
       change = { kind: 'campaign.set_daily_budget', daily_budget_micros: next };
+    } else if (proposal.action === 'remove') {
+      change = { kind: 'campaign.remove' };
     } else if (proposal.action === 'pause') {
       if (campaign.status !== 'enabled') {
         skip('the campaign is not running, so it cannot be paused');
@@ -420,6 +429,7 @@ export function reviewProposals(
       source: 'ai',
       now: context.now,
       recentClicks: context.recentClicks?.get(campaign.id) ?? 0,
+      removal: context.removal?.get(campaign.id),
     });
     if (problem) {
       skip(problem);
@@ -429,7 +439,10 @@ export function reviewProposals(
     const proposed: ApprovalRequest['proposed'] =
       change.kind === 'campaign.set_daily_budget'
         ? { daily_budget_micros: change.daily_budget_micros }
-        : { status: change.status };
+        : change.kind === 'campaign.remove'
+          ? { remove: true }
+          : { status: change.status };
+    const verdict = context.removal?.get(campaign.id)?.verdict;
 
     takenCampaigns.add(campaign.id);
     // The numbers shown with the suggestion come from the stored figures, not from the model.
@@ -438,7 +451,11 @@ export function reviewProposals(
       kind,
       proposed,
       reason,
-      evidence: buildEvidence(campaign, proposed).slice(0, limits.maxEvidenceItems),
+      // For a deletion: the figures the rule judged, never the model's.
+      evidence: (change.kind === 'campaign.remove' && verdict?.wasteful
+        ? wasteEvidence(campaign, verdict.figures)
+        : buildEvidence(campaign, proposed)
+      ).slice(0, limits.maxEvidenceItems),
     });
   }
 

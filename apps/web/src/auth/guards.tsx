@@ -2,10 +2,11 @@ import { Navigate, Outlet, useLocation } from 'react-router';
 import type { Role } from '@adnest/shared';
 import { ErrorState, FullPageLoader } from '@/components/states';
 import { Button } from '@/components/ui/button';
+import { WhatsNew } from '@/components/WhatsNew';
 import { useMe } from '@/hooks/queries';
 import { ApiError } from '@/lib/api';
 import { CurrentUserContext, useAuth, useCurrentUser } from './AuthContext';
-import { homePathFor } from './paths';
+import { homePathFor, OAUTH_AUTHORIZE_PATH } from './paths';
 
 function BlockedScreen({ title, message }: { title: string; message: string }) {
   const { signOut } = useAuth();
@@ -31,7 +32,15 @@ export function RequireAuth() {
 
   if (auth.status === 'loading') return <FullPageLoader />;
   if (auth.status === 'signedOut') {
-    return <Navigate to="/login" replace state={{ from: location.pathname }} />;
+    // The whole address, query included: a page such as /oauth/authorize is nothing without
+    // its query. PublicOnly follows it after sign-in, and only as a path inside the app.
+    return (
+      <Navigate
+        to="/login"
+        replace
+        state={{ from: `${location.pathname}${location.search}${location.hash}` }}
+      />
+    );
   }
   if (me.isPending) return <FullPageLoader label="Loading your account" />;
 
@@ -66,6 +75,9 @@ export function RequireAuth() {
   return (
     <CurrentUserContext.Provider value={me.data}>
       <Outlet />
+      {/* Once for every signed-in page: what changed since this person was last here. Not over
+          the consent page another tool sent the browser to: that page has one question. */}
+      {location.pathname === OAUTH_AUTHORIZE_PATH ? null : <WhatsNew />}
     </CurrentUserContext.Provider>
   );
 }
