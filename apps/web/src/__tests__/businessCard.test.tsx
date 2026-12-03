@@ -97,6 +97,29 @@ describe('the business card on the Overview', () => {
     expect(screen.getByText('12 orders, 30 items')).toBeInTheDocument();
   });
 
+  it('draws where the sales money went only when the parts add up to the sales', async () => {
+    getBusiness.mockResolvedValue(
+      summary({
+        ad_spend_micros: 100_000_000,
+        estimated_contribution_after_ads_micros: 250_000_000,
+      }),
+    );
+    show();
+
+    const bar = await screen.findByRole('img', { name: /^Product sales:/ });
+    expect(bar).toHaveAccessibleName(
+      'Product sales: Cost of goods $250.00 (42%), Ad spend $100.00 (17%), Estimated contribution after ads $250.00 (42%)',
+    );
+  });
+
+  it('draws no split when ads cost more than was left', async () => {
+    getBusiness.mockResolvedValue(summary());
+    show();
+
+    await screen.findByText('Estimated contribution after ads');
+    expect(screen.queryByRole('img', { name: /^Product sales:/ })).toBeNull();
+  });
+
   it('lists what is running low and what has sold out', async () => {
     getBusiness.mockResolvedValue(summary());
     show();

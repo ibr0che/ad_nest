@@ -20,8 +20,6 @@ import type {
   SyncRun,
   EntitlementOverride,
   Subscription,
-  AdReportUpload,
-  ReportPlatform,
 } from '@adnest/shared';
 import { AVATAR_BUCKET } from '@adnest/shared';
 import type { OrderFacts, VariantFacts } from '../metrics/business';
@@ -57,7 +55,6 @@ import {
   type LimitEvent,
   type ShopifyStoreLogRow,
   type SubscriptionChange,
-  type AdReportDayRow,
   type ApprovalEmailSettings,
 } from './types';
 
@@ -75,7 +72,7 @@ const BUDGET_COLUMNS =
 const CAMPAIGN_COLUMNS =
   'id, organization_id, source, external_id, name, status, currency, daily_budget_micros, spend_month_micros, clicks_month, conversions_month, synced_at, created_at';
 const APPROVAL_COLUMNS =
-  'id, organization_id, campaign_id, campaign_name, kind, proposed, previous, note, source, reason, evidence, other_platforms, ai_review, status, requested_by, decided_by, decided_at, decision_note, decided_mode, autopilot, created_at';
+  'id, organization_id, campaign_id, campaign_name, kind, proposed, previous, note, source, reason, evidence, ai_review, status, requested_by, decided_by, decided_at, decision_note, decided_mode, autopilot, created_at';
 /** Deliberately without credentials_encrypted. */
 const CONNECTION_COLUMNS =
   'id, organization_id, provider, status, external_account_id, account_name, pending_account_ids, account_options, login_account_id, connected_by, last_synced_at, connected_at, updated_at';
@@ -104,9 +101,6 @@ const PRODUCT_METRICS_COLUMNS = `item_id, ${METRICS_COLUMNS}`;
 
 /** ~100 years: Supabase has no "forever" ban, so use a duration that is effectively permanent. */
 const BAN_FOREVER = '876000h';
-
-const AD_REPORT_UPLOAD_COLUMNS =
-  'id, platform, file_name, currency, date_from, date_to, campaigns, days, conversion_column, uploaded_by, uploaded_at';
 
 const AUTOPILOT_COLUMNS =
   'enabled, allow_budget_decrease, allow_budget_increase, max_increase_pct, max_decrease_pct, max_daily_spend_micros, updated_by, updated_at';
@@ -1978,97 +1972,6 @@ export function createSupabaseRepositories(db: SupabaseClient): Repositories {
           if (error) fail('limit_events.listSince', error);
           rows.push(...((data ?? []) as typeof rows));
           if ((data ?? []).length < READ_PAGE) return rows;
-        }
-      },
-    },
-    adReports: {
-      async replace(organizationId, upload, days) {
-        const { data, error } = await db.rpc('replace_ad_report', {
-          p_organization_id: organizationId,
-          p_upload: upload,
-          p_days: days.map(({ campaign_name, date, ...figures }) => ({
-            campaign_name,
-            date,
-            ...figures,
-          })),
-        });
-        if (error) fail('ad_reports.replace', error);
-        const { data: row, error: readError } = await db
-          .from('ad_report_uploads')
-          .select(AD_REPORT_UPLOAD_COLUMNS)
-          .eq('id', data as string)
-          .single();
-        if (readError) fail('ad_reports.replace', readError);
-        return row as AdReportUpload;
-      },
-      async listUploads(organizationId, platform, limit) {
-        const { data, error } = await db
-          .from('ad_report_uploads')
-          .select(AD_REPORT_UPLOAD_COLUMNS)
-          .eq('organization_id', organizationId)
-          .eq('platform', platform)
-          .order('uploaded_at', { ascending: false })
-          .limit(limit);
-        if (error) fail('ad_reports.listUploads', error);
-        return (data ?? []) as AdReportUpload[];
-      },
-      async listDays(organizationId, platform, from) {
-        const rows: AdReportDayRow[] = [];
-        for (let offset = 0; ; offset += READ_PAGE) {
-          const { data, error } = await db
-            .from('ad_report_days')
-            .select(
-              'platform, campaign_name, date, currency, cost_micros, impressions, clicks, conversions, conversion_value_micros',
-            )
-            .eq('organization_id', organizationId)
-            .eq('platform', platform)
-            .gte('date', from)
-            .order('date', { ascending: true })
-            .order('campaign_name', { ascending: true })
-            .range(offset, offset + READ_PAGE - 1);
-          if (error) fail('ad_reports.listDays', error);
-          const orNull = (v: unknown) => (v === null || v === undefined ? null : Number(v));
-          for (const row of (data ?? []) as Array<Record<string, unknown>>) {
-            // Postgres numeric and bigint can arrive as text.
-            rows.push({
-              platform: row.platform as ReportPlatform,
-              campaign_name: row.campaign_name as string,
-              date: row.date as string,
-              currency: row.currency as string,
-              cost_micros: Number(row.cost_micros),
-              impressions: orNull(row.impressions),
-              clicks: orNull(row.clicks),
-              conversions: orNull(row.conversions),
-              conversion_value_micros: orNull(row.conversion_value_micros),
-            });
-          }
-          if ((data ?? []).length < READ_PAGE) return rows;
-        }
-      },
-      async storedRange(organizationId, platform) {
-        const edge = async (ascending: boolean) => {
-          const { data, error } = await db
-            .from('ad_report_days')
-            .select('date, currency')
-            .eq('organization_id', organizationId)
-            .eq('platform', platform)
-            .order('date', { ascending })
-            .limit(1)
-            .maybeSingle();
-          if (error) fail('ad_reports.storedRange', error);
-          return data as { date: string; currency: string } | null;
-        };
-        const [first, last] = await Promise.all([edge(true), edge(false)]);
-        return first && last ? { from: first.date, to: last.date, currency: first.currency } : null;
-      },
-      async deletePlatform(organizationId, platform) {
-        for (const table of ['ad_report_days', 'ad_report_uploads'] as const) {
-          const { error } = await db
-            .from(table)
-            .delete()
-            .eq('organization_id', organizationId)
-            .eq('platform', platform);
-          if (error) fail('ad_reports.deletePlatform', error);
         }
       },
     },

@@ -42,6 +42,8 @@ export const AUDIT_ACTIONS = [
   'approval_emails.updated',
   'entitlement_override.added',
   'entitlement_override.removed',
+  // No longer written: uploading Meta / TikTok reports was removed (2026-12-01). The names
+  // stay so that entries already in the log (it is append-only) still read properly.
   'ad_report.uploaded',
   'ad_report.removed',
   'ai_context_recording.updated',

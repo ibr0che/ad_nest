@@ -106,7 +106,7 @@ export function OrganizationSettingsPage() {
   );
 }
 
-/** Google Ads, Shopify and uploaded ad reports. The page brings its own title. */
+/** Google Ads and Shopify. The page brings its own title. */
 export function ConnectionsSettingsPage() {
   return (
     <RequireOrganization>

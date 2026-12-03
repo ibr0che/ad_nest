@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react';
 import { AccountLimitNotice } from '@/components/AccountLimitNotice';
-import { AdReportsSection } from '@/components/AdReportsCard';
 import { MegaphoneIcon, PlugIcon, ShoppingBagIcon } from '@/components/icons';
 import { useSearchParams } from 'react-router';
 import { toast } from 'sonner';
@@ -438,10 +437,8 @@ export function ConnectionsPage() {
             );
           }}
         </DataState>
-        <AdReportsSection isOwner={isOwner} />
         <p className="text-sm text-muted-foreground">
-          Only owners can connect, change or disconnect accounts, or upload reports. Stored sign-ins
-          are encrypted.
+          Only owners can connect, change or disconnect accounts. Stored sign-ins are encrypted.
         </p>
       </div>
     </>

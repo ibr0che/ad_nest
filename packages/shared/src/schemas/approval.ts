@@ -1,5 +1,4 @@
 import { z } from 'zod';
-import { reportPlatformSchema } from './adReports';
 import { autopilotRecordSchema } from './autopilot';
 import { capabilitySchema } from './entitlements';
 import { amountMicrosSchema, currencyCodeSchema } from './budget';
@@ -45,18 +44,6 @@ export const approvalEvidenceItemSchema = z.object({
   value: z.string().trim().min(1).max(120),
 });
 export type ApprovalEvidenceItem = z.infer<typeof approvalEvidenceItemSchema>;
-
-/**
- * An AI suggestion whose reason leans on figures from uploaded Meta / TikTok reports. Set by
- * code (never on the model's word). Such a request is never applied by Autopilot. `owner_step`
- * is the model's wording of the change the owner would make themselves on that platform;
- * AdNest cannot make it.
- */
-export const approvalOtherPlatformsSchema = z.object({
-  platforms: z.array(reportPlatformSchema).min(1),
-  owner_step: z.string().trim().min(1).max(300).nullable(),
-});
-export type ApprovalOtherPlatforms = z.infer<typeof approvalOtherPlatformsSchema>;
 
 export const AI_RISK_LEVELS = ['LOW', 'MEDIUM', 'HIGH'] as const;
 export const aiRiskLevelSchema = z.enum(AI_RISK_LEVELS);
@@ -197,8 +184,6 @@ export const approvalRequestSchema = z.object({
   reason: z.string().nullable(),
   /** The numbers behind `reason`. Null for a person's proposal. */
   evidence: z.array(approvalEvidenceItemSchema).nullable(),
-  /** Set when an AI suggestion leans on uploaded Meta / TikTok figures; never automatic. */
-  other_platforms: approvalOtherPlatformsSchema.nullable().optional(),
   /** Set when a high-risk AI suggestion got a second model's look (or that look failed). */
   ai_review: approvalAiReviewSchema.nullable().optional(),
   status: approvalStatusSchema,

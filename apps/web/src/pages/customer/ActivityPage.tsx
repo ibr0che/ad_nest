@@ -57,6 +57,7 @@ const ACTION_LABELS: Record<AuditAction, string> = {
   'approval_emails.updated': 'Approval emails switched on or off',
   'entitlement_override.added': 'Plan exception added',
   'entitlement_override.removed': 'Plan exception removed',
+  // Past entries only: uploading reports was removed.
   'ad_report.uploaded': 'Ad report uploaded',
   'ad_report.removed': 'Ad report figures removed',
   'ai_context_recording.updated': 'AI context recording changed',

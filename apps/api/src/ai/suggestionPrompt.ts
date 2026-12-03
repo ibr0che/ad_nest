@@ -1,8 +1,6 @@
 import { z } from 'zod';
 import type {
   AccountAudit,
-  AdReportPlatform,
-  ReportTotals,
   BusinessProfile,
   BusinessProfileResponse,
   ApprovalRequest,
@@ -68,11 +66,6 @@ const proposalSchema = z.object({
   /** For set_keyword_bid: the new bid, in units of the campaign's currency. */
   cpc_bid: unused(z.number()),
   reason: z.string(),
-  /**
-   * When the reason leans on uploaded Meta / TikTok figures: the change the owner would make
-   * themselves on that platform. Code decides whether the proposal leans on them.
-   */
-  other_platform_step: unused(z.string()),
 });
 
 /**
@@ -121,8 +114,6 @@ const MAX_NEGATIVES = 60;
 const MAX_SEARCH_TERMS = 30;
 /** How many audit findings the model is shown, most important first. */
 const MAX_AUDIT_FINDINGS = 5;
-/** How many campaigns per uploaded platform the model is shown, biggest spender first. */
-const MAX_REPORT_CAMPAIGNS = 10;
 /** How many of the owner's past decisions on AI suggestions the model is shown. */
 export const MAX_PAST_DECISIONS = 10;
 
@@ -164,14 +155,8 @@ const PROFILE_RULES = `- "business_profile" is what the owner told AdNest about 
 - "enabled_campaign_budgets_per_month" is the enabled Google Ads campaigns' daily budgets over a month (30.4 days, Google's monthly limit for an average daily budget), and "enabled_campaign_budgets_vs_monthly_ad_budget_pct" how far that is above (positive) or below (negative) the owner's monthly ad budget. Use these figures; do not multiply budgets yourself.
 - A null answer is unknown: never fill it in yourself. "unknown_answers" lists the unknown answers that would change your advice, with why. When one of them matters to what the owner asked, say which answer would help and that they can add it in AdNest's Settings, under Business; still answer as far as the data allows. Do not ask for anything the store's figures already show.`;
 
-/** How the model may use figures from Meta / TikTok reports the owner uploaded. */
-const OTHER_PLATFORM_RULES = `- "uploaded_ad_reports" holds figures from Meta (Facebook and Instagram) and TikTok reports the owner exported and uploaded to AdNest. AdNest is not connected to those platforms: it cannot change, pause or create anything there, and nothing there can be proposed. When advice concerns them, say it is something the owner would do in that platform's own ads manager ("change_it_in").
-- When the owner asks to change, pause, resume or create a campaign that is in "uploaded_ad_reports", propose nothing for it and never say it cannot be found: say which platform it is on, that AdNest cannot change campaigns there, and that they can do it themselves in "change_it_in". List it in "left_out" when the answer has one.
-- They cover the 30 days ending on "last_day", which can be older than today: "days_since_last_day" says how old they are. When it is more than 7, say the figures may be out of date and that uploading a newer report would help.
-- Every ratio is already worked out. A null figure is unknown (the report did not include that column, or a day lacked it): say so, never treat it as zero.
-- Each platform counts conversions its own way ("conversion_column" names what was counted), and over different days from the Google Ads figures, so comparisons between platforms are rough. Whenever you compare platforms, say in the same answer, in one short sentence, that each platform counts conversions its own way. Compare only figures in the same currency. Never add these figures to the Google Ads figures or to the store's ad spend.
-- You may use these figures as extra context for a Google Ads change, for example to move money from a weaker platform to a stronger Google Ads campaign. The Google Ads change must still be justified by that campaign's own Google Ads figures, and all the usual limits apply.
-- When a proposal's reason uses these figures, put in "other_platform_step" the matching change the owner should make themselves on that platform, naming the campaign and the platform's ads manager (for example "Lower TT_Spark_Ads_Beginners' budget by about $10 a day in TikTok Ads Manager"), so total spend does not simply go up. A budget increase that relies on these figures without "other_platform_step" is discarded. Otherwise "other_platform_step" is null. The owner always decides such changes themselves; they are never applied automatically.`;
+/** AdNest is connected to Google Ads only. */
+const OTHER_PLATFORM_RULES = `- AdNest is connected to Google Ads only (and reads the Shopify store). It has no figures from Meta (Facebook and Instagram), TikTok or any other ad platform, and cannot change, pause or create anything there. When the owner asks about a campaign or figures on one of them, say so in one sentence and that they would do it in that platform's own ads manager; propose nothing for it, and never guess figures for it.`;
 
 /** How the model may use AdNest's Google Ads knowledge (google_ads_knowledge). */
 const KNOWLEDGE_RULES = `- "google_ads_knowledge" holds the parts of AdNest's Google Ads knowledge that fit this request. Each entry is one of two types, and you must keep them apart:
@@ -232,7 +217,7 @@ ${CHANGE_RULES}
 - When the owner tells you to reject, decline, dismiss or remove waiting changes, put their numbers in "reject": the ones they named, or every number when they say all. AdNest then rejects them. Put a number in "reject" only when the owner's request clearly asks for that change to be rejected; otherwise "reject" is an empty list.
 - You can never approve a waiting change, and approving is not something you can do for the owner. If they ask you to approve, say in "answer" that they need to press Approve on the page themselves.
 - When the owner asks which waiting changes to approve or reject, give your view in "answer", change by change, by number, with the figures that matter. Reject nothing unless they then tell you to.
-- You only help with this business's Google Ads campaigns, keywords and products as shown in the data, with the uploaded Meta and TikTok figures in "uploaded_ad_reports", with how Google Ads works (from "google_ads_knowledge"), and with how AdNest works. If the owner asks about anything else (general knowledge, writing a poem or an essay, code, other products or companies), do not answer it: say in "answer", in one sentence, that you can only help with their campaigns in AdNest, and propose nothing.
+- You only help with this business's Google Ads campaigns, keywords and products as shown in the data, with how Google Ads works (from "google_ads_knowledge"), and with how AdNest works. If the owner asks about anything else (general knowledge, writing a poem or an essay, code, other products or companies), do not answer it: say in "answer", in one sentence, that you can only help with their campaigns in AdNest, and propose nothing.
 
 The numbers:
 ${NUMBER_RULES}
@@ -310,8 +295,6 @@ export type PromptContext = {
   profile?: { profile: BusinessProfile; missing: BusinessProfileResponse['missing'] } | null;
   /** AdNest's own audit of the account (the Overview's list), most important first. */
   audit?: AccountAudit | null;
-  /** Meta / TikTok figures from uploaded reports (platforms with nothing stored left out). */
-  otherPlatforms?: AdReportPlatform[] | null;
   /** What Google Ads says about the account beyond figures, as the last sync copied it. */
   signals?: {
     campaignStates: StoredCampaignState[];
@@ -532,71 +515,6 @@ function signalData(context: PromptContext) {
   };
 }
 
-const PLATFORM_NAMES: Record<AdReportPlatform['platform'], string> = {
-  meta_ads: 'Meta (Facebook and Instagram)',
-  tiktok_ads: 'TikTok',
-};
-/** Where the owner makes changes on each platform: AdNest cannot. */
-const PLATFORM_MANAGERS: Record<AdReportPlatform['platform'], string> = {
-  meta_ads: 'Meta Ads Manager',
-  tiktok_ads: 'TikTok Ads Manager',
-};
-
-/** A report total as the model sees it: money in units, every ratio worked out, null unknown. */
-function reportFigures(totals: ReportTotals) {
-  const { cost_micros: cost, impressions, clicks, conversions } = totals;
-  const value = totals.conversion_value_micros;
-  return {
-    spend: units(cost),
-    impressions,
-    clicks,
-    conversions,
-    conversion_value: units(value),
-    click_through_rate_pct:
-      impressions === null || clicks === null || impressions === 0
-        ? null
-        : Math.round((clicks / impressions) * 1000) / 10,
-    cost_per_click: clicks === null || clicks === 0 ? null : units(Math.round(cost / clicks)),
-    cost_per_conversion:
-      conversions === null || conversions === 0 ? null : units(Math.round(cost / conversions)),
-    return_on_ad_spend:
-      value === null || cost === 0 ? null : Math.round((value / cost) * 100) / 100,
-  };
-}
-
-/** Uploaded Meta / TikTok figures: read-only, never campaigns the model can name in a proposal. */
-function otherPlatformData(context: PromptContext) {
-  const platforms = (context.otherPlatforms ?? []).filter(
-    (platform) => platform.totals && platform.period,
-  );
-  if (platforms.length === 0) return {};
-  const today = Date.parse(`${context.today.toISOString().slice(0, 10)}T00:00:00Z`);
-  return {
-    uploaded_ad_reports: platforms.map((platform) => {
-      const last = platform.period!.to;
-      return {
-        platform: PLATFORM_NAMES[platform.platform],
-        adnest_can_change_campaigns_here: false,
-        change_it_in: PLATFORM_MANAGERS[platform.platform],
-        currency: platform.currency,
-        first_day: platform.period!.from,
-        last_day: last,
-        days_since_last_day: Math.max(
-          0,
-          Math.round((today - Date.parse(`${last}T00:00:00Z`)) / 86_400_000),
-        ),
-        conversion_column: platform.uploads[0]?.conversion_column ?? null,
-        totals: reportFigures(platform.totals!),
-        campaigns_in_report: platform.campaigns.length,
-        campaigns: platform.campaigns.slice(0, MAX_REPORT_CAMPAIGNS).map((campaign) => ({
-          name: campaign.name,
-          ...reportFigures(campaign),
-        })),
-      };
-    }),
-  };
-}
-
 /** The owner's answers about the business as the model sees them: money in units. */
 function profileData(context: PromptContext) {
   if (!context.profile) return {};
@@ -769,7 +687,6 @@ function accountData(context: PromptContext): string {
     ...waitingData(context),
     ...keywordData(context),
     business_last_30_days: businessData(context.business ?? null),
-    ...otherPlatformData(context),
     products_in_store: context.productTotal,
     ...(context.productTotal > Math.min(context.products.length, MAX_PRODUCTS_SHOWN)
       ? {

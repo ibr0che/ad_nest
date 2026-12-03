@@ -17,15 +17,12 @@ import type { AutopilotWriter } from '../autopilot/writerService';
 import { createApprovalEmailService } from '../services/approvalEmailService';
 import { planCatalog } from '../entitlements/catalog';
 import {
-  adReportPlatformParamsSchema,
   updateAutopilotSchema,
   updateApprovalEmailsSchema,
   updateAiContextRecordingSchema,
   organizationIdParamsSchema,
-  uploadAdReportSchema,
 } from '@adnest/shared';
 import { conflict } from '../lib/errors';
-import { createAdReportService } from '../services/adReportService';
 import type { SandboxService } from '../services/sandboxService';
 import { currentUser } from '../controllers/currentUser';
 import type { EntitlementService } from '../entitlements/service';
@@ -139,7 +136,6 @@ export function createV1Router({
     ),
   };
   const campaigns = createCampaignService(repos);
-  const adReports = createAdReportService(repos);
   const business = createBusinessService(repos);
   const audit = createAuditService(repos, { business: business.summaryFor });
   const businessProfiles = createBusinessProfileService(repos, {
@@ -176,8 +172,6 @@ export function createV1Router({
       business: business.summaryFor,
       // AdNest's own audit, the same the Overview shows.
       audit: audit.auditFor,
-      // Meta / TikTok figures the owner uploaded: read-only context for the model.
-      adReports: adReports.forAi,
       onProposed: (organizationId) => runAutopilot(organizationId),
     }),
     googleAdsSync,
@@ -320,24 +314,6 @@ export function createV1Router({
   });
   router.put('/org/autopilot', async (req, res) => {
     res.json(await autopilot.update(currentUser(req), updateAutopilotSchema.parse(req.body)));
-  });
-  // Meta and TikTok figures from uploaded reports: anyone in the organization reads; owners
-  // upload and remove. Read-only figures, never a way to change those platforms.
-  router.get('/org/ad-reports', async (req, res) => {
-    res.json(await adReports.list(currentUser(req)));
-  });
-  router.post('/org/ad-reports/preview', async (req, res) => {
-    res.json(await adReports.preview(currentUser(req), uploadAdReportSchema.parse(req.body)));
-  });
-  router.post('/org/ad-reports', async (req, res) => {
-    res
-      .status(201)
-      .json(await adReports.upload(currentUser(req), uploadAdReportSchema.parse(req.body)));
-  });
-  router.delete('/org/ad-reports/:platform', async (req, res) => {
-    const { platform } = adReportPlatformParamsSchema.parse(req.params);
-    await adReports.remove(currentUser(req), platform);
-    res.status(204).end();
   });
   router.post('/org/billing/checkout', me.startCheckout);
   router.post('/org/billing/portal', me.openBillingPortal);

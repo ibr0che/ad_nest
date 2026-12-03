@@ -30,6 +30,7 @@ function data(period: PerformancePeriod): CampaignPerformance {
   return {
     period,
     has_google_ads: true,
+    includes_samples: false,
     currency: 'USD',
     data_from: '2026-11-29',
     synced_at: '2026-12-01T09:00:00.000Z',
@@ -92,14 +93,34 @@ describe('CampaignPerformanceCard', () => {
     expect(getPerformance).toHaveBeenCalledWith('day');
   });
 
-  it('shows today so far when its bar is chosen, without a comparison', async () => {
+  it('steps to today so far, without a comparison, and back to earlier days', async () => {
     renderCard();
-    const today = await screen.findByRole('button', { name: /\$4\.00 spent/ });
-    fireEvent.click(today);
-    expect(today).toHaveAttribute('aria-pressed', 'true');
+    const later = await screen.findByRole('button', { name: 'Later day' });
+    fireEvent.click(later);
     expect(screen.getByText('Today so far')).toBeInTheDocument();
     expect(screen.queryByText(/Changes are against/)).toBeNull();
+    // Today is the last one.
+    expect(later).toBeDisabled();
+
+    const earlier = screen.getByRole('button', { name: 'Earlier day' });
+    fireEvent.click(earlier);
+    fireEvent.click(earlier);
+    const spend = screen.getByText('Spend', { selector: 'dt' }).parentElement!;
+    expect(within(spend).getByText('$10.00')).toBeInTheDocument();
+    expect(earlier).toBeDisabled();
   });
+
+  it('offers spend, clicks and conversions for the graph, spend first', async () => {
+    renderCard();
+    await screen.findByText('Spend', { selector: 'dt' });
+    expect(screen.getByRole('button', { name: 'Spend' })).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(screen.getByRole('button', { name: 'Clicks' }));
+    expect(screen.getByRole('button', { name: 'Clicks' })).toHaveAttribute('aria-pressed', 'true');
+    // The graph's code is loaded on demand, which can take a moment on a busy machine.
+    expect(
+      await screen.findByRole('img', { name: 'Clicks by day' }, { timeout: 15_000 }),
+    ).toBeInTheDocument();
+  }, 20_000);
 
   it('switches to weekly and monthly figures', async () => {
     renderCard();
@@ -109,6 +130,50 @@ describe('CampaignPerformanceCard', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Monthly' }));
     expect(await screen.findByText('Changes are against the month before.')).toBeInTheDocument();
     expect(getPerformance).toHaveBeenCalledWith('month');
+  });
+
+  it('names each campaign in the key when the columns show more than one', async () => {
+    const OTHER = '00000000-0000-4000-8000-000000000002';
+    const base = data('day');
+    getPerformance.mockResolvedValue({
+      ...base,
+      campaigns: [...base.campaigns, { id: OTHER, name: 'Summer sale', status: 'enabled' }],
+      buckets: base.buckets.map((bucket) => ({
+        ...bucket,
+        campaigns: [...bucket.campaigns, { campaign_id: OTHER, ...figures(2_000_000, 4, 0) }],
+      })),
+    });
+    renderCard();
+    await screen.findByText('Spend', { selector: 'dt' });
+    const key = screen.getAllByRole('list').at(-1)!;
+    expect(within(key).getByText('Brand search')).toBeInTheDocument();
+    expect(within(key).getByText('Summer sale')).toBeInTheDocument();
+  });
+
+  it('shows no key for a single campaign', async () => {
+    renderCard();
+    await screen.findByText('Spend', { selector: 'dt' });
+    expect(screen.queryByRole('list')).toBeNull();
+  });
+
+  it('shows sample campaigns’ figures without Google Ads, and says they are made up', async () => {
+    getPerformance.mockResolvedValue({
+      ...data('day'),
+      has_google_ads: false,
+      includes_samples: true,
+      synced_at: null,
+    });
+    renderCard();
+    expect(
+      await screen.findByText(/Includes made-up figures for the sample campaigns/),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Last copied from Google Ads/)).toBeNull();
+  });
+
+  it('says nothing about samples for real figures', async () => {
+    renderCard();
+    await screen.findByText('Spend', { selector: 'dt' });
+    expect(screen.queryByText(/made-up figures/)).toBeNull();
   });
 
   it('shows nothing without Google Ads', async () => {

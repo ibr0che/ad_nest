@@ -1,5 +1,6 @@
 import type { BusinessSummary } from '@adnest/shared';
 import { Link } from 'react-router';
+import { ChartLegend, SegmentedBar, SERIES_COLORS, type ChartPart } from '@/components/charts';
 import { DataState } from '@/components/states';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -43,6 +44,7 @@ function Summary({ data }: { data: BusinessSummary }) {
     micros === null || currency === null ? 'Unknown' : formatMoney(micros, currency);
   const afterAds = data.estimated_contribution_after_ads_micros;
   const contribution = afterAds ?? data.estimated_contribution_micros;
+  const split = salesSplit(data);
 
   return (
     <div className="space-y-6">
@@ -71,6 +73,13 @@ function Summary({ data }: { data: BusinessSummary }) {
           {afterAds !== null ? 'sales − cost of goods − ad spend' : 'sales − cost of goods'}
         </Stat>
       </dl>
+      {split ? (
+        <div className="space-y-2">
+          <h3 className="text-sm font-semibold">Where the sales money went</h3>
+          <SegmentedBar tall label="Product sales" parts={split} />
+          <ChartLegend items={split} />
+        </div>
+      ) : null}
       <p className="text-xs text-muted-foreground">
         An estimate, not profit: shipping, payment fees and other costs are not included.
         {data.unknown_because ? ` Some figures are unknown: ${data.unknown_because}` : ''}
@@ -143,6 +152,34 @@ function Summary({ data }: { data: BusinessSummary }) {
       {data.product_links.length > 0 && <AdsAndProducts data={data} money={money} />}
     </div>
   );
+}
+
+/**
+ * Product sales as one bar in three parts: cost of goods, ad spend, and what is left (the
+ * estimated contribution after ads). Drawn only when the picture is complete and honest:
+ * every figure known, ads in the store's currency, something left over, and the three parts
+ * adding up to the sales (within 1%; refunds or items without a cost can break that).
+ */
+function salesSplit(data: BusinessSummary): ChartPart[] | null {
+  const sales = data.product_sales_micros;
+  const goods = data.cost_of_goods_micros;
+  const ads = data.ad_spend_micros;
+  const left = data.estimated_contribution_after_ads_micros;
+  if (data.currency === null || data.ad_currency !== data.currency) return null;
+  if (sales === null || goods === null || ads === null || left === null) return null;
+  if (sales <= 0 || goods < 0 || ads < 0 || left < 0) return null;
+  if (Math.abs(goods + ads + left - sales) > sales / 100) return null;
+  const part = (name: string, value: number, color: string): ChartPart => ({
+    name,
+    value,
+    color,
+    display: formatMoney(value, data.currency!),
+  });
+  return [
+    part('Cost of goods', goods, SERIES_COLORS[0]),
+    part('Ad spend', ads, SERIES_COLORS[1]),
+    part('Estimated contribution after ads', left, SERIES_COLORS[2]),
+  ];
 }
 
 const CONFIDENCE_LABEL = {

@@ -61,6 +61,11 @@ export const campaignPerformanceSchema = z.object({
   period: performancePeriodSchema,
   /** Whether the organization has Google Ads campaigns (the only ones with daily figures). */
   has_google_ads: z.boolean(),
+  /**
+   * True when the figures include made-up days for sample campaigns. Those are worked out
+   * for this answer only and stored nowhere; the page must say so.
+   */
+  includes_samples: z.boolean(),
   currency: currencyCodeSchema.nullable(),
   /** The first day with figures in AdNest's copy; null when there are none yet. */
   data_from: isoDate.nullable(),

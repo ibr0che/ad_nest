@@ -544,35 +544,6 @@ describe('ApprovalsPage', () => {
     expect(screen.queryByText('Pause the campaign')).not.toBeInTheDocument();
   });
 
-  it('says when a suggestion leans on uploaded Meta or TikTok figures, and the owner’s part', async () => {
-    org.listApprovals.mockImplementation(async ({ state }: { state?: string }) =>
-      state === 'pending'
-        ? page([
-            approval({
-              source: 'ai',
-              requested_by: null,
-              reason: 'TikTok costs more per sale than this campaign.',
-              other_platforms: {
-                platforms: ['tiktok_ads'],
-                owner_step: 'Lower TT_Spark_Ads_Beginners by $10 a day.',
-              },
-            }),
-          ])
-        : page([]),
-    );
-    renderAs(owner, <ApprovalsPage />);
-    await showWaiting();
-
-    expect(
-      await screen.findByText(/Based partly on the TikTok figures you uploaded/),
-    ).toHaveTextContent('Autopilot never applies this one');
-    expect(
-      screen.getByText(
-        'Your part, in TikTok Ads Manager: Lower TT_Spark_Ads_Beginners by $10 a day.',
-      ),
-    ).toBeInTheDocument();
-  });
-
   it('shows an owner what is waiting, who proposed it, and the history', async () => {
     withRequests();
     renderAs(owner, <ApprovalsPage />);

@@ -11,13 +11,15 @@ type MetricProps = {
   /** Overrides the value entirely — for things like "Not set" that aren't a count. */
   display?: ReactNode;
   caption?: ReactNode;
+  /** A small chart under the figures (a `Sparkline` or a `SegmentedBar`). */
+  chart?: ReactNode;
 };
 
 /**
  * A single stat tile: title, tinted icon chip, value, caption. The value is shown as it is,
  * never counted up from zero (the owner's choice, 2026-11-30).
  */
-export function Metric({ title, icon, value, format, display, caption }: MetricProps) {
+export function Metric({ title, icon, value, format, display, caption, chart }: MetricProps) {
   const shown =
     display ?? (value !== undefined ? (format ?? ((n) => String(Math.round(n))))(value) : null);
 
@@ -33,6 +35,8 @@ export function Metric({ title, icon, value, format, display, caption }: MetricP
         {shown}
       </div>
       {caption ? <div className="mt-1 text-xs text-muted-foreground">{caption}</div> : null}
+      {/* At the bottom of the tile, so a row of tiles lines its charts up. */}
+      {chart ? <div className="mt-auto pt-3">{chart}</div> : null}
     </Card>
   );
 }

@@ -70,7 +70,6 @@ export function proposalRisk(proposal: AcceptedProposal, context: RiskContext): 
   } else if (kind === 'ad.create_rsa') {
     level = 'LOW';
   }
-  if (proposal.otherPlatforms) triggers.push('other_platform_figures');
 
   return { level: triggers.length > 0 ? 'HIGH' : level, triggers };
 }

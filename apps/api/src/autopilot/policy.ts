@@ -19,7 +19,6 @@ export const AUTOMATIC_ACTIONS = [
 /** Always decided by a person, whatever the settings. */
 export const ALWAYS_NEED_APPROVAL = [
   'Changes a person proposed',
-  'Changes based on Meta or TikTok reports you uploaded',
   'Budget changes larger than your limits, or over your daily spend ceiling',
   'More than one automatic change to the same campaign in a day',
   'Anything judged on figures more than a day old',
@@ -73,9 +72,6 @@ export function autopilotDecision(
   if (request.status !== 'pending') return no('already decided');
   if (request.kind !== 'campaign.set_daily_budget') return no('only budget changes are automatic');
   if (request.source === 'person') return no('a person proposed it');
-  // Owner-uploaded figures, possibly days old, from columns AdNest has not verified: a person
-  // looks first. Set by code from the reason, never by the model's word.
-  if (request.other_platforms) return no('it relies on uploaded Meta or TikTok figures');
   // A risky suggestion whose second AI check disagreed, found too little data or could not
   // run: a person decides. An agreeing check only removes this one reason to wait.
   if (request.ai_review?.requires_human_review) {

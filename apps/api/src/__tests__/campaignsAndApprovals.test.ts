@@ -128,7 +128,6 @@ describe('DELETE /admin/organizations/:id/sample-campaigns', () => {
       source: 'person',
       reason: null,
       evidence: null,
-      other_platforms: null,
       ai_review: null,
       requested_by: CUSTOMER_A.id,
     });

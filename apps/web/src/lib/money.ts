@@ -20,6 +20,22 @@ export function inputToMicros(text: string): number | null {
 const moneyFormats = new Map<string, Intl.NumberFormat>();
 
 /** "$1,500.00" */
+const compactFormats = new Map<string, Intl.NumberFormat>();
+/** A short amount for a graph's scale: "$50", "$1.5K". */
+export function formatMoneyCompact(micros: number, currency: string): string {
+  let format = compactFormats.get(currency);
+  if (!format) {
+    format = new Intl.NumberFormat(undefined, {
+      style: 'currency',
+      currency,
+      notation: 'compact',
+      maximumFractionDigits: 2,
+    });
+    compactFormats.set(currency, format);
+  }
+  return format.format(micros / MICROS_PER_UNIT);
+}
+
 export function formatMoney(micros: number, currency: string): string {
   let format = moneyFormats.get(currency);
   if (!format) {

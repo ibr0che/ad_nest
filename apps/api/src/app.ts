@@ -138,8 +138,6 @@ export function createApp({
     '/api/v1/me/avatar',
     express.raw({ type: [...AVATAR_CONTENT_TYPES], limit: AVATAR_MAX_BYTES }),
   );
-  // Uploaded ad reports carry a CSV file's text (MAX_REPORT_CHARS); every other body is small.
-  app.use('/api/v1/org/ad-reports', express.json({ limit: '4mb' }));
   app.use(express.json({ limit: '100kb' }));
 
   const authenticate = createAuthMiddleware({

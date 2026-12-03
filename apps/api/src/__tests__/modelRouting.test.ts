@@ -201,10 +201,6 @@ describe('proposalRisk', () => {
     expect(
       risk({}, { recentClicks: wellMeasured.recentClicks, trackingStatus: 'not_set_up' }).triggers,
     ).toEqual(['no_conversion_evidence']);
-    expect(
-      risk({ otherPlatforms: { platforms: ['meta_ads'], owner_step: 'Cut Meta by 10%.' } })
-        .triggers,
-    ).toEqual(['other_platform_figures']);
   });
 });
 

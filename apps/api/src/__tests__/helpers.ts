@@ -17,7 +17,6 @@ import type {
   UsageFeature,
   AutopilotSettings,
   AutopilotWriting,
-  AdReportUpload,
 } from '@adnest/shared';
 import { createApp, type AppDeps } from '../app';
 import { createTokenVerifier } from '../lib/tokenVerifier';
@@ -51,7 +50,6 @@ import {
   type LimitEvent,
   type ShopifyStoreLogRow,
   type SubscriptionChange,
-  type AdReportDayRow,
 } from '../repositories/types';
 import type { ProductDay, ProductLink } from '../metrics/productMapping';
 import type { AiRunFacts } from '../metrics/aiUsage';
@@ -187,9 +185,6 @@ export function createFakeRepos() {
   const autopilotWriting = new Map<string, AutopilotWriting>();
   const approvalEmails = new Map<string, { enabled: boolean; last_sent_at: string | null }>();
   const shopifyStoreLog: ShopifyStoreLogRow[] = [];
-  /** Uploaded ad reports and their stored days. */
-  const adReportUploads: Array<AdReportUpload & { organization_id: string }> = [];
-  const adReportDays: Array<AdReportDayRow & { organization_id: string; upload_id: string }> = [];
   /** Every subscription read, by organization, to check caching. */
   const subscriptionReads: string[] = [];
   /** The job queue, with the lock the database keeps. */
@@ -812,81 +807,6 @@ export function createFakeRepos() {
         if (index < 0) return false;
         entitlementOverrides.splice(index, 1);
         return true;
-      },
-    },
-    adReports: {
-      replace: async (organizationId, upload, days) => {
-        const stored = adReportDays.filter(
-          (d) => d.organization_id === organizationId && d.platform === upload.platform,
-        );
-        if (stored.some((d) => d.currency !== upload.currency)) {
-          throw new Error('ad_report_currency_mismatch');
-        }
-        for (let i = adReportDays.length - 1; i >= 0; i -= 1) {
-          const d = adReportDays[i]!;
-          if (
-            d.organization_id === organizationId &&
-            d.platform === upload.platform &&
-            d.date >= upload.date_from &&
-            d.date <= upload.date_to
-          ) {
-            adReportDays.splice(i, 1);
-          }
-        }
-        const created = {
-          ...upload,
-          id: newId(),
-          organization_id: organizationId,
-          uploaded_at: new Date(clock.now()).toISOString(),
-        };
-        adReportUploads.push(created);
-        for (const day of days) {
-          adReportDays.push({
-            ...day,
-            platform: upload.platform,
-            currency: upload.currency,
-            organization_id: organizationId,
-            upload_id: created.id,
-          });
-        }
-        const { organization_id: _org, ...row } = created;
-        return row;
-      },
-      listUploads: async (organizationId, platform, limit) =>
-        adReportUploads
-          .filter((u) => u.organization_id === organizationId && u.platform === platform)
-          .sort((a, b) => b.uploaded_at.localeCompare(a.uploaded_at) || b.id.localeCompare(a.id))
-          .slice(0, limit)
-          .map(({ organization_id: _org, ...row }) => row),
-      listDays: async (organizationId, platform, from) =>
-        adReportDays
-          .filter(
-            (d) =>
-              d.organization_id === organizationId && d.platform === platform && d.date >= from,
-          )
-          .sort(
-            (a, b) =>
-              a.date.localeCompare(b.date) || a.campaign_name.localeCompare(b.campaign_name),
-          )
-          .map(({ organization_id: _org, upload_id: _upload, ...row }) => row),
-      storedRange: async (organizationId, platform) => {
-        const days = adReportDays
-          .filter((d) => d.organization_id === organizationId && d.platform === platform)
-          .sort((a, b) => a.date.localeCompare(b.date));
-        return days.length
-          ? { from: days[0]!.date, to: days[days.length - 1]!.date, currency: days[0]!.currency }
-          : null;
-      },
-      deletePlatform: async (organizationId, platform) => {
-        for (const list of [adReportDays, adReportUploads] as Array<
-          Array<{ organization_id: string; platform: string }>
-        >) {
-          for (let i = list.length - 1; i >= 0; i -= 1) {
-            if (list[i]!.organization_id === organizationId && list[i]!.platform === platform) {
-              list.splice(i, 1);
-            }
-          }
-        }
       },
     },
     shopifyStores: {
@@ -1771,8 +1691,6 @@ export function createFakeRepos() {
     autopilotWriting,
     approvalEmails,
     shopifyStoreLog,
-    adReportUploads,
-    adReportDays,
     subscriptionReads,
     jobs,
     clock,

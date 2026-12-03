@@ -3,7 +3,6 @@ import type { Logger } from 'pino';
 import type { z } from 'zod';
 import type {
   AccountAudit,
-  AdReportPlatform,
   AiAnswerResponse,
   AiConversation,
   AiSkippedSuggestion,
@@ -73,11 +72,6 @@ export type AiSuggestionDeps = {
    * Absent, or failing: the model works from the account data alone.
    */
   audit?: (organizationId: string) => Promise<AccountAudit>;
-  /**
-   * Figures from Meta / TikTok reports the owner uploaded: read-only context, never a
-   * campaign the AI can propose for. Absent, or failing: the model sees Google Ads only.
-   */
-  adReports?: (organizationId: string) => Promise<AdReportPlatform[]>;
   /** After the AI queued changes: Autopilot applies what it may (in the background). */
   onProposed?: (organizationId: string) => Promise<unknown>;
 };
@@ -229,7 +223,6 @@ export function createAiSuggestionService(
     rejectApproval,
     business: loadBusiness,
     audit: loadAudit,
-    adReports: loadAdReports,
     onProposed,
   }: AiSuggestionDeps,
 ) {
@@ -343,17 +336,6 @@ export function createAiSuggestionService(
       }
     }
 
-    // Other ad platforms, from reports the owner uploaded. Read-only: none of these
-    // campaigns is in `campaigns`, so the policy refuses any proposal naming one.
-    let otherPlatforms: AdReportPlatform[] | null = null;
-    if (loadAdReports) {
-      try {
-        otherPlatforms = await loadAdReports(organizationId);
-      } catch (error) {
-        logger.warn({ err: error }, 'Could not read the uploaded ad reports for the AI');
-      }
-    }
-
     // Only a typed request can name waiting changes by number; a review never rejects.
     const waiting = request === null ? undefined : numberWaiting(pendingPage.data, listed);
 
@@ -374,7 +356,6 @@ export function createAiSuggestionService(
       profile,
       signals,
       audit,
-      otherPlatforms,
       today,
     };
     /** `read` trusts the answer only once our own schema accepts it; otherwise it says why not. */
@@ -529,10 +510,6 @@ export function createAiSuggestionService(
       keywords,
       now: today.getTime(),
       recentClicks,
-      uploadedReports: (otherPlatforms ?? []).map((platform) => ({
-        platform: platform.platform,
-        campaignNames: platform.campaigns.map((campaign) => campaign.name),
-      })),
     });
 
     // High-risk suggestions (by AdNest's rules) get one second look, all in one call. Low and
@@ -600,8 +577,6 @@ export function createAiSuggestionService(
             source: 'ai',
             reason: proposal.reason,
             evidence: proposal.evidence,
-            // Only sent when set, so the column is written only by these suggestions.
-            ...(proposal.otherPlatforms ? { other_platforms: proposal.otherPlatforms } : {}),
             ...(aiReview ? { ai_review: aiReview } : {}),
             requested_by: null,
             ai_run_id: runId,

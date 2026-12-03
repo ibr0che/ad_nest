@@ -960,18 +960,12 @@ select throws_ok(
   'customers cannot turn Autopilot on directly'
 );
 
-select throws_ok(
-  $$ insert into public.ad_report_days (organization_id, platform, campaign_name, date, currency, cost_micros) values ('11111111-1111-4111-8111-111111111111', 'meta_ads', 'X', '2026-11-01', 'USD', 1) $$,
-  '42501',
-  null,
-  'customers cannot write ad report figures directly'
-);
-
-select throws_ok(
-  $$ select public.replace_ad_report('11111111-1111-4111-8111-111111111111', '{}', '[]') $$,
-  '42501',
-  null,
-  'customers cannot replace ad report figures themselves'
+-- Uploaded ad reports were removed (20261227000001).
+select hasnt_table('public', 'ad_report_days', 'uploaded ad report figures are gone');
+select hasnt_table('public', 'ad_report_uploads', 'ad report upload records are gone');
+select hasnt_column(
+  'public', 'approval_requests', 'other_platforms',
+  'approvals no longer carry the uploaded-figures mark'
 );
 
 select throws_ok(

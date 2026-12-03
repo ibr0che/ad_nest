@@ -23,11 +23,6 @@ import {
   type UpdateAutopilotInput,
   approvalEmailStatusSchema,
   type UpdateApprovalEmailsInput,
-  adReportsResponseSchema,
-  adReportPreviewSchema,
-  adReportUploadSchema,
-  type ReportPlatform,
-  type UploadAdReportInput,
   type PlanId,
   attentionSchema,
   entitlementsSchema,
@@ -261,17 +256,6 @@ export function createApiClient(options: {
       getApprovalEmails: () => request('/org/approval-emails', approvalEmailStatusSchema),
       updateApprovalEmails: (input: UpdateApprovalEmailsInput) =>
         request('/org/approval-emails', approvalEmailStatusSchema, { method: 'PUT', body: input }),
-      getAdReports: () => request('/org/ad-reports', adReportsResponseSchema),
-      previewAdReport: (input: UploadAdReportInput) =>
-        request('/org/ad-reports/preview', adReportPreviewSchema, { method: 'POST', body: input }),
-      uploadAdReport: (input: UploadAdReportInput) =>
-        request(
-          '/org/ad-reports',
-          z.object({ upload: adReportUploadSchema, preview: adReportPreviewSchema }),
-          { method: 'POST', body: input },
-        ),
-      removeAdReports: (platform: ReportPlatform) =>
-        requestEmpty(`/org/ad-reports/${platform}`, { method: 'DELETE' }),
       updateAutopilot: (input: UpdateAutopilotInput) =>
         request('/org/autopilot', autopilotStatusSchema, { method: 'PUT', body: input }),
       openBillingPortal: () =>

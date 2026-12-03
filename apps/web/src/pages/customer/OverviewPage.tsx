@@ -1,4 +1,19 @@
-import { ArrowRightIcon, ListChecks, Plug, TrendingUp, Zap } from '@/components/icons';
+import {
+  ArrowRightIcon,
+  CircleCheckIcon,
+  ListChecks,
+  MousePointerClick,
+  Plug,
+  TrendingUp,
+  Zap,
+} from '@/components/icons';
+import {
+  ChartLegend,
+  OTHER_COLOR,
+  SegmentedBar,
+  SERIES_COLORS,
+  Sparkline,
+} from '@/components/charts';
 import { Link } from 'react-router';
 import { useCurrentUser } from '@/auth/AuthContext';
 import { AccountAuditCard } from '@/components/AccountAuditCard';
@@ -8,10 +23,16 @@ import { CampaignPerformanceCard } from '@/components/CampaignPerformanceCard';
 import { ConnectionsNote } from '@/components/ConnectionsNote';
 import { GrowBar } from '@/components/GrowBar';
 import { Metric } from '@/components/Metric';
+import { SpendHistoryCard } from '@/components/SpendHistoryCard';
 import { ErrorState, LoadingState } from '@/components/states';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { useApprovals, useCampaigns, useConnections } from '@/hooks/queries';
+import {
+  useApprovals,
+  useCampaignPerformance,
+  useCampaigns,
+  useConnections,
+} from '@/hooks/queries';
 import { usePageTitle } from '@/hooks/usePageTitle';
 import { describeApproval } from '@/lib/approvals';
 import { usageColor } from '@/lib/plan';
@@ -23,6 +44,8 @@ export function OverviewPage() {
   const campaigns = useCampaigns({ limit: 100, offset: 0 });
   const approvals = useApprovals({ state: 'pending', limit: 5, offset: 0 });
   const connections = useConnections();
+  // Not waited for: the page shows as soon as the three above have answered.
+  const performance = useCampaignPerformance('day');
 
   const queries = [campaigns, approvals, connections];
   const isPending = queries.some((q) => q.isPending);
@@ -62,6 +85,16 @@ export function OverviewPage() {
     .slice(0, 5);
   const maxSpend = Math.max(1, ...topSpenders.map((c) => c.spend_month_micros));
 
+  // Figures by day, Google's or the sample campaigns' (the same request the performance card
+  // makes, so nothing extra is fetched). Until they arrive, or with neither, the tiles show
+  // the counts instead.
+  const daily =
+    performance.data &&
+    (performance.data.has_google_ads || performance.data.includes_samples) &&
+    performance.data.buckets.length > 1
+      ? performance.data.buckets
+      : null;
+
   return (
     <>
       <Heading firstName={firstName} />
@@ -78,27 +111,87 @@ export function OverviewPage() {
           value={totalSpend}
           format={(n) => formatMoney(Math.round(n), currency)}
           caption="across all campaigns"
+          chart={<Sparkline values={(daily ?? []).map((b) => b.totals.cost_micros)} />}
         />
         <Metric
           title="Active campaigns"
           icon={<Zap className="size-4" />}
           value={enabledCount}
           caption={`${activeCampaigns.length} total`}
+          chart={
+            <TileBar
+              label="Campaigns"
+              parts={[
+                { name: 'Running', value: enabledCount, color: SERIES_COLORS[2] },
+                {
+                  name: 'Paused',
+                  value: activeCampaigns.length - enabledCount,
+                  color: OTHER_COLOR,
+                },
+              ]}
+            />
+          }
         />
-        <Metric
-          title="Needs approval"
-          icon={<ListChecks className="size-4" />}
-          value={waiting}
-          caption="waiting for an owner"
-        />
-        <Metric
-          title="Connected systems"
-          icon={<Plug className="size-4" />}
-          value={connectedCount}
-          format={(n) => `${Math.round(n)}/${connectableCount}`}
-          caption="Google Ads, Shopify"
-        />
+        {daily ? (
+          // With Google Ads figures by day: the last 30 days' clicks and conversions.
+          <>
+            <Metric
+              title="Clicks"
+              icon={<MousePointerClick className="size-4" />}
+              value={daily.reduce((sum, b) => sum + b.totals.clicks, 0)}
+              format={wholeOrDecimal}
+              caption="last 30 days"
+              chart={
+                <Sparkline values={daily.map((b) => b.totals.clicks)} color={SERIES_COLORS[1]} />
+              }
+            />
+            <Metric
+              title="Conversions"
+              icon={<CircleCheckIcon className="size-4" />}
+              value={daily.reduce((sum, b) => sum + b.totals.conversions, 0)}
+              format={wholeOrDecimal}
+              caption="last 30 days"
+              chart={
+                <Sparkline
+                  values={daily.map((b) => b.totals.conversions)}
+                  color={SERIES_COLORS[2]}
+                />
+              }
+            />
+          </>
+        ) : (
+          <>
+            <Metric
+              title="Needs approval"
+              icon={<ListChecks className="size-4" />}
+              value={waiting}
+              caption="waiting for an owner"
+            />
+            <Metric
+              title="Connected systems"
+              icon={<Plug className="size-4" />}
+              value={connectedCount}
+              format={(n) => `${Math.round(n)}/${connectableCount}`}
+              caption="Google Ads, Shopify"
+              chart={
+                <TileBar
+                  label="Systems"
+                  parts={[
+                    { name: 'Connected', value: connectedCount, color: SERIES_COLORS[2] },
+                    {
+                      name: 'Not connected',
+                      value: Math.max(0, connectableCount - connectedCount),
+                      color: OTHER_COLOR,
+                    },
+                  ]}
+                />
+              }
+            />
+          </>
+        )}
       </div>
+
+      <SpendHistoryCard />
 
       <CampaignPerformanceCard />
 
@@ -144,7 +237,10 @@ export function OverviewPage() {
 
         <Card className="p-5">
           <CardHeader className="px-0 pt-0">
-            <CardTitle>Waiting on you</CardTitle>
+            <CardTitle className="flex items-center gap-2">
+              Waiting on you
+              {waiting > 0 ? <Badge variant="secondary">{waiting}</Badge> : null}
+            </CardTitle>
           </CardHeader>
           <CardContent className="px-0">
             {approvals.data.data.length === 0 ? (
@@ -179,6 +275,32 @@ export function OverviewPage() {
         </Card>
       </div>
     </>
+  );
+}
+
+/** Clicks are whole; conversions can be shared between clicks, so up to two decimals. */
+const wholeOrDecimal = (n: number) => n.toLocaleString(undefined, { maximumFractionDigits: 2 });
+
+/** A thin split bar with its key, for a tile whose number is a count of two kinds. */
+function TileBar({
+  label,
+  parts,
+}: {
+  label: string;
+  parts: { name: string; value: number; color: string }[];
+}) {
+  return (
+    <div className="space-y-2">
+      <SegmentedBar
+        label={label}
+        parts={parts.map((part) => ({ ...part, display: String(part.value) }))}
+      />
+      <ChartLegend
+        items={parts
+          .filter((part) => part.value > 0)
+          .map((part) => ({ ...part, display: String(part.value) }))}
+      />
+    </div>
   );
 }
 

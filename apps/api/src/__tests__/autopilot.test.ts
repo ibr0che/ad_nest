@@ -147,11 +147,6 @@ describe('autopilotDecision', () => {
     ['Autopilot is off', {}, {}, { ...on, enabled: false }],
     ['a person proposed it', { source: 'person' }, {}],
     [
-      'relies on uploaded Meta or TikTok figures',
-      { other_platforms: { platforms: ['tiktok_ads'], owner_step: 'Lower TT_UGC by $5 a day.' } },
-      {},
-    ],
-    [
       'only budget changes are automatic',
       { kind: 'campaign.set_status', proposed: { status: 'paused' } },
       {},
