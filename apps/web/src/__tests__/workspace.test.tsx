@@ -1386,6 +1386,13 @@ describe('ConnectionsPage', () => {
     expect(await screen.findByText(text)).toBeInTheDocument();
   });
 
+  it('says TikTok is not available yet after its redirect address was opened', async () => {
+    renderAs(owner, <ConnectionsPage />, '/settings/connections?tiktok=not_available');
+    expect(
+      await screen.findByText('Connecting TikTok ads is not available yet. Nothing was connected.'),
+    ).toBeInTheDocument();
+  });
+
   it('shows an error state when connections cannot be loaded', async () => {
     org.listConnections.mockRejectedValue(new ApiError(500, 'internal_error', 'Server is down'));
     renderAs(owner, <ConnectionsPage />);

@@ -123,6 +123,13 @@ const OUTCOME_MESSAGES: Record<string, Record<string, { ok: boolean; text: strin
     denied: { ok: false, text: 'Shopify was not connected because access was not approved.' },
     failed: { ok: false, text: 'Shopify could not be connected. Please try again.' },
   },
+  // The API answers TikTok's redirect address, but the connection is not built yet.
+  tiktok: {
+    not_available: {
+      ok: false,
+      text: 'Connecting TikTok ads is not available yet. Nothing was connected.',
+    },
+  },
 };
 const OUTCOME_PARAMS = Object.keys(OUTCOME_MESSAGES);
 

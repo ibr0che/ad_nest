@@ -316,6 +316,14 @@ export function createV1Router({
     res.redirect(303, `${webOrigin}/settings/connections?shopify=${outcome}`);
   });
 
+  // TikTok's redirect address, registered on AdNest's TikTok developer app. The connection
+  // itself is not built: nothing in the query is read, exchanged, stored or logged, and no
+  // flow can be started from AdNest, so whoever lands here is only told so on Connections.
+  router.get('/connections/tiktok/callback', (_req, res) => {
+    res.set('Cache-Control', 'no-store');
+    res.redirect(303, `${webOrigin}/settings/connections?tiktok=not_available`);
+  });
+
   // The plan catalog for the pricing page: public, from the plan module, no customer data.
   router.get('/plans', (_req, res) => {
     res.set('Cache-Control', 'public, max-age=300');
