@@ -1,9 +1,7 @@
 import type { RequestHandler } from 'express';
-import type { BillingService } from '../billing/billingService';
 import {
   generateLandingPagesSchema,
   performanceQuerySchema,
-  startCheckoutSchema,
   landingPageIdParamsSchema,
   campaignPlanIdParamsSchema,
   generateCampaignPlanSchema,
@@ -104,10 +102,7 @@ type MeController = Record<
   | 'discardCampaignPlan'
   | 'editCampaignPlan'
   | 'proposeCampaignPlan'
-  | 'getEntitlements'
-  | 'getBilling'
-  | 'startCheckout'
-  | 'openBillingPortal',
+  | 'getEntitlements',
   RequestHandler
 >;
 
@@ -136,7 +131,6 @@ export function createMeController(services: {
   landingPages: LandingPageService;
   campaignPlans: CampaignPlanService;
   entitlements: EntitlementService;
-  billing: BillingService;
 }): MeController {
   const shopify = (): ShopifyService => {
     if (!services.shopify) throw conflict('Connecting Shopify is not set up on this server');
@@ -148,16 +142,6 @@ export function createMeController(services: {
   };
 
   return {
-    async getBilling(req, res) {
-      res.json(await services.billing.status(currentUser(req)));
-    },
-    async startCheckout(req, res) {
-      const { plan, return_to } = startCheckoutSchema.parse(req.body);
-      res.json(await services.billing.checkout(currentUser(req), plan, return_to));
-    },
-    async openBillingPortal(req, res) {
-      res.json(await services.billing.portal(currentUser(req)));
-    },
     async getEntitlements(req, res) {
       // Any member: the organization's own plan, limits and usage, from its profile.
       const organizationId = requireOrganizationId(currentUser(req));

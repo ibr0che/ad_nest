@@ -26,7 +26,7 @@ export function AdsAndProductsPage() {
 
 /**
  * The Approvals page is gone: changes are approved on the Campaigns page. Old links (emails,
- * Zapier, a return from Stripe with `?billing=success`) arrive there with their query.
+ * Zapier) arrive there with their query.
  */
 export function OldApprovalsRedirect() {
   const { search } = useLocation();

@@ -33,6 +33,8 @@ import {
   useSyncGoogleAds,
   useSelectGoogleAdsAccount,
   useStartGoogleAds,
+  useStartTikTok,
+  useDisconnectTikTok,
   useEntitlements,
 } from '@/hooks/queries';
 import { errorMessage, formatDate, formatDateTime } from '@/lib/format';
@@ -71,12 +73,25 @@ export const CONNECTION_OPTIONS: ConnectionOption[] = [
     ],
     connectLabel: 'Connect Shopify',
   },
+  {
+    provider: 'tiktok_ads',
+    name: 'TikTok ads',
+    benefits: [
+      'Link your TikTok ad accounts to AdNest',
+      'Nothing is read from or changed in TikTok yet: this only keeps your approval ready',
+    ],
+    connectLabel: 'Connect TikTok',
+  },
 ];
+
+/** Shown only where the server can link it, or it is already linked: it is not built out yet. */
+const OPTIONAL_PROVIDERS: ConnectionProvider[] = ['tiktok_ads'];
 
 /** The coloured bar along the top of each card, a different one per provider. */
 const PROVIDER_ACCENT: Record<ConnectionProvider, string> = {
   google_ads: 'bg-gradient-to-r from-primary via-chart-1 to-chart-4',
   shopify: 'bg-gradient-to-r from-chart-2 via-accent to-chart-3',
+  tiktok_ads: 'bg-gradient-to-r from-chart-4 via-primary to-chart-2',
 };
 
 /** When a connection last brought its data in, for the tiles at the top of the page. */
@@ -123,12 +138,14 @@ const OUTCOME_MESSAGES: Record<string, Record<string, { ok: boolean; text: strin
     denied: { ok: false, text: 'Shopify was not connected because access was not approved.' },
     failed: { ok: false, text: 'Shopify could not be connected. Please try again.' },
   },
-  // The API answers TikTok's redirect address, but the connection is not built yet.
   tiktok: {
-    not_available: {
+    connected: { ok: true, text: 'TikTok is connected.' },
+    denied: { ok: false, text: 'TikTok was not connected because access was not approved.' },
+    no_accounts: {
       ok: false,
-      text: 'Connecting TikTok ads is not available yet. Nothing was connected.',
+      text: 'That TikTok sign-in has no ad accounts. Approve with one that does.',
     },
+    failed: { ok: false, text: 'TikTok could not be connected. Please try again.' },
   },
 };
 const OUTCOME_PARAMS = Object.keys(OUTCOME_MESSAGES);
@@ -285,15 +302,78 @@ function GoogleAdsDetails({ connection, isOwner }: { connection: Connection; isO
   );
 }
 
+/** A linked TikTok grant: which ad accounts it reaches, and unlinking it. */
+function TikTokDetails({ connection, isOwner }: { connection: Connection; isOwner: boolean }) {
+  const disconnect = useDisconnectTikTok();
+  const [confirming, setConfirming] = useState(false);
+  const accounts = connection.pending_account_ids;
+
+  function confirmDisconnect() {
+    disconnect.mutate(undefined, {
+      onSuccess: () => toast.success('TikTok disconnected'),
+      onError: (error) => toast.error(errorMessage(error)),
+      onSettled: () => setConfirming(false),
+    });
+  }
+
+  return (
+    <div className="flex w-full flex-1 flex-col gap-4">
+      <div className="space-y-1">
+        <p className="text-sm font-medium">
+          {accounts.length === 1 ? `Ad account ${accounts[0]}` : `${accounts.length} ad accounts`} ·
+          linked {formatDate(connection.connected_at)}
+        </p>
+        <p className="text-sm text-muted-foreground">
+          AdNest does not read or change anything in TikTok yet.
+        </p>
+      </div>
+      {isOwner ? (
+        <div className="mt-auto flex flex-wrap gap-2">
+          <Button variant="outline" size="sm" onClick={() => setConfirming(true)}>
+            Disconnect
+          </Button>
+        </div>
+      ) : null}
+
+      <AlertDialog open={confirming} onOpenChange={setConfirming}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Disconnect TikTok?</AlertDialogTitle>
+            <AlertDialogDescription>
+              AdNest withdraws its access at TikTok and deletes the stored sign-in. You can connect
+              again at any time.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={disconnect.isPending}>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={disconnect.isPending}
+              onClick={(event) => {
+                // Keep the dialog open until the request settles.
+                event.preventDefault();
+                confirmDisconnect();
+              }}
+            >
+              {disconnect.isPending ? 'Disconnecting…' : 'Disconnect TikTok'}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </div>
+  );
+}
+
 export function ConnectionsPage() {
   const { user } = useCurrentUser();
   const isOwner = user.org_role === 'owner';
   const connections = useConnections();
   const startGoogleAds = useStartGoogleAds();
+  const startTikTok = useStartTikTok();
   const plan = useEntitlements();
   // Checked before a connection starts, so nothing is half connected. The API checks again.
-  const atLimit = (provider: 'google_ads' | 'shopify') => {
-    if (!plan.data) return false;
+  const atLimit = (provider: ConnectionProvider) => {
+    // No plan limit counts TikTok connections.
+    if (!plan.data || provider === 'tiktok_ads') return false;
     const key = provider === 'google_ads' ? 'maxGoogleAdsAccounts' : 'maxShopifyStores';
     const limit = plan.data.limits[key] ?? null;
     return limit !== null && (plan.data.usage[key] ?? 0) >= limit;
@@ -303,6 +383,14 @@ export function ConnectionsPage() {
   function connectGoogleAds() {
     startGoogleAds.mutate(undefined, {
       // Leaves AdNest for Google's consent screen; Google sends the browser back here.
+      onSuccess: ({ url }) => window.location.assign(url),
+      onError: (error) => toast.error(errorMessage(error)),
+    });
+  }
+
+  function connectTikTok() {
+    startTikTok.mutate(undefined, {
+      // Leaves AdNest for TikTok's authorization page; TikTok sends the browser back here.
       onSuccess: ({ url }) => window.location.assign(url),
       onError: (error) => toast.error(errorMessage(error)),
     });
@@ -323,6 +411,12 @@ export function ConnectionsPage() {
           {(page) => {
             const find = (provider: ConnectionProvider) =>
               page.data.find((candidate) => candidate.provider === provider);
+            const options = CONNECTION_OPTIONS.filter(
+              ({ provider }) =>
+                !OPTIONAL_PROVIDERS.includes(provider) ||
+                page.connectable.includes(provider) ||
+                find(provider),
+            );
             return (
               <>
                 <div className="grid gap-3 sm:grid-cols-3">
@@ -330,7 +424,7 @@ export function ConnectionsPage() {
                     title="Linked accounts"
                     icon={<PlugIcon className="size-4" />}
                     value={page.data.length}
-                    format={(n) => `${Math.round(n)}/${CONNECTION_OPTIONS.length}`}
+                    format={(n) => `${Math.round(n)}/${options.length}`}
                     caption="Google Ads and Shopify"
                   />
                   <Metric
@@ -348,7 +442,7 @@ export function ConnectionsPage() {
                 </div>
 
                 <div className="grid gap-4 lg:grid-cols-2">
-                  {CONNECTION_OPTIONS.map(({ provider, name, benefits, connectLabel }) => {
+                  {options.map(({ provider, name, benefits, connectLabel }) => {
                     const connection = find(provider);
                     const canConnect = isOwner && page.connectable.includes(provider);
                     return (
@@ -388,6 +482,8 @@ export function ConnectionsPage() {
                           ) : null}
                           {connection && provider === 'google_ads' ? (
                             <GoogleAdsDetails connection={connection} isOwner={isOwner} />
+                          ) : connection && provider === 'tiktok_ads' ? (
+                            <TikTokDetails connection={connection} isOwner={isOwner} />
                           ) : connection ? (
                             <ShopifyDetails connection={connection} isOwner={isOwner} />
                           ) : (
@@ -420,6 +516,13 @@ export function ConnectionsPage() {
                                       disabled={!canConnect || startGoogleAds.isPending}
                                       onClick={connectGoogleAds}
                                     />
+                                  ) : provider === 'tiktok_ads' ? (
+                                    <Button
+                                      disabled={!canConnect || startTikTok.isPending}
+                                      onClick={connectTikTok}
+                                    >
+                                      {connectLabel}
+                                    </Button>
                                   ) : (
                                     <Button disabled aria-label={connectLabel}>
                                       Connect
@@ -429,7 +532,7 @@ export function ConnectionsPage() {
                                     {!page.connectable.includes(provider)
                                       ? 'Coming soon'
                                       : isOwner
-                                        ? 'You will be sent to Google to grant access.'
+                                        ? `You will be sent to ${provider === 'tiktok_ads' ? 'TikTok' : 'Google'} to grant access.`
                                         : 'Only an owner of your organization can connect it.'}
                                   </p>
                                 </div>

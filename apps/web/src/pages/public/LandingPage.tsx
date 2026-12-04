@@ -109,10 +109,29 @@ const PROMISES = [
   },
 ];
 
+/*
+ * TikTok ad accounts can be connected today (Connections), but nothing is read from them yet:
+ * say exactly that, so the site matches what the TikTok developer app is approved for.
+ */
 const COMING = [
-  { icon: TvIcon, title: 'YouTube ads', text: 'Video ads, alongside your Search campaigns.' },
-  { icon: SmartphoneIcon, title: 'TikTok ads', text: 'Short-video ads for your products.' },
-  { icon: CameraIcon, title: 'Instagram ads', text: 'Photo and story ads for your shop.' },
+  {
+    icon: SmartphoneIcon,
+    title: 'TikTok ads',
+    badge: 'Connect now',
+    text: 'Connect your TikTok ad accounts today. Next, AdNest will read how your TikTok ads are doing and suggest changes, which wait for your approval like any other.',
+  },
+  {
+    icon: TvIcon,
+    title: 'YouTube ads',
+    badge: 'Planned',
+    text: 'Video ads, alongside your Search campaigns.',
+  },
+  {
+    icon: CameraIcon,
+    title: 'Instagram ads',
+    badge: 'Planned',
+    text: 'Photo and story ads for your shop.',
+  },
 ];
 
 const QUESTIONS = [
@@ -137,7 +156,7 @@ const QUESTIONS = [
   },
   {
     question: 'Does it work with YouTube, TikTok or Instagram ads?',
-    answer: `Not yet. ${SITE_NAME} works with Google Search ads today. Those are the next places we plan to bring it to.`,
+    answer: `${SITE_NAME} works with Google Search ads today. You can already connect your TikTok ad accounts; reading their figures and suggesting changes there comes next. YouTube and Instagram are planned after that.`,
   },
   {
     question: 'Can I disconnect?',
@@ -234,8 +253,8 @@ export function LandingPage() {
             </Button>
           </div>
           <p className="mt-4 text-sm text-muted-foreground">
-            For owners of small online shops. Works with Google Ads and Shopify, with more ad
-            channels on the way.
+            For owners of small online shops. Works with Google Ads and Shopify. TikTok ad accounts
+            can be connected too, with more on the way.
           </p>
         </div>
         <ExampleSuggestion />
@@ -295,16 +314,16 @@ export function LandingPage() {
 
       <Section
         id="coming-heading"
-        title="Coming later: more places to advertise"
+        title="More places to advertise"
         intro={`Your customers are not only on Google. We plan to bring the same approach (clear advice, your approval, a record of every change) to more of the places they spend time.`}
       >
         <ul className="grid gap-4 sm:grid-cols-3">
-          {COMING.map(({ icon: Icon, title, text }) => (
+          {COMING.map(({ icon: Icon, title, badge, text }) => (
             <li key={title}>
               <Card className="h-full gap-2 p-5">
                 <div className="flex items-center justify-between gap-2">
                   <Icon className="size-5 text-primary" aria-hidden />
-                  <Badge variant="outline">Planned</Badge>
+                  <Badge variant="outline">{badge}</Badge>
                 </div>
                 <h3 className="font-medium">{title}</h3>
                 <p className="text-sm text-pretty text-muted-foreground">{text}</p>
@@ -313,7 +332,8 @@ export function LandingPage() {
           ))}
         </ul>
         <p className="mt-6 text-sm text-muted-foreground">
-          These are plans, not yet available, and we have not set dates for them.
+          Reading TikTok figures, YouTube ads and Instagram ads are plans, not yet available, and we
+          have not set dates for them.
         </p>
       </Section>
 

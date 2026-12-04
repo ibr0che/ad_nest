@@ -69,7 +69,7 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
   },
   {
     path: 'plan',
-    label: 'Plan & billing',
+    label: 'Plan & usage',
     icon: CreditCardIcon,
     group: 'Organization',
     needsOrganization: true,

@@ -15,7 +15,8 @@ Two things are deployed:
   build command in `render.yaml` was run in a clean copy on 2026-11-26 and produced the site.
 
 Below, `https://app.example.com` stands for the web app's address and
-`https://api.example.com` for the API's.
+`https://api.example.com` for the API's: `https://adnesthub.com` and
+`https://api.adnesthub.com` once AdNest's own domain is set up (see "AdNest's own domain").
 
 ## API variables
 
@@ -34,7 +35,7 @@ in the web app.
 | `CONNECTIONS_ENCRYPTION_KEY`                                       | Yes                 | **The same key your own machine uses**, because the hosted API reads the same database: a different key cannot read the connections already stored. Never change it afterwards. Secret.                                                                                                                                                                                                                                                                       |
 | `GOOGLE_ADS_CLIENT_ID`, `..._SECRET`                               | For Google Ads      | Google Cloud, Credentials, the OAuth client. Secret.                                                                                                                                                                                                                                                                                                                                                                                                          |
 | `SHOPIFY_CLIENT_ID`, `..._SECRET`                                  | For Shopify         | Shopify Dev Dashboard, the app's Settings. Secret.                                                                                                                                                                                                                                                                                                                                                                                                            |
-| `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `STRIPE_PRICE_PLANS` | For billing         | All three or none. A restricted key that reads Subscriptions and writes Checkout Sessions and Customer portal sessions; the signing secret of the endpoint `https://api.example.com/api/v1/webhooks/stripe`; `price_...=<plan>,...`. Secrets.                                                                                                                                                                                                                 |
+| `TIKTOK_APP_ID`, `TIKTOK_APP_SECRET`, `TIKTOK_AUTHORIZATION_URL`   | For TikTok          | TikTok API for Business portal, My Apps, the app, Basic Information: the App ID, the Secret (secret) and the "Advertiser authorization URL" copied as shown. All three, or TikTok cannot be connected.                                                                                                                                                                                                                                                        |
 | `RESEND_API_KEY`, `EMAIL_FROM`                                     | For approval emails | Both or neither. A Resend API key that can send (secret), and the sender on a domain verified in Resend, e.g. `AdNest <notifications@your-domain.com>`. Links in the email use the first address in `CORS_ORIGIN`. Without them no approval emails are sent.                                                                                                                                                                                                  |
 | `ZAPIER_OAUTH_CLIENT_ID`, `..._CLIENT_SECRET`, `..._REDIRECT_URIS` | For Zapier          | All three or none. Zapier connects with OAuth and AdNest is the authorization server: the id and secret are values you make up (secret: at least 32 random characters) and type into Zapier's developer platform, Authentication, OAuth v2. The redirect addresses are the ones Zapier shows there, comma-separated, each https and matched exactly. Without them nobody can connect Zapier. `ZAPIER_RATE_LIMIT_PER_MINUTE` is optional (120 per connection). |
 | `WEBHOOK_PUBLIC_URL`                                               | No                  | Leave empty in production: webhooks then go to the https `API_PUBLIC_URL`. For a tunnel during development only.                                                                                                                                                                                                                                                                                                                                              |
@@ -84,6 +85,56 @@ Not found in Render's docs, so the first deploy is the test: a maximum length fo
 version a static site's build has (the build command asks for pnpm 12 by name); and whether
 a static site is asked for its `sync: false` values the same way a service is.
 
+## AdNest's own domain (adnesthub.com)
+
+The owner owns `adnesthub.com` (2026-12-03). The web app moves to `https://adnesthub.com` and
+the API to `https://api.adnesthub.com`; both are listed under `domains` in `render.yaml`.
+TikTok's developer registration does not accept a hosting provider's address such as
+`onrender.com`. From Render's custom-domains pages (read 2026-12-03): the `onrender.com`
+addresses keep working, so nothing breaks while this is done; Render issues and renews the
+certificates itself once DNS points at it; adding the root domain makes Render add
+`www.adnesthub.com` and redirect it to the root; remove any `AAAA` records; a CAA record, if
+there is one, must allow `letsencrypt.org` and `pki.goog`. The workspace's plan includes a
+few custom domains (Hobby: 2) and charges $0.25 a month for each one beyond them. Whether
+Render takes a custom domain on a free service was not stated (the static site is free, the
+API is not).
+
+In this order:
+
+1. **DNS**, at the domain's registrar or DNS host:
+   - `adnesthub.com`: an `ALIAS` / `ANAME` record (or a flattened `CNAME`) to
+     `adnest-web.onrender.com`; if the DNS host has none of those, an `A` record to
+     `216.24.57.1`.
+   - `www.adnesthub.com`: `CNAME` to `adnest-web.onrender.com`.
+   - `api.adnesthub.com`: `CNAME` to `adnest-api.onrender.com`.
+   - Leave the domain's `MX` records alone: they carry `contact@adnesthub.com`.
+   - **The domain's DNS is on Cloudflare** (seen 2026-12-03). Render's Cloudflare page
+     (read 2026-12-03): use `CNAME` records for the root (`@`) and `www`, not `A`; set them to
+     **DNS only** until Render shows the certificates as issued (Proxied is optional after);
+     set Cloudflare's SSL/TLS encryption mode to **Full**; remove any `AAAA` records.
+2. **Render**: push, let the Blueprint sync the `domains` (or add them under each service,
+   Settings, Custom Domains), then press Verify on each until it shows a certificate.
+3. **Render, `adnest-api`, Environment**: `CORS_ORIGIN=https://adnesthub.com` (put it first:
+   invitation and approval-email links use the first one; add
+   `,https://adnest-web.onrender.com` after it while people still use the old address) and
+   `API_PUBLIC_URL=https://api.adnesthub.com`.
+4. **Render, `adnest-web`, Environment**: `VITE_API_URL=https://api.adnesthub.com`, then
+   deploy the site again (the value is read when it is built).
+5. **The other hosts** (table "Settings outside the two hosts", with
+   `https://adnesthub.com` for the app and `https://api.adnesthub.com` for the API): Supabase
+   Site URL and Redirect URLs (keep the old one listed until nobody uses it); the Google OAuth
+   client's redirect URI, and `adnesthub.com` under the OAuth consent screen's authorized
+   domains, home page, privacy and terms links; Shopify's redirect URL, App URL and compliance
+   webhooks; the TikTok developer app's redirect URL. Add the new address beside the old one
+   where a host allows several, and remove the old one later.
+6. **Check**: open `https://api.adnesthub.com/api/v1/health`, sign in at
+   `https://adnesthub.com`, and connect Google Ads and Shopify again once to prove the new
+   redirect addresses.
+7. **Later, optional**: once nothing uses the old addresses, switch off the Render subdomains
+   (Settings, Custom Domains, "Render Subdomain": every request to it then gets a 404), and
+   move the Zapier integration's built-in addresses (`integrations/zapier`, which still name
+   `onrender.com`) and push it again. Switch them off only after that Zapier push.
+
 ## Web app variables
 
 Render asks for these when the Blueprint is created: they are read when the site is built, and they
@@ -106,7 +157,7 @@ The build fails on purpose if the service-role key is found in the web app's out
 | Supabase, Authentication, email (SMTP) settings          | A real email sender. The built-in one sends only a few emails an hour.                                                                                                                                                                                                        |
 | Google Cloud, the OAuth client, Authorized redirect URIs | `https://api.example.com/api/v1/connections/google-ads/callback`                                                                                                                                                                                                              |
 | Shopify Dev Dashboard, the app, redirect URLs            | `https://api.example.com/api/v1/connections/shopify/callback`                                                                                                                                                                                                                 |
-| TikTok API for Business, the developer app, redirect URL | `https://api.example.com/api/v1/connections/tiktok/callback` (the address answers; the connection itself is not built yet)                                                                                                                                                    |
+| TikTok API for Business, the developer app, redirect URL | `https://api.example.com/api/tiktok/callback` (the older `/api/v1/connections/tiktok/callback` still answers)                                                                                                                                                                 |
 | Shopify Dev Dashboard, the app, App URL                  | The web app's Connections page                                                                                                                                                                                                                                                |
 | Shopify Dev Dashboard, the app, access scopes            | `read_products,read_orders` (AdNest asks for them when a store connects)                                                                                                                                                                                                      |
 | Shopify Dev Dashboard, the app, protected customer data  | Request level 1 ("customer data excluding name, address, phone and email"): orders count as customer data. Development stores need no review; any other store needs Shopify's review first.                                                                                   |

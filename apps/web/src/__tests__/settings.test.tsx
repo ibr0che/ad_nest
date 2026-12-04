@@ -146,7 +146,7 @@ describe('the Settings page', () => {
     ).toEqual(['Back to the appBack', 'Profile', 'Appearance', 'Security']);
   });
 
-  it('sends the old Settings addresses to the right section, keeping an upgrade or Stripe return', async () => {
+  it('sends the old Settings addresses to the right section, keeping an upgrade', async () => {
     renderAt('/app/settings?upgrade=growth&return=%2Fapp%2Fapprovals#plan', owner);
     expect(
       await screen.findByText('at /settings/plan?upgrade=growth&return=%2Fapp%2Fapprovals'),
@@ -171,11 +171,7 @@ describe('the Settings page', () => {
     ).toBeInTheDocument();
   });
 
-  it('sends a returning Stripe customer to Plan & billing, and anything else to the profile', async () => {
-    const first = renderAt('/app/settings?billing=success', owner);
-    expect(await screen.findByText('at /settings/plan?billing=success')).toBeInTheDocument();
-    first.unmount();
-
+  it('sends any other old Settings address to the profile', async () => {
     renderAt('/admin/settings', admin);
     expect(await screen.findByText('at /settings/profile')).toBeInTheDocument();
   });

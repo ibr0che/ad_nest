@@ -105,13 +105,12 @@ export function OldConnectionsRedirect() {
 
 /**
  * The old Settings addresses (/app/settings, /admin/settings) still work: links in emails,
- * bookmarks and Stripe sessions already started. The plan card's link (#plan, or a return
- * from Stripe or an upgrade prompt) goes to Plan & billing, with its query kept; anything
- * else goes to the profile.
+ * and bookmarks. The plan card's link (#plan, or an upgrade prompt) goes to Plan & usage,
+ * with its query kept; anything else goes to the profile.
  */
 export function OldSettingsRedirect() {
   const { search, hash } = useLocation();
   const query = new URLSearchParams(search);
-  const toPlan = hash === '#plan' || query.has('billing') || query.has('upgrade');
+  const toPlan = hash === '#plan' || query.has('upgrade');
   return <Navigate to={toPlan ? `/settings/plan${search}` : '/settings/profile'} replace />;
 }

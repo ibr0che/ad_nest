@@ -9,7 +9,6 @@ import { createAiContextAdmin, recordingAiRuns } from '../billing/aiContextRecor
 import { meteredAiRuns, type AiPrices } from '../billing/aiMetering';
 import { adSpendSince, overPlan } from '../billing/adSpend';
 import { createBillingOverviewService } from '../billing/overview';
-import { createBillingService, type BillingDeps } from '../billing/billingService';
 import { createAutopilotService, type AutopilotRunner } from '../autopilot/service';
 import type { EmailSender } from '../lib/email';
 import { createWriterStack } from '../autopilot/stack';
@@ -70,6 +69,11 @@ import {
   createShopifyService,
   type ShopifyDeps,
 } from '../services/shopifyService';
+import { createTikTokAccountService } from '../services/tiktokAccountService';
+import {
+  createTikTokConnectService,
+  type TikTokConnectDeps,
+} from '../services/tiktokConnectService';
 
 type Deps = {
   /** Sandboxes for running generated code; absent or unconfigured, the test route refuses. */
@@ -83,13 +87,12 @@ type Deps = {
   webOrigin: string;
   googleAds?: GoogleAdsConnectDeps;
   shopify?: ShopifyDeps;
+  tiktok?: TikTokConnectDeps;
   ai: AiSuggestionDeps;
   /** Model prices for the AI cost estimate (AI_PRICES); empty: costs unknown. */
   aiPrices?: AiPrices;
   /** Save each AI call's prompt and answer to ai_contexts (AI_CONTEXT_RECORDING). */
   aiContextRecording?: boolean;
-  /** Present only when Stripe billing is configured. */
-  stripe?: Omit<BillingDeps, 'webOrigin'>;
   /** The email service; absent, approval emails are not sent (the setting is still kept). */
   email?: EmailSender;
   /** Requests one Zapier connection may make a minute; absent, the default. */
@@ -108,10 +111,10 @@ export function createV1Router({
   webOrigin,
   googleAds,
   shopify,
+  tiktok,
   ai,
   aiPrices = new Map(),
   aiContextRecording = false,
-  stripe,
   email,
   sandboxes,
   zapierRateLimitPerMinute,
@@ -133,6 +136,9 @@ export function createV1Router({
     : null;
   const autopilot = createAutopilotService(repos);
   const googleAdsConnect = googleAds ? createGoogleAdsConnectService(repos, googleAds) : null;
+  const tiktokConnect = tiktok ? createTikTokConnectService(repos, tiktok) : null;
+  // Reading what is stored needs no TikTok settings, so this exists either way.
+  const tiktokAccounts = createTikTokAccountService(repos, { logger, now });
   const googleAdsSync = googleAds
     ? createGoogleAdsSyncService(repos, {
         ...googleAds,
@@ -214,6 +220,7 @@ export function createV1Router({
       [
         ...(googleAdsConnect ? (['google_ads'] as const) : []),
         ...(shopifyService ? (['shopify'] as const) : []),
+        ...(tiktokConnect ? (['tiktok_ads'] as const) : []),
       ],
       logger,
     ),
@@ -270,7 +277,6 @@ export function createV1Router({
     }),
     googleAds: googleAdsConnect,
     entitlements,
-    billing: createBillingService(repos, stripe ? { ...stripe, webOrigin } : null),
   });
   const admin = createAdminController(
     createAdminService(repos),
@@ -316,13 +322,24 @@ export function createV1Router({
     res.redirect(303, `${webOrigin}/settings/connections?shopify=${outcome}`);
   });
 
-  // TikTok's redirect address, registered on AdNest's TikTok developer app. The connection
-  // itself is not built: nothing in the query is read, exchanged, stored or logged, and no
-  // flow can be started from AdNest, so whoever lands here is only told so on Connections.
-  router.get('/connections/tiktok/callback', (_req, res) => {
+  // TikTok sends the owner's browser back here after they approve AdNest, with a one-time
+  // code. Trusted only through our own encrypted `state`; the query is never logged. Also
+  // reachable as /api/tiktok/callback (app.ts), the address registered on the TikTok
+  // developer app, and at the address first given out, /connections/tiktok/callback.
+  const tiktokCallback: RequestHandler = async (req, res) => {
+    const text = (value: unknown) => (typeof value === 'string' ? value : undefined);
+    const outcome = tiktokConnect
+      ? await tiktokConnect.complete({
+          // TikTok's guide names `auth_code`; its example address carries `code` as well.
+          authCode: text(req.query.auth_code) ?? text(req.query.code),
+          state: text(req.query.state),
+        })
+      : 'failed';
     res.set('Cache-Control', 'no-store');
-    res.redirect(303, `${webOrigin}/settings/connections?tiktok=not_available`);
-  });
+    res.redirect(303, `${webOrigin}/settings/connections?tiktok=${outcome}`);
+  };
+  router.get('/tiktok/callback', tiktokCallback);
+  router.get('/connections/tiktok/callback', tiktokCallback);
 
   // The plan catalog for the pricing page: public, from the plan module, no customer data.
   router.get('/plans', (_req, res) => {
@@ -409,8 +426,6 @@ export function createV1Router({
   router.patch('/org', me.updateOrg);
   router.get('/org/members', me.listMembers);
   router.get('/org/entitlements', me.getEntitlements);
-  // Billing: the plan changes only through Stripe's webhook, never from these.
-  router.get('/org/billing', me.getBilling);
   // Autopilot: anyone in the organization reads; owners save (turning it on needs the plan).
   router.get('/org/approval-emails', async (req, res) => {
     res.json(await approvalEmails.status(currentUser(req)));
@@ -455,8 +470,6 @@ export function createV1Router({
   router.put('/org/autopilot', async (req, res) => {
     res.json(await autopilot.update(currentUser(req), updateAutopilotSchema.parse(req.body)));
   });
-  router.post('/org/billing/checkout', me.startCheckout);
-  router.post('/org/billing/portal', me.openBillingPortal);
   router.post('/org/members/invite', quota('maxTeamMembers'), me.inviteMember);
   router.patch('/org/members/:id', me.updateMember);
   router.delete('/org/members/:id', me.removeMember);
@@ -492,6 +505,26 @@ export function createV1Router({
   router.post('/org/connections/shopify/start', quota('maxShopifyStores'), me.startShopify);
   router.post('/org/connections/shopify/sync', me.syncShopify);
   router.delete('/org/connections/shopify', me.disconnectShopify);
+  // TikTok (also /api/tiktok/connect and /api/tiktok/disconnect, see app.ts). Owners only,
+  // checked in the service. Connect answers with TikTok's page for the web app to open: a
+  // plain browser navigation carries no sign-in, so it cannot redirect there itself.
+  const tiktokOrRefuse = () => {
+    if (!tiktokConnect) throw conflict('Connecting TikTok is not set up on this server');
+    return tiktokConnect;
+  };
+  router.get('/tiktok/connect', (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    res.json(tiktokOrRefuse().start(currentUser(req)));
+  });
+  // Any member: the grant's permissions and expiry, and each ad account's status, last
+  // successful sync and last API error. Never a token.
+  router.get('/tiktok/status', async (req, res) => {
+    res.json(await tiktokAccounts.status(currentUser(req)));
+  });
+  router.post('/tiktok/disconnect', async (req, res) => {
+    await tiktokOrRefuse().disconnect(currentUser(req));
+    res.status(204).end();
+  });
   router.get('/org/products', me.listProducts);
   router.get('/org/business', can('SHOPIFY_INTELLIGENCE'), me.getBusiness);
   router.get('/org/attention', can('RECOMMENDATIONS'), me.getAttention);

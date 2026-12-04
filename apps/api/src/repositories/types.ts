@@ -36,6 +36,8 @@ import type {
   UpdateBusinessProfileInput,
   EntitlementOverride,
   Subscription,
+  TikTokAdAccount,
+  TikTokGrant,
 } from '@adnest/shared';
 import type { OrderFacts, VariantFacts } from '../metrics/business';
 import type { CatalogProduct, ProductDay, ProductLink } from '../metrics/productMapping';
@@ -1004,22 +1006,6 @@ export interface SubscriptionRepository {
   deleteOverride(organizationId: string, id: string): Promise<boolean>;
 }
 
-/** Which Stripe customer pays for which organization (`stripe_customers`). */
-export type StripeCustomerLink = {
-  organization_id: string;
-  stripe_customer_id: string;
-  /** The subscription that controls the plan, once one is known. */
-  stripe_subscription_id: string | null;
-};
-
-/** Written only by Stripe's webhooks; nobody else reads it. */
-export interface StripeCustomerRepository {
-  findByCustomer(stripeCustomerId: string): Promise<StripeCustomerLink | null>;
-  findByOrganization(organizationId: string): Promise<StripeCustomerLink | null>;
-  /** Creates or replaces the organization's link. */
-  save(link: StripeCustomerLink): Promise<void>;
-}
-
 /** One limit a reservation must stay within. `features` null: every feature counts. */
 export type UsageCheck = {
   key: LimitKey;
@@ -1060,49 +1046,14 @@ export interface UsageRepository {
   >;
 }
 
-export type BillingEventClaim = 'new' | 'retry' | 'duplicate' | 'in_progress';
-
-export type BillingEventRow = {
-  id: string;
-  type: string;
-  status: 'processing' | 'processed' | 'ignored' | 'failed';
-  organization_id: string | null;
-  outcome: string | null;
-  error: string | null;
-  attempts: number;
-  received_at: string;
-  updated_at: string;
-};
-
-/** Every billing webhook event received (`billing_events`). */
-export interface BillingEventRepository {
-  /**
-   * Takes an event for processing. `duplicate`: already handled; `in_progress`: another
-   * delivery is handling it (since after `staleBefore`); `retry`: it failed (or a
-   * handler stopped) before and is taken again.
-   */
-  claim(id: string, type: string, staleBefore: string): Promise<BillingEventClaim>;
-  finish(
-    id: string,
-    result: {
-      status: 'processed' | 'ignored' | 'failed';
-      organization_id: string | null;
-      outcome: string | null;
-      error: string | null;
-    },
-  ): Promise<void>;
-  listSince(from: string): Promise<BillingEventRow[]>;
-}
-
 export type SubscriptionChange = {
   organization_id: string;
-  source: 'stripe' | 'admin';
+  source: 'admin';
   from_plan: PlanId | null;
   to_plan: PlanId;
   from_status: string | null;
   to_status: string;
   direction: 'new' | 'upgrade' | 'downgrade' | 'status';
-  billing_event_id: string | null;
   changed_by: string | null;
   created_at?: string;
 };
@@ -1142,6 +1093,44 @@ export type ShopifyStoreLogRow = {
 };
 
 /** The Shopify store log (admins read it; written after Shopify confirms a store). */
+/** What is stored about a TikTok grant when it is made; the tokens are not part of it. */
+export type NewTikTokGrant = Pick<
+  TikTokGrant,
+  | 'connection_id'
+  | 'granted_by'
+  | 'scopes'
+  | 'access_token_expires_at'
+  | 'has_refresh_token'
+  | 'refresh_token_expires_at'
+> & { organization_id: string };
+
+/** Something TikTok's API refused, as it is kept: a sentence for the customer and TikTok's code. */
+export type TikTokApiFailure = { message: string; code: number | null; at: string };
+
+/** TikTok grants and the ad accounts they reach (tables tiktok_grants, tiktok_ad_accounts). */
+export interface TikTokAccountRepository {
+  /**
+   * Stores a new grant for its connection, replacing an earlier one, and makes the
+   * connection's ad accounts exactly these: new ones added as connected, ones no longer
+   * reached removed, ones kept set back to connected with their error cleared.
+   */
+  saveGrant(grant: NewTikTokGrant, advertiserIds: string[], at: string): Promise<void>;
+  findGrant(organizationId: string): Promise<TikTokGrant | null>;
+  listAccounts(organizationId: string): Promise<TikTokAdAccount[]>;
+  /** A sync of one ad account finished: connected, its error cleared. */
+  markSynced(connectionId: string, advertiserId: string, at: string): Promise<void>;
+  /** TikTok refused something for one ad account: its status becomes error. */
+  recordAccountError(
+    connectionId: string,
+    advertiserId: string,
+    failure: TikTokApiFailure,
+  ): Promise<void>;
+  /** TikTok refused something for the grant as a whole (the token, the app). */
+  recordGrantError(connectionId: string, failure: TikTokApiFailure): Promise<void>;
+  /** Removes the grant and its ad accounts (also done by the database with the connection). */
+  deleteByConnection(connectionId: string): Promise<void>;
+}
+
 export interface ShopifyStoreLogRepository {
   /** Adds the store, or counts one more connection and clears its disconnection. */
   recordConnected(entry: {
@@ -1375,9 +1364,7 @@ export type Repositories = {
   adDrafts: AdDraftRepository;
   landingPages: LandingPageRepository;
   subscriptions: SubscriptionRepository;
-  stripeCustomers: StripeCustomerRepository;
   usage: UsageRepository;
-  billingEvents: BillingEventRepository;
   subscriptionChanges: SubscriptionChangeRepository;
   limitEvents: LimitEventRepository;
   autopilotSettings: AutopilotSettingsRepository;
@@ -1385,6 +1372,7 @@ export type Repositories = {
   autopilotRemoval: AutopilotRemovalRepository;
   approvalEmails: ApprovalEmailRepository;
   shopifyStores: ShopifyStoreLogRepository;
+  tiktokAccounts: TikTokAccountRepository;
   avatarFiles: AvatarFileStore;
   authAdmin: AuthAdmin;
 };

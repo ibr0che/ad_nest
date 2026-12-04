@@ -351,7 +351,7 @@ Never create or read a real `.env`.
 
 Not used: a Google developer token (retired 2026-09-09), a global login-customer-id (stored per
 connection as `login_account_id`), a Google redirect URI (derived from `API_PUBLIC_URL`),
-`REDIS_URL`, Stripe keys, Shopify scopes (a constant in `shopify.ts`).
+`REDIS_URL`, Shopify scopes (a constant in `shopify.ts`).
 
 ## 7. Testing & safety requirements (all phases)
 
@@ -368,7 +368,7 @@ connection as `login_account_id`), a Google redirect URI (derived from `API_PUBL
 
 - Holding or depositing customer ad funds (needs payments, reconciliation, and legal review of
   money-transmission rules). Design the Budget UI so this could be added later.
-- Stripe subscription billing. The first customer is invoiced by hand; billing is a later phase.
+- Subscription billing. The first customer is invoiced by hand; billing is a later phase.
 - Redis / BullMQ, and splitting `apps/api` into more packages.
 - Integrations beyond Google Ads, GA4, Shopify, Merchant Center — keep `connections` generic.
 - Leads and bookings for service businesses.

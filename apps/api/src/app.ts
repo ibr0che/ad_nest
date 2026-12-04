@@ -7,6 +7,7 @@ import type { Env } from './config/env';
 import type { AiClient } from './lib/ai';
 import type { GoogleAdsConnectDeps } from './services/googleAdsConnectService';
 import type { ShopifyDeps } from './services/shopifyService';
+import type { TikTokConnectDeps } from './services/tiktokConnectService';
 import { createRequestLogger } from './lib/logger';
 import { createProfileCache } from './lib/profileCache';
 import type { TokenVerifier } from './lib/tokenVerifier';
@@ -17,8 +18,6 @@ import type { Repositories } from './repositories/types';
 import { createV1Router } from './routes';
 import { createShopifyWebhookHandler } from './services/shopifyWebhooks';
 import { createEntitlementService } from './entitlements/service';
-import { createStripeWebhookHandler, type PricePlans } from './billing/stripeWebhooks';
-import type { StripeClient } from './lib/stripe';
 import type { EmailSender } from './lib/email';
 import type { AiPrices } from './billing/aiMetering';
 import type { SandboxService } from './services/sandboxService';
@@ -46,14 +45,8 @@ export type AppDeps = {
   googleAds?: Omit<GoogleAdsConnectDeps, 'logger'>;
   /** Present only when the server is configured to link Shopify stores. */
   shopify?: Omit<ShopifyDeps, 'logger'>;
-  /** Present only when Stripe billing is configured. */
-  stripe?: {
-    client: Pick<
-      StripeClient,
-      'verifyWebhook' | 'getSubscription' | 'createCheckoutSession' | 'createPortalSession'
-    >;
-    pricePlans: PricePlans;
-  };
+  /** Present only when the server is configured to link TikTok ad accounts. */
+  tiktok?: Omit<TikTokConnectDeps, 'logger'>;
   /** The email service; absent, AdNest sends no email of its own. */
   email?: EmailSender;
   /** Model prices for the internal AI cost estimate (AI_PRICES). */
@@ -82,7 +75,7 @@ export function createApp({
   now,
   googleAds,
   shopify,
-  stripe,
+  tiktok,
   email,
   ai,
   aiPrices,
@@ -108,20 +101,6 @@ export function createApp({
     now,
     logger,
   });
-  // Stripe's webhooks: before the rate limiter and the JSON parser, like Shopify's.
-  if (stripe) {
-    app.post(
-      '/api/v1/webhooks/stripe',
-      express.raw({ type: () => true, limit: '1mb' }),
-      createStripeWebhookHandler(repos, {
-        stripe: stripe.client,
-        pricePlans: stripe.pricePlans,
-        onPlanChanged: (organizationId) => entitlements.invalidate(organizationId),
-        logger,
-        now,
-      }),
-    );
-  }
   // Shopify's webhooks: before the rate limiter (Shopify sends bursts from shared
   // addresses) and before the JSON parser (the signature covers the raw body).
   if (shopify) {
@@ -160,28 +139,33 @@ export function createApp({
     verifyToken,
     profiles: profileCache ?? repos.profiles,
   });
-  app.use(
-    '/api/v1',
-    createV1Router({
-      repos,
-      logger,
-      authenticate,
-      entitlements,
-      googleAds: googleAds ? { ...googleAds, logger } : undefined,
-      shopify: shopify ? { ...shopify, logger } : undefined,
-      ai: { ai: ai?.ai ?? null, now: ai?.now, logger },
-      aiPrices,
-      aiContextRecording,
-      sandboxes,
-      stripe: stripe ? { stripe: stripe.client, pricePlans: stripe.pricePlans } : undefined,
-      email,
-      zapierRateLimitPerMinute,
-      zapierOAuth,
-      now,
-      // Invitation links point at the web app, which is the first allowed origin.
-      webOrigin: env.CORS_ORIGIN[0] ?? 'http://localhost:5173',
-    }),
-  );
+  const v1 = createV1Router({
+    repos,
+    logger,
+    authenticate,
+    entitlements,
+    googleAds: googleAds ? { ...googleAds, logger } : undefined,
+    shopify: shopify ? { ...shopify, logger } : undefined,
+    tiktok: tiktok ? { ...tiktok, logger } : undefined,
+    ai: { ai: ai?.ai ?? null, now: ai?.now, logger },
+    aiPrices,
+    aiContextRecording,
+    sandboxes,
+    email,
+    zapierRateLimitPerMinute,
+    zapierOAuth,
+    now,
+    // Invitation links point at the web app, which is the first allowed origin.
+    webOrigin: env.CORS_ORIGIN[0] ?? 'http://localhost:5173',
+  });
+  app.use('/api/v1', v1);
+  // TikTok's three addresses are also reachable without the version: /api/tiktok/callback is
+  // the redirect address registered on the TikTok developer app, and must not change with
+  // the API's version. They are the same routes as /api/v1/tiktok/*, with the same checks.
+  app.use('/api/tiktok', (req, res, next) => {
+    req.url = `/tiktok${req.url}`;
+    v1(req, res, next);
+  });
 
   app.use(notFoundHandler);
   app.use(createErrorHandler(logger));

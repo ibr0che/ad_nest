@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { CAPABILITIES, type Entitlements, type MeResponse } from '@adnest/shared';
 import { CurrentUserContext } from '@/auth/AuthContext';
@@ -8,16 +8,13 @@ import type * as ApiModule from '@/lib/api';
 import { usageColor } from '@/lib/plan';
 
 const getEntitlements = vi.hoisted(() => vi.fn());
-const getBilling = vi.hoisted(() => vi.fn());
-const startCheckout = vi.hoisted(() => vi.fn());
-const openBillingPortal = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/api', async (importOriginal) => {
   const actual = await importOriginal<typeof ApiModule>();
   return {
     ...actual,
     api: {
       ...actual.api,
-      org: { ...actual.api.org, getEntitlements, getBilling, startCheckout, openBillingPortal },
+      org: { ...actual.api.org, getEntitlements },
     },
   };
 });
@@ -38,7 +35,6 @@ const owner: MeResponse = {
   organization: { id: ORG_ID, name: 'Org A', created_at: '2026-01-01T00:00:00.000Z' },
 };
 const member: MeResponse = { ...owner, user: { ...owner.user, org_role: 'member' } };
-const NO_BILLING = { enabled: false, plans: [], can_manage: false, has_subscription: false };
 
 const PRO: Entitlements = {
   plan: 'pro',
@@ -126,9 +122,6 @@ function meterRow(label: string) {
 
 beforeEach(() => {
   getEntitlements.mockReset().mockResolvedValue(PRO);
-  getBilling.mockReset().mockResolvedValue(NO_BILLING);
-  startCheckout.mockReset();
-  openBillingPortal.mockReset();
 });
 
 describe('PlanUsageCard', () => {
@@ -232,74 +225,16 @@ describe('PlanUsageCard', () => {
     expect(screen.getByText(/never pauses them/)).toBeInTheDocument();
   });
 
-  describe('billing', () => {
-    const assign = vi.fn();
-    beforeEach(() => {
-      assign.mockReset();
-      Object.defineProperty(window, 'location', {
-        configurable: true,
-        value: { ...window.location, assign, search: '' },
-      });
-    });
+  it('offers owners and members only a way to get in touch about the plan', async () => {
+    renderCard();
+    expect(await screen.findByText(/To change your plan/)).toBeInTheDocument();
+    expect(screen.queryByRole('button')).toBeNull();
+  });
 
-    it('lets an owner without a subscription subscribe through Stripe', async () => {
-      getBilling.mockResolvedValue({
-        enabled: true,
-        plans: ['starter', 'growth', 'pro'],
-        can_manage: false,
-        has_subscription: false,
-      });
-      startCheckout.mockResolvedValue({ url: 'https://checkout.stripe.com/c/pay/cs_test_1' });
-      renderCard();
-      fireEvent.click(await screen.findByRole('button', { name: 'Subscribe to Growth' }));
-      await vi.waitFor(() => expect(startCheckout).toHaveBeenCalledWith('growth', undefined));
-      await vi.waitFor(() =>
-        expect(assign).toHaveBeenCalledWith('https://checkout.stripe.com/c/pay/cs_test_1'),
-      );
-      expect(screen.queryByRole('button', { name: 'Manage billing' })).toBeNull();
-    });
-
-    it('sends an owner with a subscription to the billing portal', async () => {
-      getBilling.mockResolvedValue({
-        enabled: true,
-        plans: ['starter', 'growth'],
-        can_manage: true,
-        has_subscription: true,
-      });
-      openBillingPortal.mockResolvedValue({ url: 'https://billing.stripe.com/p/session/test_1' });
-      renderCard();
-      fireEvent.click(await screen.findByRole('button', { name: 'Manage billing' }));
-      await vi.waitFor(() =>
-        expect(assign).toHaveBeenCalledWith('https://billing.stripe.com/p/session/test_1'),
-      );
-      expect(screen.queryByRole('button', { name: /Subscribe to/ })).toBeNull();
-    });
-
-    it('shows the API refusal instead of leaving the page', async () => {
-      getBilling.mockResolvedValue({
-        enabled: true,
-        plans: ['growth'],
-        can_manage: false,
-        has_subscription: false,
-      });
-      startCheckout.mockRejectedValue(new Error('You already have a subscription.'));
-      renderCard();
-      fireEvent.click(await screen.findByRole('button', { name: 'Subscribe to Growth' }));
-      expect(await screen.findByText('You already have a subscription.')).toBeInTheDocument();
-      expect(assign).not.toHaveBeenCalled();
-    });
-
-    it('offers members and servers without billing only a way to get in touch', async () => {
-      getBilling.mockResolvedValue({
-        enabled: true,
-        plans: ['growth'],
-        can_manage: true,
-        has_subscription: false,
-      });
-      renderCard(member);
-      expect(await screen.findByText(/To change your plan/)).toBeInTheDocument();
-      expect(screen.queryByRole('button')).toBeNull();
-    });
+  it('offers members the same', async () => {
+    renderCard(member);
+    expect(await screen.findByText(/To change your plan/)).toBeInTheDocument();
+    expect(screen.queryByRole('button')).toBeNull();
   });
 
   it('has a label decision for every capability', () => {

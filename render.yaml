@@ -20,6 +20,12 @@ services:
     # several copies: the database gives each job to one of them.)
     numInstances: 1
     healthCheckPath: /api/v1/health
+    # AdNest's own domain (the owner owns adnesthub.com, 2026-12-03). Render adds it to the
+    # service and issues the certificate once DNS points here: a CNAME from api.adnesthub.com
+    # to adnest-api.onrender.com (docs/DEPLOYMENT.md, "AdNest's own domain"). The onrender.com
+    # address keeps working too.
+    domains:
+      - api.adnesthub.com
     # Every push to the branch deploys. `checksPass` would wait for CI; `off` is by hand.
     autoDeployTrigger: commit
     envVars:
@@ -44,10 +50,10 @@ services:
         sync: false
       - key: SUPABASE_SERVICE_ROLE_KEY
         sync: false
-      # The web app's address, e.g. https://app.example.com (no trailing slash).
+      # The web app's address, https://adnesthub.com once the domain works (no trailing slash).
       - key: CORS_ORIGIN
         sync: false
-      # This service's own public address, e.g. https://adnest-api.onrender.com
+      # This service's own public address, https://api.adnesthub.com once the domain works.
       - key: API_PUBLIC_URL
         sync: false
       # Must be the key the database's connections were stored with.
@@ -61,6 +67,13 @@ services:
         sync: false
       - key: SHOPIFY_CLIENT_SECRET
         sync: false
+      # TikTok API for Business developer app; all three, or TikTok cannot be connected.
+      - key: TIKTOK_APP_ID
+        sync: false
+      - key: TIKTOK_APP_SECRET
+        sync: false
+      - key: TIKTOK_AUTHORIZATION_URL
+        sync: false
       - key: RESEND_API_KEY
         sync: false
       - key: EMAIL_FROM
@@ -71,12 +84,6 @@ services:
       - key: ZAPIER_OAUTH_CLIENT_SECRET
         sync: false
       - key: ZAPIER_OAUTH_REDIRECT_URIS
-        sync: false
-      - key: STRIPE_SECRET_KEY
-        sync: false
-      - key: STRIPE_WEBHOOK_SECRET
-        sync: false
-      - key: STRIPE_PRICE_PLANS
         sync: false
       - key: AI_PRICES
         sync: false
@@ -97,6 +104,10 @@ services:
     # say which pnpm version it has. This is the command that was rehearsed in a clean copy.
     buildCommand: npx --yes pnpm@12 install --frozen-lockfile --filter "@adnest/web..." && npx --yes pnpm@12 --filter @adnest/web build
     staticPublishPath: apps/web/dist
+    # Render adds www.adnesthub.com itself and redirects it here (render.com/docs/custom-domains,
+    # read 2026-12-03). DNS: see docs/DEPLOYMENT.md, "AdNest's own domain".
+    domains:
+      - adnesthub.com
     autoDeployTrigger: commit
     # The app does its own routing: any address that is not a real file gets index.html.
     routes:
@@ -132,6 +143,6 @@ services:
         sync: false
       - key: VITE_SUPABASE_ANON_KEY
         sync: false
-      # The API's public address, without /api/v1, e.g. https://adnest-api.onrender.com
+      # The API's public address, without /api/v1: https://api.adnesthub.com once the domain works.
       - key: VITE_API_URL
         sync: false

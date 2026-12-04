@@ -17,35 +17,27 @@ function addCost(total: number | null, cost: number | null): number | null {
 /**
  * Admin: billing and usage over the last `days`, from AdNest's own records. Subscriptions
  * by plan, plan changes, usage by feature, AI cost by model and organization, refused
- * attempts over limits, and Stripe webhook failures. Never shown to customers: it holds
+ * attempts over limits. Never shown to customers: it holds
  * the estimated AI cost.
  */
 export function createBillingOverviewService(
   repos: Pick<
     Repositories,
-    | 'organizations'
-    | 'subscriptions'
-    | 'subscriptionChanges'
-    | 'usage'
-    | 'aiRuns'
-    | 'limitEvents'
-    | 'billingEvents'
+    'organizations' | 'subscriptions' | 'subscriptionChanges' | 'usage' | 'aiRuns' | 'limitEvents'
   >,
   { now = Date.now }: { now?: () => number } = {},
 ) {
   return {
     async overview(days: number): Promise<BillingOverview> {
       const from = new Date(now() - days * DAY_MS).toISOString();
-      const [organizations, subscriptions, changes, usage, runs, limits, events] =
-        await Promise.all([
-          repos.organizations.list({ limit: 1, offset: 0 }),
-          repos.subscriptions.listAll(),
-          repos.subscriptionChanges.listSince(from),
-          repos.usage.summarySince(from),
-          repos.aiRuns.costSince(from),
-          repos.limitEvents.listSince(from),
-          repos.billingEvents.listSince(from),
-        ]);
+      const [organizations, subscriptions, changes, usage, runs, limits] = await Promise.all([
+        repos.organizations.list({ limit: 1, offset: 0 }),
+        repos.subscriptions.listAll(),
+        repos.subscriptionChanges.listSince(from),
+        repos.usage.summarySince(from),
+        repos.aiRuns.costSince(from),
+        repos.limitEvents.listSince(from),
+      ]);
 
       const byPlan = new Map<string, { plan: PlanId | 'default'; status: string; count: number }>();
       for (const s of subscriptions) {
@@ -174,21 +166,6 @@ export function createBillingOverviewService(
           )
           .slice(0, 10),
         limit_events: [...limitCounts.values()].sort((a, b) => b.count - a.count),
-        webhooks: {
-          received: events.length,
-          failed: events.filter((e) => e.status === 'failed').length,
-          ignored: events.filter((e) => e.status === 'ignored').length,
-          recent_failures: events
-            .filter((e) => e.status === 'failed')
-            .slice(0, 10)
-            .map((e) => ({
-              id: e.id,
-              type: e.type,
-              error: e.error,
-              attempts: e.attempts,
-              updated_at: e.updated_at,
-            })),
-        },
       };
     },
   };

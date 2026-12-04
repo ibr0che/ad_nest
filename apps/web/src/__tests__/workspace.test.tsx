@@ -56,6 +56,8 @@ const mocks = vi.hoisted(() => ({
     startShopify: vi.fn(),
     syncShopify: vi.fn(),
     disconnectShopify: vi.fn(),
+    startTikTok: vi.fn(),
+    disconnectTikTok: vi.fn(),
     listProducts: vi.fn(),
     listAdDrafts: vi.fn(),
     generateAdDrafts: vi.fn(),
@@ -1176,8 +1178,13 @@ describe('ConnectionsPage', () => {
   it('lists every option as not connected, with a disabled Connect button', async () => {
     renderAs(owner, <ConnectionsPage />);
 
-    expect(CONNECTION_OPTIONS.map((option) => option.provider)).toEqual(['google_ads', 'shopify']);
-    for (const { connectLabel } of CONNECTION_OPTIONS) {
+    expect(CONNECTION_OPTIONS.map((option) => option.provider)).toEqual([
+      'google_ads',
+      'shopify',
+      'tiktok_ads',
+    ]);
+    // TikTok is left out until the server can connect it.
+    for (const { connectLabel } of CONNECTION_OPTIONS.slice(0, 2)) {
       expect(await screen.findByRole('button', { name: connectLabel })).toBeDisabled();
     }
     expect(screen.getAllByText('Not connected')).toHaveLength(2);
@@ -1386,11 +1393,68 @@ describe('ConnectionsPage', () => {
     expect(await screen.findByText(text)).toBeInTheDocument();
   });
 
-  it('says TikTok is not available yet after its redirect address was opened', async () => {
-    renderAs(owner, <ConnectionsPage />, '/settings/connections?tiktok=not_available');
-    expect(
-      await screen.findByText('Connecting TikTok ads is not available yet. Nothing was connected.'),
-    ).toBeInTheDocument();
+  it.each([
+    ['connected', 'TikTok is connected.'],
+    ['denied', 'TikTok was not connected because access was not approved.'],
+    ['no_accounts', 'That TikTok sign-in has no ad accounts. Approve with one that does.'],
+    ['failed', 'TikTok could not be connected. Please try again.'],
+  ])('reports the outcome "%s" after returning from TikTok', async (outcome, text) => {
+    renderAs(owner, <ConnectionsPage />, `/settings/connections?tiktok=${outcome}`);
+    expect(await screen.findByText(text)).toBeInTheDocument();
+  });
+
+  it('shows no TikTok card while the server cannot connect it', async () => {
+    org.listConnections.mockResolvedValue(connectionsPage([], ['google_ads', 'shopify']));
+    renderAs(owner, <ConnectionsPage />);
+    expect(await screen.findByText('Google Ads')).toBeInTheDocument();
+    expect(screen.queryByText('TikTok ads')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Connect TikTok' })).not.toBeInTheDocument();
+  });
+
+  it('sends an owner to TikTok when the server can connect it, and keeps members out', async () => {
+    const assign = vi.fn();
+    vi.stubGlobal('location', { ...window.location, assign });
+    org.listConnections.mockResolvedValue(connectionsPage([], ['tiktok_ads']));
+    org.startTikTok.mockResolvedValue({ url: 'https://business-api.tiktok.com/portal/auth?x=1' });
+    const first = renderAs(owner, <ConnectionsPage />);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Connect TikTok' }));
+    await waitFor(() =>
+      expect(assign).toHaveBeenCalledWith('https://business-api.tiktok.com/portal/auth?x=1'),
+    );
+    vi.unstubAllGlobals();
+    first.unmount();
+
+    renderAs(member, <ConnectionsPage />);
+    expect(await screen.findByRole('button', { name: 'Connect TikTok' })).toBeDisabled();
+  });
+
+  it('shows a linked TikTok grant and lets an owner disconnect it', async () => {
+    const linked: Connection = {
+      id: '99999999-9999-4999-8999-999999999999',
+      organization_id: ORG_ID,
+      provider: 'tiktok_ads',
+      status: 'connected',
+      external_account_id: null,
+      account_name: null,
+      pending_account_ids: ['7001', '7002'],
+      connected_by: ME.id,
+      account_options: [],
+      login_account_id: null,
+      last_synced_at: null,
+      connected_at: '2026-07-01T00:00:00.000Z',
+      updated_at: '2026-07-01T00:00:00.000Z',
+    };
+    // Still shown when the server's TikTok settings were removed afterwards.
+    org.listConnections.mockResolvedValue(connectionsPage([linked], []));
+    org.disconnectTikTok.mockResolvedValue(undefined);
+    renderAs(owner, <ConnectionsPage />);
+
+    expect(await screen.findByText(/2 ad accounts/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Disconnect' }));
+    expect(org.disconnectTikTok).not.toHaveBeenCalled();
+    fireEvent.click(await screen.findByRole('button', { name: 'Disconnect TikTok' }));
+    await waitFor(() => expect(org.disconnectTikTok).toHaveBeenCalledTimes(1));
   });
 
   it('shows an error state when connections cannot be loaded', async () => {
@@ -2006,9 +2070,9 @@ describe('the old Approvals page', () => {
         <Route path="/app/approvals" element={<OldApprovalsRedirect />} />
         <Route path="/app/campaigns" element={<Where />} />
       </Routes>,
-      '/app/approvals?billing=success',
+      '/app/approvals?view=waiting',
     );
-    expect(await screen.findByText('at /app/campaigns?billing=success')).toBeInTheDocument();
+    expect(await screen.findByText('at /app/campaigns?view=waiting')).toBeInTheDocument();
   });
 
   it('has its history on the Activity page', async () => {

@@ -1,6 +1,18 @@
-import { planIdSchema, type PlanId } from '@adnest/shared';
 import { z } from 'zod';
 import { decodeEncryptionKey } from '../lib/secretBox';
+
+/** An https address on tiktok.com: owners are only ever sent to TikTok itself. */
+function isTikTokAddress(value: string): boolean {
+  try {
+    const url = new URL(value);
+    return (
+      url.protocol === 'https:' &&
+      (url.hostname === 'tiktok.com' || url.hostname.endsWith('.tiktok.com'))
+    );
+  } catch {
+    return false;
+  }
+}
 
 /** Optional text where an empty value counts as not set. */
 const optionalString = z
@@ -56,49 +68,6 @@ const providerList = z.preprocess(
         )
         .min(1, 'lists no provider'),
     )
-    .optional(),
-);
-
-/**
- * Stripe price ids and the plan each one buys: `price_123=<plan>,price_456=<plan>`. Plan ids
- * are checked against the shared list, so a typo stops the API at start-up.
- */
-const pricePlans = z.preprocess(
-  emptyAsUnset,
-  z
-    .string()
-    .transform((value, context) => {
-      const map = new Map<string, PlanId>();
-      for (const entry of value
-        .split(',')
-        .map((e) => e.trim())
-        .filter(Boolean)) {
-        const [price, plan, extra] = entry.split('=').map((part) => part.trim());
-        const parsedPlan = planIdSchema.safeParse(plan);
-        if (
-          extra !== undefined ||
-          plan === undefined ||
-          !price ||
-          !/^price_[A-Za-z0-9]{1,250}$/.test(price)
-        ) {
-          context.addIssue({
-            code: 'custom',
-            message: `has an entry that is not price_...=plan: ${entry}`,
-          });
-          return z.NEVER;
-        }
-        if (!parsedPlan.success) {
-          context.addIssue({ code: 'custom', message: `names an unknown plan: ${entry}` });
-          return z.NEVER;
-        }
-        map.set(price, parsedPlan.data);
-      }
-      if (map.size === 0) {
-        context.addIssue({ code: 'custom', message: 'lists no price' });
-        return z.NEVER;
-      }
-      return map as ReadonlyMap<string, PlanId>;
-    })
     .optional(),
 );
 
@@ -180,6 +149,18 @@ const envSchema = z
      */
     SHOPIFY_CLIENT_ID: optionalString,
     SHOPIFY_CLIENT_SECRET: optionalString,
+    /**
+     * The TikTok API for Business developer app (portal > My Apps > the app > Basic
+     * Information) used to link TikTok ad accounts: its App ID, its Secret and its
+     * "Advertiser authorization URL", copied as the portal shows it. Connecting is switched
+     * on when all three and CONNECTIONS_ENCRYPTION_KEY are set.
+     */
+    TIKTOK_APP_ID: optionalString,
+    TIKTOK_APP_SECRET: optionalString,
+    TIKTOK_AUTHORIZATION_URL: optionalString.refine(
+      (value) => value === undefined || isTikTokAddress(value),
+      { error: 'must be the https address on tiktok.com that TikTok shows for the developer app' },
+    ),
     /**
      * How often connected stores are synced automatically, in minutes.
      * Default 360 (every 6 hours); 0 turns automatic syncing off.
@@ -379,12 +360,6 @@ const envSchema = z
       emptyAsUnset,
       z.coerce.number().int().min(5).max(120).default(15),
     ),
-    /**
-     * Stripe billing (billing/stripeWebhooks.ts). Switched on when all three are set; setting
-     * only some is a mistake. STRIPE_SECRET_KEY reads subscriptions (a restricted key with
-     * read access to subscriptions is enough); STRIPE_WEBHOOK_SECRET (whsec_...) checks
-     * webhook signatures; STRIPE_PRICE_PLANS maps each price to a plan.
-     */
     /** Prices for the internal AI cost estimate (see `aiPrices` above). Optional. */
     AI_PRICES: aiPrices,
     /**
@@ -399,9 +374,6 @@ const envSchema = z
         error: 'must contain an email address, e.g. AdNest <notifications@example.com>',
       },
     ),
-    STRIPE_SECRET_KEY: optionalString,
-    STRIPE_WEBHOOK_SECRET: optionalString,
-    STRIPE_PRICE_PLANS: pricePlans,
     CONNECTIONS_ENCRYPTION_KEY: z
       .string()
       .optional()
@@ -413,17 +385,6 @@ const envSchema = z
   // OpenRouter does not document how `order` and `only` combine, so only the case that
   // cannot be read two ways is allowed: the preferred order stays inside the allowlist.
   .superRefine((env, context) => {
-    const stripe = ['STRIPE_SECRET_KEY', 'STRIPE_WEBHOOK_SECRET', 'STRIPE_PRICE_PLANS'] as const;
-    const set = stripe.filter((name) => env[name] !== undefined);
-    if (set.length > 0 && set.length < stripe.length) {
-      for (const name of stripe.filter((n) => env[n] === undefined)) {
-        context.addIssue({
-          code: 'custom',
-          path: [name],
-          message: `is needed with ${set.join(' and ')}`,
-        });
-      }
-    }
     const zapier = [
       'ZAPIER_OAUTH_CLIENT_ID',
       'ZAPIER_OAUTH_CLIENT_SECRET',

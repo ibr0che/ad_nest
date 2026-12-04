@@ -17,7 +17,6 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import {
-  paymentReturnPending,
   useApprovals,
   useDecideApproval,
   useEntitlements,
@@ -322,12 +321,6 @@ export function WaitingApprovals({
 
   return (
     <div className="space-y-3">
-      {paymentReturnPending() ? (
-        <p className="rounded-lg bg-muted px-3 py-2 text-sm" role="status">
-          Thank you. Your plan updates as soon as Stripe confirms the payment, and Approve appears
-          here then.
-        </p>
-      ) : null}
       {isOwner && someNeedUpgrade ? (
         <UpgradePrompt capabilities={['GOOGLE_ADS_WRITE']}>
           Your plan gets AdNest’s full analysis and recommendations. With an upgrade you approve

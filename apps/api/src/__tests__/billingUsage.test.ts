@@ -1,4 +1,3 @@
-import { createHmac } from 'node:crypto';
 import request from 'supertest';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Campaign, EntitlementOverride, LimitKey, PlanId } from '@adnest/shared';
@@ -7,7 +6,6 @@ import { checkAdSpendThreshold, overPlan } from '../billing/adSpend';
 import { EnvValidationError, parseEnv } from '../config/env';
 import { createEntitlementService } from '../entitlements/service';
 import { AiError, type AiClient } from '../lib/ai';
-import { createStripeClient } from '../lib/stripe';
 import type { NewAiRun } from '../repositories/types';
 import {
   ADMIN,
@@ -424,169 +422,9 @@ describe('admin billing overview', () => {
   });
 });
 
-describe('Stripe lifecycle', () => {
-  const SECRET = 'whsec_lifecycle';
-  const PRICE_PLANS = new Map<string, PlanId>([
-    ['price_starter', 'starter'],
-    ['price_growth', 'growth'],
-    ['price_pro', 'pro'],
-  ]);
-  let stripeSub: { status: string; price: string; ended_at?: number | null };
-  let fetchCalls = 0;
-  let stripeFails = false;
-  let seq = 0;
-
-  const json = () => {
-    const now = Math.floor(Date.now() / 1000);
-    return {
-      id: 'sub_life',
-      object: 'subscription',
-      customer: 'cus_life',
-      status: stripeSub.status,
-      cancel_at_period_end: false,
-      cancel_at: null,
-      ended_at: stripeSub.ended_at ?? null,
-      metadata: { organization_id: ORG_A.id },
-      items: {
-        data: [
-          {
-            price: { id: stripeSub.price },
-            current_period_start: now - 86_400,
-            current_period_end: now + 29 * 86_400,
-          },
-        ],
-      },
-    };
-  };
-
-  function deliver(type = 'customer.subscription.updated', id = `evt_life${++seq}`) {
-    const body = JSON.stringify({
-      id,
-      type,
-      data: { object: { id: 'sub_life', object: 'subscription' } },
-    });
-    const t = Math.floor(Date.now() / 1000);
-    const v1 = createHmac('sha256', SECRET).update(`${t}.${body}`).digest('hex');
-    return request(ctx.app)
-      .post('/api/v1/webhooks/stripe')
-      .set('Stripe-Signature', `t=${t},v1=${v1}`)
-      .set('Content-Type', 'application/json')
-      .send(body);
-  }
-
+describe('Plan changes', () => {
   beforeEach(async () => {
-    stripeSub = { status: 'active', price: 'price_starter' };
-    fetchCalls = 0;
-    stripeFails = false;
-    ctx = await createTestContext({
-      ai: { ai },
-      entitlementCacheMs: 60_000,
-      stripe: {
-        client: createStripeClient({
-          secretKey: 'rk_test',
-          webhookSecret: SECRET,
-          fetch: (async () => {
-            fetchCalls += 1;
-            if (stripeFails) throw new Error('connect ECONNREFUSED');
-            return new Response(JSON.stringify(json()), { status: 200 });
-          }) as unknown as typeof fetch,
-        }),
-        pricePlans: PRICE_PLANS,
-      },
-    });
-    ctx.subscriptions.delete(ORG_A.id);
-    await post(ADMIN.id, `/admin/organizations/${ORG_A.id}/sample-campaigns`);
-  });
-
-  const planNow = async () => (await get(CUSTOMER_A.id, '/org/entitlements')).body;
-
-  it('a new Starter subscription, then upgrades to Growth and Pro, then a downgrade', async () => {
-    expect((await deliver('customer.subscription.created')).status).toBe(200);
-    expect((await planNow()).plan).toBe('starter');
-    expect((await planNow()).capabilities).not.toContain('GOOGLE_ADS_WRITE');
-
-    stripeSub.price = 'price_growth';
-    await deliver();
-    expect((await planNow()).capabilities).toContain('GOOGLE_ADS_WRITE');
-
-    stripeSub.price = 'price_pro';
-    await deliver();
-    expect((await planNow()).capabilities).toContain('LANDING_PAGE_BUILDER');
-
-    stripeSub.price = 'price_starter';
-    await deliver();
-    expect((await planNow()).plan).toBe('starter');
-
-    expect(ctx.subscriptionChanges.map((c) => c.direction)).toEqual([
-      'new',
-      'upgrade',
-      'upgrade',
-      'downgrade',
-    ]);
-    expect(ctx.subscriptionChanges.every((c) => c.source === 'stripe' && c.billing_event_id)).toBe(
-      true,
-    );
-  });
-
-  it('cancel and expiry switch the plan off; past due keeps it', async () => {
-    await deliver('customer.subscription.created');
-    stripeSub.status = 'past_due';
-    await deliver();
-    expect((await planNow()).active).toBe(true);
-    stripeSub.status = 'canceled';
-    stripeSub.ended_at = Math.floor(Date.now() / 1000) - 60;
-    await deliver('customer.subscription.deleted');
-    expect((await planNow()).active).toBe(false);
-    expect((await ask()).status).toBe(403);
-    expect(ctx.subscriptionChanges.at(-1)).toMatchObject({
-      direction: 'status',
-      to_status: 'canceled',
-    });
-  });
-
-  it('handles a repeated event once', async () => {
-    await deliver('customer.subscription.created', 'evt_same');
-    const again = await deliver('customer.subscription.created', 'evt_same');
-    expect(again.status).toBe(200);
-    expect(again.body.duplicate).toBe(true);
-    expect(fetchCalls).toBe(1);
-    expect(ctx.billingEvents.get('evt_same')).toMatchObject({ status: 'processed', attempts: 1 });
-  });
-
-  it('records a failed event and takes it again on the next delivery', async () => {
-    stripeFails = true;
-    expect((await deliver('customer.subscription.created', 'evt_retry')).status).toBe(500);
-    expect(ctx.billingEvents.get('evt_retry')).toMatchObject({ status: 'failed' });
-    expect(ctx.billingEvents.get('evt_retry')!.error).not.toContain('rk_test');
-    stripeFails = false;
-    expect((await deliver('customer.subscription.created', 'evt_retry')).status).toBe(200);
-    expect(ctx.billingEvents.get('evt_retry')).toMatchObject({ status: 'processed', attempts: 2 });
-    expect((await planNow()).plan).toBe('starter');
-  });
-
-  it('answers 409 while the same event is still being handled', async () => {
-    ctx.billingEvents.set('evt_busy', {
-      id: 'evt_busy',
-      type: 'customer.subscription.updated',
-      status: 'processing',
-      organization_id: null,
-      outcome: null,
-      error: null,
-      attempts: 1,
-      received_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
-    });
-    expect((await deliver(undefined, 'evt_busy')).status).toBe(409);
-    expect(fetchCalls).toBe(0);
-  });
-
-  it('refuses an invalid signature without recording anything', async () => {
-    const res = await request(ctx.app)
-      .post('/api/v1/webhooks/stripe')
-      .set('Stripe-Signature', `t=${Math.floor(Date.now() / 1000)},v1=${'a'.repeat(64)}`)
-      .send('{"id":"evt_x","type":"customer.subscription.updated","data":{"object":{}}}');
-    expect(res.status).toBe(400);
-    expect(ctx.billingEvents.size).toBe(0);
+    ctx = await createTestContext({ ai: { ai }, entitlementCacheMs: 60_000 });
   });
 
   it('records an admin plan change as such', async () => {
@@ -604,7 +442,6 @@ describe('Stripe lifecycle', () => {
   });
 
   it('a customer cannot read another organization’s plan or billing', async () => {
-    await deliver('customer.subscription.created');
     const b = await get(CUSTOMER_B.id, '/org/entitlements');
     expect(b.body.plan).toBe('agency');
     expect((await get(CUSTOMER_B.id, `/admin/organizations/${ORG_A.id}/entitlements`)).status).toBe(

@@ -11,7 +11,6 @@ import type {
   PerformancePeriod,
   Capability,
   LimitKey,
-  PlanId,
   UpdateAutopilotInput,
   UpdateApprovalEmailsInput,
   OAuthAuthorizeRequest,
@@ -54,7 +53,6 @@ export const queryKeys = {
   orgAudit: ['org', 'audit'] as const,
   orgPerformance: (period: PerformancePeriod) => ['org', 'performance', period] as const,
   orgEntitlements: ['org', 'entitlements'] as const,
-  orgBilling: ['org', 'billing'] as const,
   orgAutopilot: ['org', 'autopilot'] as const,
   orgApprovalEmails: ['org', 'approval-emails'] as const,
   orgZapier: ['org', 'zapier'] as const,
@@ -512,6 +510,18 @@ export function useDisconnectShopify() {
   });
 }
 
+export function useStartTikTok() {
+  return useMutation({ mutationFn: () => api.org.startTikTok() });
+}
+
+export function useDisconnectTikTok() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: () => api.org.disconnectTikTok(),
+    onSuccess: () => refreshOrg(client),
+  });
+}
+
 /** The store's sales, costs and stock, and ad spend, over the last 30 days (from AdNest's copies). */
 export function useBusinessSummary() {
   return useQuery({ queryKey: queryKeys.orgBusiness, queryFn: () => api.org.getBusiness() });
@@ -547,16 +557,6 @@ export function useUsageLeft(key: LimitKey): number | null | undefined {
   if (!plan.data) return undefined;
   const limit = plan.data.limits[key] ?? null;
   return limit === null ? null : Math.max(0, limit - (plan.data.usage[key] ?? 0));
-}
-
-/** Whether the organization can buy or manage its plan online. */
-export function useBillingStatus() {
-  return useQuery({
-    queryKey: queryKeys.orgBilling,
-    queryFn: () => api.org.getBilling(),
-    // AdNest's own record, not Stripe: no call to Stripe while moving between pages.
-    staleTime: 60_000,
-  });
 }
 
 /** The plan catalog from the API's plan module. Rarely changes. */
@@ -654,19 +654,6 @@ export function useDecideOAuth() {
   });
 }
 
-/** A Stripe Checkout page for a plan; the caller sends the browser there. */
-export function useStartCheckout() {
-  return useMutation({
-    mutationFn: ({ plan, returnTo }: { plan: PlanId; returnTo?: string }) =>
-      api.org.startCheckout(plan, returnTo),
-  });
-}
-
-/** Stripe's billing portal; the caller sends the browser there. */
-export function useOpenBillingPortal() {
-  return useMutation({ mutationFn: () => api.org.openBillingPortal() });
-}
-
 /** The organization's plan, what it includes and how much of each limit is used. */
 export function useEntitlements() {
   return useQuery({
@@ -675,20 +662,7 @@ export function useEntitlements() {
     // Shared by every component that asks: one request per minute at most while moving
     // between pages. Changes the app makes refresh it at once (refreshOrg).
     staleTime: 60_000,
-    // Back from paying: look again every few seconds until Stripe's webhook has arrived.
-    refetchInterval: () => (paymentReturnPending() ? 3_000 : false),
   });
-}
-
-const paymentReturnedAt =
-  typeof window !== 'undefined' &&
-  new URLSearchParams(window.location.search).get('billing') === 'success'
-    ? Date.now()
-    : null;
-
-/** True for a minute after coming back from Stripe Checkout with "?billing=success". */
-export function paymentReturnPending(): boolean {
-  return paymentReturnedAt !== null && Date.now() - paymentReturnedAt < 60_000;
 }
 
 /** What the owner told AdNest about the business, what the store shows, and what is missing. */

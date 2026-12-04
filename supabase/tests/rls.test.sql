@@ -887,19 +887,15 @@ select throws_ok(
   'customers cannot grant themselves capabilities'
 );
 
-select throws_ok(
-  $$ select 1 from public.stripe_customers $$,
-  '42501',
-  null,
-  'customers cannot read Stripe customer links'
-);
+select hasnt_table('public', 'stripe_customers', 'the payment customer links are gone');
 
-select throws_ok(
-  $$ insert into public.stripe_customers (organization_id, stripe_customer_id)
-     values ('11111111-1111-4111-8111-111111111111', 'cus_mine') $$,
-  '42501',
-  null,
-  'customers cannot link a Stripe customer themselves'
+select hasnt_table('public', 'billing_events', 'the payment webhook events are gone');
+
+select hasnt_column(
+  'public',
+  'subscription_changes',
+  'billing_event_id',
+  'plan changes no longer point at a payment event'
 );
 
 select throws_ok(
@@ -914,13 +910,6 @@ select throws_ok(
   '42501',
   null,
   'customers cannot write usage'
-);
-
-select throws_ok(
-  $$ select 1 from public.billing_events $$,
-  '42501',
-  null,
-  'customers cannot read billing events'
 );
 
 select throws_ok(

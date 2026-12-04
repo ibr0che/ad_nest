@@ -128,7 +128,7 @@ export function BusinessSettingsPage() {
 export function PlanSettingsPage() {
   return (
     <RequireOrganization>
-      <SettingsPage title="Plan & billing">
+      <SettingsPage title="Plan & usage">
         <PlanUsageCard />
       </SettingsPage>
     </RequireOrganization>

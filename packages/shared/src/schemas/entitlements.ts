@@ -171,7 +171,7 @@ export type EntitlementOverride = z.infer<typeof entitlementOverrideSchema>;
 /** A date an admin types: ISO 8601 with a time zone. */
 const dateInputSchema = z.iso.datetime({ offset: true });
 
-/** Admin: set an organization's plan. Billing will write the same fields later. */
+/** Admin: set an organization's plan. */
 export const updateSubscriptionSchema = z
   .object({
     plan_id: planIdSchema,

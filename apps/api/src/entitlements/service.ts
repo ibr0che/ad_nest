@@ -52,7 +52,7 @@ export type EntitlementService = ReturnType<typeof createEntitlementService>;
  * never from the request).
  *
  * Caching: the subscription row and overrides are remembered per organization for `ttlMs`
- * (5 s on the server, like the profile cache), and dropped at once when an admin or Stripe
+ * (5 s on the server, like the profile cache), and dropped at once when an admin
  * changes them through this process. A change made elsewhere (the database directly, a
  * second API instance) applies within `ttlMs`. Dates are judged on every call, so a
  * scheduled downgrade or an override's end applies on time even from the cache. Usage is

@@ -1,4 +1,4 @@
-import { MegaphoneIcon } from '@/components/icons';
+import { MegaphoneIcon, SmartphoneIcon } from '@/components/icons';
 import type { ConnectionProvider } from '@adnest/shared';
 import googleSignIn1x from '@/assets/google-signin-light-1x.png';
 import googleSignIn2x from '@/assets/google-signin-light-2x.png';
@@ -20,6 +20,7 @@ import { cn } from '@/lib/utils';
  * - Google Ads has no logo here. Google's product logos are behind an application to its
  *   Partner Marketing Hub; until the official file is in hand the card shows a plain icon.
  *   Do not draw a look-alike.
+ * - TikTok has no logo here either (no official file in hand): a plain icon.
  */
 
 /** Shopify's official Shopping Bag, shown as an image so the file is used exactly as given. */
@@ -59,7 +60,11 @@ export function ProviderLogo({
   }
   return (
     <span className={cn(TILE, 'bg-primary/15 text-primary', className)}>
-      <MegaphoneIcon className="size-6" aria-hidden />
+      {provider === 'tiktok_ads' ? (
+        <SmartphoneIcon className="size-6" aria-hidden />
+      ) : (
+        <MegaphoneIcon className="size-6" aria-hidden />
+      )}
     </span>
   );
 }

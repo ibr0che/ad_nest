@@ -158,53 +158,56 @@ preview).
 All routes are under `/api/v1`. Errors always look like
 `{ "error": { "code": "...", "message": "..." } }`.
 
-| Method   | Path                                        | Access    | Notes                                                                                               |
-| -------- | ------------------------------------------- | --------- | --------------------------------------------------------------------------------------------------- |
-| `GET`    | `/health`                                   | Public    |                                                                                                     |
-| `GET`    | `/me`                                       | Signed in | Current user, role and organization                                                                 |
-| `GET`    | `/org`                                      | Signed in | The caller's own organization                                                                       |
-| `GET`    | `/org/members`                              | Signed in | Everyone in the caller's organization. `?limit=&offset=`                                            |
-| `POST`   | `/org/members/invite`                       | Owner     | Body: `{ "email": string, "full_name"?: string }`                                                   |
-| `PATCH`  | `/org/members/:id`                          | Owner     | Body: `{ "org_role": "owner" \| "member" }`                                                         |
-| `GET`    | `/org/activity`                             | Signed in | The caller's organization's audit history. `?limit=&offset=`                                        |
-| `GET`    | `/org/budget`                               | Signed in | The caller's organization's budget settings                                                         |
-| `PUT`    | `/org/budget`                               | Owner     | Body: `{ "currency", "monthly_budget_micros", "daily_cap_micros", "alert_thresholds" }`             |
-| `PATCH`  | `/me`                                       | Signed in | Body: `{ "full_name": string }`                                                                     |
-| `PATCH`  | `/org`                                      | Owner     | Body: `{ "name": string }`                                                                          |
-| `DELETE` | `/org/members/:id`                          | Owner     | Takes someone out of the organization (not yourself)                                                |
-| `GET`    | `/org/campaigns`                            | Signed in | The caller's organization's campaigns. `?limit=&offset=`                                            |
-| `GET`    | `/org/campaigns/:id`                        | Signed in | One campaign                                                                                        |
-| `GET`    | `/org/campaigns/:id/details`                | Signed in | The campaign plus what Google Ads reports right now (see "Campaign details")                        |
-| `GET`    | `/org/approvals`                            | Signed in | `?state=pending\|decided&limit=&offset=`                                                            |
-| `POST`   | `/org/approvals`                            | Signed in | Proposes a campaign change (see below)                                                              |
-| `GET`    | `/org/approvals/suggest`                    | Signed in | Whether AI is set up, which model, and the organization's last review                               |
-| `POST`   | `/org/approvals/suggest`                    | Owner     | Asks the AI to review the campaigns. Returns `{ "summary", "created", "skipped" }`                  |
-| `GET`    | `/org/approvals/ask`                        | Owner     | The last ten typed requests to the AI and its answers                                               |
-| `POST`   | `/org/approvals/ask`                        | Owner     | Body: `{ "message": string }` (up to 500 characters). Returns `{ "answer", "created", "skipped" }`  |
-| `POST`   | `/org/approvals/:id/decision`               | Owner     | Body: `{ "decision": "approve" \| "reject", "note"?: string }`                                      |
-| `GET`    | `/org/connections`                          | Signed in | Linked accounts, never their credentials                                                            |
-| `POST`   | `/org/connections/google_ads/start`         | Owner     | Returns `{ "url" }`: the Google page to send the browser to                                         |
-| `PUT`    | `/org/connections/google_ads/account`       | Owner     | Body: `{ "customer_id": string }`, one of the reachable accounts                                    |
-| `DELETE` | `/org/connections/google_ads`               | Owner     | Revokes the grant at Google and deletes the stored sign-in                                          |
-| `POST`   | `/org/connections/google_ads/sync`          | Owner     | Copies the account's campaigns. Returns `{ "count" }`                                               |
-| `GET`    | `/connections/google-ads/callback`          | Public    | Where Google redirects back to; trusts only its encrypted `state`                                   |
-| `POST`   | `/org/connections/shopify/start`            | Owner     | Body: `{ "shop": string }`. Returns `{ "url" }`: the store page to send the browser to              |
-| `POST`   | `/org/connections/shopify/sync`             | Owner     | Copies the store's products. Returns `{ "count" }`                                                  |
-| `DELETE` | `/org/connections/shopify`                  | Owner     | Deletes the stored tokens and the copied products                                                   |
-| `GET`    | `/connections/shopify/callback`             | Public    | Where Shopify redirects back to; needs Shopify's signature and our encrypted `state`                |
-| `GET`    | `/connections/tiktok/callback`              | Public    | The redirect address for AdNest's TikTok developer app. No connection yet: reads and stores nothing |
-| `GET`    | `/org/products`                             | Signed in | The caller's organization's products. `?limit=&offset=`                                             |
-| `POST`   | `/admin/organizations/:id/sample-campaigns` | Admin     | Loads or resets the sample campaigns                                                                |
-| `GET`    | `/admin/organizations`                      | Admin     | `?limit=&offset=`                                                                                   |
-| `POST`   | `/admin/organizations`                      | Admin     | Body: `{ "name": string }`                                                                          |
-| `DELETE` | `/admin/organizations/:id`                  | Admin     | Only when the organization has no users (otherwise `409`)                                           |
-| `GET`    | `/admin/users`                              | Admin     | `?limit=&offset=`                                                                                   |
-| `POST`   | `/admin/users/invite`                       | Admin     | Body: `{ "email", "full_name"?, "organization_id" }`                                                |
-| `PATCH`  | `/admin/users/:id`                          | Admin     | Body: `{ "role"?, "disabled"?, "org_role"? }`                                                       |
-| `DELETE` | `/admin/users/:id`                          | Admin     | Deletes the account for good (204)                                                                  |
-| `GET`    | `/admin/audit-log`                          | Admin     | `?limit=&offset=`                                                                                   |
-| `POST`   | `/org/landing-pages/:id/preview`            | Owner     | Serves the draft from a temporary sandbox; returns `{ id, preview_url, expires_at }`                |
-| `POST`   | `/admin/sandbox/preview-check`              | Admin     | Body: `{ "keep_seconds"?: 0-600 }`. Runs the sandbox check below (a real, billed sandbox)           |
+| Method   | Path                                        | Access    | Notes                                                                                                                              |
+| -------- | ------------------------------------------- | --------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `GET`    | `/health`                                   | Public    |                                                                                                                                    |
+| `GET`    | `/me`                                       | Signed in | Current user, role and organization                                                                                                |
+| `GET`    | `/org`                                      | Signed in | The caller's own organization                                                                                                      |
+| `GET`    | `/org/members`                              | Signed in | Everyone in the caller's organization. `?limit=&offset=`                                                                           |
+| `POST`   | `/org/members/invite`                       | Owner     | Body: `{ "email": string, "full_name"?: string }`                                                                                  |
+| `PATCH`  | `/org/members/:id`                          | Owner     | Body: `{ "org_role": "owner" \| "member" }`                                                                                        |
+| `GET`    | `/org/activity`                             | Signed in | The caller's organization's audit history. `?limit=&offset=`                                                                       |
+| `GET`    | `/org/budget`                               | Signed in | The caller's organization's budget settings                                                                                        |
+| `PUT`    | `/org/budget`                               | Owner     | Body: `{ "currency", "monthly_budget_micros", "daily_cap_micros", "alert_thresholds" }`                                            |
+| `PATCH`  | `/me`                                       | Signed in | Body: `{ "full_name": string }`                                                                                                    |
+| `PATCH`  | `/org`                                      | Owner     | Body: `{ "name": string }`                                                                                                         |
+| `DELETE` | `/org/members/:id`                          | Owner     | Takes someone out of the organization (not yourself)                                                                               |
+| `GET`    | `/org/campaigns`                            | Signed in | The caller's organization's campaigns. `?limit=&offset=`                                                                           |
+| `GET`    | `/org/campaigns/:id`                        | Signed in | One campaign                                                                                                                       |
+| `GET`    | `/org/campaigns/:id/details`                | Signed in | The campaign plus what Google Ads reports right now (see "Campaign details")                                                       |
+| `GET`    | `/org/approvals`                            | Signed in | `?state=pending\|decided&limit=&offset=`                                                                                           |
+| `POST`   | `/org/approvals`                            | Signed in | Proposes a campaign change (see below)                                                                                             |
+| `GET`    | `/org/approvals/suggest`                    | Signed in | Whether AI is set up, which model, and the organization's last review                                                              |
+| `POST`   | `/org/approvals/suggest`                    | Owner     | Asks the AI to review the campaigns. Returns `{ "summary", "created", "skipped" }`                                                 |
+| `GET`    | `/org/approvals/ask`                        | Owner     | The last ten typed requests to the AI and its answers                                                                              |
+| `POST`   | `/org/approvals/ask`                        | Owner     | Body: `{ "message": string }` (up to 500 characters). Returns `{ "answer", "created", "skipped" }`                                 |
+| `POST`   | `/org/approvals/:id/decision`               | Owner     | Body: `{ "decision": "approve" \| "reject", "note"?: string }`                                                                     |
+| `GET`    | `/org/connections`                          | Signed in | Linked accounts, never their credentials                                                                                           |
+| `POST`   | `/org/connections/google_ads/start`         | Owner     | Returns `{ "url" }`: the Google page to send the browser to                                                                        |
+| `PUT`    | `/org/connections/google_ads/account`       | Owner     | Body: `{ "customer_id": string }`, one of the reachable accounts                                                                   |
+| `DELETE` | `/org/connections/google_ads`               | Owner     | Revokes the grant at Google and deletes the stored sign-in                                                                         |
+| `POST`   | `/org/connections/google_ads/sync`          | Owner     | Copies the account's campaigns. Returns `{ "count" }`                                                                              |
+| `GET`    | `/connections/google-ads/callback`          | Public    | Where Google redirects back to; trusts only its encrypted `state`                                                                  |
+| `POST`   | `/org/connections/shopify/start`            | Owner     | Body: `{ "shop": string }`. Returns `{ "url" }`: the store page to send the browser to                                             |
+| `POST`   | `/org/connections/shopify/sync`             | Owner     | Copies the store's products. Returns `{ "count" }`                                                                                 |
+| `DELETE` | `/org/connections/shopify`                  | Owner     | Deletes the stored tokens and the copied products                                                                                  |
+| `GET`    | `/connections/shopify/callback`             | Public    | Where Shopify redirects back to; needs Shopify's signature and our encrypted `state`                                               |
+| `GET`    | `/api/tiktok/connect`                       | Owner     | Returns `{ "url" }`: TikTok's authorization page to send the browser to (also `/api/v1/tiktok/connect`)                            |
+| `GET`    | `/api/tiktok/callback`                      | Public    | Where TikTok redirects back to; trusts only its encrypted `state`, swaps the code for a token stored encrypted                     |
+| `POST`   | `/api/tiktok/disconnect`                    | Owner     | Revokes the token at TikTok and deletes the stored one                                                                             |
+| `GET`    | `/api/tiktok/status`                        | Signed in | The grant (who approved, permissions, expiry) and each ad account's status, last successful sync and last API error; never a token |
+| `GET`    | `/org/products`                             | Signed in | The caller's organization's products. `?limit=&offset=`                                                                            |
+| `POST`   | `/admin/organizations/:id/sample-campaigns` | Admin     | Loads or resets the sample campaigns                                                                                               |
+| `GET`    | `/admin/organizations`                      | Admin     | `?limit=&offset=`                                                                                                                  |
+| `POST`   | `/admin/organizations`                      | Admin     | Body: `{ "name": string }`                                                                                                         |
+| `DELETE` | `/admin/organizations/:id`                  | Admin     | Only when the organization has no users (otherwise `409`)                                                                          |
+| `GET`    | `/admin/users`                              | Admin     | `?limit=&offset=`                                                                                                                  |
+| `POST`   | `/admin/users/invite`                       | Admin     | Body: `{ "email", "full_name"?, "organization_id" }`                                                                               |
+| `PATCH`  | `/admin/users/:id`                          | Admin     | Body: `{ "role"?, "disabled"?, "org_role"? }`                                                                                      |
+| `DELETE` | `/admin/users/:id`                          | Admin     | Deletes the account for good (204)                                                                                                 |
+| `GET`    | `/admin/audit-log`                          | Admin     | `?limit=&offset=`                                                                                                                  |
+| `POST`   | `/org/landing-pages/:id/preview`            | Owner     | Serves the draft from a temporary sandbox; returns `{ id, preview_url, expires_at }`                                               |
+| `POST`   | `/admin/sandbox/preview-check`              | Admin     | Body: `{ "keep_seconds"?: 0-600 }`. Runs the sandbox check below (a real, billed sandbox)                                          |
 
 `PATCH /admin/users/:id` writes one `audit_log` entry per actual change. Disabling a user bans
 them in Supabase Auth and flags their profile, so tokens already issued stop working on the

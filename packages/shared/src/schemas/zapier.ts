@@ -60,7 +60,7 @@ export const inboundEventSchema = z.object({
    * the same one again changes nothing and answers `duplicate: true`.
    */
   external_id: shortText(200),
-  /** The tool the event comes from ("HubSpot", "Stripe", "Calendly"). */
+  /** The tool the event comes from ("HubSpot", "Typeform", "Calendly"). */
   source_app: shortText(80),
   /** When it happened (ISO 8601 with a time zone). Absent: when AdNest received it. */
   occurred_at: z.iso.datetime({ offset: true }).optional(),

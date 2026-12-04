@@ -62,7 +62,7 @@ export type PlanDefinition = {
   name: string;
   /** What the plan is for, in the customer's words (the pricing page). */
   tagline: string;
-  /** A display price. What is charged is the Stripe price (STRIPE_PRICE_PLANS). */
+  /** A display price. */
   priceLabel: string;
   /** Shown as the most popular plan. */
   highlight: boolean;

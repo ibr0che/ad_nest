@@ -177,28 +177,6 @@ function Overview({ data }: { data: BillingOverview }) {
           empty="No limit events in this period."
         />
       </Section>
-
-      <Section title="Stripe webhooks">
-        <p className="mb-3 text-sm">
-          {number.format(data.webhooks.received)} received · {number.format(data.webhooks.ignored)}{' '}
-          ignored ·{' '}
-          <span className={cn(data.webhooks.failed > 0 && 'text-destructive')}>
-            {number.format(data.webhooks.failed)} failed
-          </span>
-        </p>
-        <SimpleTable
-          head={['Event', 'Type', 'Attempts', 'Last tried']}
-          rows={data.webhooks.recent_failures.map((f) => [
-            <span key="id" className="font-mono text-xs" title={f.error ?? undefined}>
-              {f.id}
-            </span>,
-            f.type,
-            number.format(f.attempts),
-            formatDateTime(f.updated_at),
-          ])}
-          empty="No failed webhooks in this period."
-        />
-      </Section>
     </div>
   );
 }

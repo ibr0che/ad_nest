@@ -18,6 +18,7 @@ export const CONVERSION_TRACKING_DAYS = 30;
 const PROVIDER_NAMES: Record<Connection['provider'], string> = {
   google_ads: 'Google Ads',
   shopify: 'Shopify',
+  tiktok_ads: 'TikTok',
 };
 
 const ORDER: Record<AttentionItem['kind'], number> = {

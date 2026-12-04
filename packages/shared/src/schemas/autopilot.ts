@@ -148,7 +148,7 @@ export const planCatalogSchema = z.object({
       id: planIdSchema,
       name: z.string(),
       tagline: z.string(),
-      /** A display price ("$29 a month", "Custom"); what is charged is set in Stripe. */
+      /** A display price ("$29 a month", "Custom"). */
       price_label: z.string(),
       highlight: z.boolean(),
       mode: operatingModeSchema,

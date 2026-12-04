@@ -199,7 +199,7 @@ describe('the landing page', () => {
       'How it works',
       'What it does for you',
       'You stay in control',
-      'Coming later: more places to advertise',
+      'More places to advertise',
       'Common questions',
     ]) {
       expect(screen.getByRole('heading', { level: 2, name: section })).toBeInTheDocument();
@@ -218,16 +218,21 @@ describe('the landing page', () => {
     expect(within(example).queryByRole('button')).not.toBeInTheDocument();
   });
 
-  it('marks the other ad channels as planned, not available', () => {
+  it('says TikTok accounts can be connected and the other ad channels are only planned', () => {
     renderSite('/');
 
     const coming = screen
-      .getByRole('heading', { level: 2, name: 'Coming later: more places to advertise' })
+      .getByRole('heading', { level: 2, name: 'More places to advertise' })
       .closest('section')!;
     for (const channel of ['YouTube ads', 'TikTok ads', 'Instagram ads']) {
       expect(within(coming).getByRole('heading', { level: 3, name: channel })).toBeInTheDocument();
     }
-    expect(within(coming).getAllByText('Planned')).toHaveLength(3);
+    const tiktok = within(coming).getByRole('heading', {
+      level: 3,
+      name: 'TikTok ads',
+    }).parentElement!;
+    expect(within(tiktok).getByText('Connect now')).toBeInTheDocument();
+    expect(within(coming).getAllByText('Planned')).toHaveLength(2);
     expect(within(coming).getByText(/not yet available/)).toBeInTheDocument();
   });
 

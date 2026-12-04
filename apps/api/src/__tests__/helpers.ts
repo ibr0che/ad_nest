@@ -18,6 +18,8 @@ import type {
   AutopilotSettings,
   AutopilotRemoval,
   AutopilotWriting,
+  TikTokAdAccount,
+  TikTokGrant,
 } from '@adnest/shared';
 import { createApp, type AppDeps } from '../app';
 import { createTokenVerifier } from '../lib/tokenVerifier';
@@ -47,8 +49,6 @@ import {
   type SearchTermDay,
   type StoredAdGroup,
   type StoredKeyword,
-  type StripeCustomerLink,
-  type BillingEventRow,
   type LimitEvent,
   type ShopifyStoreLogRow,
   type SubscriptionChange,
@@ -173,8 +173,6 @@ export function createFakeRepos() {
     ]),
   );
   const entitlementOverrides: EntitlementOverride[] = [];
-  /** Stripe customer links by organization. */
-  const stripeCustomers = new Map<string, StripeCustomerLink>();
   /** The usage ledger, oldest first. */
   const usageEvents: Array<{
     id: string;
@@ -185,7 +183,6 @@ export function createFakeRepos() {
     expires_at: string | null;
     created_at: string;
   }> = [];
-  const billingEvents = new Map<string, BillingEventRow>();
   const subscriptionChanges: Array<SubscriptionChange & { created_at: string }> = [];
   const limitEvents: Array<LimitEvent & { created_at: string }> = [];
   const autopilotSettings = new Map<string, AutopilotSettings>();
@@ -193,6 +190,9 @@ export function createFakeRepos() {
   const autopilotRemoval = new Map<string, AutopilotRemoval>();
   const approvalEmails = new Map<string, { enabled: boolean; last_sent_at: string | null }>();
   const shopifyStoreLog: ShopifyStoreLogRow[] = [];
+  /** TikTok grants and ad accounts, each with its organization (not part of the API shape). */
+  const tiktokGrants: Array<TikTokGrant & { organization_id: string }> = [];
+  const tiktokAdAccounts: Array<TikTokAdAccount & { organization_id: string }> = [];
   /** Every subscription read, by organization, to check caching. */
   const subscriptionReads: string[] = [];
   /** The job queue, with the lock the database keeps. */
@@ -1011,6 +1011,109 @@ export function createFakeRepos() {
         return true;
       },
     },
+    tiktokAccounts: {
+      saveGrant: async (grant, advertiserIds, at) => {
+        const index = tiktokGrants.findIndex((g) => g.connection_id === grant.connection_id);
+        if (index >= 0) tiktokGrants.splice(index, 1);
+        tiktokGrants.push({
+          ...grant,
+          last_error: null,
+          last_error_code: null,
+          last_error_at: null,
+          granted_at: at,
+          updated_at: at,
+        });
+        for (let i = tiktokAdAccounts.length - 1; i >= 0; i -= 1) {
+          const row = tiktokAdAccounts[i]!;
+          if (
+            row.connection_id === grant.connection_id &&
+            !advertiserIds.includes(row.advertiser_id)
+          ) {
+            tiktokAdAccounts.splice(i, 1);
+          }
+        }
+        for (const advertiserId of advertiserIds) {
+          const row = tiktokAdAccounts.find(
+            (a) => a.connection_id === grant.connection_id && a.advertiser_id === advertiserId,
+          );
+          const clean = {
+            connected_by: grant.granted_by,
+            status: 'connected' as const,
+            last_error: null,
+            last_error_code: null,
+            last_error_at: null,
+            updated_at: at,
+          };
+          if (row) Object.assign(row, clean);
+          else {
+            tiktokAdAccounts.push({
+              id: newId(),
+              connection_id: grant.connection_id,
+              organization_id: grant.organization_id,
+              advertiser_id: advertiserId,
+              last_synced_at: null,
+              created_at: at,
+              ...clean,
+            });
+          }
+        }
+      },
+      findGrant: async (organizationId) => {
+        const row = tiktokGrants.find((g) => g.organization_id === organizationId);
+        if (!row) return null;
+        const { organization_id: _organization, ...grant } = row;
+        return grant;
+      },
+      listAccounts: async (organizationId) =>
+        tiktokAdAccounts
+          .filter((a) => a.organization_id === organizationId)
+          .sort((a, b) => a.advertiser_id.localeCompare(b.advertiser_id))
+          .map(({ organization_id: _organization, ...account }) => account),
+      markSynced: async (connectionId, advertiserId, at) => {
+        const row = tiktokAdAccounts.find(
+          (a) => a.connection_id === connectionId && a.advertiser_id === advertiserId,
+        );
+        if (!row) return;
+        Object.assign(row, {
+          status: 'connected',
+          last_synced_at: at,
+          last_error: null,
+          last_error_code: null,
+          last_error_at: null,
+          updated_at: at,
+        });
+      },
+      recordAccountError: async (connectionId, advertiserId, failure) => {
+        const row = tiktokAdAccounts.find(
+          (a) => a.connection_id === connectionId && a.advertiser_id === advertiserId,
+        );
+        if (!row) return;
+        Object.assign(row, {
+          status: 'error',
+          last_error: failure.message,
+          last_error_code: failure.code,
+          last_error_at: failure.at,
+          updated_at: failure.at,
+        });
+      },
+      recordGrantError: async (connectionId, failure) => {
+        const row = tiktokGrants.find((g) => g.connection_id === connectionId);
+        if (!row) return;
+        Object.assign(row, {
+          last_error: failure.message,
+          last_error_code: failure.code,
+          last_error_at: failure.at,
+          updated_at: failure.at,
+        });
+      },
+      deleteByConnection: async (connectionId) => {
+        for (const rows of [tiktokGrants, tiktokAdAccounts]) {
+          for (let i = rows.length - 1; i >= 0; i -= 1) {
+            if (rows[i]!.connection_id === connectionId) rows.splice(i, 1);
+          }
+        }
+      },
+    },
     shopifyStores: {
       recordConnected: async ({ organization_id, shop, connected_by, at }) => {
         const row = shopifyStoreLog.find(
@@ -1158,39 +1261,6 @@ export function createFakeRepos() {
           .filter((e) => e.created_at >= from)
           .map((e) => ({ feature: e.feature, status: e.status, units: e.units })),
     },
-    billingEvents: {
-      claim: async (id, type, staleBefore) => {
-        const found = billingEvents.get(id);
-        const nowIso = new Date(clock.now()).toISOString();
-        if (!found) {
-          billingEvents.set(id, {
-            id,
-            type,
-            status: 'processing',
-            organization_id: null,
-            outcome: null,
-            error: null,
-            attempts: 1,
-            received_at: nowIso,
-            updated_at: nowIso,
-          });
-          return 'new';
-        }
-        if (found.status === 'processed' || found.status === 'ignored') return 'duplicate';
-        if (found.status === 'processing' && found.updated_at > staleBefore) return 'in_progress';
-        found.status = 'processing';
-        found.attempts += 1;
-        found.updated_at = nowIso;
-        return 'retry';
-      },
-      finish: async (id, result) => {
-        const found = billingEvents.get(id);
-        if (found)
-          Object.assign(found, result, { updated_at: new Date(clock.now()).toISOString() });
-      },
-      listSince: async (from) =>
-        [...billingEvents.values()].filter((e) => e.received_at >= from).reverse(),
-    },
     subscriptionChanges: {
       insert: async (change) => {
         subscriptionChanges.push({ ...change, created_at: new Date(clock.now()).toISOString() });
@@ -1214,24 +1284,6 @@ export function createFakeRepos() {
         return true;
       },
       listSince: async (from) => limitEvents.filter((e) => e.created_at >= from).reverse(),
-    },
-    stripeCustomers: {
-      findByCustomer: async (stripeCustomerId) =>
-        [...stripeCustomers.values()].find((l) => l.stripe_customer_id === stripeCustomerId) ??
-        null,
-      findByOrganization: async (organizationId) => stripeCustomers.get(organizationId) ?? null,
-      save: async (link) => {
-        const clash = [...stripeCustomers.values()].find(
-          (l) =>
-            l.organization_id !== link.organization_id &&
-            (l.stripe_customer_id === link.stripe_customer_id ||
-              (link.stripe_subscription_id !== null &&
-                l.stripe_subscription_id === link.stripe_subscription_id)),
-        );
-        // Like the table's unique constraints.
-        if (clash) throw new Error('duplicate key value violates unique constraint');
-        stripeCustomers.set(link.organization_id, { ...link });
-      },
     },
     jobs: {
       runBy: async (kind, organizationId, runAt) => {
@@ -1896,9 +1948,7 @@ export function createFakeRepos() {
     aiContextOptOuts,
     subscriptions,
     entitlementOverrides,
-    stripeCustomers,
     usageEvents,
-    billingEvents,
     subscriptionChanges,
     limitEvents,
     autopilotSettings,
@@ -1910,6 +1960,8 @@ export function createFakeRepos() {
     oauthTokens,
     externalEvents,
     shopifyStoreLog,
+    tiktokGrants,
+    tiktokAdAccounts,
     subscriptionReads,
     jobs,
     clock,
@@ -1954,7 +2006,7 @@ export async function createTestContext(
     now?: () => number;
     googleAds?: AppDeps['googleAds'];
     shopify?: AppDeps['shopify'];
-    stripe?: AppDeps['stripe'];
+    tiktok?: AppDeps['tiktok'];
     email?: AppDeps['email'];
     ai?: AppDeps['ai'];
     aiPrices?: AppDeps['aiPrices'];
@@ -1986,7 +2038,7 @@ export async function createTestContext(
     now: options.now,
     googleAds: options.googleAds,
     shopify: options.shopify,
-    stripe: options.stripe,
+    tiktok: options.tiktok,
     email: options.email,
     ai: options.ai,
     aiPrices: options.aiPrices,

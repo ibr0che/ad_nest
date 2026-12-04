@@ -5,7 +5,7 @@ import { createEmailSenderFromEnv } from './lib/email';
 import { createGoogleAdsClient } from './lib/googleAds';
 import { createSecretBox } from './lib/secretBox';
 import { createShopifyClient } from './lib/shopify';
-import { createStripeClient } from './lib/stripe';
+import { createTikTokClient } from './lib/tiktok';
 import { createSupabaseAdmin } from './lib/supabase';
 import { createSupabaseRepositories } from './repositories/supabase';
 import { createSandboxProviderFromEnv } from './lib/sandbox';
@@ -59,21 +59,23 @@ export function createDepsFromEnv(env: Env, logger: Logger) {
     );
   }
 
-  // Billing: Stripe's webhooks set each organization's plan.
-  const stripe =
-    env.STRIPE_SECRET_KEY && env.STRIPE_WEBHOOK_SECRET && env.STRIPE_PRICE_PLANS
+  // Linking TikTok ad accounts needs the developer app's id, secret and authorization
+  // address (which already names the redirect address registered on the app).
+  const tiktok =
+    env.TIKTOK_APP_ID &&
+    env.TIKTOK_APP_SECRET &&
+    env.TIKTOK_AUTHORIZATION_URL &&
+    env.CONNECTIONS_ENCRYPTION_KEY
       ? {
-          client: createStripeClient({
-            secretKey: env.STRIPE_SECRET_KEY,
-            webhookSecret: env.STRIPE_WEBHOOK_SECRET,
-          }),
-          pricePlans: env.STRIPE_PRICE_PLANS,
+          client: createTikTokClient({ appId: env.TIKTOK_APP_ID, secret: env.TIKTOK_APP_SECRET }),
+          box: createSecretBox(env.CONNECTIONS_ENCRYPTION_KEY),
+          authorizationUrl: env.TIKTOK_AUTHORIZATION_URL,
         }
       : undefined;
   logger.info(
-    stripe
-      ? `Stripe billing is enabled (${stripe.pricePlans.size} prices); webhooks go to /api/v1/webhooks/stripe`
-      : 'Stripe billing is not configured',
+    tiktok
+      ? `TikTok connections are enabled; TikTok must redirect to ${new URL('/api/tiktok/callback', publicUrl).toString()}`
+      : 'TikTok connections are not configured',
   );
 
   // Email AdNest sends itself: the daily approval email (services/approvalEmailService.ts).
@@ -87,7 +89,7 @@ export function createDepsFromEnv(env: Env, logger: Logger) {
   const repos = createSupabaseRepositories(createSupabaseAdmin(env));
   // Where links in emails lead: the web app's first address.
   const webOrigin = env.CORS_ORIGIN[0] ?? 'http://localhost:5173';
-  return { repos, googleAds, shopify, stripe, email, webOrigin };
+  return { repos, googleAds, shopify, tiktok, email, webOrigin };
 }
 
 /**

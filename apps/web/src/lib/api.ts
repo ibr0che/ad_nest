@@ -16,8 +16,6 @@ import {
   type GenerateAdDraftsInput,
   aiUsageSchema,
   billingOverviewSchema,
-  billingStatusSchema,
-  billingSessionSchema,
   planCatalogSchema,
   autopilotStatusSchema,
   type UpdateAutopilotInput,
@@ -29,7 +27,6 @@ import {
   oauthDecisionResultSchema,
   type OAuthAuthorizeRequest,
   type OAuthDecisionInput,
-  type PlanId,
   attentionSchema,
   entitlementsSchema,
   adminEntitlementsSchema,
@@ -247,6 +244,9 @@ export function createApiClient(options: {
       syncShopify: () =>
         request('/org/connections/shopify/sync', syncResponseSchema, { method: 'POST' }),
       disconnectShopify: () => requestEmpty('/org/connections/shopify', { method: 'DELETE' }),
+      /** TikTok's authorization page for this owner; the browser is then sent there. */
+      startTikTok: () => request('/tiktok/connect', startConnectionResponseSchema),
+      disconnectTikTok: () => requestEmpty('/tiktok/disconnect', { method: 'POST' }),
       listProducts: (page: PageParams) =>
         request('/org/products', listResponseSchema(productListItemSchema), { query: page }),
       getBusiness: () => request('/org/business', businessSummarySchema),
@@ -261,12 +261,6 @@ export function createApiClient(options: {
       getPerformance: (period: PerformancePeriod) =>
         request('/org/performance', campaignPerformanceSchema, { query: { period } }),
       getEntitlements: () => request('/org/entitlements', entitlementsSchema),
-      getBilling: () => request('/org/billing', billingStatusSchema),
-      startCheckout: (plan: PlanId, returnTo?: string) =>
-        request('/org/billing/checkout', billingSessionSchema, {
-          method: 'POST',
-          body: returnTo ? { plan, return_to: returnTo } : { plan },
-        }),
       getAutopilot: () => request('/org/autopilot', autopilotStatusSchema),
       getApprovalEmails: () => request('/org/approval-emails', approvalEmailStatusSchema),
       updateApprovalEmails: (input: UpdateApprovalEmailsInput) =>
@@ -290,8 +284,6 @@ export function createApiClient(options: {
         request('/org/zapier/events', externalEventPageSchema, { query: page }),
       updateAutopilot: (input: UpdateAutopilotInput) =>
         request('/org/autopilot', autopilotStatusSchema, { method: 'PUT', body: input }),
-      openBillingPortal: () =>
-        request('/org/billing/portal', billingSessionSchema, { method: 'POST' }),
       listAdDrafts: () => request('/org/ad-drafts', adDraftListSchema),
       generateAdDrafts: (input: GenerateAdDraftsInput) =>
         request('/org/ad-drafts/generate', generateAdDraftsResponseSchema, {

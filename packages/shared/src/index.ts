@@ -10,6 +10,7 @@ export * from './schemas/campaignPlan';
 export * from './schemas/campaign';
 export * from './schemas/approval';
 export * from './schemas/connection';
+export * from './schemas/tiktok';
 export * from './schemas/shopifyStores';
 export * from './schemas/product';
 export * from './schemas/health';

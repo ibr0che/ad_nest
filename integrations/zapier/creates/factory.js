@@ -19,7 +19,7 @@ const FIELDS = {
     label: 'Source App',
     type: 'string',
     required: true,
-    helpText: 'The app this record comes from, for example HubSpot, Stripe or Calendly.',
+    helpText: 'The app this record comes from, for example HubSpot, Typeform or Calendly.',
   },
   occurred_at: {
     key: 'occurred_at',

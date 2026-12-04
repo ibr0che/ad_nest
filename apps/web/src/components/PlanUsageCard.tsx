@@ -3,17 +3,8 @@ import { GrowBar } from '@/components/GrowBar';
 import { DataState } from '@/components/states';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { useState } from 'react';
-import { useCurrentUser } from '@/auth/AuthContext';
-import { Button } from '@/components/ui/button';
-import {
-  useBillingStatus,
-  useEntitlements,
-  useOpenBillingPortal,
-  useStartCheckout,
-} from '@/hooks/queries';
-import { errorMessage } from '@/lib/format';
-import { isAppPath, usageColor, usageLevel } from '@/lib/plan';
+import { useEntitlements } from '@/hooks/queries';
+import { usageColor, usageLevel } from '@/lib/plan';
 import { formatMoney } from '@/lib/money';
 import { SUPPORT_EMAIL } from '@/lib/site';
 import { cn } from 'cn';
@@ -288,12 +279,12 @@ function PlanUsage({ plan }: { plan: Entitlements }) {
         </section>
       ) : null}
 
-      <BillingActions currentPlan={plan.plan} />
+      <ContactLine />
     </div>
   );
 }
 
-/** How to change plan: someone to write to, when online billing is not available. */
+/** How to change plan: someone to write to. */
 function ContactLine() {
   return (
     <p className="text-sm text-muted-foreground">
@@ -310,93 +301,6 @@ function ContactLine() {
         'contact AdNest.'
       )}
     </p>
-  );
-}
-
-/**
- * Buying or managing the plan through Stripe, for owners. Returning from Stripe with
- * "?billing=success" changes nothing by itself: the plan changes when Stripe tells the API.
- */
-function BillingActions({ currentPlan }: { currentPlan: Entitlements['plan'] }) {
-  const { user } = useCurrentUser();
-  const billing = useBillingStatus();
-  const checkout = useStartCheckout();
-  const portal = useOpenBillingPortal();
-  const [error, setError] = useState<string | null>(null);
-  const [wanted] = useState(() => {
-    if (typeof window === 'undefined') return { plan: null, returnTo: undefined };
-    const query = new URLSearchParams(window.location.search);
-    const returnTo = query.get('return') ?? undefined;
-    return {
-      plan: query.get('upgrade'),
-      returnTo: returnTo && isAppPath(returnTo) ? returnTo : undefined,
-    };
-  });
-  const [returned] = useState(() =>
-    typeof window === 'undefined'
-      ? null
-      : new URLSearchParams(window.location.search).get('billing'),
-  );
-  const isOwner = user.org_role === 'owner';
-  const status = billing.data;
-  if (!status?.enabled || !isOwner) return <ContactLine />;
-  const busy = checkout.isPending || portal.isPending;
-
-  async function go(start: () => Promise<{ url: string }>) {
-    setError(null);
-    try {
-      const { url } = await start();
-      window.location.assign(url);
-    } catch (e) {
-      setError(errorMessage(e));
-    }
-  }
-
-  return (
-    <section className="space-y-3">
-      <h3 className="text-sm font-medium">Billing</h3>
-      {returned === 'success' ? (
-        <p className="text-sm text-muted-foreground" role="status">
-          Thank you. Your plan updates here as soon as Stripe confirms the payment.
-        </p>
-      ) : null}
-      {status.has_subscription ? null : status.plans.length > 0 ? (
-        <div className="flex flex-wrap gap-2">
-          {status.plans.map((plan) => (
-            <Button
-              key={plan}
-              size="sm"
-              // The plan an Upgrade link asked for stands out.
-              variant={plan === (wanted.plan ?? currentPlan) ? 'default' : 'outline'}
-              disabled={busy}
-              onClick={() =>
-                void go(() => checkout.mutateAsync({ plan, returnTo: wanted.returnTo }))
-              }
-            >
-              Subscribe to {planLabel(plan)}
-            </Button>
-          ))}
-        </div>
-      ) : (
-        <ContactLine />
-      )}
-      {status.can_manage ? (
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={busy}
-          onClick={() => void go(() => portal.mutateAsync())}
-        >
-          Manage billing
-        </Button>
-      ) : null}
-      {status.has_subscription ? (
-        <p className="text-sm text-muted-foreground">
-          Change plan, update your card or cancel in Manage billing.
-        </p>
-      ) : null}
-      {error ? <p className="text-sm text-destructive">{error}</p> : null}
-    </section>
   );
 }
 

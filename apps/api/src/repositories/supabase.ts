@@ -22,6 +22,8 @@ import type {
   SyncRun,
   EntitlementOverride,
   Subscription,
+  TikTokAdAccount,
+  TikTokGrant,
 } from '@adnest/shared';
 import { AVATAR_BUCKET } from '@adnest/shared';
 import type { OrderFacts, VariantFacts } from '../metrics/business';
@@ -52,9 +54,7 @@ import {
   type SearchTermDay,
   type StoredAdGroup,
   type StoredKeyword,
-  type StripeCustomerLink,
   type AiCostFacts,
-  type BillingEventRow,
   type LimitEvent,
   type ShopifyStoreLogRow,
   type SubscriptionChange,
@@ -123,7 +123,11 @@ const BAN_FOREVER = '876000h';
 
 const AUTOPILOT_COLUMNS =
   'enabled, allow_budget_decrease, allow_budget_increase, max_increase_pct, max_decrease_pct, max_daily_spend_micros, updated_by, updated_at';
-const STRIPE_CUSTOMER_COLUMNS = 'organization_id, stripe_customer_id, stripe_subscription_id';
+
+const TIKTOK_GRANT_COLUMNS =
+  'connection_id, granted_by, scopes, access_token_expires_at, has_refresh_token, refresh_token_expires_at, last_error, last_error_code, last_error_at, granted_at, updated_at';
+const TIKTOK_AD_ACCOUNT_COLUMNS =
+  'id, connection_id, advertiser_id, connected_by, status, last_synced_at, last_error, last_error_code, last_error_at, created_at, updated_at';
 
 function fail(operation: string, error: { message: string }): never {
   throw new Error(`Database error during ${operation}: ${error.message}`);
@@ -2134,66 +2138,6 @@ export function createSupabaseRepositories(db: SupabaseClient): Repositories {
         }
       },
     },
-    billingEvents: {
-      async claim(id, type, staleBefore) {
-        const { error } = await db
-          .from('billing_events')
-          .insert({ id, type, status: 'processing' });
-        if (!error) return 'new';
-        if (error.code !== '23505') fail('billing_events.claim', error);
-        const { data: row, error: readError } = await db
-          .from('billing_events')
-          .select('status, attempts, updated_at')
-          .eq('id', id)
-          .single();
-        if (readError) fail('billing_events.claim', readError);
-        const found = row as { status: string; attempts: number; updated_at: string };
-        if (found.status === 'processed' || found.status === 'ignored') return 'duplicate';
-        if (found.status === 'processing' && found.updated_at > staleBefore) return 'in_progress';
-        // Taken again only if nobody else took it since it was read.
-        const { data: taken, error: takeError } = await db
-          .from('billing_events')
-          .update({
-            status: 'processing',
-            attempts: found.attempts + 1,
-            updated_at: new Date().toISOString(),
-          })
-          .eq('id', id)
-          .eq('attempts', found.attempts)
-          .select('id');
-        if (takeError) fail('billing_events.claim', takeError);
-        return (taken ?? []).length > 0 ? 'retry' : 'in_progress';
-      },
-      async finish(id, result) {
-        const { error } = await db
-          .from('billing_events')
-          .update({
-            ...result,
-            outcome: result.outcome?.slice(0, 300) ?? null,
-            error: result.error?.slice(0, 500) ?? null,
-            updated_at: new Date().toISOString(),
-          })
-          .eq('id', id);
-        if (error) fail('billing_events.finish', error);
-      },
-      async listSince(from) {
-        const rows: BillingEventRow[] = [];
-        for (let offset = 0; ; offset += READ_PAGE) {
-          const { data, error } = await db
-            .from('billing_events')
-            .select(
-              'id, type, status, organization_id, outcome, error, attempts, received_at, updated_at',
-            )
-            .gte('received_at', from)
-            .order('received_at', { ascending: false })
-            .order('id', { ascending: true })
-            .range(offset, offset + READ_PAGE - 1);
-          if (error) fail('billing_events.listSince', error);
-          rows.push(...((data ?? []) as BillingEventRow[]));
-          if ((data ?? []).length < READ_PAGE) return rows;
-        }
-      },
-    },
     subscriptionChanges: {
       async insert(change) {
         const { error } = await db.from('subscription_changes').insert(change);
@@ -2203,7 +2147,7 @@ export function createSupabaseRepositories(db: SupabaseClient): Repositories {
         const { data, error } = await db
           .from('subscription_changes')
           .select(
-            'organization_id, source, from_plan, to_plan, from_status, to_status, direction, billing_event_id, changed_by, created_at',
+            'organization_id, source, from_plan, to_plan, from_status, to_status, direction, changed_by, created_at',
           )
           .gte('created_at', from)
           .order('created_at', { ascending: false })
@@ -2237,6 +2181,126 @@ export function createSupabaseRepositories(db: SupabaseClient): Repositories {
           rows.push(...((data ?? []) as typeof rows));
           if ((data ?? []).length < READ_PAGE) return rows;
         }
+      },
+    },
+    tiktokAccounts: {
+      async saveGrant(grant, advertiserIds, at) {
+        const { error } = await db.from('tiktok_grants').upsert(
+          {
+            ...grant,
+            last_error: null,
+            last_error_code: null,
+            last_error_at: null,
+            granted_at: at,
+            updated_at: at,
+          },
+          { onConflict: 'connection_id' },
+        );
+        if (error) fail('tiktok_grants.save', error);
+
+        // Ad accounts the new grant no longer reaches go; the rest start clean.
+        const { data: existing, error: readError } = await db
+          .from('tiktok_ad_accounts')
+          .select('advertiser_id')
+          .eq('connection_id', grant.connection_id);
+        if (readError) fail('tiktok_ad_accounts.read', readError);
+        const gone = ((existing ?? []) as Array<{ advertiser_id: string }>)
+          .map((row) => row.advertiser_id)
+          .filter((id) => !advertiserIds.includes(id));
+        if (gone.length > 0) {
+          const { error: deleteError } = await db
+            .from('tiktok_ad_accounts')
+            .delete()
+            .eq('connection_id', grant.connection_id)
+            .in('advertiser_id', gone);
+          if (deleteError) fail('tiktok_ad_accounts.prune', deleteError);
+        }
+        if (advertiserIds.length === 0) return;
+        // last_synced_at is left out, so an account linked again keeps its last sync.
+        const { error: saveError } = await db.from('tiktok_ad_accounts').upsert(
+          advertiserIds.map((advertiser_id) => ({
+            connection_id: grant.connection_id,
+            organization_id: grant.organization_id,
+            advertiser_id,
+            connected_by: grant.granted_by,
+            status: 'connected',
+            last_error: null,
+            last_error_code: null,
+            last_error_at: null,
+            updated_at: at,
+          })),
+          { onConflict: 'connection_id,advertiser_id' },
+        );
+        if (saveError) fail('tiktok_ad_accounts.save', saveError);
+      },
+      async findGrant(organizationId) {
+        const { data, error } = await db
+          .from('tiktok_grants')
+          .select(TIKTOK_GRANT_COLUMNS)
+          .eq('organization_id', organizationId)
+          .maybeSingle();
+        if (error) fail('tiktok_grants.find', error);
+        return (data as TikTokGrant | null) ?? null;
+      },
+      async listAccounts(organizationId) {
+        const { data, error } = await db
+          .from('tiktok_ad_accounts')
+          .select(TIKTOK_AD_ACCOUNT_COLUMNS)
+          .eq('organization_id', organizationId)
+          .order('advertiser_id', { ascending: true })
+          .limit(1000);
+        if (error) fail('tiktok_ad_accounts.list', error);
+        return (data ?? []) as TikTokAdAccount[];
+      },
+      async markSynced(connectionId, advertiserId, at) {
+        const { error } = await db
+          .from('tiktok_ad_accounts')
+          .update({
+            status: 'connected',
+            last_synced_at: at,
+            last_error: null,
+            last_error_code: null,
+            last_error_at: null,
+            updated_at: at,
+          })
+          .eq('connection_id', connectionId)
+          .eq('advertiser_id', advertiserId);
+        if (error) fail('tiktok_ad_accounts.markSynced', error);
+      },
+      async recordAccountError(connectionId, advertiserId, failure) {
+        const { error } = await db
+          .from('tiktok_ad_accounts')
+          .update({
+            status: 'error',
+            last_error: failure.message,
+            last_error_code: failure.code,
+            last_error_at: failure.at,
+            updated_at: failure.at,
+          })
+          .eq('connection_id', connectionId)
+          .eq('advertiser_id', advertiserId);
+        if (error) fail('tiktok_ad_accounts.recordError', error);
+      },
+      async recordGrantError(connectionId, failure) {
+        const { error } = await db
+          .from('tiktok_grants')
+          .update({
+            last_error: failure.message,
+            last_error_code: failure.code,
+            last_error_at: failure.at,
+            updated_at: failure.at,
+          })
+          .eq('connection_id', connectionId);
+        if (error) fail('tiktok_grants.recordError', error);
+      },
+      async deleteByConnection(connectionId) {
+        const accounts = await db
+          .from('tiktok_ad_accounts')
+          .delete()
+          .eq('connection_id', connectionId);
+        if (accounts.error) fail('tiktok_ad_accounts.delete', accounts.error);
+        const grant = await db.from('tiktok_grants').delete().eq('connection_id', connectionId);
+        if (grant.error) fail('tiktok_grants.delete', grant.error);
       },
     },
     shopifyStores: {
@@ -2299,35 +2363,6 @@ export function createSupabaseRepositories(db: SupabaseClient): Repositories {
           .range(offset, offset + limit - 1);
         if (error) fail('shopify_store_log.list', error);
         return { data: (data ?? []) as ShopifyStoreLogRow[], total: count ?? 0 };
-      },
-    },
-    stripeCustomers: {
-      async findByCustomer(stripeCustomerId) {
-        const { data, error } = await db
-          .from('stripe_customers')
-          .select(STRIPE_CUSTOMER_COLUMNS)
-          .eq('stripe_customer_id', stripeCustomerId)
-          .maybeSingle();
-        if (error) fail('stripe_customers.findByCustomer', error);
-        return (data as StripeCustomerLink | null) ?? null;
-      },
-      async findByOrganization(organizationId) {
-        const { data, error } = await db
-          .from('stripe_customers')
-          .select(STRIPE_CUSTOMER_COLUMNS)
-          .eq('organization_id', organizationId)
-          .maybeSingle();
-        if (error) fail('stripe_customers.findByOrganization', error);
-        return (data as StripeCustomerLink | null) ?? null;
-      },
-      async save(link) {
-        const { error } = await db
-          .from('stripe_customers')
-          .upsert(
-            { ...link, updated_at: new Date().toISOString() },
-            { onConflict: 'organization_id' },
-          );
-        if (error) fail('stripe_customers.save', error);
       },
     },
     landingPages: {
