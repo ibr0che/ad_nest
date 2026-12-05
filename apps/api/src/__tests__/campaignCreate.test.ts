@@ -564,6 +564,48 @@ describe('creating a campaign from a plan', () => {
     expect(ctx.campaignPlans[0]!.status).toBe('created');
   });
 
+  it('marks a created plan gone once a later sync does not find its campaign', async () => {
+    await putEdit(edit());
+    await post(CUSTOMER_A.id, `/org/campaign-plans/${planId}/propose`);
+    const [create] = [...ctx.approvals.values()].filter((a) => a.kind === 'campaign.create');
+    await post(CUSTOMER_A.id, `/org/approvals/${create!.id}/decision`, { decision: 'approve' });
+    const launch = async () =>
+      (
+        await request(ctx.app)
+          .get('/api/v1/org/campaign-plans')
+          .set(await as(CUSTOMER_A.id))
+      ).body.data[0].launch as { campaign_id: string | null; gone: boolean };
+    const connection = (await ctx.repos.connections.findByProvider(ORG_A.id, 'google_ads'))!;
+
+    // The fake decides at 2026-06-04T00:00Z. A sync from before, or one already under way
+    // then, says nothing about the new campaign.
+    await ctx.repos.connections.markSynced(connection.id, '2026-06-03T00:00:00.000Z');
+    expect(await launch()).toMatchObject({ campaign_id: null, gone: false });
+    await ctx.repos.connections.markSynced(connection.id, '2026-06-04T00:01:00.000Z');
+    expect((await launch()).gone).toBe(false);
+
+    // A later sync that did not copy it: the campaign is no longer in Google Ads.
+    await ctx.repos.connections.markSynced(connection.id, '2026-06-05T00:00:00.000Z');
+    expect(await launch()).toMatchObject({ campaign_id: null, gone: true });
+
+    // One that did copy it: listed as usual.
+    await ctx.repos.campaigns.upsertMany(ORG_A.id, [
+      {
+        source: 'google_ads',
+        external_id: '777',
+        name: 'Snowboards - US',
+        status: 'paused',
+        currency: 'USD',
+        daily_budget_micros: 15_000_000,
+        spend_month_micros: 0,
+        clicks_month: 0,
+        conversions_month: 0,
+      },
+    ]);
+    expect(await launch()).toMatchObject({ gone: false });
+    expect((await launch()).campaign_id).not.toBeNull();
+  });
+
   it('launches a created campaign only once conversion tracking records, judged again on approval', async () => {
     await putEdit(edit());
     await post(CUSTOMER_A.id, `/org/campaign-plans/${planId}/propose`);
@@ -595,6 +637,7 @@ describe('creating a campaign from a plan', () => {
       campaign_status: 'paused',
       blocked_because: expect.stringMatching(/has not read the account’s conversion tracking/),
       waiting_approval_id: null,
+      gone: false,
     });
 
     const day = (daysAgo: number) =>

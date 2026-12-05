@@ -346,7 +346,10 @@ export function CampaignsPanel() {
   const attention = plans.filter((plan) => planStanding(plan).group === 'attention');
   const made = plans.filter((plan) => plan.status === 'created');
   // Created in Google Ads, but no sync has copied the campaign yet: it has no row of its own.
-  const notSynced = made.filter((plan) => !plan.launch || plan.launch.campaign_id === null);
+  // One whose campaign has since left Google Ads is not listed, like a removed campaign.
+  const notSynced = made.filter(
+    (plan) => !plan.launch || (plan.launch.campaign_id === null && !plan.launch.gone),
+  );
   const planOf = (campaign: Campaign) =>
     made.find((plan) => plan.launch?.campaign_id === campaign.id);
   const showRequests = waitingTotal > 0 || waiting.isError;

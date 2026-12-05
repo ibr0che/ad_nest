@@ -53,6 +53,11 @@ const AI_TASK: AiTaskType = 'COMPLEX_ANALYSIS';
 export const CAMPAIGN_PLAN_PURPOSE = 'campaign_plan';
 const MAX_LISTED = 20;
 const DAY_MS = 24 * 60 * 60 * 1000;
+/**
+ * A sync must have started this long after a campaign was created before its absence counts:
+ * a sync already reading Google while the campaign was being created would not see it.
+ */
+const SYNC_MARGIN_MS = 2 * 60 * 1000;
 const isoDate = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 /** How much of a product's description the model is shown. */
 const DESCRIPTION_CHARS = 800;
@@ -203,12 +208,49 @@ export function createCampaignPlanService(
           (c) => c.source === 'google_ads' && c.status !== 'removed',
         );
         const blocked = await launchBlockers(repos, organizationId, google, now(), stored);
+        const madeIt = (plan: CampaignPlan, c: { external_id: string }) =>
+          plan.google_resource_name?.endsWith(`/campaigns/${c.external_id}`) ?? false;
+
+        // Created plans no listed campaign belongs to: not copied yet, or gone from Google Ads.
+        // Gone when AdNest removed the campaign itself, or when a sync that started well after
+        // the campaign was created did not find it (every sync drops what Google no longer has).
+        const unmatched = plans.filter(
+          (plan) => plan.status === 'created' && !google.some((c) => madeIt(plan, c)),
+        );
+        const gone = new Set<string>();
+        if (unmatched.length > 0) {
+          const [connection, copied, requests] = await Promise.all([
+            repos.connections.findByProvider(organizationId, 'google_ads'),
+            // Every copied campaign, not only the first page.
+            repos.campaigns.listExternalIds(organizationId, 'google_ads'),
+            Promise.all(
+              unmatched.map((plan) =>
+                plan.approval_request_id
+                  ? repos.approvals.findById(plan.approval_request_id)
+                  : null,
+              ),
+            ),
+          ]);
+          const syncedAt = connection?.last_synced_at
+            ? Date.parse(connection.last_synced_at)
+            : null;
+          unmatched.forEach((plan, index) => {
+            const removedHere = campaignsPage.data.some(
+              (c) => c.source === 'google_ads' && c.status === 'removed' && madeIt(plan, c),
+            );
+            const createdAt = requests[index]?.decided_at ?? null;
+            const missedBySync =
+              syncedAt !== null &&
+              createdAt !== null &&
+              syncedAt > Date.parse(createdAt) + SYNC_MARGIN_MS &&
+              !copied.some((c) => madeIt(plan, c));
+            if (removedHere || missedBySync) gone.add(plan.id);
+          });
+        }
+
         return plans.map((plan) => {
           if (plan.status !== 'created') return plan;
-          const campaign =
-            google.find((c) =>
-              plan.google_resource_name?.endsWith(`/campaigns/${c.external_id}`),
-            ) ?? null;
+          const campaign = google.find((c) => madeIt(plan, c)) ?? null;
           const waiting = campaign
             ? pending.data.find(
                 (r) =>
@@ -224,6 +266,7 @@ export function createCampaignPlanService(
               campaign_status: campaign?.status ?? null,
               blocked_because: campaign ? (blocked.get(campaign.id) ?? null) : null,
               waiting_approval_id: waiting?.id ?? null,
+              gone: gone.has(plan.id),
             },
           };
         });

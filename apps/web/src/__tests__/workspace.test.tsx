@@ -840,7 +840,7 @@ describe('ApprovalsPage', () => {
     expect(await screen.findByText('Waiting for an owner')).toBeInTheDocument();
     expect(screen.getByText(/Only an owner of your organization can approve/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^(Approve|Reject):/ })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Review' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Review all campaigns' })).not.toBeInTheDocument();
     expect(
       screen.queryByRole('button', { name: 'Add a note to your decision' }),
     ).not.toBeInTheDocument();
@@ -879,7 +879,7 @@ describe('ApprovalsPage', () => {
     });
     renderAs(owner, <AssistantPage />);
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Review' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Review all campaigns' }));
 
     expect(await screen.findByText('Brand search is the strongest campaign.')).toBeInTheDocument();
     expect(
@@ -911,7 +911,7 @@ describe('ApprovalsPage', () => {
       screen.getByText('Left out: Summer sale, the change is larger than 20%'),
     ).toBeInTheDocument();
     expect(screen.getByText(/Uses llama3.1:8b, running locally/)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Review' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Review all campaigns' })).toBeEnabled();
   });
 
   it('disables the button and says why when the server has no AI model', async () => {
@@ -923,14 +923,14 @@ describe('ApprovalsPage', () => {
     expect(
       await screen.findByText('AI suggestions are not set up on this server.'),
     ).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Review' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Review all campaigns' })).toBeDisabled();
   });
 
   it('keeps the button usable when the status cannot be loaded', async () => {
     org.getSuggestionStatus.mockRejectedValue(new ApiError(500, 'internal', 'Boom'));
     renderAs(owner, <AssistantPage />);
 
-    expect(await screen.findByRole('button', { name: 'Review' })).toBeEnabled();
+    expect(await screen.findByRole('button', { name: 'Review all campaigns' })).toBeEnabled();
   });
 
   it('counts the seconds while the model is working', async () => {
@@ -938,7 +938,7 @@ describe('ApprovalsPage', () => {
     try {
       org.suggestApprovals.mockReturnValue(new Promise(() => {}));
       renderAs(owner, <AssistantPage />);
-      fireEvent.click(await screen.findByRole('button', { name: 'Review' }));
+      fireEvent.click(await screen.findByRole('button', { name: 'Review all campaigns' }));
 
       expect(
         await screen.findByRole('button', { name: 'Reviewing your campaigns… 0s' }),
@@ -975,6 +975,11 @@ describe('ApprovalsPage', () => {
     expect(org.askAi.mock.calls[0]![0]).toBe('lower the Summer sale budget by 10%');
     expect(screen.getByText('lower the Summer sale budget by 10%')).toBeInTheDocument();
     expect(screen.getByText(/1 change added for approval/)).toBeInTheDocument();
+    // The change itself is on a card, with the way to the page where it is decided.
+    expect(screen.getByRole('link', { name: 'Review in Campaigns' })).toHaveAttribute(
+      'href',
+      '/app/campaigns?view=waiting',
+    );
     expect(
       screen.getByText('Left out: Brand search, the change is larger than 20%'),
     ).toBeInTheDocument();
@@ -1207,7 +1212,7 @@ describe('ApprovalsPage', () => {
     );
     renderAs(owner, <AssistantPage />);
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Review' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Review all campaigns' }));
 
     // In the conversation, where it stays, not only as a passing notice.
     const log = await screen.findByRole('log');
@@ -1216,7 +1221,7 @@ describe('ApprovalsPage', () => {
       within(log).getByText('AI suggestions are not set up on this server'),
     ).toBeInTheDocument();
     expect(within(log).queryByText(/still in the box/)).not.toBeInTheDocument();
-    expect(await screen.findByRole('button', { name: 'Review' })).not.toBeDisabled();
+    expect(await screen.findByRole('button', { name: 'Review all campaigns' })).not.toBeDisabled();
   });
 
   it('shows an error state when requests cannot be loaded', async () => {

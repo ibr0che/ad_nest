@@ -160,6 +160,17 @@ describe('planned campaigns on the Campaigns page', () => {
         plan(2, 'Sent one', { status: 'proposed' }),
         plan(3, 'No budget', { plan: { ...PLAN.plan, daily_budget_micros: null } }),
         plan(4, 'Made one', { status: 'created' }),
+        // Its campaign has left Google Ads since: listed nowhere.
+        plan(5, 'Gone one', {
+          status: 'created',
+          launch: {
+            campaign_id: null,
+            campaign_status: null,
+            blocked_because: null,
+            waiting_approval_id: null,
+            gone: true,
+          },
+        }),
       ],
     });
     renderAs('owner');
@@ -183,6 +194,8 @@ describe('planned campaigns on the Campaigns page', () => {
     const made = within(await screen.findByRole('tabpanel', { name: /^In Google Ads/ }));
     expect(made.getByText('Made one')).toBeInTheDocument();
     expect(made.queryByText('Ready one')).toBeNull();
+    expect(screen.queryByText('Gone one')).toBeNull();
+    expect(screen.getByRole('tab', { name: /^In Google Ads/ })).toHaveTextContent(/1$/);
     expect(made.getByText(/spends nothing until it is launched/)).toBeInTheDocument();
   });
 

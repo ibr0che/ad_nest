@@ -126,6 +126,11 @@ export const campaignPlanSchema = z.object({
       blocked_because: z.string().nullable(),
       /** A request to switch it on that is waiting for a decision. */
       waiting_approval_id: uuidSchema.nullable(),
+      /**
+       * The campaign is no longer in Google Ads: a sync after it was created did not find it
+       * (removed there, or through another copy of AdNest). Such a plan is not listed.
+       */
+      gone: z.boolean().optional(),
     })
     .nullable()
     .optional(),

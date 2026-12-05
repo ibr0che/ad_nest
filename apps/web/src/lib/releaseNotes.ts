@@ -27,6 +27,18 @@ export type ReleaseNote = {
 /** Newest first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    // "zz" sorts after the day's other notes, so it counts as the newest one.
+    id: '2026-12-04-zz-ai-chat',
+    date: '2026-12-04',
+    title: 'A roomier AdNest AI chat',
+    for: 'customers',
+    points: [
+      'The conversation now fills the page in one readable column, with the box to type in always at the bottom.',
+      'Answers are shown as plain text beside AdNest’s logo, so long answers and lists are easier to read.',
+      'Changes the AI proposes appear as a card saying what would change and why, with a button to review them on the Campaigns page.',
+    ],
+  },
+  {
     // "two-tabs" sorts after the day's other note, so it counts as the newer one.
     id: '2026-12-04-two-tabs',
     date: '2026-12-04',

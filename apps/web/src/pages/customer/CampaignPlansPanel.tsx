@@ -485,6 +485,9 @@ export function PlanDetails({ plan: record }: { plan: CampaignPlan }) {
 export function LaunchSection({ plan }: { plan: CampaignPlan }) {
   const createApproval = useCreateApproval();
   const launch = plan.launch;
+  if (launch?.gone) {
+    return <p className="text-sm">This campaign is no longer in Google Ads.</p>;
+  }
   if (!launch || launch.campaign_id === null) {
     return (
       <p className="text-sm">
