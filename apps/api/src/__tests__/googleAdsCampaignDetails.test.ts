@@ -4,7 +4,15 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Campaign } from '@adnest/shared';
 import { createGoogleAdsClient } from '../lib/googleAds';
 import { createSecretBox } from '../lib/secretBox';
-import { ADMIN, CUSTOMER_A, CUSTOMER_B, MEMBER_A, ORG_A, createTestContext } from './helpers';
+import {
+  ADMIN,
+  CUSTOMER_A,
+  CUSTOMER_B,
+  MEMBER_A,
+  ORG_A,
+  createTestContext,
+  followConnectCallback,
+} from './helpers';
 
 const CLIENT = '1000000001';
 const box = createSecretBox(randomBytes(32).toString('base64'));
@@ -109,9 +117,13 @@ const details = async (userId: string, campaignId: string) =>
 async function connectAndSync() {
   const started = await post(CUSTOMER_A.id, '/org/connections/google_ads/start');
   const state = new URL(started.body.url).searchParams.get('state')!;
-  await request(ctx.app)
-    .get('/api/v1/connections/google-ads/callback')
-    .query({ code: 'code-1', state });
+  await followConnectCallback(
+    ctx,
+    CUSTOMER_A.id,
+    await request(ctx.app)
+      .get('/api/v1/connections/google-ads/callback')
+      .query({ code: 'code-1', state }),
+  );
   await post(CUSTOMER_A.id, '/org/connections/google_ads/sync');
   synced = [...ctx.campaigns.values()].find((c) => c.source === 'google_ads')!;
   queries = [];

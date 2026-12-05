@@ -22,7 +22,12 @@ export type GoogleAdsConnectDeps = {
   now?: () => number;
 };
 
-type State = { organizationId: string; userId: string; expiresAt: number };
+type State = {
+  provider: typeof PROVIDER;
+  organizationId: string;
+  userId: string;
+  expiresAt: number;
+};
 
 /**
  * Links a Google Ads account to an organization with Google's sign-in flow:
@@ -37,6 +42,8 @@ export function createGoogleAdsConnectService(
     try {
       const state = JSON.parse(box.decrypt(raw)) as Partial<State>;
       if (
+        // A state made for another provider's connection is not this one's.
+        state.provider !== PROVIDER ||
         typeof state.organizationId !== 'string' ||
         typeof state.userId !== 'string' ||
         typeof state.expiresAt !== 'number' ||
@@ -59,6 +66,7 @@ export function createGoogleAdsConnectService(
     start(actor: AuthUser): { url: string } {
       const organizationId = requireOrgOwner(actor);
       const state: State = {
+        provider: PROVIDER,
         organizationId,
         userId: actor.id,
         expiresAt: now() + STATE_LIFETIME_MS,
@@ -69,17 +77,23 @@ export function createGoogleAdsConnectService(
     },
 
     /**
-     * Handles Google's redirect. There is no signed-in user on this request (it is a
-     * browser navigation from Google), so everything is taken from the encrypted state.
-     * Never throws: the result is reported to the Connections page as an outcome.
+     * Finishes what Google's redirect brought back. The redirect itself is a plain browser
+     * navigation with no sign-in, so the public callback only passes it on (see
+     * connectTicket.ts); this runs for the signed-in person, who must be the one the
+     * encrypted state names. Never throws: the result is an outcome for the Connections page.
      */
-    async complete(query: {
-      code?: string;
-      state?: string;
-      error?: string;
-    }): Promise<ConnectOutcome> {
+    async complete(
+      query: { code?: string; state?: string; error?: string },
+      actor: AuthUser,
+    ): Promise<ConnectOutcome> {
       const state = query.state ? readState(query.state) : null;
       if (!state) return 'failed';
+      // Only the person who started the connection, signed in, can finish it: Google's
+      // redirect proves nothing about whose browser it arrived in.
+      if (actor.id !== state.userId) {
+        logger.warn('A connection was not finished: somebody else started it');
+        return 'failed';
+      }
       if (query.error || !query.code) return 'denied';
 
       // They may have been removed, demoted or disabled while at Google.
@@ -100,11 +114,22 @@ export function createGoogleAdsConnectService(
           logger.warn('Google returned no refresh token; the connection was not saved');
           return 'failed';
         }
+        // Nothing AdNest could use: do not leave the grant standing at Google.
+        const withdraw = () =>
+          client.revoke(tokens.refreshToken!).catch((error: unknown) => {
+            logger.warn({ err: error }, 'Could not revoke a Google grant with no ad accounts');
+          });
         const reachable = await client.listAccessibleCustomers(tokens.accessToken);
-        if (reachable.length === 0) return 'no_accounts';
+        if (reachable.length === 0) {
+          await withdraw();
+          return 'no_accounts';
+        }
         // Managers are replaced by the client accounts inside them.
         const options = await client.listSelectableAccounts(tokens.accessToken, reachable);
-        if (options.length === 0) return 'no_accounts';
+        if (options.length === 0) {
+          await withdraw();
+          return 'no_accounts';
+        }
         const accountIds = options.map((option) => option.id);
         const only = options.length === 1 ? options[0]! : null;
 

@@ -13,6 +13,8 @@ const ADS_SCOPE = 'https://www.googleapis.com/auth/adwords';
 /** Bump when upgrading; each major version is retired about a year after release. */
 export const GOOGLE_ADS_API_VERSION = 'v26';
 const ADS_BASE_URL = `https://googleads.googleapis.com/${GOOGLE_ADS_API_VERSION}`;
+/** For the sign-in calls (tokens, the account list, revoking), which answer at once or not at all. */
+const AUTH_TIMEOUT_MS = 15_000;
 
 /**
  * Something Google refused or answered unexpectedly. The message holds Google's whole
@@ -119,6 +121,7 @@ export function createGoogleAdsClient(options: {
   async function tokenRequest(params: Record<string, string>, what: string): Promise<GoogleTokens> {
     const response = await doFetch(TOKEN_ENDPOINT, {
       method: 'POST',
+      signal: AbortSignal.timeout(AUTH_TIMEOUT_MS),
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams({
         client_id: options.clientId,
@@ -174,6 +177,7 @@ export function createGoogleAdsClient(options: {
     async listAccessibleCustomers(accessToken: string): Promise<string[]> {
       const response = await doFetch(`${ADS_BASE_URL}/customers:listAccessibleCustomers`, {
         headers: { Authorization: `Bearer ${accessToken}` },
+        signal: AbortSignal.timeout(AUTH_TIMEOUT_MS),
       });
       const body = await readJson(response, 'Listing Google Ads accounts');
       const names = Array.isArray(body.resourceNames) ? body.resourceNames : [];
@@ -362,6 +366,7 @@ export function createGoogleAdsClient(options: {
     async revoke(token: string): Promise<void> {
       const response = await doFetch(REVOKE_ENDPOINT, {
         method: 'POST',
+        signal: AbortSignal.timeout(AUTH_TIMEOUT_MS),
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body: new URLSearchParams({ token }),
       });

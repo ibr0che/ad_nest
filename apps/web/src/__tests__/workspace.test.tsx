@@ -49,6 +49,7 @@ const mocks = vi.hoisted(() => ({
     listAiRequests: vi.fn(),
     askAi: vi.fn(),
     listConnections: vi.fn(),
+    finishConnection: vi.fn(),
     startGoogleAds: vi.fn(),
     selectGoogleAdsAccount: vi.fn(),
     disconnectGoogleAds: vi.fn(),
@@ -250,10 +251,15 @@ describe('the campaigns list', () => {
     expect(within(row).getByText('$50.00')).toBeInTheDocument();
     expect(within(row).getByText('$612.40')).toBeInTheDocument();
     expect(within(row).getByText('1,840')).toBeInTheDocument();
-    expect(screen.getByText('Paused')).toBeInTheDocument();
+    const paused = within(screen.getByRole('region', { name: /^Paused/ }));
+    expect(paused.getByText('Old one')).toBeInTheDocument();
     expect(screen.getAllByText('Sample')).toHaveLength(2);
-    // With nothing planned, the only group is the campaigns already in Google Ads.
-    expect(screen.getByRole('heading', { name: /^Already in Google Ads/ })).toBeInTheDocument();
+    // They are on the "In Google Ads" tab, which opens first and counts them.
+    expect(screen.getByRole('tab', { name: /^In Google Ads/ })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    expect(screen.getByRole('tab', { name: /^In Google Ads/ })).toHaveTextContent(/2$/);
     expect(screen.queryByRole('heading', { name: /^Ready to approve/ })).toBeNull();
     expect(screen.getByText(/made-up examples/)).toBeInTheDocument();
   });
@@ -445,11 +451,51 @@ describe('the campaigns list', () => {
     );
   });
 
-  it('offers no Delete for a campaign that is already removed', async () => {
+  it('leaves out a removed campaign and lists the rest under Running and Paused', async () => {
+    org.listCampaigns.mockResolvedValue(
+      page([
+        campaign(),
+        campaign({ id: '44444444-4444-4444-8444-444444444445', name: 'Resting', status: 'paused' }),
+        campaign({ id: '44444444-4444-4444-8444-444444444446', name: 'Gone', status: 'removed' }),
+      ]),
+    );
+    renderAs(owner, <CampaignsPanel />);
+
+    const running = within(await screen.findByRole('region', { name: /^Running/ }));
+    expect(running.getByText('Brand search')).toBeInTheDocument();
+    expect(running.queryByText('Resting')).toBeNull();
+    const paused = within(screen.getByRole('region', { name: /^Paused/ }));
+    expect(paused.getByText('Resting')).toBeInTheDocument();
+    expect(screen.queryByText('Gone')).toBeNull();
+    // The tab counts only what is listed.
+    expect(screen.getByRole('tab', { name: /^In Google Ads/ })).toHaveTextContent(/2$/);
+  });
+
+  it('shows the empty state when every campaign was removed', async () => {
     org.listCampaigns.mockResolvedValue(page([campaign({ status: 'removed' })]));
     renderAs(owner, <CampaignsPanel />);
-    await screen.findByRole('button', { name: 'View details of Brand search' });
-    expect(screen.queryByRole('button', { name: 'Delete Brand search' })).toBeNull();
+    expect(await screen.findByText('No campaigns yet')).toBeInTheDocument();
+    expect(screen.queryByText('Brand search')).toBeNull();
+  });
+
+  it('reads the rest of a long campaign list, a full page at a time', async () => {
+    const many = Array.from({ length: 100 }, (_, i) =>
+      campaign({ id: `44444444-4444-4444-8444-${String(i).padStart(12, '0')}`, name: `C${i}` }),
+    );
+    const last = campaign({
+      id: '44444444-4444-4444-8444-999999999999',
+      name: 'Last one',
+      status: 'paused',
+    });
+    org.listCampaigns.mockImplementation(async ({ offset }: { offset: number }) => ({
+      data: offset === 0 ? many : [last],
+      total: 101,
+    }));
+    renderAs(owner, <CampaignsPanel />);
+
+    expect(await screen.findByText('Last one')).toBeInTheDocument();
+    expect(org.listCampaigns).toHaveBeenCalledWith({ limit: 100, offset: 100 });
+    expect(screen.getByRole('tab', { name: /^In Google Ads/ })).toHaveTextContent(/101$/);
   });
 
   it('asks for an amount before sending a budget change, and shows API errors', async () => {
@@ -960,7 +1006,7 @@ describe('ApprovalsPage', () => {
     renderAs(owner, <AssistantPage />);
     expect(screen.getByRole('link', { name: 'Campaigns page' })).toHaveAttribute(
       'href',
-      '/app/campaigns',
+      '/app/campaigns?view=waiting',
     );
     fireEvent.change(await screen.findByLabelText('Your request'), {
       target: { value: 'reject 2' },
@@ -969,7 +1015,7 @@ describe('ApprovalsPage', () => {
     // Beside Review, a button to the page where they wait, saying how many.
     expect(
       await screen.findByRole('link', { name: 'Approve changes (2 waiting)' }),
-    ).toHaveAttribute('href', '/app/campaigns');
+    ).toHaveAttribute('href', '/app/campaigns?view=waiting');
     fireEvent.click(screen.getByRole('button', { name: 'Send' }));
 
     await waitFor(() => expect(org.askAi).toHaveBeenCalledWith('reject 2', [one.id, two.id]));
@@ -1408,6 +1454,27 @@ describe('ConnectionsPage', () => {
   ])('reports the outcome "%s" after returning from TikTok', async (outcome, text) => {
     renderAs(owner, <ConnectionsPage />, `/settings/connections?tiktok=${outcome}`);
     expect(await screen.findByText(text)).toBeInTheDocument();
+  });
+
+  it('finishes a connection with the ticket the provider left, once', async () => {
+    org.finishConnection.mockResolvedValue({ provider: 'meta', outcome: 'choose_account' });
+    renderAs(owner, <ConnectionsPage />, '/settings/connections?finish=v1.ticket');
+    expect(
+      await screen.findByText('Meta is connected. Choose the ad account AdNest should read.'),
+    ).toBeInTheDocument();
+    expect(org.finishConnection).toHaveBeenCalledTimes(1);
+    expect(org.finishConnection).toHaveBeenCalledWith('v1.ticket');
+    expect(screen.queryByText('Finishing the connection…')).not.toBeInTheDocument();
+  });
+
+  it('says so when the connection could not be finished', async () => {
+    org.finishConnection.mockRejectedValue(
+      new Error('This connection link has expired. Start connecting again.'),
+    );
+    renderAs(owner, <ConnectionsPage />, '/settings/connections?finish=v1.old');
+    expect(
+      await screen.findByText('This connection link has expired. Start connecting again.'),
+    ).toBeInTheDocument();
   });
 
   it('shows no TikTok card while the server cannot connect it', async () => {
@@ -2144,7 +2211,7 @@ describe('landing pages', () => {
 });
 
 describe('the Campaigns page', () => {
-  it('shows the campaigns alone: no totals, no tabs and no products', async () => {
+  it('shows the campaigns in two tabs: no totals and no products', async () => {
     org.listCampaigns.mockResolvedValue(page([campaign()]));
     renderAs(owner, <AdsAndProductsPage />, '/app/campaigns?view=products');
 
@@ -2153,8 +2220,30 @@ describe('the Campaigns page', () => {
     // The month's totals are on the Overview, and the products list is not shown.
     expect(screen.queryByText('Campaigns running')).toBeNull();
     expect(screen.queryByText('Clicks this month')).toBeNull();
-    expect(screen.queryByRole('tab')).toBeNull();
+    expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual([
+      'In Google Ads1',
+      'Awaiting approval0',
+    ]);
     expect(org.listProducts).not.toHaveBeenCalled();
+  });
+
+  it('keeps what is waiting on its own tab, apart from the campaigns', async () => {
+    org.listCampaigns.mockResolvedValue(page([campaign()]));
+    org.listApprovals.mockImplementation(({ state }: { state: string }) =>
+      Promise.resolve(state === 'pending' ? page([approval()]) : page([])),
+    );
+    renderAs(owner, <AdsAndProductsPage />);
+
+    // The campaigns open first; the waiting change is only counted on the other tab.
+    await screen.findByText('Brand search');
+    const tab = screen.getByRole('tab', { name: /^Awaiting approval/ });
+    await waitFor(() => expect(tab).toHaveTextContent(/1$/));
+    expect(screen.queryByRole('region', { name: /^Ready to approve/ })).toBeNull();
+
+    fireEvent.mouseDown(tab);
+    const ready = within(await screen.findByRole('region', { name: /^Ready to approve/ }));
+    expect(ready.getByText('Change daily budget from $50.00 to $80.00')).toBeInTheDocument();
+    expect(screen.queryByText('Brand search', { selector: 'h3' })).toBeNull();
   });
 
   it('lists a waiting change under Ready to approve, where an owner approves it', async () => {
@@ -2163,7 +2252,7 @@ describe('the Campaigns page', () => {
       Promise.resolve(state === 'pending' ? page([approval()]) : page([])),
     );
     org.decideApproval.mockResolvedValue(approval({ status: 'approved' }));
-    renderAs(owner, <AdsAndProductsPage />);
+    renderAs(owner, <AdsAndProductsPage />, '/app/campaigns?view=waiting');
 
     const ready = within(await screen.findByRole('region', { name: /^Ready to approve/ }));
     // The short description of what would change stays with the buttons.
@@ -2178,7 +2267,7 @@ describe('the Campaigns page', () => {
   it('shows a member what is waiting without Approve or Reject', async () => {
     org.listCampaigns.mockResolvedValue(page([campaign()]));
     org.listApprovals.mockResolvedValue(page([approval()]));
-    renderAs(member, <AdsAndProductsPage />);
+    renderAs(member, <AdsAndProductsPage />, '/app/campaigns?view=waiting');
 
     const ready = within(await screen.findByRole('region', { name: /^Ready to approve/ }));
     expect(ready.getByText('Waiting for an owner')).toBeInTheDocument();
@@ -2186,13 +2275,12 @@ describe('the Campaigns page', () => {
     expect(ready.queryByRole('button', { name: /^Reject:/ })).toBeNull();
   });
 
-  it('leaves the group out when nothing is waiting', async () => {
+  it('says so on the tab when nothing is waiting', async () => {
     org.listCampaigns.mockResolvedValue(page([campaign()]));
-    renderAs(owner, <AdsAndProductsPage />);
+    renderAs(owner, <AdsAndProductsPage />, '/app/campaigns?view=waiting');
 
-    await screen.findByText('Brand search');
+    expect(await screen.findByText('Nothing is awaiting approval')).toBeInTheDocument();
     expect(screen.queryByRole('region', { name: /^Ready to approve/ })).toBeNull();
-    expect(screen.queryByText('Nothing to approve')).toBeNull();
   });
 });
 
@@ -2201,6 +2289,18 @@ describe('the old Approvals page', () => {
     const { pathname, search } = useLocation();
     return <p>at {pathname + search}</p>;
   }
+
+  it('sends a bare address to the Campaigns page’s Awaiting approval tab', async () => {
+    renderAs(
+      owner,
+      <Routes>
+        <Route path="/app/approvals" element={<OldApprovalsRedirect />} />
+        <Route path="/app/campaigns" element={<Where />} />
+      </Routes>,
+      '/app/approvals',
+    );
+    expect(await screen.findByText('at /app/campaigns?view=waiting')).toBeInTheDocument();
+  });
 
   it('sends its address to the Campaigns page, keeping the query', async () => {
     renderAs(

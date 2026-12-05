@@ -7,8 +7,12 @@ import { timestampSchema } from './common';
  * Marketing API. The access token never leaves the API.
  */
 
-/** The permissions AdNest asks Meta for; all three must be granted. */
-export const META_PERMISSIONS = ['ads_read', 'ads_management', 'business_management'] as const;
+/**
+ * The permissions AdNest needs from Meta. Reading ad accounts, campaigns and figures needs
+ * only `ads_read`; `ads_management` and `business_management` are not asked for until AdNest
+ * changes Meta campaigns, so the stored sign-in cannot change anything.
+ */
+export const META_PERMISSIONS = ['ads_read'] as const;
 
 /** A Meta ad account id: the digits only (Meta's `account_id`); requests use act_<digits>. */
 export const metaAdAccountIdSchema = z

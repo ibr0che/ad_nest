@@ -6,7 +6,15 @@ import { createGoogleAdsClient, googleErrorDetail } from '../lib/googleAds';
 import { createSecretBox } from '../lib/secretBox';
 import { createJobHandlers } from '../worker/jobs';
 import { createWorker } from '../worker/runner';
-import { ADMIN, CUSTOMER_A, CUSTOMER_B, MEMBER_A, ORG_A, createTestContext } from './helpers';
+import {
+  ADMIN,
+  CUSTOMER_A,
+  CUSTOMER_B,
+  MEMBER_A,
+  ORG_A,
+  createTestContext,
+  followConnectCallback,
+} from './helpers';
 
 const MANAGER = '9000000001';
 const CLIENT = '1000000001';
@@ -281,9 +289,13 @@ const post = async (userId: string, path: string, body: object = {}) =>
 const connect = async (userId: string) => {
   const started = await post(userId, '/org/connections/google_ads/start');
   const state = new URL(started.body.url).searchParams.get('state')!;
-  return request(ctx.app)
-    .get('/api/v1/connections/google-ads/callback')
-    .query({ code: 'code-1', state });
+  return followConnectCallback(
+    ctx,
+    userId,
+    await request(ctx.app)
+      .get('/api/v1/connections/google-ads/callback')
+      .query({ code: 'code-1', state }),
+  );
 };
 const sync = (userId: string) => post(userId, '/org/connections/google_ads/sync');
 const googleCampaigns = () =>

@@ -1,5 +1,7 @@
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from 'jose';
 import pino from 'pino';
+import request from 'supertest';
+import type { Express } from 'express';
 import type {
   AuditLogEntry,
   ApprovalRequest,
@@ -2120,4 +2122,37 @@ export async function createTestContext(
     `Bearer ${await tokenFor(userId, token)}`;
 
   return { app, tokenFor, bearer, ...fakes };
+}
+
+/**
+ * A provider's callback stores nothing: it hands the web app a ticket. This does what the
+ * web app then does, signed in as `userId`: sends the ticket to the finish route. It answers
+ * the callback's own status and the Connections address with the outcome, so a test reads
+ * the whole round trip at once. A callback that redirected without a ticket is passed on.
+ */
+export async function followConnectCallback(
+  ctx: { app: Express; bearer: (userId: string) => Promise<string> },
+  userId: string,
+  res: { status: number; headers: Record<string, string> },
+): Promise<{ status: number; headers: Record<string, string>; ticket: string | null }> {
+  const location = res.headers.location ?? '';
+  const ticket = location ? new URL(location).searchParams.get('finish') : null;
+  if (!ticket) return { status: res.status, headers: { ...res.headers, location }, ticket: null };
+  const finished = await request(ctx.app)
+    .post('/api/v1/org/connections/finish')
+    .set('Authorization', await ctx.bearer(userId))
+    .send({ ticket });
+  const page = location.split('?')[0];
+  const body = finished.body as { provider?: string; outcome?: string };
+  return {
+    status: res.status,
+    headers: {
+      ...res.headers,
+      location:
+        finished.status === 200
+          ? `${page}?${body.provider}=${body.outcome}`
+          : `${page}?finish_refused=${finished.status}`,
+    },
+    ticket,
+  };
 }

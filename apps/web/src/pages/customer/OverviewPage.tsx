@@ -279,7 +279,7 @@ export function OverviewPage() {
               </ul>
             )}
             <Link
-              to="/app/campaigns"
+              to="/app/campaigns?view=waiting"
               className="mt-4 inline-flex items-center gap-1.5 rounded-full border border-border px-3 py-1.5 text-xs font-medium hover:bg-foreground/5"
             >
               {waiting > approvals.data.data.length ? `See all ${waiting}` : 'Open approvals'}

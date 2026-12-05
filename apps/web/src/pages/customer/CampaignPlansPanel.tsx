@@ -38,8 +38,11 @@ const BIDDING_LABELS: Record<PlanBiddingStrategy, string> = {
   target_cpa: 'Target cost per conversion',
 };
 
-/** Where the plans are listed: the Campaigns page, sorted by what they need next. */
-export const PLANS_LIST_PATH = '/app/campaigns';
+/**
+ * Where the plans are listed: the Campaigns page's "Awaiting approval" tab, sorted by what
+ * they need next.
+ */
+export const PLANS_LIST_PATH = '/app/campaigns?view=waiting';
 
 /**
  * The Create page's "New campaign" tab: the form that asks AdNest to plan a Search campaign
@@ -496,7 +499,7 @@ export function LaunchSection({ plan }: { plan: CampaignPlan }) {
   if (launch.waiting_approval_id) {
     return (
       <p className="text-sm">
-        Launching is waiting for an owner’s approval, under “Ready to approve” on this page. It
+        Launching is waiting for an owner’s approval, under “Awaiting approval” on this page. It
         keeps spending nothing until then.
       </p>
     );
@@ -524,7 +527,7 @@ export function LaunchSection({ plan }: { plan: CampaignPlan }) {
               },
               {
                 onSuccess: () =>
-                  toast.success('Sent for approval: approve it at the top of this page'),
+                  toast.success('Sent for approval: approve it under “Awaiting approval”'),
                 onError: (error) => toast.error(errorMessage(error)),
               },
             )

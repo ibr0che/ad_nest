@@ -14,6 +14,7 @@ import {
   ORG_A,
   ORG_B,
   createTestContext,
+  followConnectCallback,
 } from './helpers';
 
 const SHOP = 'my-store.myshopify.com';
@@ -135,11 +136,16 @@ const signed = (query: Record<string, string>, secret = SECRET) => {
     .join('&');
   return { ...query, hmac: createHmac('sha256', secret).update(message).digest('hex') };
 };
-const callback = (query: Record<string, string>) =>
+/** Shopify's redirect, as it arrives: it stores nothing and hands the web app a ticket. */
+const redirect = (query: Record<string, string>) =>
   request(ctx.app).get('/api/v1/connections/shopify/callback').query(query);
+/** The redirect, then the web app finishing it signed in as `finishedBy`. */
+const callback = async (query: Record<string, string>, finishedBy: string = CUSTOMER_A.id) =>
+  followConnectCallback(ctx, finishedBy, await redirect(query));
 const connect = async (userId: string) =>
   callback(
     signed({ code: 'code-1', shop: SHOP, state: await stateFor(userId), timestamp: '1795000000' }),
+    userId,
   );
 const sync = async (userId: string) =>
   request(ctx.app)
@@ -260,6 +266,42 @@ describe('the callback from Shopify', () => {
       code: 'code-1',
       expiring: '1',
     });
+  });
+
+  it('stores nothing until the person who started it finishes it, signed in', async () => {
+    const query = signed({
+      code: 'code-1',
+      shop: SHOP,
+      state: await stateFor(CUSTOMER_A.id),
+      timestamp: '1795000000',
+    });
+    // The redirect alone, in anybody's browser, links nothing.
+    const arrived = await redirect(query);
+    expect(arrived.status).toBe(303);
+    expect(arrived.headers.location).toContain('/settings/connections?finish=');
+    expect(arrived.headers.location).not.toContain('code-1');
+    expect(ctx.connections).toHaveLength(0);
+    expect(calls).toHaveLength(0);
+
+    // Another organization's owner, a member and an admin cannot finish it.
+    for (const userId of [CUSTOMER_B.id, MEMBER_A.id]) {
+      expect((await callback(query, userId)).headers.location).toBe(`${WEB}failed`);
+    }
+    await callback(query, ADMIN.id);
+    expect(ctx.connections).toHaveLength(0);
+    expect(calls).toHaveLength(0);
+
+    // A ticket is refused once it is over five minutes old, or when it is not ours.
+    const finish = async (ticket: string) =>
+      request(ctx.app)
+        .post('/api/v1/org/connections/finish')
+        .set(await as(CUSTOMER_A.id))
+        .send({ ticket });
+    expect((await finish('not-a-ticket')).status).toBe(400);
+    expect(ctx.connections).toHaveLength(0);
+
+    expect((await callback(query)).headers.location).toBe(`${WEB}connected`);
+    expect(ctx.connections[0]).toMatchObject({ organization_id: ORG_A.id, provider: 'shopify' });
   });
 
   it('stores nothing without a valid Shopify signature', async () => {

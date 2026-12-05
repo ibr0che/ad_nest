@@ -1454,6 +1454,132 @@ select results_eq(
   'the avatars bucket is public to read, at most 1 MB, PNG, JPEG or WebP only'
 );
 
+-- ---------------------------------------------------------------------------
+-- TikTok and Meta connections: members read their own organization's grant details, never
+-- the Meta user id, and nobody but the API writes. Seeded here, after the checks above that
+-- count each organization's connections.
+-- ---------------------------------------------------------------------------
+insert into public.connections (organization_id, provider, credentials_encrypted) values
+  ('11111111-1111-4111-8111-111111111111', 'tiktok_ads', 'v1.secret-a-tiktok'),
+  ('22222222-2222-4222-8222-222222222222', 'tiktok_ads', 'v1.secret-b-tiktok'),
+  ('11111111-1111-4111-8111-111111111111', 'meta_ads', 'v1.secret-a-meta'),
+  ('22222222-2222-4222-8222-222222222222', 'meta_ads', 'v1.secret-b-meta');
+
+insert into public.tiktok_grants (connection_id, organization_id, scopes)
+  select id, organization_id, array['4'] from public.connections where provider = 'tiktok_ads';
+
+insert into public.tiktok_ad_accounts (connection_id, organization_id, advertiser_id)
+  select id, organization_id, '7000000000001' from public.connections
+   where provider = 'tiktok_ads';
+
+insert into public.meta_grants (connection_id, organization_id, meta_user_id, granted_scopes)
+  select id, organization_id, '5550001', array['ads_read'] from public.connections
+   where provider = 'meta_ads';
+
+insert into public.meta_data_deletion_requests (confirmation_code, status, completed_at)
+  values ('ABCDEF0123456789ABCD', 'completed', now());
+
+set local role authenticated;
+select set_config(
+  'request.jwt.claims',
+  '{"sub": "aaaaaaaa-0000-4000-8000-000000000001", "role": "authenticated"}',
+  true
+);
+
+select results_eq(
+  $$ select organization_id from public.tiktok_grants $$,
+  $$ values ('11111111-1111-4111-8111-111111111111'::uuid) $$,
+  'customer A sees only their own organization''s TikTok grant'
+);
+
+select results_eq(
+  $$ select organization_id from public.tiktok_ad_accounts $$,
+  $$ values ('11111111-1111-4111-8111-111111111111'::uuid) $$,
+  'customer A sees only their own organization''s TikTok ad accounts'
+);
+
+select results_eq(
+  $$ select organization_id, granted_scopes from public.meta_grants $$,
+  $$ values ('11111111-1111-4111-8111-111111111111'::uuid, array['ads_read']) $$,
+  'customer A sees only their own organization''s Meta grant'
+);
+
+select throws_ok(
+  $$ select meta_user_id from public.meta_grants $$,
+  '42501',
+  null,
+  'customers cannot read the Meta user id of whoever connected'
+);
+
+select throws_ok(
+  $$ select * from public.meta_grants $$,
+  '42501',
+  null,
+  'customers cannot read a Meta grant whole, because that includes the Meta user id'
+);
+
+select throws_ok(
+  $$ select 1 from public.meta_data_deletion_requests $$,
+  '42501',
+  null,
+  'customers cannot read Meta data deletion requests'
+);
+
+select throws_ok(
+  $$ update public.meta_grants set last_error = null $$,
+  '42501',
+  null,
+  'customers cannot change a Meta grant directly'
+);
+
+select throws_ok(
+  $$ delete from public.tiktok_grants $$,
+  '42501',
+  null,
+  'customers cannot delete a TikTok grant directly'
+);
+
+select throws_ok(
+  $$ update public.tiktok_ad_accounts set status = 'error' $$,
+  '42501',
+  null,
+  'customers cannot change TikTok ad accounts directly'
+);
+
+reset role;
+set local role anon;
+select set_config('request.jwt.claims', '{"role": "anon"}', true);
+
+select throws_ok(
+  $$ select 1 from public.tiktok_grants $$,
+  '42501',
+  null,
+  'anonymous visitors cannot read TikTok grants'
+);
+
+select throws_ok(
+  $$ select 1 from public.tiktok_ad_accounts $$,
+  '42501',
+  null,
+  'anonymous visitors cannot read TikTok ad accounts'
+);
+
+select throws_ok(
+  $$ select 1 from public.meta_grants $$,
+  '42501',
+  null,
+  'anonymous visitors cannot read Meta grants'
+);
+
+select throws_ok(
+  $$ select 1 from public.meta_data_deletion_requests $$,
+  '42501',
+  null,
+  'anonymous visitors cannot read Meta data deletion requests'
+);
+
+reset role;
+
 select * from finish();
 
 rollback;

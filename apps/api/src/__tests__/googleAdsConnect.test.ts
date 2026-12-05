@@ -12,6 +12,7 @@ import {
   ORG_A,
   ORG_B,
   createTestContext,
+  followConnectCallback,
 } from './helpers';
 
 const REDIRECT_URI = 'http://localhost:4000/api/v1/connections/google-ads/callback';
@@ -74,10 +75,15 @@ const start = async (userId: string) =>
     .set(await as(userId));
 const stateFor = async (userId: string) =>
   new URL((await start(userId)).body.url).searchParams.get('state')!;
-const callback = (query: Record<string, string>) =>
-  request(ctx.app).get('/api/v1/connections/google-ads/callback').query(query);
+/** Google's redirect, then the web app finishing it signed in as `userId`. */
+const callback = async (query: Record<string, string>, userId: string = CUSTOMER_A.id) =>
+  followConnectCallback(
+    ctx,
+    userId,
+    await request(ctx.app).get('/api/v1/connections/google-ads/callback').query(query),
+  );
 const connect = async (userId: string) =>
-  callback({ code: 'code-1', state: await stateFor(userId) });
+  callback({ code: 'code-1', state: await stateFor(userId) }, userId);
 
 describe('starting the Google Ads connection', () => {
   it('sends an owner to Google with offline access and an opaque state', async () => {
@@ -219,9 +225,44 @@ describe('the callback from Google', () => {
     expect(googleCalls).toHaveLength(0);
   });
 
+  it('stores nothing at the callback itself and lets only the starter finish', async () => {
+    const state = await stateFor(CUSTOMER_A.id);
+    const raw = await request(ctx.app)
+      .get('/api/v1/connections/google-ads/callback')
+      .query({ code: 'code-1', state });
+    expect(raw.status).toBe(303);
+    expect(raw.headers['cache-control']).toBe('no-store');
+    expect(new URL(raw.headers.location!).searchParams.get('finish')).toMatch(/^v1\./);
+    expect(raw.headers.location).not.toContain('code-1');
+    expect(ctx.connections).toHaveLength(0);
+
+    // The link approved in another person's browser: they are signed in as themselves.
+    for (const other of [CUSTOMER_B.id, MEMBER_A.id]) {
+      const res = await callback({ code: 'code-1', state }, other);
+      expect(res.headers.location).toBe(`${WEB}failed`);
+    }
+    expect(ctx.connections).toHaveLength(0);
+    expect(googleCalls).toHaveLength(0);
+  });
+
+  it('rejects a state made for another provider', async () => {
+    const other = box.encrypt(
+      JSON.stringify({
+        provider: 'meta_ads',
+        organizationId: ORG_A.id,
+        userId: CUSTOMER_A.id,
+        expiresAt: Date.now() + 60_000,
+      }),
+    );
+    const res = await callback({ code: 'code-1', state: other });
+    expect(res.headers.location).toBe(`${WEB}failed`);
+    expect(ctx.connections).toHaveLength(0);
+  });
+
   it('rejects an expired state', async () => {
     const expired = box.encrypt(
       JSON.stringify({
+        provider: 'google_ads',
         organizationId: ORG_A.id,
         userId: CUSTOMER_A.id,
         expiresAt: Date.now() - 1,

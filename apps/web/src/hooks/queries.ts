@@ -8,6 +8,7 @@ import {
 import { useEffect } from 'react';
 import { MAX_WAITING_LISTED } from '@adnest/shared';
 import type {
+  Campaign,
   PerformancePeriod,
   Capability,
   LimitKey,
@@ -364,6 +365,27 @@ export function useCampaigns(page: PageParams, { enabled = true }: { enabled?: b
 }
 
 /**
+ * The campaigns after the first `fetched` of `total`, read a full page at a time. Only an
+ * organization with more campaigns than one request returns needs it (the Campaigns page
+ * groups every campaign by status, so it needs them all).
+ */
+export function useCampaignsBeyond(fetched: number, total: number) {
+  return useQuery({
+    queryKey: ['org', 'campaigns', 'beyond', fetched, total] as const,
+    queryFn: async () => {
+      const rows: Campaign[] = [];
+      for (let offset = fetched; offset < total; offset += fetched) {
+        const page = await api.org.listCampaigns({ limit: fetched, offset });
+        rows.push(...page.data);
+        if (page.data.length === 0) break;
+      }
+      return rows;
+    },
+    enabled: total > fetched,
+  });
+}
+
+/**
  * One campaign with what Google Ads says about it right now. Each fetch asks Google, so
  * the answer is kept for five minutes and only asked for while a campaign is open.
  */
@@ -455,6 +477,15 @@ export function useDecideApproval() {
 
 export function useConnections() {
   return useQuery({ queryKey: queryKeys.orgConnections, queryFn: api.org.listConnections });
+}
+
+/** Finishes a connection after the provider sent the browser back; the lists then refresh. */
+export function useFinishConnection() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (ticket: string) => api.org.finishConnection(ticket),
+    onSuccess: () => refreshOrg(client),
+  });
 }
 
 export function useStartGoogleAds() {

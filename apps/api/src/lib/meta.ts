@@ -108,6 +108,11 @@ const positiveSeconds = (value: unknown): number | null =>
 const fromBase64Url = (value: string): Buffer =>
   Buffer.from(value.replace(/-/g, '+').replace(/_/g, '/'), 'base64');
 
+/** A signed request older than this is refused, so a captured one cannot be replayed later. */
+const SIGNED_REQUEST_MAX_AGE_SECONDS = 24 * 60 * 60;
+/** Allowed difference between Meta's clock and this server's. */
+const SIGNED_REQUEST_CLOCK_SKEW_SECONDS = 5 * 60;
+
 /** What a valid signed request from Meta says. `userId` is the app-scoped user id. */
 export type MetaSignedRequest = { userId: string; issuedAt: number | null };
 
@@ -116,11 +121,16 @@ export type MetaSignedRequest = { userId: string; issuedAt: number | null };
  * callback guide (its PHP example; 2026-12-04): `<signature>.<payload>`, both base64url,
  * the signature an HMAC-SHA256 of the encoded payload (the text after the dot) keyed with
  * the app secret; the payload is JSON with algorithm "HMAC-SHA256", user_id, issued_at and
- * expires. Null for anything not signed by this app or without a user id.
+ * expires. Null for anything not signed by this app or without a user id, and, when `now`
+ * (milliseconds) is given, for one issued more than a day ago or issued in the future. A
+ * request with no `issued_at` is accepted: Meta's example carries one, but the guide does
+ * not promise it, and refusing would break a callback Meta requires. `expires` is not
+ * judged: what it means on a deletion request is not stated.
  */
 export function parseSignedRequest(
   signedRequest: unknown,
   appSecret: string,
+  now?: number,
 ): MetaSignedRequest | null {
   if (typeof signedRequest !== 'string' || signedRequest.length > 4096) return null;
   const dot = signedRequest.indexOf('.');
@@ -145,6 +155,13 @@ export function parseSignedRequest(
   const userId =
     typeof user_id === 'string' ? user_id : typeof user_id === 'number' ? String(user_id) : '';
   if (!/^\d{1,32}$/.test(userId)) return null;
+  if (now !== undefined) {
+    const nowSeconds = Math.floor(now / 1000);
+    if (typeof issued_at === 'number') {
+      if (issued_at < nowSeconds - SIGNED_REQUEST_MAX_AGE_SECONDS) return null;
+      if (issued_at > nowSeconds + SIGNED_REQUEST_CLOCK_SKEW_SECONDS) return null;
+    }
+  }
   return { userId, issuedAt: typeof issued_at === 'number' ? issued_at : null };
 }
 
@@ -308,8 +325,8 @@ export function createMetaClient(options: {
     },
 
     /** A data deletion request's `signed_request`, checked with this app's secret. */
-    parseSignedRequest(signedRequest: unknown): MetaSignedRequest | null {
-      return parseSignedRequest(signedRequest, options.appSecret);
+    parseSignedRequest(signedRequest: unknown, now?: number): MetaSignedRequest | null {
+      return parseSignedRequest(signedRequest, options.appSecret, now);
     },
 
     async permissions(token: string): Promise<MetaPermissions> {

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { AccountLimitNotice } from '@/components/AccountLimitNotice';
 import { MegaphoneIcon, PlugIcon, ShoppingBagIcon } from '@/components/icons';
 import { useSearchParams } from 'react-router';
@@ -30,6 +30,7 @@ import { VividCard } from '@/components/VividCard';
 import { ZapierCard } from '@/components/ZapierCard';
 import {
   useConnections,
+  useFinishConnection,
   useDisconnectGoogleAds,
   useSyncGoogleAds,
   useSelectGoogleAdsAccount,
@@ -142,7 +143,11 @@ function LatestSync({ run }: { run: SyncRun | undefined }) {
   return null;
 }
 
-/** What the API reports after the round trip to the provider, as `?<provider>=<outcome>`. */
+/**
+ * What the API reports after the round trip to the provider, when the ticket its redirect
+ * left (`?finish=<ticket>`) is finished here, signed in. A callback on a server that cannot
+ * connect that provider answers `?<provider>=failed` straight away.
+ */
 const OUTCOME_MESSAGES: Record<string, Record<string, { ok: boolean; text: string }>> = {
   google_ads: {
     connected: { ok: true, text: 'Google Ads is connected.' },
@@ -176,7 +181,7 @@ const OUTCOME_MESSAGES: Record<string, Record<string, { ok: boolean; text: strin
     denied: { ok: false, text: 'Meta was not connected because access was not approved.' },
     missing_permissions: {
       ok: false,
-      text: 'Meta was not connected because not every permission was allowed. Connect again and allow them all.',
+      text: 'Meta was not connected because AdNest was not allowed to read your ads. Connect again and allow it.',
     },
     no_accounts: {
       ok: false,
@@ -191,24 +196,51 @@ const OUTCOME_PARAMS = Object.keys(OUTCOME_MESSAGES);
 const formatAccountId = (id: string) =>
   id.length === 10 ? `${id.slice(0, 3)}-${id.slice(3, 6)}-${id.slice(6)}` : id;
 
-/** Shown once, then removed from the address so a reload does not repeat it. */
+const FINISH_PARAM = 'finish';
+const ADDRESS_PARAMS = [...OUTCOME_PARAMS, FINISH_PARAM];
+
+/**
+ * Shown once, then removed from the address so a reload does not repeat it. A `finish`
+ * ticket is sent to the API first: the provider's redirect connects nothing by itself, only
+ * the signed-in person who started the connection can finish it.
+ */
 function useConnectOutcome() {
   const [params, setParams] = useSearchParams();
-  const [outcome] = useState(() => {
+  const [ticket] = useState(() => params.get(FINISH_PARAM));
+  const [outcome, setOutcome] = useState(() => {
     for (const name of OUTCOME_PARAMS) {
       const message = OUTCOME_MESSAGES[name]?.[params.get(name) ?? ''];
       if (message) return message;
     }
     return null;
   });
+  const [finishing, setFinishing] = useState(ticket !== null);
+  const { mutateAsync: finish } = useFinishConnection();
+  const sent = useRef(false);
   useEffect(() => {
-    if (OUTCOME_PARAMS.some((name) => params.has(name))) {
+    if (!ticket || sent.current) return;
+    // A ticket works once: never send it twice, even when effects run twice.
+    sent.current = true;
+    finish(ticket)
+      .then((result) =>
+        setOutcome(
+          OUTCOME_MESSAGES[result.provider]?.[result.outcome] ?? {
+            ok: false,
+            text: 'The connection could not be finished. Please try again.',
+          },
+        ),
+      )
+      .catch((error: unknown) => setOutcome({ ok: false, text: errorMessage(error) }))
+      .finally(() => setFinishing(false));
+  }, [ticket, finish]);
+  useEffect(() => {
+    if (ADDRESS_PARAMS.some((name) => params.has(name))) {
       const next = new URLSearchParams(params);
-      for (const name of OUTCOME_PARAMS) next.delete(name);
+      for (const name of ADDRESS_PARAMS) next.delete(name);
       setParams(next, { replace: true });
     }
   }, [params, setParams]);
-  return outcome;
+  return { outcome, finishing };
 }
 
 function GoogleAdsDetails({ connection, isOwner }: { connection: Connection; isOwner: boolean }) {
@@ -416,7 +448,7 @@ export function ConnectionsPage() {
     const limit = plan.data.limits[key] ?? null;
     return limit !== null && (plan.data.usage[key] ?? 0) >= limit;
   };
-  const outcome = useConnectOutcome();
+  const { outcome, finishing } = useConnectOutcome();
 
   function connectGoogleAds() {
     startGoogleAds.mutate(undefined, {
@@ -446,6 +478,11 @@ export function ConnectionsPage() {
     <>
       <PageHeader title="Connections" />
       <div className="space-y-6">
+        {finishing ? (
+          <p className="text-sm text-muted-foreground" role="status">
+            Finishing the connection…
+          </p>
+        ) : null}
         {outcome ? (
           outcome.ok ? (
             <FormSuccess message={outcome.text} />

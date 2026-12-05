@@ -411,13 +411,16 @@ export function createShopifyService(
     },
 
     /**
-     * Handles Shopify's redirect. There is no signed-in user on this request, so it is
-     * trusted only if Shopify's signature is valid AND the encrypted state is ours, unexpired
-     * and for the same store. Never throws: the result is reported as an outcome.
+     * Finishes what Shopify's redirect brought back. The redirect itself is a plain browser
+     * navigation with no sign-in, so the public callback only passes it on (see
+     * connectTicket.ts); this runs for the signed-in person, who must be the one the
+     * encrypted state names. Shopify's signature must be valid too, and the state ours,
+     * unexpired and for the same store. Never throws: the result is reported as an outcome.
      */
     async complete(
       query: Record<string, string>,
-      rawQuery?: string,
+      rawQuery: string | undefined,
+      actor: AuthUser,
     ): Promise<ShopifyConnectOutcome> {
       // Each refusal is logged with its reason (never the code, state or signature),
       // because the person only sees a generic message.
@@ -427,6 +430,11 @@ export function createShopifyService(
       };
       const state = query.state ? readState(query.state) : null;
       if (!state) return refuse('failed', 'state missing, expired or not ours');
+      // Only the person who started the connection, signed in, can finish it: Shopify's
+      // redirect proves nothing about whose browser it arrived in.
+      if (actor.id !== state.userId) {
+        return refuse('failed', 'somebody else started this connection');
+      }
       if (!query.code) return refuse('denied', 'no code in the redirect');
       if (!client.verifyCallback(query, rawQuery)) {
         // Usually the wrong client secret. Names and sizes only: never the values.

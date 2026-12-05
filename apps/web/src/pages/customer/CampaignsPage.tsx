@@ -1,8 +1,8 @@
 import { useId, useState } from 'react';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { ChevronDownIcon, ChevronUpIcon, MegaphoneIcon } from '@/components/icons';
+import { ChevronDownIcon, ChevronUpIcon, ClockIcon, MegaphoneIcon } from '@/components/icons';
 import { useForm, useWatch } from 'react-hook-form';
-import { Link } from 'react-router';
+import { Link, useSearchParams } from 'react-router';
 import { toast } from 'sonner';
 import {
   MAX_CHANGE_PCT,
@@ -20,12 +20,15 @@ import { DataState, EmptyState } from '@/components/states';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import {
   useCampaignPlans,
   useCampaigns,
+  useCampaignsBeyond,
   useCreateApproval,
   useWaitingApprovals,
 } from '@/hooks/queries';
+import { isCampaignView, type CampaignView } from '@/lib/campaignViews';
 import { proposeChangeSchema, type ProposeChangeValues } from '@/lib/formSchemas';
 import { CAMPAIGN_STATUS_LABELS, errorMessage } from '@/lib/format';
 import { formatMoney, inputToMicros } from '@/lib/money';
@@ -79,7 +82,7 @@ function ProposeChangeCard({ campaign, onDone }: { campaign: Campaign; onDone: (
         : { kind: 'campaign.set_status', campaign_id: campaign.id, status: nextStatus, ...note };
     try {
       await createApproval.mutateAsync(input);
-      toast.success('Sent for approval: it is at the top of this page');
+      toast.success('Sent for approval: it is under “Awaiting approval” on this page');
       onDone();
     } catch (error) {
       setFormError(errorMessage(error));
@@ -152,6 +155,15 @@ function ProposeChangeCard({ campaign, onDone }: { campaign: Campaign; onDone: (
   );
 }
 
+/** How many are in a tab or a group. */
+function Count({ value }: { value: number }) {
+  return (
+    <span className="rounded-full bg-foreground/10 px-1.5 py-0.5 text-xs leading-none font-semibold tabular-nums">
+      {number.format(value)}
+    </span>
+  );
+}
+
 /** One group of campaigns under its own heading, with how many are in it. */
 function Group({
   title,
@@ -167,12 +179,24 @@ function Group({
     <section aria-labelledby={id} className="space-y-3">
       <h2 id={id} className="flex items-center gap-2 text-base font-semibold">
         {title}
-        <span className="rounded-full bg-foreground/10 px-1.5 py-0.5 text-xs leading-none font-semibold tabular-nums">
-          {number.format(count)}
-        </span>
+        <Count value={count} />
       </h2>
       {children}
     </section>
+  );
+}
+
+/** A group's campaign rows, a page at a time; the group keeps its own place. */
+function PagedRows({ rows }: { rows: React.ReactNode[] }) {
+  const [offset, setOffset] = useState(0);
+  if (rows.length === 0) return null;
+  // A campaign that left the group (paused, resumed, removed) can empty the last page.
+  const start = Math.min(offset, Math.floor((rows.length - 1) / PAGE_SIZE) * PAGE_SIZE);
+  return (
+    <>
+      <ul className="divide-y rounded-lg border bg-card">{rows.slice(start, start + PAGE_SIZE)}</ul>
+      <Pagination offset={start} total={rows.length} onChange={setOffset} />
+    </>
   );
 }
 
@@ -279,25 +303,33 @@ function CampaignRow({
 }
 
 /**
- * The campaigns, in three groups a person can act on:
- * - "Ready to approve": the changes waiting for a decision, each with a short description and
- *   Approve / Reject for owners (a planned campaign's request also carries its plan), then the
- *   planned campaigns that can be sent for approval;
- * - "Needs attention before approving": planned campaigns with something to fix first;
- * - "Already in Google Ads": the campaigns themselves, with details and "propose a change".
- * A group with nothing in it is left out, except the last.
+ * The campaigns, in two tabs (the tab is kept in the address, `?view=waiting`):
+ * - "In Google Ads": the campaigns themselves, with details, "propose a change" and Delete,
+ *   under "Running" and "Paused" (removed campaigns are not listed);
+ * - "Awaiting approval", in two groups, each left out when empty:
+ *   - "Ready to approve": the changes waiting for a decision, each with a short description
+ *     and Approve / Reject for owners (a planned campaign's request also carries its plan),
+ *     then the planned campaigns that can be sent for approval;
+ *   - "Needs attention before approving": planned campaigns with something to fix first.
  */
 export function CampaignsPanel() {
   const { user } = useCurrentUser();
   const isOwner = user.org_role === 'owner';
-  const [offset, setOffset] = useState(0);
+  const [params, setParams] = useSearchParams();
+  const asked = params.get('view');
+  const view: CampaignView = isCampaignView(asked) ? asked : 'google';
   const [proposingId, setProposingId] = useState<string | null>(null);
   const [viewing, setViewing] = useState<Campaign | null>(null);
-  // Only an organization with more campaigns than one request returns pages through the API.
-  const summary = useCampaigns({ limit: ALL_LIMIT, offset: 0 });
-  const fitsInOne = !summary.data || summary.data.total <= ALL_LIMIT;
-  const paged = useCampaigns({ limit: PAGE_SIZE, offset }, { enabled: !fitsInOne });
-  const campaigns = fitsInOne ? summary : paged;
+  // Every campaign is needed to sort them by status. Only an organization with more than one
+  // request returns asks for the rest.
+  const campaigns = useCampaigns({ limit: ALL_LIMIT, offset: 0 });
+  const beyond = useCampaignsBeyond(ALL_LIMIT, campaigns.data?.total ?? 0);
+  // A removed campaign is gone from Google Ads for good, so it is not listed.
+  const listed = [...(campaigns.data?.data ?? []), ...(beyond.data ?? [])].filter(
+    (campaign) => campaign.status !== 'removed',
+  );
+  const running = listed.filter((campaign) => campaign.status === 'enabled');
+  const paused = listed.filter((campaign) => campaign.status === 'paused');
   const waiting = useWaitingApprovals();
   const waitingIds = new Set((waiting.data?.data ?? []).map((request) => request.id));
   const waitingTotal = waiting.data?.total ?? 0;
@@ -318,101 +350,148 @@ export function CampaignsPanel() {
   const planOf = (campaign: Campaign) =>
     made.find((plan) => plan.launch?.campaign_id === campaign.id);
   const showRequests = waitingTotal > 0 || waiting.isError;
+  const waitingCount = waitingTotal + ready.length + attention.length;
+  const inGoogleCount = campaigns.data ? listed.length + notSynced.length : null;
+  // Looked up on every render, so the form always sees the campaign's current status.
+  const proposing = listed.find((campaign) => campaign.id === proposingId);
+  const rowsOf = (group: Campaign[]) =>
+    group.map((campaign) => (
+      <CampaignRow
+        key={campaign.id}
+        campaign={campaign}
+        plan={planOf(campaign)}
+        onView={() => setViewing(campaign)}
+        onPropose={() => setProposingId(campaign.id)}
+      />
+    ));
 
   return (
-    <div className="space-y-8">
-      {showRequests || ready.length > 0 ? (
-        <Group title="Ready to approve" count={waitingTotal + ready.length}>
-          {showRequests ? (
-            <WaitingApprovals
-              extra={(request) => {
-                const plan = plans.find(
-                  (candidate) =>
-                    candidate.status === 'proposed' && candidate.approval_request_id === request.id,
-                );
-                return plan ? <PlanRow bare plan={plan} canManage={isOwner} /> : null;
-              }}
-            />
-          ) : null}
-          {ready.length > 0 ? (
-            <ul className="space-y-3">
-              {ready.map((plan) => (
-                <PlanRow key={plan.id} plan={plan} canManage={isOwner} />
-              ))}
-            </ul>
-          ) : null}
-        </Group>
-      ) : null}
-      {attention.length > 0 ? (
-        <Group title="Needs attention before approving" count={attention.length}>
-          <ul className="space-y-3">
-            {attention.map((plan) => (
-              <PlanRow key={plan.id} plan={plan} canManage={isOwner} />
-            ))}
-          </ul>
-        </Group>
-      ) : null}
-      <DataState query={campaigns}>
-        {(page) => {
-          const rows = fitsInOne ? page.data.slice(offset, offset + PAGE_SIZE) : page.data;
-          // Looked up on every render, so the form always sees the campaign's current status.
-          const proposing = page.data.find((campaign) => campaign.id === proposingId);
-          return (
-            <>
-              {page.data.length === 0 && notSynced.length === 0 ? (
-                <EmptyState
-                  icon={<MegaphoneIcon className="size-8 text-muted-foreground" aria-hidden />}
-                  title="No campaigns yet"
-                  description="Connect your Google Ads account and sync it in Settings, under Connections, to see your campaigns here."
-                  action={
-                    <Button asChild variant="outline" size="sm">
-                      <Link to="/settings/connections">View connections</Link>
-                    </Button>
-                  }
-                />
-              ) : (
-                <Group title="Already in Google Ads" count={page.total + notSynced.length}>
-                  {notSynced.length > 0 ? (
-                    <ul className="space-y-3">
-                      {notSynced.map((plan) => (
-                        <PlanRow key={plan.id} plan={plan} canManage={isOwner} />
-                      ))}
-                    </ul>
+    <>
+      <Tabs
+        value={view}
+        onValueChange={(next) =>
+          setParams(next === 'google' ? {} : { view: next }, { replace: true })
+        }
+        className="gap-4"
+      >
+        {/* Scrolls sideways on its own when the tabs do not fit, instead of widening the page. */}
+        <TabsList className="h-auto max-w-full justify-start overflow-x-auto rounded-full p-1 [scrollbar-width:none] group-data-horizontal/tabs:h-auto *:shrink-0">
+          <TabsTrigger value="google" className="gap-2 rounded-full px-4 py-1.5">
+            <MegaphoneIcon aria-hidden />
+            In Google Ads
+            {inGoogleCount === null ? null : <Count value={inGoogleCount} />}
+          </TabsTrigger>
+          <TabsTrigger value="waiting" className="gap-2 rounded-full px-4 py-1.5">
+            <ClockIcon aria-hidden />
+            Awaiting approval
+            <Count value={waitingCount} />
+          </TabsTrigger>
+        </TabsList>
+        <TabsContent value="google" className="space-y-8 text-base">
+          <DataState query={campaigns}>
+            {() => {
+              return (
+                <>
+                  {listed.length === 0 && notSynced.length === 0 ? (
+                    <EmptyState
+                      icon={<MegaphoneIcon className="size-8 text-muted-foreground" aria-hidden />}
+                      title="No campaigns yet"
+                      description="Connect your Google Ads account and sync it in Settings, under Connections, to see your campaigns here."
+                      action={
+                        <Button asChild variant="outline" size="sm">
+                          <Link to="/settings/connections">View connections</Link>
+                        </Button>
+                      }
+                    />
+                  ) : (
+                    <>
+                      {running.length > 0 ? (
+                        <Group title="Running" count={running.length}>
+                          <PagedRows rows={rowsOf(running)} />
+                        </Group>
+                      ) : null}
+                      {paused.length > 0 || notSynced.length > 0 ? (
+                        <Group title="Paused" count={paused.length + notSynced.length}>
+                          {/* Created paused in Google Ads; no sync has copied them yet. */}
+                          {notSynced.length > 0 ? (
+                            <ul className="space-y-3">
+                              {notSynced.map((plan) => (
+                                <PlanRow key={plan.id} plan={plan} canManage={isOwner} />
+                              ))}
+                            </ul>
+                          ) : null}
+                          <PagedRows rows={rowsOf(paused)} />
+                        </Group>
+                      ) : null}
+                      {beyond.isError ? (
+                        <p className="text-sm text-muted-foreground">
+                          Only the first {ALL_LIMIT} campaigns could be read. Reload the page to try
+                          again.
+                        </p>
+                      ) : null}
+                      {listed.some((campaign) => campaign.source === SAMPLE_CAMPAIGN_SOURCE) ? (
+                        <p className="text-sm text-muted-foreground">
+                          Campaigns marked Sample are made-up examples, not real advertising.
+                        </p>
+                      ) : null}
+                    </>
+                  )}
+                  {proposing ? (
+                    // The key gives each campaign a fresh form.
+                    <ProposeChangeCard
+                      key={proposing.id}
+                      campaign={proposing}
+                      onDone={() => setProposingId(null)}
+                    />
                   ) : null}
-                  {rows.length > 0 ? (
-                    <ul className="divide-y rounded-lg border bg-card">
-                      {rows.map((campaign) => (
-                        <CampaignRow
-                          key={campaign.id}
-                          campaign={campaign}
-                          plan={planOf(campaign)}
-                          onView={() => setViewing(campaign)}
-                          onPropose={() => setProposingId(campaign.id)}
-                        />
-                      ))}
-                    </ul>
-                  ) : null}
-                  <Pagination offset={offset} total={page.total} onChange={setOffset} />
-                  {page.data.some((campaign) => campaign.source === SAMPLE_CAMPAIGN_SOURCE) ? (
-                    <p className="text-sm text-muted-foreground">
-                      Campaigns marked Sample are made-up examples, not real advertising.
-                    </p>
-                  ) : null}
-                </Group>
-              )}
-              {proposing ? (
-                // The key gives each campaign a fresh form.
-                <ProposeChangeCard
-                  key={proposing.id}
-                  campaign={proposing}
-                  onDone={() => setProposingId(null)}
+                </>
+              );
+            }}
+          </DataState>
+        </TabsContent>
+        <TabsContent value="waiting" className="space-y-8 text-base">
+          {showRequests || ready.length > 0 ? (
+            <Group title="Ready to approve" count={waitingTotal + ready.length}>
+              {showRequests ? (
+                <WaitingApprovals
+                  extra={(request) => {
+                    const plan = plans.find(
+                      (candidate) =>
+                        candidate.status === 'proposed' &&
+                        candidate.approval_request_id === request.id,
+                    );
+                    return plan ? <PlanRow bare plan={plan} canManage={isOwner} /> : null;
+                  }}
                 />
               ) : null}
-            </>
-          );
-        }}
-      </DataState>
+              {ready.length > 0 ? (
+                <ul className="space-y-3">
+                  {ready.map((plan) => (
+                    <PlanRow key={plan.id} plan={plan} canManage={isOwner} />
+                  ))}
+                </ul>
+              ) : null}
+            </Group>
+          ) : null}
+          {attention.length > 0 ? (
+            <Group title="Needs attention before approving" count={attention.length}>
+              <ul className="space-y-3">
+                {attention.map((plan) => (
+                  <PlanRow key={plan.id} plan={plan} canManage={isOwner} />
+                ))}
+              </ul>
+            </Group>
+          ) : null}
+          {waitingCount === 0 && !showRequests && !waiting.isPending ? (
+            <EmptyState
+              icon={<ClockIcon className="size-8 text-muted-foreground" aria-hidden />}
+              title="Nothing is awaiting approval"
+              description="Changes to your campaigns and new campaigns AdNest planned wait here until an owner approves them."
+            />
+          ) : null}
+        </TabsContent>
+      </Tabs>
       <CampaignDetailsSheet campaign={viewing} onClose={() => setViewing(null)} />
-    </div>
+    </>
   );
 }

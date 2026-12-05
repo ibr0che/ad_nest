@@ -9,7 +9,7 @@ import { useAttention } from '@/hooks/queries';
 const REVIEW_PATH: Record<AttentionItem['review'], string> = {
   connections: '/settings/connections',
   products: '/app/campaigns',
-  approvals: '/app/campaigns',
+  approvals: '/app/campaigns?view=waiting',
   campaigns: '/app/campaigns',
   ideas: '/app/create',
   plan: '/settings/plan',

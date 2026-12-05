@@ -64,6 +64,25 @@ export type ConnectionsResponse = z.infer<typeof connectionsResponseSchema>;
 /** POST /org/connections/google_ads/start: where to send the browser. */
 export const startConnectionResponseSchema = z.object({ url: z.url() });
 
+/**
+ * POST /org/connections/finish. A provider's redirect lands on a public callback, which only
+ * seals what the provider sent into a `ticket` and passes it to the web app
+ * (`/settings/connections?finish=<ticket>`); the signed-in web app sends it here, and only
+ * the person who started the connection can finish it.
+ */
+export const connectFinishSchema = z.object({ ticket: z.string().min(1).max(16_384) }).strict();
+export type ConnectFinishInput = z.infer<typeof connectFinishSchema>;
+
+/** The name the Connections page knows each of these providers by (`?<name>=<outcome>`). */
+export const connectFinishProviderSchema = z.enum(['google_ads', 'shopify', 'tiktok', 'meta']);
+export type ConnectFinishProvider = z.infer<typeof connectFinishProviderSchema>;
+
+export const connectFinishResponseSchema = z.object({
+  provider: connectFinishProviderSchema,
+  outcome: z.string(),
+});
+export type ConnectFinishResponse = z.infer<typeof connectFinishResponseSchema>;
+
 /** PUT /org/connections/google_ads/account. A Google Ads customer id, digits only. */
 export const selectAccountSchema = z
   .object({ customer_id: z.string().regex(/^\d{6,12}$/, 'Use the account id, digits only') })

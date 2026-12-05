@@ -15,6 +15,7 @@ import {
   ORG_A,
   ORG_B,
   createTestContext,
+  followConnectCallback,
 } from './helpers';
 
 const AUTHORIZATION_URL =
@@ -82,10 +83,14 @@ const start = async (userId: string) =>
     .set(await as(userId));
 const stateFor = async (userId: string) =>
   new URL((await start(userId)).body.url).searchParams.get('state')!;
-const callback = (query: Record<string, string>, path = '/api/tiktok/callback') =>
-  request(ctx.app).get(path).query(query);
+/** TikTok's redirect, then the web app finishing it signed in as `userId`. */
+const callback = async (
+  query: Record<string, string>,
+  path = '/api/tiktok/callback',
+  userId: string = CUSTOMER_A.id,
+) => followConnectCallback(ctx, userId, await request(ctx.app).get(path).query(query));
 const connect = async (userId: string) =>
-  callback({ auth_code: 'auth-code-1', state: await stateFor(userId) });
+  callback({ auth_code: 'auth-code-1', state: await stateFor(userId) }, undefined, userId);
 const disconnect = async (userId: string) =>
   request(ctx.app)
     .post('/api/tiktok/disconnect')
@@ -275,10 +280,33 @@ describe('GET /api/tiktok/callback', () => {
       .set('Authorization', await timed.bearer(CUSTOMER_A.id));
     const state = new URL(started.body.url).searchParams.get('state')!;
     clock += 11 * 60 * 1000;
-    const res = await request(timed.app)
+    const res = await followConnectCallback(
+      timed,
+      CUSTOMER_A.id,
+      await request(timed.app)
+        .get('/api/tiktok/callback')
+        .query({ auth_code: 'auth-code-1', state }),
+    );
+    expect(res.headers.location).toBe(`${WEB}failed`);
+    expect(calls).toHaveLength(0);
+  });
+
+  it('stores nothing at the callback itself and lets only the starter finish', async () => {
+    const state = await stateFor(CUSTOMER_A.id);
+    const raw = await request(ctx.app)
       .get('/api/tiktok/callback')
       .query({ auth_code: 'auth-code-1', state });
-    expect(res.headers.location).toBe(`${WEB}failed`);
+    expect(raw.status).toBe(303);
+    expect(new URL(raw.headers.location!).searchParams.get('finish')).toMatch(/^v1./);
+    expect(raw.headers.location).not.toContain('auth-code-1');
+    expect(ctx.connections).toHaveLength(0);
+
+    // The link approved in another person's browser: they are signed in as themselves.
+    for (const other of [CUSTOMER_B.id, MEMBER_A.id]) {
+      const res = await callback({ auth_code: 'auth-code-1', state }, undefined, other);
+      expect(res.headers.location).toBe(`${WEB}failed`);
+    }
+    expect(ctx.connections).toHaveLength(0);
     expect(calls).toHaveLength(0);
   });
 

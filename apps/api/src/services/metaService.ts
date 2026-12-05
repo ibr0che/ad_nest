@@ -54,7 +54,12 @@ export type MetaDeps = {
   now?: () => number;
 };
 
-type State = { organizationId: string; userId: string; expiresAt: number };
+type State = {
+  provider: typeof PROVIDER;
+  organizationId: string;
+  userId: string;
+  expiresAt: number;
+};
 
 /** Meta's account_status numbers, from the ad account reference (2026-12-04). */
 const ACCOUNT_STATUS_LABELS: Record<number, string> = {
@@ -84,7 +89,7 @@ const PERMISSION_MISSING = (missing: string[]) =>
   metaError(
     403,
     'metaPermissionMissing',
-    `Meta has not given AdNest the permission it needs${missing.length > 0 ? ` (${missing.join(', ')})` : ''}. An owner needs to connect Meta again and allow every permission asked for.`,
+    `Meta has not given AdNest the permission it needs${missing.length > 0 ? ` (${missing.join(', ')})` : ''}. An owner needs to connect Meta again and allow AdNest to read the ads.`,
   );
 const ACCOUNT_UNAVAILABLE = (why: string) => metaError(409, 'metaAccountUnavailable', why);
 
@@ -157,6 +162,8 @@ export function createMetaService(
     try {
       const state = JSON.parse(configured().box.decrypt(raw)) as Partial<State>;
       if (
+        // A state made for another provider's connection is not this one's.
+        state.provider !== PROVIDER ||
         typeof state.organizationId !== 'string' ||
         typeof state.userId !== 'string' ||
         typeof state.expiresAt !== 'number' ||
@@ -316,6 +323,7 @@ export function createMetaService(
       const organizationId = requireOrgOwner(actor);
       const { client, box, redirectUri, configId } = configured();
       const state: State = {
+        provider: PROVIDER,
         organizationId,
         userId: actor.id,
         expiresAt: now() + STATE_LIFETIME_MS,
@@ -326,17 +334,24 @@ export function createMetaService(
     },
 
     /**
-     * Handles Meta's redirect. There is no signed-in user on this request, so everything is
-     * taken from the encrypted state. Never throws: the result is an outcome for the page.
+     * Finishes what Meta's redirect brought back. The redirect itself is a plain browser
+     * navigation with no sign-in, so the public callback only passes it on (see
+     * connectTicket.ts); this runs for the signed-in person, who must be the one the
+     * encrypted state names. Never throws: the result is an outcome for the page.
      */
-    async complete(query: {
-      code?: string;
-      state?: string;
-      error?: string;
-    }): Promise<MetaConnectOutcome> {
+    async complete(
+      query: { code?: string; state?: string; error?: string },
+      actor: AuthUser,
+    ): Promise<MetaConnectOutcome> {
       if (!deps) return 'failed';
       const state = query.state ? readState(query.state) : null;
       if (!state) return 'failed';
+      // Only the person who started the connection, signed in, can finish it: Meta's
+      // redirect proves nothing about whose browser it arrived in.
+      if (actor.id !== state.userId) {
+        logger.warn('A connection was not finished: somebody else started it');
+        return 'failed';
+      }
       if (query.error || !query.code) return 'denied';
 
       // They may have been removed, demoted or disabled while at Meta.
@@ -357,7 +372,13 @@ export function createMetaService(
         const token = await client.exchangeLongLived(short.accessToken);
         const permissions = await client.permissions(token.accessToken);
         const missing = META_PERMISSIONS.filter((p) => !permissions.granted.includes(p));
-        if (missing.length > 0) return 'missing_permissions';
+        if (missing.length > 0) {
+          // Nothing is kept, so do not leave the partial access standing at Meta.
+          await client.revoke(token.accessToken).catch((error: unknown) => {
+            logger.warn({ err: error }, 'Could not withdraw a Meta grant missing a permission');
+          });
+          return 'missing_permissions';
+        }
         // Kept so a data deletion request from Meta can find what this sign-in connected.
         const metaUser = await client.me(token.accessToken);
 
@@ -551,18 +572,21 @@ export function createMetaService(
       statusUrl: (confirmationCode: string) => string,
     ): Promise<{ url: string; confirmation_code: string; connections_deleted: number }> {
       const { client } = configured();
-      const request = client.parseSignedRequest(signedRequest);
+      const request = client.parseSignedRequest(signedRequest, now());
       if (!request) throw badRequest('The signed request is missing or not signed by this app');
 
       const grants = await repos.metaGrants.findByMetaUserId(request.userId);
       let deleted = 0;
       for (const grant of grants) {
-        await repos.metaGrants.deleteByConnection(grant.connection_id);
+        // The connection (with its token) goes first. If that fails, the grant row is still
+        // there, so Meta's retry finds the connection again instead of reporting it done.
         const connection = await repos.connections.findByProvider(grant.organization_id, PROVIDER);
         if (connection && connection.id === grant.connection_id) {
           await repos.connections.delete(connection.id);
           deleted += 1;
         }
+        // The database removes this with the connection; done here too so nothing depends on it.
+        await repos.metaGrants.deleteByConnection(grant.connection_id);
       }
 
       const confirmationCode = randomBytes(10).toString('hex').toUpperCase();

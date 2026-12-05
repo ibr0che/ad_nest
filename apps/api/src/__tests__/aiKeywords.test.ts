@@ -6,7 +6,15 @@ import type { ModelAnswer } from '../ai/suggestionPrompt';
 import type { AiClient } from '../lib/ai';
 import { createGoogleAdsClient } from '../lib/googleAds';
 import { createSecretBox } from '../lib/secretBox';
-import { ADMIN, CUSTOMER_A, CUSTOMER_B, MEMBER_A, ORG_A, createTestContext } from './helpers';
+import {
+  ADMIN,
+  CUSTOMER_A,
+  CUSTOMER_B,
+  MEMBER_A,
+  ORG_A,
+  createTestContext,
+  followConnectCallback,
+} from './helpers';
 
 const CLIENT = '1000000001';
 const box = createSecretBox(randomBytes(32).toString('base64'));
@@ -249,9 +257,13 @@ beforeEach(async () => {
   ctx.profiles.set(MEMBER_A.id, { ...MEMBER_A });
   const started = await post(CUSTOMER_A.id, '/org/connections/google_ads/start');
   const state = new URL(started.body.url).searchParams.get('state')!;
-  await request(ctx.app)
-    .get('/api/v1/connections/google-ads/callback')
-    .query({ code: 'code-1', state });
+  await followConnectCallback(
+    ctx,
+    CUSTOMER_A.id,
+    await request(ctx.app)
+      .get('/api/v1/connections/google-ads/callback')
+      .query({ code: 'code-1', state }),
+  );
   await post(CUSTOMER_A.id, '/org/connections/google_ads/sync');
   synced = [...ctx.campaigns.values()].find((c) => c.source === 'google_ads')!;
   // These tests cover Google's live answers (the fallback when AdNest has no recent copy);

@@ -191,7 +191,7 @@ All routes are under `/api/v1`. Errors always look like
 | `POST`   | `/org/connections/shopify/start`            | Owner     | Body: `{ "shop": string }`. Returns `{ "url" }`: the store page to send the browser to                                             |
 | `POST`   | `/org/connections/shopify/sync`             | Owner     | Copies the store's products. Returns `{ "count" }`                                                                                 |
 | `DELETE` | `/org/connections/shopify`                  | Owner     | Deletes the stored tokens and the copied products                                                                                  |
-| `GET`    | `/connections/shopify/callback`             | Public    | Where Shopify redirects back to; needs Shopify's signature and our encrypted `state`                                               |
+| `GET`    | `/connections/shopify/callback`             | Public    | Where Shopify redirects back to; stores nothing, hands the web app a ticket to finish signed in (`POST /org/connections/finish`)   |
 | `GET`    | `/api/tiktok/connect`                       | Owner     | Returns `{ "url" }`: TikTok's authorization page to send the browser to (also `/api/v1/tiktok/connect`)                            |
 | `GET`    | `/api/tiktok/callback`                      | Public    | Where TikTok redirects back to; trusts only its encrypted `state`, swaps the code for a token stored encrypted                     |
 | `POST`   | `/api/tiktok/disconnect`                    | Owner     | Revokes the token at TikTok and deletes the stored one                                                                             |

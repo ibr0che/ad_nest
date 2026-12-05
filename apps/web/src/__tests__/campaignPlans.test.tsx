@@ -104,13 +104,13 @@ const PLAN: CampaignPlan = {
   },
 };
 
-/** The Campaigns page's list, where the plans are shown. */
+/** The Campaigns page's "Awaiting approval" tab, where the plans not yet created are shown. */
 function renderAs(role: 'owner' | 'member', ui: React.ReactNode = <CampaignsPanel />) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={client}>
       <CurrentUserContext.Provider value={me(role)}>
-        <MemoryRouter>{ui}</MemoryRouter>
+        <MemoryRouter initialEntries={['/app/campaigns?view=waiting']}>{ui}</MemoryRouter>
       </CurrentUserContext.Provider>
     </QueryClientProvider>,
   );
@@ -147,7 +147,7 @@ describe('planned campaigns on the Campaigns page', () => {
     expect(screen.queryByText('Maximize clicks')).toBeNull();
   });
 
-  it('sorts plans into ready, needing attention and already in Google Ads', async () => {
+  it('sorts plans into ready and needing attention, and created ones into the other tab', async () => {
     const plan = (n: number, name: string, rest: Partial<CampaignPlan> = {}): CampaignPlan => ({
       ...PLAN,
       id: `aaaaaaaa-0000-4000-8000-00000000000${n}`,
@@ -176,8 +176,13 @@ describe('planned campaigns on the Campaigns page', () => {
     expect(attention.queryByRole('button', { name: 'Create in Google Ads (paused)' })).toBeNull();
     expect(attention.getByRole('button', { name: 'Edit plan' })).toBeInTheDocument();
 
-    const made = within(group(/^Already in Google Ads/));
+    // The three plans not created yet are counted on their tab; the created one is on the other.
+    expect(screen.getByRole('tab', { name: /^Awaiting approval/ })).toHaveTextContent(/3$/);
+    expect(screen.queryByText('Made one')).toBeNull();
+    fireEvent.mouseDown(screen.getByRole('tab', { name: /^In Google Ads/ }));
+    const made = within(await screen.findByRole('tabpanel', { name: /^In Google Ads/ }));
     expect(made.getByText('Made one')).toBeInTheDocument();
+    expect(made.queryByText('Ready one')).toBeNull();
     expect(made.getByText(/spends nothing until it is launched/)).toBeInTheDocument();
   });
 
@@ -247,7 +252,7 @@ describe('planned campaigns on the Campaigns page', () => {
     expect(await screen.findByText(/1 planned campaign is on the/)).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Campaigns' })).toHaveAttribute(
       'href',
-      '/app/campaigns',
+      '/app/campaigns?view=waiting',
     );
     expect(screen.queryByText('Snowboards - US')).toBeNull();
   });
@@ -287,6 +292,8 @@ describe('planned campaigns on the Campaigns page', () => {
   it('offers no discard once the plan is created in Google Ads', async () => {
     org.listCampaignPlans.mockResolvedValue({ data: [{ ...PLAN, status: 'created' }] });
     renderAs('owner');
+    // A created plan is listed with the campaigns in Google Ads.
+    fireEvent.mouseDown(screen.getByRole('tab', { name: /^In Google Ads/ }));
     expect(await screen.findByText('Snowboards - US')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Discard' })).toBeNull();
   });

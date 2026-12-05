@@ -38,6 +38,9 @@ import {
   outboundEventParamsSchema,
   metaSelectAccountSchema,
   metaInsightsQuerySchema,
+  connectFinishSchema,
+  type ConnectFinishProvider,
+  type ConnectFinishResponse,
   ERROR_CODES,
 } from '@adnest/shared';
 import { AppError, badRequest, conflict, notFound } from '../lib/errors';
@@ -59,6 +62,7 @@ import { createCampaignPlanService } from '../services/campaignPlanService';
 import { createBusinessService } from '../services/businessService';
 import { createCampaignService } from '../services/campaignService';
 import { createConnectionService } from '../services/connectionService';
+import { createConnectTickets } from '../services/connectTicket';
 import {
   createGoogleAdsConnectService,
   type GoogleAdsConnectDeps,
@@ -304,66 +308,54 @@ export function createV1Router({
   // Public
   router.get('/health', getHealth);
 
-  // Google sends the owner's browser back here after they grant (or refuse) access.
-  // There is no bearer token on a browser navigation; the encrypted `state` says who
-  // started the flow. The outcome is shown by the Connections page.
-  router.get('/connections/google-ads/callback', async (req, res) => {
-    const text = (value: unknown) => (typeof value === 'string' ? value : undefined);
-    const outcome = googleAdsConnect
-      ? await googleAdsConnect.complete({
-          code: text(req.query.code),
-          state: text(req.query.state),
-          error: text(req.query.error),
-        })
-      : 'failed';
-    res.redirect(303, `${webOrigin}/settings/connections?google_ads=${outcome}`);
-  });
+  // Google, Shopify, TikTok and Meta send the owner's browser back to these addresses after they
+  // grant (or refuse) access. A browser navigation carries no AdNest sign-in, and the
+  // encrypted `state` only says who started the flow, not whose browser this is. So nothing
+  // is stored here: what the provider sent is sealed into a short-lived ticket and handed to
+  // the web app, which finishes through POST /org/connections/finish, signed in. The query is
+  // never logged.
+  const connectBox = googleAds?.box ?? shopify?.box ?? tiktok?.box ?? meta?.box;
+  const connectTickets = connectBox ? createConnectTickets(connectBox, now) : null;
+  const connectCallback =
+    (provider: ConnectFinishProvider, configured: boolean): RequestHandler =>
+    (req, res) => {
+      res.set('Cache-Control', 'no-store');
+      if (!configured || !connectTickets) {
+        res.redirect(303, `${webOrigin}/settings/connections?${provider}=failed`);
+        return;
+      }
+      const ticket = connectTickets.issue(provider, {
+        // TikTok's guide names `auth_code`; its example address carries `code` as well.
+        code: provider === 'tiktok' ? (req.query.auth_code ?? req.query.code) : req.query.code,
+        state: req.query.state,
+        error: req.query.error,
+      });
+      res.redirect(303, `${webOrigin}/settings/connections?finish=${encodeURIComponent(ticket)}`);
+    };
+  router.get('/connections/google-ads/callback', connectCallback('google_ads', !!googleAdsConnect));
 
   // Shopify sends the owner's browser back here after they install the app on their store.
-  // Trusted only with Shopify's signature and our own encrypted `state`.
-  router.get('/connections/shopify/callback', async (req, res) => {
-    const query: Record<string, string> = {};
-    for (const [key, value] of Object.entries(req.query)) {
-      if (typeof value === 'string') query[key] = value;
+  // Shopify signs the whole query, so all of it goes into the ticket as it arrived; the
+  // signature, the encrypted `state` and who is signed in are checked when it is finished.
+  router.get('/connections/shopify/callback', (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    if (!shopifyService || !connectTickets) {
+      res.redirect(303, `${webOrigin}/settings/connections?shopify=failed`);
+      return;
     }
-    const rawQuery = req.originalUrl.split('?')[1] ?? '';
-    const outcome = shopifyService ? await shopifyService.complete(query, rawQuery) : 'failed';
-    res.redirect(303, `${webOrigin}/settings/connections?shopify=${outcome}`);
-  });
-
-  // TikTok sends the owner's browser back here after they approve AdNest, with a one-time
-  // code. Trusted only through our own encrypted `state`; the query is never logged. Also
-  // reachable as /api/tiktok/callback (app.ts), the address registered on the TikTok
-  // developer app, and at the address first given out, /connections/tiktok/callback.
-  const tiktokCallback: RequestHandler = async (req, res) => {
-    const text = (value: unknown) => (typeof value === 'string' ? value : undefined);
-    const outcome = tiktokConnect
-      ? await tiktokConnect.complete({
-          // TikTok's guide names `auth_code`; its example address carries `code` as well.
-          authCode: text(req.query.auth_code) ?? text(req.query.code),
-          state: text(req.query.state),
-        })
-      : 'failed';
-    res.set('Cache-Control', 'no-store');
-    res.redirect(303, `${webOrigin}/settings/connections?tiktok=${outcome}`);
-  };
-  router.get('/tiktok/callback', tiktokCallback);
-  router.get('/connections/tiktok/callback', tiktokCallback);
-
-  // Meta sends the owner's browser back here after Facebook Login for Business, with a
-  // one-time code. Trusted only through our own encrypted `state`; the query is never
-  // logged. Also reachable as /api/integrations/meta/callback (app.ts), the address to
-  // register on the Meta app as META_REDIRECT_URI.
-  router.get('/integrations/meta/callback', async (req, res) => {
-    const text = (value: unknown) => (typeof value === 'string' ? value : undefined);
-    const outcome = await metaService.complete({
-      code: text(req.query.code),
-      state: text(req.query.state),
-      error: text(req.query.error),
+    const ticket = connectTickets.issue('shopify', {
+      rawQuery: req.originalUrl.split('?')[1] ?? '',
     });
-    res.set('Cache-Control', 'no-store');
-    res.redirect(303, `${webOrigin}/settings/connections?meta=${outcome}`);
+    res.redirect(303, `${webOrigin}/settings/connections?finish=${encodeURIComponent(ticket)}`);
   });
+
+  // /api/tiktok/callback (app.ts) is the address registered on the TikTok developer app;
+  // /connections/tiktok/callback is the address first given out.
+  router.get('/tiktok/callback', connectCallback('tiktok', !!tiktokConnect));
+  router.get('/connections/tiktok/callback', connectCallback('tiktok', !!tiktokConnect));
+  // Also reachable as /api/integrations/meta/callback (app.ts), the address to register on
+  // the Meta app as META_REDIRECT_URI.
+  router.get('/integrations/meta/callback', connectCallback('meta', !!meta));
 
   // Meta's data deletion request callback (the "Data Deletion Request URL" in the Meta app's
   // settings): Meta POSTs a form with `signed_request` when a person removes AdNest in
@@ -546,6 +538,40 @@ export function createV1Router({
   router.post('/org/approvals/ask', can('AI_ADVISOR'), meter('ai_question'), me.askAi);
   router.post('/org/approvals/:id/decision', me.decideApproval);
   router.get('/org/connections', me.listConnections);
+  // Finishes a Google Ads, Shopify, TikTok or Meta connection with the ticket the public callback
+  // handed to the web app. Only the signed-in person who started it can: each service
+  // compares the caller with the person its encrypted state names.
+  router.post('/org/connections/finish', async (req, res) => {
+    const actor = currentUser(req);
+    const ticket = connectTickets?.read(connectFinishSchema.parse(req.body).ticket) ?? null;
+    if (!ticket) throw badRequest('This connection link has expired. Start connecting again.');
+    const { code, state, error } = ticket;
+    let outcome: string;
+    if (ticket.provider === 'google_ads') {
+      outcome = googleAdsConnect
+        ? await googleAdsConnect.complete({ code, state, error }, actor)
+        : 'failed';
+    } else if (ticket.provider === 'shopify') {
+      // The parameters as Shopify sent them; one sent twice is left out, as it always was.
+      const rawQuery = ticket.rawQuery ?? '';
+      const query: Record<string, string> = {};
+      const repeated = new Set<string>();
+      for (const [key, value] of new URLSearchParams(rawQuery)) {
+        if (key in query) repeated.add(key);
+        query[key] = value;
+      }
+      for (const key of repeated) delete query[key];
+      outcome = shopifyService ? await shopifyService.complete(query, rawQuery, actor) : 'failed';
+    } else if (ticket.provider === 'tiktok') {
+      outcome = tiktokConnect
+        ? await tiktokConnect.complete({ authCode: code, state }, actor)
+        : 'failed';
+    } else {
+      outcome = await metaService.complete({ code, state, error }, actor);
+    }
+    res.set('Cache-Control', 'no-store');
+    res.json({ provider: ticket.provider, outcome } satisfies ConnectFinishResponse);
+  });
   router.post(
     '/org/connections/google_ads/start',
     quota('maxGoogleAdsAccounts'),

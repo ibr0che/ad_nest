@@ -7,7 +7,7 @@ import { createGoogleAdsClient } from '../lib/googleAds';
 import { createSecretBox } from '../lib/secretBox';
 import { campaignCreateProblem } from '../policy/changePolicy';
 import { campaignCreateOperations, createdCampaignName } from '../services/googleAdsCampaignCreate';
-import { CUSTOMER_A, MEMBER_A, ORG_A, createTestContext } from './helpers';
+import { CUSTOMER_A, MEMBER_A, ORG_A, createTestContext, followConnectCallback } from './helpers';
 
 const CLIENT = '1000000001';
 const box = createSecretBox(randomBytes(32).toString('base64'));
@@ -307,9 +307,13 @@ describe('creating a campaign from a plan', () => {
     ctx.profiles.set(MEMBER_A.id, { ...MEMBER_A });
     const started = await post(CUSTOMER_A.id, '/org/connections/google_ads/start');
     const state = new URL(started.body.url).searchParams.get('state')!;
-    await request(ctx.app)
-      .get('/api/v1/connections/google-ads/callback')
-      .query({ code: 'c', state });
+    await followConnectCallback(
+      ctx,
+      CUSTOMER_A.id,
+      await request(ctx.app)
+        .get('/api/v1/connections/google-ads/callback')
+        .query({ code: 'c', state }),
+    );
     const made = await post(CUSTOMER_A.id, '/org/campaign-plans/generate', {
       brief: 'Beginner snowboards',
     });

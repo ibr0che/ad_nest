@@ -31,8 +31,11 @@ import {
 import { errorMessage, formatDateTime } from '@/lib/format';
 import { formatMoney } from '@/lib/money';
 
-/** Where campaign plans are listed and edited: the Campaigns page. */
-const PLANS_PATH = '/app/campaigns';
+/**
+ * Where waiting changes are decided and campaign plans are listed and edited: the Campaigns
+ * page's "Awaiting approval" tab.
+ */
+const PLANS_PATH = '/app/campaigns?view=waiting';
 
 /** Things to ask when the conversation is empty. Pressing one fills the box; nothing is sent. */
 const STARTERS = [
@@ -208,7 +211,7 @@ function Exchange({ entry }: { entry: AiEntry }) {
           {entry.created === 0 ? (
             'No changes proposed.'
           ) : (
-            <Link to="/app/campaigns" className="font-medium text-foreground underline">
+            <Link to={PLANS_PATH} className="font-medium text-foreground underline">
               {entry.created} {entry.created === 1 ? 'change' : 'changes'} added for approval.
             </Link>
           )}{' '}
@@ -520,7 +523,7 @@ function Assistant() {
           </Button>
           {/* Where what the AI proposes waits for a decision. */}
           <Button asChild size="sm" variant="outline" className="min-w-0 flex-1 rounded-full">
-            <Link to="/app/campaigns">
+            <Link to={waitingCount > 0 ? PLANS_PATH : '/app/campaigns'}>
               {waitingCount > 0 ? `Approve changes (${waitingCount} waiting)` : 'Campaigns'}
             </Link>
           </Button>
@@ -561,7 +564,7 @@ function Assistant() {
         <p className="text-xs text-muted-foreground">
           Works from this month’s totals. Each request is read on its own. Waiting changes can be
           named by their number on the{' '}
-          <Link to="/app/campaigns" className="underline">
+          <Link to={PLANS_PATH} className="underline">
             Campaigns page
           </Link>
           : “reject 2”, “reject all”, “which should I approve?”

@@ -27,6 +27,18 @@ export type ReleaseNote = {
 /** Newest first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    // "two-tabs" sorts after the day's other note, so it counts as the newer one.
+    id: '2026-12-04-two-tabs',
+    date: '2026-12-04',
+    title: 'Two tabs on the Campaigns page',
+    for: 'customers',
+    points: [
+      '“In Google Ads” lists the campaigns you already have, with their figures, under Running and Paused. Deleted campaigns are no longer listed.',
+      '“Awaiting approval” holds everything waiting for a decision: changes to approve or reject, and planned campaigns not created yet.',
+      'Each tab shows how many it holds. Links from emails, the bell and the Overview open the right tab.',
+    ],
+  },
+  {
     id: '2026-12-04-delete-campaigns',
     date: '2026-12-04',
     title: 'Delete campaigns that waste money',

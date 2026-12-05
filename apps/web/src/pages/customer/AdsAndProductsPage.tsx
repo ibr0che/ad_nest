@@ -4,8 +4,9 @@ import { CampaignsPanel } from './CampaignsPage';
 import { createPath, CREATE_VIEWS, type CreateView } from './CreatePage';
 
 /**
- * The Campaigns page: what is ready to approve (with Approve and Reject), what needs attention
- * first, and the campaigns already in Google Ads. The month's totals are on the Overview, and
+ * The Campaigns page, in two tabs: the campaigns already in Google Ads, and what is awaiting
+ * approval (`?view=waiting`: what is ready to approve, with Approve and Reject, and what needs
+ * attention first). The month's totals are on the Overview, and
  * the products list is no longer shown (the API still keeps the products). Ad ideas, landing
  * pages and planning a new campaign are on the Create page; the old addresses
  * (`?view=ideas|pages|plans`) go there.
@@ -25,10 +26,12 @@ export function AdsAndProductsPage() {
 }
 
 /**
- * The Approvals page is gone: changes are approved on the Campaigns page. Old links (emails,
- * Zapier) arrive there with their query.
+ * The Approvals page is gone: changes are approved on the Campaigns page, in its "Awaiting
+ * approval" tab. Old links (emails, Zapier) arrive there with the rest of their query.
  */
 export function OldApprovalsRedirect() {
   const { search } = useLocation();
-  return <Navigate to={`/app/campaigns${search}`} replace />;
+  const query = new URLSearchParams(search);
+  query.set('view', 'waiting');
+  return <Navigate to={`/app/campaigns?${query.toString()}`} replace />;
 }

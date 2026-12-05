@@ -22,7 +22,12 @@ export type TikTokConnectDeps = {
   now?: () => number;
 };
 
-type State = { organizationId: string; userId: string; expiresAt: number };
+type State = {
+  provider: typeof PROVIDER;
+  organizationId: string;
+  userId: string;
+  expiresAt: number;
+};
 
 /**
  * Links an organization's TikTok ad accounts: the owner is sent to TikTok's authorization
@@ -40,6 +45,8 @@ export function createTikTokConnectService(
     try {
       const state = JSON.parse(box.decrypt(raw)) as Partial<State>;
       if (
+        // A state made for another provider's connection is not this one's.
+        state.provider !== PROVIDER ||
         typeof state.organizationId !== 'string' ||
         typeof state.userId !== 'string' ||
         typeof state.expiresAt !== 'number' ||
@@ -65,6 +72,7 @@ export function createTikTokConnectService(
     start(actor: AuthUser): { url: string } {
       const organizationId = requireOrgOwner(actor);
       const state: State = {
+        provider: PROVIDER,
         organizationId,
         userId: actor.id,
         expiresAt: now() + STATE_LIFETIME_MS,
@@ -73,13 +81,23 @@ export function createTikTokConnectService(
     },
 
     /**
-     * Handles TikTok's redirect. There is no signed-in user on this request (it is a browser
-     * navigation from TikTok), so everything is taken from the encrypted state. Never
-     * throws: the result is reported to the Connections page as an outcome.
+     * Finishes what TikTok's redirect brought back. The redirect itself is a plain browser
+     * navigation with no sign-in, so the public callback only passes it on (see
+     * connectTicket.ts); this runs for the signed-in person, who must be the one the
+     * encrypted state names. Never throws: the result is an outcome for the Connections page.
      */
-    async complete(query: { authCode?: string; state?: string }): Promise<TikTokConnectOutcome> {
+    async complete(
+      query: { authCode?: string; state?: string },
+      actor: AuthUser,
+    ): Promise<TikTokConnectOutcome> {
       const state = query.state ? readState(query.state) : null;
       if (!state) return 'failed';
+      // Only the person who started the connection, signed in, can finish it: TikTok's
+      // redirect proves nothing about whose browser it arrived in.
+      if (actor.id !== state.userId) {
+        logger.warn('A connection was not finished: somebody else started it');
+        return 'failed';
+      }
       if (!query.authCode) return 'denied';
 
       // They may have been removed, demoted or disabled while at TikTok.

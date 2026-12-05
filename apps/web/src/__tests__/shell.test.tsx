@@ -204,7 +204,7 @@ describe('the customer shell', () => {
     expect(within(menu).getByText('Pause the campaign')).toBeInTheDocument();
     expect(within(menu).getByRole('menuitem', { name: 'See all 7 on Campaigns' })).toHaveAttribute(
       'href',
-      '/app/campaigns',
+      '/app/campaigns?view=waiting',
     );
   });
 

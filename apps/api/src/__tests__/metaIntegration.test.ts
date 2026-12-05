@@ -12,7 +12,15 @@ import { parseEnv } from '../config/env';
 import { createMetaClient, metaErrorKind, parseSignedRequest } from '../lib/meta';
 import { createSecretBox } from '../lib/secretBox';
 import { decimalToMicros } from '../services/metaService';
-import { ADMIN, CUSTOMER_A, MEMBER_A, ORG_A, createTestContext } from './helpers';
+import {
+  ADMIN,
+  CUSTOMER_A,
+  CUSTOMER_B,
+  MEMBER_A,
+  ORG_A,
+  createTestContext,
+  followConnectCallback,
+} from './helpers';
 
 const APP_SECRET = 'meta-app-secret-1';
 const REDIRECT = 'https://api.example.com/api/integrations/meta/callback';
@@ -141,8 +149,13 @@ const stateFor = async (userId: string) =>
   new URL((await get('/api/integrations/meta/connect', userId)).body.url).searchParams.get(
     'state',
   )!;
-const callback = (query: Record<string, string>) =>
-  request(ctx.app).get('/api/integrations/meta/callback').query(query);
+/** Meta's redirect, then the web app finishing it signed in as `userId`. */
+const callback = async (query: Record<string, string>, userId: string = CUSTOMER_A.id) =>
+  followConnectCallback(
+    ctx,
+    userId,
+    await request(ctx.app).get('/api/integrations/meta/callback').query(query),
+  );
 const connect = async () => callback({ code: 'code-1', state: await stateFor(CUSTOMER_A.id) });
 const metaConnection = () => ctx.connections.find((c) => c.provider === 'meta_ads');
 
@@ -284,15 +297,68 @@ describe('GET /api/integrations/meta/callback', () => {
     expect(metaConnection()).toBeUndefined();
   });
 
-  it('stores nothing when a permission was not granted', async () => {
+  it('stores nothing and withdraws the access when reading ads was not granted', async () => {
     meta.permissions = ok({
       data: [
-        { permission: 'ads_read', status: 'granted' },
-        { permission: 'ads_management', status: 'declined' },
+        { permission: 'ads_read', status: 'declined' },
+        { permission: 'ads_management', status: 'granted' },
         { permission: 'business_management', status: 'granted' },
       ],
     });
     expect((await connect()).headers.location).toBe(`${WEB}missing_permissions`);
+    expect(metaConnection()).toBeUndefined();
+    expect(
+      calls.some((c) => c.method === 'DELETE' && c.url.pathname.endsWith('/me/permissions')),
+    ).toBe(true);
+  });
+
+  it('needs only the permission to read ads', async () => {
+    meta.permissions = ok({ data: [{ permission: 'ads_read', status: 'granted' }] });
+    expect((await connect()).headers.location).toBe(`${WEB}connected`);
+    const status = await get('/api/integrations/meta/status', CUSTOMER_A.id);
+    expect(status.body.missing_permissions).toEqual([]);
+  });
+
+  it('stores nothing at the callback itself: it only hands the web app a ticket', async () => {
+    const res = await request(ctx.app)
+      .get('/api/integrations/meta/callback')
+      .query({ code: 'code-1', state: await stateFor(CUSTOMER_A.id) });
+    expect(res.status).toBe(303);
+    expect(res.headers['cache-control']).toBe('no-store');
+    const address = new URL(res.headers.location!);
+    expect(address.origin + address.pathname).toBe('http://localhost:5173/settings/connections');
+    // Sealed: the code Meta sent is not readable in the address.
+    expect(address.searchParams.get('finish')).toMatch(/^v1\./);
+    expect(res.headers.location).not.toContain('code-1');
+    expect(metaConnection()).toBeUndefined();
+    expect(calls).toHaveLength(0);
+  });
+
+  it('lets only the person who started the connection finish it', async () => {
+    // An owner's connect link approved in somebody else's browser: that person is signed in
+    // as themselves (or not at all), so nothing is linked to the owner's organization.
+    const state = await stateFor(CUSTOMER_A.id);
+    for (const other of [CUSTOMER_B.id, MEMBER_A.id, ADMIN.id]) {
+      const res = await callback({ code: 'code-1', state }, other);
+      expect(res.headers.location).toBe(`${WEB}failed`);
+    }
+    expect(metaConnection()).toBeUndefined();
+    expect(calls).toHaveLength(0);
+
+    const signedOut = await request(ctx.app)
+      .post('/api/v1/org/connections/finish')
+      .send({ ticket: 'anything' });
+    expect(signedOut.status).toBe(401);
+  });
+
+  it('refuses a ticket it did not make, and a state used as a ticket', async () => {
+    const send = async (ticket: string) =>
+      request(ctx.app)
+        .post('/api/v1/org/connections/finish')
+        .set(await as(CUSTOMER_A.id))
+        .send({ ticket });
+    expect((await send('forged')).status).toBe(400);
+    expect((await send(await stateFor(CUSTOMER_A.id))).status).toBe(400);
     expect(metaConnection()).toBeUndefined();
   });
 
@@ -595,9 +661,11 @@ function signedRequest(payload: Record<string, unknown>, secret = APP_SECRET): s
   const signature = createHmac('sha256', secret).update(encoded).digest('base64url');
   return `${signature}.${encoded}`;
 }
+/** A minute before the tests' clock, in seconds, as Meta writes it. */
+const ISSUED_AT = Math.floor(NOW / 1000) - 60;
 const deletionFor = (userId: string, secret = APP_SECRET) =>
   signedRequest(
-    { algorithm: 'HMAC-SHA256', user_id: userId, issued_at: 1291836800, expires: 1291840400 },
+    { algorithm: 'HMAC-SHA256', user_id: userId, issued_at: ISSUED_AT, expires: ISSUED_AT + 3600 },
     secret,
   );
 const askDeletion = (body: string, path = '/api/meta/data-deletion') =>
@@ -607,8 +675,25 @@ describe('parseSignedRequest', () => {
   it('reads a request signed with the app secret', () => {
     expect(parseSignedRequest(deletionFor('218471'), APP_SECRET)).toEqual({
       userId: '218471',
-      issuedAt: 1291836800,
+      issuedAt: ISSUED_AT,
     });
+  });
+
+  it('refuses one issued more than a day ago or in the future, when given the time', () => {
+    const at = (issuedAt: number) =>
+      signedRequest({ algorithm: 'HMAC-SHA256', user_id: '1', issued_at: issuedAt });
+    const nowSeconds = Math.floor(NOW / 1000);
+    expect(parseSignedRequest(at(nowSeconds - 60), APP_SECRET, NOW)).not.toBeNull();
+    expect(parseSignedRequest(at(nowSeconds - 25 * 3600), APP_SECRET, NOW)).toBeNull();
+    expect(parseSignedRequest(at(nowSeconds + 3600), APP_SECRET, NOW)).toBeNull();
+    // Meta's guide does not promise issued_at, so a request without one still works.
+    expect(
+      parseSignedRequest(
+        signedRequest({ algorithm: 'HMAC-SHA256', user_id: '1' }),
+        APP_SECRET,
+        NOW,
+      ),
+    ).not.toBeNull();
   });
 
   it('refuses another secret, an altered payload, another algorithm or no user', () => {
@@ -677,6 +762,18 @@ describe('POST /api/meta/data-deletion', () => {
     );
     expect(forged.status).toBe(400);
     expect((await askDeletion('')).status).toBe(400);
+    expect(metaConnection()).toBeDefined();
+  });
+
+  it('refuses a captured request replayed days later', async () => {
+    await connect();
+    const old = signedRequest({
+      algorithm: 'HMAC-SHA256',
+      user_id: '5550001',
+      issued_at: Math.floor(NOW / 1000) - 3 * 24 * 3600,
+    });
+    const res = await askDeletion(`signed_request=${encodeURIComponent(old)}`);
+    expect(res.status).toBe(400);
     expect(metaConnection()).toBeDefined();
   });
 

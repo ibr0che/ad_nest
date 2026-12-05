@@ -56,6 +56,7 @@ import {
   connectionSchema,
   connectionsResponseSchema,
   startConnectionResponseSchema,
+  connectFinishResponseSchema,
   productListItemSchema,
   syncResponseSchema,
   sampleCampaignsResponseSchema,
@@ -233,6 +234,12 @@ export function createApiClient(options: {
           body: input,
         }),
       listConnections: () => request('/org/connections', connectionsResponseSchema),
+      /** Finishes a Google Ads, Shopify, TikTok or Meta connection with the ticket the provider's redirect left. */
+      finishConnection: (ticket: string) =>
+        request('/org/connections/finish', connectFinishResponseSchema, {
+          method: 'POST',
+          body: { ticket },
+        }),
       startGoogleAds: () =>
         request('/org/connections/google_ads/start', startConnectionResponseSchema, {
           method: 'POST',

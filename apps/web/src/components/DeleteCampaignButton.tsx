@@ -57,7 +57,9 @@ export function DeleteCampaignButton({ campaign }: { campaign: Campaign }) {
                   {
                     onSuccess: () => {
                       setConfirming(false);
-                      toast.success('Sent for approval: it is at the top of this page');
+                      toast.success(
+                        'Sent for approval: it is under “Awaiting approval” on this page',
+                      );
                     },
                     onError: (error) => toast.error(errorMessage(error)),
                   },
