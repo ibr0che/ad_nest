@@ -1,6 +1,22 @@
 import { z } from 'zod';
 import { decodeEncryptionKey } from '../lib/secretBox';
 
+/** Meta's callback: https (http only on localhost), on AdNest's own path. */
+function isCallbackAddress(value: string): boolean {
+  try {
+    const url = new URL(value);
+    const local = url.hostname === 'localhost' || url.hostname === '127.0.0.1';
+    return (
+      (url.protocol === 'https:' || (local && url.protocol === 'http:')) &&
+      url.pathname.endsWith('/meta/callback') &&
+      url.search === '' &&
+      url.hash === ''
+    );
+  } catch {
+    return false;
+  }
+}
+
 /** An https address on tiktok.com: owners are only ever sent to TikTok itself. */
 function isTikTokAddress(value: string): boolean {
   try {
@@ -160,6 +176,24 @@ const envSchema = z
     TIKTOK_AUTHORIZATION_URL: optionalString.refine(
       (value) => value === undefined || isTikTokAddress(value),
       { error: 'must be the https address on tiktok.com that TikTok shows for the developer app' },
+    ),
+    /**
+     * The Meta app (developers.facebook.com > the app) used to connect Meta ad accounts
+     * through Facebook Login for Business: App ID and App Secret (App settings > Basic), the
+     * Login for Business configuration id, and the callback address registered under Valid
+     * OAuth Redirect URIs (…/api/integrations/meta/callback). Connecting is switched on when
+     * these four and CONNECTIONS_ENCRYPTION_KEY are set. META_API_VERSION defaults to v27.0.
+     */
+    META_APP_ID: optionalString,
+    META_APP_SECRET: optionalString,
+    META_LOGIN_CONFIG_ID: optionalString,
+    META_REDIRECT_URI: optionalString.refine(
+      (value) => value === undefined || isCallbackAddress(value),
+      { error: 'must be an https address (or http on localhost) ending in /meta/callback' },
+    ),
+    META_API_VERSION: optionalString.refine(
+      (value) => value === undefined || /^v\d{1,3}\.\d{1,2}$/.test(value),
+      { error: 'must look like v27.0' },
     ),
     /**
      * How often connected stores are synced automatically, in minutes.

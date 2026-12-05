@@ -6,6 +6,7 @@ import { createGoogleAdsClient } from './lib/googleAds';
 import { createSecretBox } from './lib/secretBox';
 import { createShopifyClient } from './lib/shopify';
 import { createTikTokClient } from './lib/tiktok';
+import { createMetaClient } from './lib/meta';
 import { createSupabaseAdmin } from './lib/supabase';
 import { createSupabaseRepositories } from './repositories/supabase';
 import { createSandboxProviderFromEnv } from './lib/sandbox';
@@ -78,6 +79,31 @@ export function createDepsFromEnv(env: Env, logger: Logger) {
       : 'TikTok connections are not configured',
   );
 
+  // Meta ad accounts (read only): the Meta app, its Login for Business configuration and the
+  // callback address registered on the app.
+  const meta =
+    env.META_APP_ID &&
+    env.META_APP_SECRET &&
+    env.META_LOGIN_CONFIG_ID &&
+    env.META_REDIRECT_URI &&
+    env.CONNECTIONS_ENCRYPTION_KEY
+      ? {
+          client: createMetaClient({
+            appId: env.META_APP_ID,
+            appSecret: env.META_APP_SECRET,
+            apiVersion: env.META_API_VERSION,
+          }),
+          box: createSecretBox(env.CONNECTIONS_ENCRYPTION_KEY),
+          redirectUri: env.META_REDIRECT_URI,
+          configId: env.META_LOGIN_CONFIG_ID,
+        }
+      : undefined;
+  logger.info(
+    meta
+      ? `Meta connections are enabled (API ${meta.client.apiVersion}); Meta must redirect to ${meta.redirectUri}`
+      : 'Meta connections are not configured',
+  );
+
   // Email AdNest sends itself: the daily approval email (services/approvalEmailService.ts).
   const email = createEmailSenderFromEnv(env);
   logger.info(
@@ -89,7 +115,7 @@ export function createDepsFromEnv(env: Env, logger: Logger) {
   const repos = createSupabaseRepositories(createSupabaseAdmin(env));
   // Where links in emails lead: the web app's first address.
   const webOrigin = env.CORS_ORIGIN[0] ?? 'http://localhost:5173';
-  return { repos, googleAds, shopify, tiktok, email, webOrigin };
+  return { repos, googleAds, shopify, tiktok, meta, email, webOrigin };
 }
 
 /**

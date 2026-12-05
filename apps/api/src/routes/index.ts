@@ -36,8 +36,11 @@ import {
   externalEventListQuerySchema,
   inboundEventSchema,
   outboundEventParamsSchema,
+  metaSelectAccountSchema,
+  metaInsightsQuerySchema,
+  ERROR_CODES,
 } from '@adnest/shared';
-import { badRequest, conflict, notFound } from '../lib/errors';
+import { AppError, badRequest, conflict, notFound } from '../lib/errors';
 import type { SandboxService } from '../services/sandboxService';
 import { currentUser } from '../controllers/currentUser';
 import type { EntitlementService } from '../entitlements/service';
@@ -70,6 +73,7 @@ import {
   type ShopifyDeps,
 } from '../services/shopifyService';
 import { createTikTokAccountService } from '../services/tiktokAccountService';
+import { createMetaService, type MetaDeps } from '../services/metaService';
 import {
   createTikTokConnectService,
   type TikTokConnectDeps,
@@ -88,6 +92,7 @@ type Deps = {
   googleAds?: GoogleAdsConnectDeps;
   shopify?: ShopifyDeps;
   tiktok?: TikTokConnectDeps;
+  meta?: MetaDeps;
   ai: AiSuggestionDeps;
   /** Model prices for the AI cost estimate (AI_PRICES); empty: costs unknown. */
   aiPrices?: AiPrices;
@@ -112,6 +117,7 @@ export function createV1Router({
   googleAds,
   shopify,
   tiktok,
+  meta,
   ai,
   aiPrices = new Map(),
   aiContextRecording = false,
@@ -139,6 +145,8 @@ export function createV1Router({
   const tiktokConnect = tiktok ? createTikTokConnectService(repos, tiktok) : null;
   // Reading what is stored needs no TikTok settings, so this exists either way.
   const tiktokAccounts = createTikTokAccountService(repos, { logger, now });
+  // Meta ads, read only. Status works without Meta settings; everything else refuses.
+  const metaService = createMetaService(repos, meta ?? null, { logger, now });
   const googleAdsSync = googleAds
     ? createGoogleAdsSyncService(repos, {
         ...googleAds,
@@ -221,6 +229,7 @@ export function createV1Router({
         ...(googleAdsConnect ? (['google_ads'] as const) : []),
         ...(shopifyService ? (['shopify'] as const) : []),
         ...(tiktokConnect ? (['tiktok_ads'] as const) : []),
+        ...(meta ? (['meta_ads'] as const) : []),
       ],
       logger,
     ),
@@ -340,6 +349,49 @@ export function createV1Router({
   };
   router.get('/tiktok/callback', tiktokCallback);
   router.get('/connections/tiktok/callback', tiktokCallback);
+
+  // Meta sends the owner's browser back here after Facebook Login for Business, with a
+  // one-time code. Trusted only through our own encrypted `state`; the query is never
+  // logged. Also reachable as /api/integrations/meta/callback (app.ts), the address to
+  // register on the Meta app as META_REDIRECT_URI.
+  router.get('/integrations/meta/callback', async (req, res) => {
+    const text = (value: unknown) => (typeof value === 'string' ? value : undefined);
+    const outcome = await metaService.complete({
+      code: text(req.query.code),
+      state: text(req.query.state),
+      error: text(req.query.error),
+    });
+    res.set('Cache-Control', 'no-store');
+    res.redirect(303, `${webOrigin}/settings/connections?meta=${outcome}`);
+  });
+
+  // Meta's data deletion request callback (the "Data Deletion Request URL" in the Meta app's
+  // settings): Meta POSTs a form with `signed_request` when a person removes AdNest in
+  // Facebook and asks for their data to be deleted. Public; trusted only through the
+  // signature (the app secret). Also reachable as /api/meta/data-deletion (app.ts). The body
+  // is never logged, nor the Meta user id.
+  router.post(
+    '/meta/data-deletion',
+    express.urlencoded({ extended: false, limit: '10kb' }),
+    async (req, res) => {
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const answer = await metaService.deleteForMetaUser(
+        body.signed_request,
+        (code) => `${webOrigin}/data-deletion?code=${encodeURIComponent(code)}`,
+      );
+      logger.info(
+        { connectionsDeleted: answer.connections_deleted },
+        'Meta data deletion request completed',
+      );
+      res.set('Cache-Control', 'no-store');
+      res.json({ url: answer.url, confirmation_code: answer.confirmation_code });
+    },
+  );
+  // Where the address given to Meta leads: the request's status, by its confirmation code.
+  router.get('/meta/data-deletion/:code', async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    res.json(await metaService.deletionStatus(String(req.params.code)));
+  });
 
   // The plan catalog for the pricing page: public, from the plan module, no customer data.
   router.get('/plans', (_req, res) => {
@@ -525,6 +577,48 @@ export function createV1Router({
     await tiktokOrRefuse().disconnect(currentUser(req));
     res.status(204).end();
   });
+  // Meta ads, read only (also /api/integrations/meta/* and /api/meta/*, see app.ts).
+  // Connecting, listing and choosing accounts and disconnecting are for owners; status,
+  // campaigns and figures for any member. Checked in the service.
+  router.get('/integrations/meta/connect', (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    res.json(metaService.start(currentUser(req)));
+  });
+  router.get('/integrations/meta/status', async (req, res) => {
+    res.json(await metaService.status(currentUser(req)));
+  });
+  router.get('/integrations/meta/accounts', async (req, res) => {
+    res.json({ data: await metaService.listAccounts(currentUser(req)) });
+  });
+  router.post('/integrations/meta/select-account', async (req, res) => {
+    res.json(
+      await metaService.selectAccount(currentUser(req), metaSelectAccountSchema.parse(req.body)),
+    );
+  });
+  router.delete('/integrations/meta/disconnect', async (req, res) => {
+    await metaService.disconnect(currentUser(req));
+    res.status(204).end();
+  });
+  router.get('/meta/campaigns', async (req, res) => {
+    res.json(await metaService.campaigns(currentUser(req)));
+  });
+  router.get('/meta/insights', async (req, res) => {
+    res.json(
+      await metaService.insights(currentUser(req), metaInsightsQuerySchema.parse(req.query)),
+    );
+  });
+  // Changing Meta campaigns is not built: every change to an ad platform goes through the
+  // approval list (an owner approves; created paused; read back), which Meta does not have yet.
+  const metaChangesNotBuilt: RequestHandler = () => {
+    throw new AppError(
+      501,
+      ERROR_CODES.notImplemented,
+      "Changing Meta campaigns from AdNest is not built yet. Campaigns can be read; changes will wait for an owner's approval like Google Ads changes.",
+    );
+  };
+  router.post('/meta/campaigns', metaChangesNotBuilt);
+  router.patch('/meta/campaigns/:campaignId', metaChangesNotBuilt);
+  router.delete('/meta/campaigns/:campaignId', metaChangesNotBuilt);
   router.get('/org/products', me.listProducts);
   router.get('/org/business', can('SHOPIFY_INTELLIGENCE'), me.getBusiness);
   router.get('/org/attention', can('RECOMMENDATIONS'), me.getAttention);

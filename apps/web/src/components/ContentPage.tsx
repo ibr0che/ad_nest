@@ -1,7 +1,8 @@
 import type { ReactNode } from 'react';
 import { usePageTitle } from '@/hooks/usePageTitle';
 
-export type ContentSection = { heading: string; body: ReactNode };
+/** `id`: an anchor so other sites can link to the section (e.g. /privacy#delete-your-data). */
+export type ContentSection = { heading: string; body: ReactNode; id?: string };
 
 /**
  * A page of plain reading: About, Contact and the policies. One h1, then an h2 per section,
@@ -33,8 +34,8 @@ export function ContentPage({
           <div className="mt-4 space-y-3 text-pretty text-muted-foreground">{intro}</div>
         ) : null}
       </div>
-      {sections?.map(({ heading, body }) => (
-        <section key={heading} className="mb-8">
+      {sections?.map(({ heading, body, id }) => (
+        <section key={heading} id={id} className="mb-8 scroll-mt-24">
           <h2 className="mb-2 text-lg font-semibold tracking-tight">{heading}</h2>
           <div className="space-y-3 text-sm leading-relaxed text-pretty [&_a]:font-medium [&_a]:underline [&_ul]:list-disc [&_ul]:space-y-1.5 [&_ul]:pl-5">
             {body}

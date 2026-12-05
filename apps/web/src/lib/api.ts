@@ -1,6 +1,10 @@
 import { z } from 'zod';
 import {
   apiErrorSchema,
+  metaAccountsResponseSchema,
+  metaCampaignsResponseSchema,
+  metaDataDeletionStatusSchema,
+  metaStatusSchema,
   adDraftListSchema,
   landingPageListSchema,
   landingPagePreviewSchema,
@@ -119,12 +123,14 @@ export function createApiClient(options: {
     /** A file sent as it is, with its own type (a profile picture), instead of JSON. */
     file?: Blob;
     query?: Record<string, string | number>;
+    /** A public endpoint: sent without signing in (and without the token when signed in). */
+    public?: boolean;
   };
 
   /** Sends the request and returns the parsed JSON body (null when there is none). */
   async function send(path: string, init: Init): Promise<{ status: number; payload: unknown }> {
-    const token = await options.getToken();
-    if (!token) throw new ApiError(401, 'unauthorized', 'You are not signed in');
+    const token = init.public ? null : await options.getToken();
+    if (!token && !init.public) throw new ApiError(401, 'unauthorized', 'You are not signed in');
 
     const url = new URL(`${options.baseUrl}/api/v1${path}`);
     for (const [key, value] of Object.entries(init.query ?? {})) {
@@ -136,7 +142,7 @@ export function createApiClient(options: {
       response = await doFetch(url, {
         method: init.method ?? 'GET',
         headers: {
-          Authorization: `Bearer ${token}`,
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
           ...(init.file
             ? { 'Content-Type': init.file.type }
             : init.body !== undefined
@@ -247,6 +253,19 @@ export function createApiClient(options: {
       /** TikTok's authorization page for this owner; the browser is then sent there. */
       startTikTok: () => request('/tiktok/connect', startConnectionResponseSchema),
       disconnectTikTok: () => requestEmpty('/tiktok/disconnect', { method: 'POST' }),
+      /** Meta's login dialog for this owner; the browser is then sent there. */
+      startMeta: () => request('/integrations/meta/connect', startConnectionResponseSchema),
+      metaStatus: () => request('/integrations/meta/status', metaStatusSchema),
+      /** Read live from Meta: every ad account the owner's sign-in reaches. */
+      metaAccounts: () => request('/integrations/meta/accounts', metaAccountsResponseSchema),
+      selectMetaAccount: (adAccountId: string) =>
+        request('/integrations/meta/select-account', metaStatusSchema, {
+          method: 'POST',
+          body: { ad_account_id: adAccountId },
+        }),
+      /** Read live from Meta: the chosen ad account's campaigns. */
+      metaCampaigns: () => request('/meta/campaigns', metaCampaignsResponseSchema),
+      disconnectMeta: () => requestEmpty('/integrations/meta/disconnect', { method: 'DELETE' }),
       listProducts: (page: PageParams) =>
         request('/org/products', listResponseSchema(productListItemSchema), { query: page }),
       getBusiness: () => request('/org/business', businessSummarySchema),
@@ -340,6 +359,11 @@ export function createApiClient(options: {
     },
     /** The plan catalog (public): upgrade prompts and plan names. */
     getPlans: () => request('/plans', planCatalogSchema),
+    /** A Meta data deletion request's status, by its confirmation code (public). */
+    metaDataDeletionStatus: (code: string) =>
+      request(`/meta/data-deletion/${encodeURIComponent(code)}`, metaDataDeletionStatusSchema, {
+        public: true,
+      }),
     admin: {
       listOrganizations: (page: PageParams) =>
         request('/admin/organizations', listResponseSchema(organizationSchema), { query: page }),

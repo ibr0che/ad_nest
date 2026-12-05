@@ -1131,6 +1131,65 @@ export interface TikTokAccountRepository {
   deleteByConnection(connectionId: string): Promise<void>;
 }
 
+/** What AdNest keeps about a Meta sign-in beside its connection (table meta_grants). */
+export type MetaGrant = {
+  connection_id: string;
+  organization_id: string;
+  /** The AdNest user who signed in to Meta. */
+  granted_by: string | null;
+  /** The app-scoped Meta user id of whoever signed in; null on grants saved before it was kept. */
+  meta_user_id: string | null;
+  granted_scopes: string[];
+  declined_scopes: string[];
+  access_token_expires_at: string | null;
+  last_error: string | null;
+  last_error_code: number | null;
+  last_error_at: string | null;
+  granted_at: string;
+  updated_at: string;
+};
+
+export type NewMetaGrant = Pick<
+  MetaGrant,
+  | 'connection_id'
+  | 'organization_id'
+  | 'granted_by'
+  | 'meta_user_id'
+  | 'granted_scopes'
+  | 'declined_scopes'
+  | 'access_token_expires_at'
+>;
+
+/** Something Meta refused, as it is kept: a sentence for the customer and Meta's code. */
+export type MetaApiFailure = { message: string; code: number | null; at: string };
+
+/** Meta sign-ins (table meta_grants); the token itself is encrypted in the connection. */
+export interface MetaGrantRepository {
+  /** Stores a new sign-in for its connection, replacing an earlier one (error cleared). */
+  save(grant: NewMetaGrant, at: string): Promise<void>;
+  find(organizationId: string): Promise<MetaGrant | null>;
+  /** Every grant a Meta user signed in for, in any organization. */
+  findByMetaUserId(metaUserId: string): Promise<MetaGrant[]>;
+  recordError(connectionId: string, failure: MetaApiFailure): Promise<void>;
+  clearError(connectionId: string, at: string): Promise<void>;
+  /** Also done by the database with the connection. */
+  deleteByConnection(connectionId: string): Promise<void>;
+}
+
+/** A data deletion request Meta sent (table meta_data_deletion_requests); nothing about the person. */
+export type MetaDataDeletionRequest = {
+  confirmation_code: string;
+  status: 'completed';
+  connections_deleted: number;
+  requested_at: string;
+  completed_at: string | null;
+};
+
+export interface MetaDataDeletionRepository {
+  insert(request: MetaDataDeletionRequest): Promise<void>;
+  find(confirmationCode: string): Promise<MetaDataDeletionRequest | null>;
+}
+
 export interface ShopifyStoreLogRepository {
   /** Adds the store, or counts one more connection and clears its disconnection. */
   recordConnected(entry: {
@@ -1373,6 +1432,8 @@ export type Repositories = {
   approvalEmails: ApprovalEmailRepository;
   shopifyStores: ShopifyStoreLogRepository;
   tiktokAccounts: TikTokAccountRepository;
+  metaGrants: MetaGrantRepository;
+  metaDataDeletions: MetaDataDeletionRepository;
   avatarFiles: AvatarFileStore;
   authAdmin: AuthAdmin;
 };

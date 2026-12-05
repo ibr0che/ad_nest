@@ -12,13 +12,15 @@ export const DEFAULT_SUPPORT_EMAIL = 'contact@adnesthub.com';
  */
 export const SUPPORT_EMAIL: string | null = env.VITE_SUPPORT_EMAIL ?? DEFAULT_SUPPORT_EMAIL;
 
-/** When the Privacy Policy and Terms were last changed. Update it with every edit to them. */
-export const LEGAL_UPDATED = 'December 3, 2026';
+/** When each policy last changed. Update the date with every edit to that page. */
+export const PRIVACY_UPDATED = 'December 4, 2026';
+export const TERMS_UPDATED = 'December 3, 2026';
 
 /** The pages every footer links to. `visitorsOnly`: not shown to someone signed in. */
 export const SITE_LINKS: ReadonlyArray<{ to: string; label: string; visitorsOnly?: boolean }> = [
   { to: '/about', label: 'About' },
   { to: '/privacy', label: 'Privacy' },
+  { to: '/data-deletion', label: 'Data deletion' },
   { to: '/terms', label: 'Terms' },
   { to: '/contact', label: 'Contact' },
 ];

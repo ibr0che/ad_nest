@@ -12,6 +12,7 @@ import { queryClient } from '@/lib/queryClient';
 import { NotFoundPage } from '@/pages/NotFoundPage';
 import { AboutPage } from '@/pages/public/AboutPage';
 import { ContactPage } from '@/pages/public/ContactPage';
+import { DataDeletionPage } from '@/pages/public/DataDeletionPage';
 import { ForgotPasswordPage } from '@/pages/public/ForgotPasswordPage';
 import { LandingPage } from '@/pages/public/LandingPage';
 import { PrivacyPage } from '@/pages/public/PrivacyPage';
@@ -61,6 +62,7 @@ function renderSite(path: string, auth: AuthContextValue = signedOut) {
           { path: '/privacy', element: <PrivacyPage /> },
           { path: '/terms', element: <TermsPage /> },
           { path: '/contact', element: <ContactPage /> },
+          { path: '/data-deletion', element: <DataDeletionPage /> },
           { path: '*', element: <NotFoundPage /> },
         ],
       },
@@ -68,11 +70,13 @@ function renderSite(path: string, auth: AuthContextValue = signedOut) {
     { initialEntries: [path] },
   );
   return render(
-    <ThemeProvider>
-      <AuthContext.Provider value={auth}>
-        <RouterProvider router={router} />
-      </AuthContext.Provider>
-    </ThemeProvider>,
+    <QueryClientProvider client={queryClient}>
+      <ThemeProvider>
+        <AuthContext.Provider value={auth}>
+          <RouterProvider router={router} />
+        </AuthContext.Provider>
+      </ThemeProvider>
+    </QueryClientProvider>,
   );
 }
 
@@ -113,6 +117,7 @@ describe('the public site', () => {
     ).toEqual([
       ['About', '/about'],
       ['Privacy', '/privacy'],
+      ['Data deletion', '/data-deletion'],
       ['Terms', '/terms'],
       ['Contact', '/contact'],
     ]);
@@ -153,6 +158,26 @@ describe('the public site', () => {
     expect(screen.getByText(/Limited Use requirements/)).toBeInTheDocument();
   });
 
+  it('explains Meta data and how to delete it, at the address given to Meta', () => {
+    renderSite('/privacy');
+
+    // Meta's app settings link to /privacy#delete-your-data as the deletion instructions.
+    const deletion = document.getElementById('delete-your-data');
+    expect(deletion).not.toBeNull();
+    expect(
+      within(deletion!).getByRole('heading', { level: 2, name: 'Deleting your data' }),
+    ).toBeInTheDocument();
+    expect(within(deletion!).getByText(/Remove AdNest from Facebook:/)).toBeInTheDocument();
+    expect(screen.getByText(/Meta \(Facebook and Instagram\) ads,/)).toBeInTheDocument();
+    expect(screen.getByText(/What we receive from Meta is used only/)).toBeInTheDocument();
+    // What the deletion callback keeps is stated, and the status page is linked.
+    expect(screen.getByText(/When Facebook sends us a deletion request/)).toBeInTheDocument();
+    expect(within(deletion!).getByRole('link', { name: 'data deletion page' })).toHaveAttribute(
+      'href',
+      '/data-deletion',
+    );
+  });
+
   it.each(['/contact', '/privacy', '/terms'])('gives the contact address on %s', (path) => {
     renderSite(path);
 
@@ -174,9 +199,66 @@ describe('the public site', () => {
 
   it('has a route for every page the footer links to', () => {
     const paths = JSON.stringify(routes);
-    for (const path of ['/about', '/privacy', '/terms', '/contact']) {
+    for (const path of ['/about', '/privacy', '/data-deletion', '/terms', '/contact']) {
       expect(paths).toContain(`"${path}"`);
     }
+  });
+});
+
+describe('the data deletion page', () => {
+  beforeEach(() => queryClient.clear());
+
+  it('explains every way to have data deleted, without asking for a sign-in', () => {
+    const fetchSpy = vi.fn<typeof fetch>();
+    vi.stubGlobal('fetch', fetchSpy);
+    renderSite('/data-deletion');
+    expect(screen.getByRole('heading', { level: 1, name: 'Data deletion' })).toBeInTheDocument();
+    expect(
+      screen.getByRole('heading', { level: 2, name: 'Remove AdNest from Facebook' }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Your request' })).not.toBeInTheDocument();
+    expect(fetchSpy).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
+  });
+
+  it("shows a request's status from its confirmation code, asked without a token", async () => {
+    const fetchSpy = vi.fn<typeof fetch>(
+      async () =>
+        new Response(
+          JSON.stringify({
+            confirmation_code: 'ABC123DEF456',
+            status: 'completed',
+            requested_at: '2026-12-04T12:00:00.000Z',
+            completed_at: '2026-12-04T12:00:00.000Z',
+          }),
+          { status: 200 },
+        ),
+    );
+    vi.stubGlobal('fetch', fetchSpy);
+    renderSite('/data-deletion?code=ABC123DEF456');
+    expect(await screen.findByText('complete')).toBeInTheDocument();
+    expect(screen.getByText('ABC123DEF456')).toBeInTheDocument();
+    const [url, init] = fetchSpy.mock.calls[0]!;
+    expect(String(url)).toMatch(/\/api\/v1\/meta\/data-deletion\/ABC123DEF456$/);
+    expect(JSON.stringify(init?.headers ?? {})).not.toContain('Authorization');
+    vi.unstubAllGlobals();
+  });
+
+  it('says when no request has that code', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<typeof fetch>(
+        async () =>
+          new Response(JSON.stringify({ error: { code: 'not_found', message: 'No request' } }), {
+            status: 404,
+          }),
+      ),
+    );
+    renderSite('/data-deletion?code=NOPE12345');
+    expect(
+      await screen.findByText(/We have no request with this confirmation code/),
+    ).toBeInTheDocument();
+    vi.unstubAllGlobals();
   });
 });
 

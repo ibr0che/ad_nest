@@ -59,6 +59,7 @@ export const queryKeys = {
   orgZapierEvents: (page: PageParams) => ['org', 'zapier-events', page] as const,
   oauthConsent: (request: OAuthAuthorizeRequest | null) => ['oauth-consent', request] as const,
   plans: ['plans'] as const,
+  metaDataDeletion: (code: string) => ['meta-data-deletion', code] as const,
   orgAdDrafts: ['org', 'ad-drafts'] as const,
   orgLandingPages: ['org', 'landing-pages'] as const,
   orgCampaignPlans: ['org', 'campaign-plans'] as const,
@@ -522,6 +523,64 @@ export function useDisconnectTikTok() {
   });
 }
 
+export function useStartMeta() {
+  return useMutation({ mutationFn: () => api.org.startMeta() });
+}
+
+/** The organization's Meta connection: chosen account, token expiry, last read, last error. */
+export function useMetaStatus(enabled = true) {
+  return useQuery({
+    queryKey: ['org', 'meta', 'status'],
+    queryFn: () => api.org.metaStatus(),
+    enabled,
+  });
+}
+
+/**
+ * The ad accounts the owner's Meta sign-in reaches. Read live from Meta, so only fetched
+ * when asked for (`enabled`), and kept outside the 'org' keys that every change refreshes.
+ */
+export function useMetaAccounts(enabled: boolean) {
+  return useQuery({
+    queryKey: ['meta-accounts'],
+    queryFn: () => api.org.metaAccounts(),
+    enabled,
+    staleTime: 60_000,
+  });
+}
+
+export function useSelectMetaAccount() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (adAccountId: string) => api.org.selectMetaAccount(adAccountId),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ['meta-accounts'] });
+      return refreshOrg(client);
+    },
+  });
+}
+
+/** Reads the chosen account's campaigns from Meta now; the last-read time changes. */
+export function useReadMetaCampaigns() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: () => api.org.metaCampaigns(),
+    // The last read time, or the error Meta gave, changes either way.
+    onSettled: () => refreshOrg(client),
+  });
+}
+
+export function useDisconnectMeta() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: () => api.org.disconnectMeta(),
+    onSuccess: () => {
+      client.removeQueries({ queryKey: ['meta-accounts'] });
+      return refreshOrg(client);
+    },
+  });
+}
+
 /** The store's sales, costs and stock, and ad spend, over the last 30 days (from AdNest's copies). */
 export function useBusinessSummary() {
   return useQuery({ queryKey: queryKeys.orgBusiness, queryFn: () => api.org.getBusiness() });
@@ -565,6 +624,16 @@ export function usePlanCatalog() {
     queryKey: queryKeys.plans,
     queryFn: () => api.getPlans(),
     staleTime: 3_600_000,
+  });
+}
+
+/** A Meta data deletion request's status (public; no sign-in). Not retried: 404 is an answer. */
+export function useMetaDataDeletionStatus(code: string | null) {
+  return useQuery({
+    queryKey: queryKeys.metaDataDeletion(code ?? ''),
+    queryFn: () => api.metaDataDeletionStatus(code ?? ''),
+    enabled: code !== null,
+    retry: false,
   });
 }
 

@@ -63,6 +63,8 @@ import {
   type StoredOAuthCode,
   type StoredOAuthGrant,
   type StoredOAuthToken,
+  type MetaGrant,
+  type MetaDataDeletionRequest,
 } from './types';
 
 // Never the key hash: nothing reads it back.
@@ -126,6 +128,10 @@ const AUTOPILOT_COLUMNS =
 
 const TIKTOK_GRANT_COLUMNS =
   'connection_id, granted_by, scopes, access_token_expires_at, has_refresh_token, refresh_token_expires_at, last_error, last_error_code, last_error_at, granted_at, updated_at';
+const META_GRANT_COLUMNS =
+  'connection_id, organization_id, granted_by, meta_user_id, granted_scopes, declined_scopes, access_token_expires_at, last_error, last_error_code, last_error_at, granted_at, updated_at';
+const META_DATA_DELETION_COLUMNS =
+  'confirmation_code, status, connections_deleted, requested_at, completed_at';
 const TIKTOK_AD_ACCOUNT_COLUMNS =
   'id, connection_id, advertiser_id, connected_by, status, last_synced_at, last_error, last_error_code, last_error_at, created_at, updated_at';
 
@@ -2181,6 +2187,78 @@ export function createSupabaseRepositories(db: SupabaseClient): Repositories {
           rows.push(...((data ?? []) as typeof rows));
           if ((data ?? []).length < READ_PAGE) return rows;
         }
+      },
+    },
+    metaGrants: {
+      async save(grant, at) {
+        const { error } = await db.from('meta_grants').upsert(
+          {
+            ...grant,
+            last_error: null,
+            last_error_code: null,
+            last_error_at: null,
+            granted_at: at,
+            updated_at: at,
+          },
+          { onConflict: 'connection_id' },
+        );
+        if (error) fail('meta_grants.save', error);
+      },
+      async find(organizationId) {
+        const { data, error } = await db
+          .from('meta_grants')
+          .select(META_GRANT_COLUMNS)
+          .eq('organization_id', organizationId)
+          .maybeSingle();
+        if (error) fail('meta_grants.find', error);
+        return (data as MetaGrant | null) ?? null;
+      },
+      async findByMetaUserId(metaUserId) {
+        const { data, error } = await db
+          .from('meta_grants')
+          .select(META_GRANT_COLUMNS)
+          .eq('meta_user_id', metaUserId);
+        if (error) fail('meta_grants.findByMetaUserId', error);
+        return (data ?? []) as MetaGrant[];
+      },
+      async recordError(connectionId, failure) {
+        const { error } = await db
+          .from('meta_grants')
+          .update({
+            last_error: failure.message,
+            last_error_code: failure.code,
+            last_error_at: failure.at,
+            updated_at: failure.at,
+          })
+          .eq('connection_id', connectionId);
+        if (error) fail('meta_grants.recordError', error);
+      },
+      async clearError(connectionId, at) {
+        const { error } = await db
+          .from('meta_grants')
+          .update({ last_error: null, last_error_code: null, last_error_at: null, updated_at: at })
+          .eq('connection_id', connectionId)
+          .not('last_error', 'is', null);
+        if (error) fail('meta_grants.clearError', error);
+      },
+      async deleteByConnection(connectionId) {
+        const { error } = await db.from('meta_grants').delete().eq('connection_id', connectionId);
+        if (error) fail('meta_grants.delete', error);
+      },
+    },
+    metaDataDeletions: {
+      async insert(request) {
+        const { error } = await db.from('meta_data_deletion_requests').insert(request);
+        if (error) fail('meta_data_deletion_requests.insert', error);
+      },
+      async find(confirmationCode) {
+        const { data, error } = await db
+          .from('meta_data_deletion_requests')
+          .select(META_DATA_DELETION_COLUMNS)
+          .eq('confirmation_code', confirmationCode)
+          .maybeSingle();
+        if (error) fail('meta_data_deletion_requests.find', error);
+        return (data as MetaDataDeletionRequest | null) ?? null;
       },
     },
     tiktokAccounts: {

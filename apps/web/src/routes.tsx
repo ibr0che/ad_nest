@@ -75,6 +75,10 @@ export const routes: RouteObject[] = [
       // Open to everyone, signed in or not.
       { path: '/about', lazy: page(() => import('@/pages/public/AboutPage'), 'AboutPage') },
       { path: '/privacy', lazy: page(() => import('@/pages/public/PrivacyPage'), 'PrivacyPage') },
+      {
+        path: '/data-deletion',
+        lazy: page(() => import('@/pages/public/DataDeletionPage'), 'DataDeletionPage'),
+      },
       { path: '/terms', lazy: page(() => import('@/pages/public/TermsPage'), 'TermsPage') },
       { path: '/contact', lazy: page(() => import('@/pages/public/ContactPage'), 'ContactPage') },
       { path: '*', element: <NotFoundPage /> },

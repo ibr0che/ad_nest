@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { listResponseSchema, timestampSchema, uuidSchema } from './common';
 
-export const CONNECTION_PROVIDERS = ['google_ads', 'shopify', 'tiktok_ads'] as const;
+export const CONNECTION_PROVIDERS = ['google_ads', 'shopify', 'tiktok_ads', 'meta_ads'] as const;
 export const connectionProviderSchema = z.enum(CONNECTION_PROVIDERS);
 export type ConnectionProvider = z.infer<typeof connectionProviderSchema>;
 

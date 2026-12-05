@@ -7,7 +7,10 @@ import { startBackgroundWorker } from './worker/jobs';
 
 const env = loadEnv();
 const logger = createLogger(env);
-const { repos, googleAds, shopify, tiktok, email, webOrigin } = createDepsFromEnv(env, logger);
+const { repos, googleAds, shopify, tiktok, meta, email, webOrigin } = createDepsFromEnv(
+  env,
+  logger,
+);
 const sandboxes = createSandboxesFromEnv(env, logger);
 const ai = createAiFromEnv(env, logger);
 
@@ -23,6 +26,7 @@ const app = createApp({
   googleAds,
   shopify,
   tiktok,
+  meta,
   email,
   aiPrices: env.AI_PRICES,
   aiContextRecording: env.AI_CONTEXT_RECORDING,

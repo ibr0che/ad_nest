@@ -74,6 +74,17 @@ services:
         sync: false
       - key: TIKTOK_AUTHORIZATION_URL
         sync: false
+      # Meta app (read-only Meta ads); all four, or Meta cannot be connected.
+      # META_REDIRECT_URI: https://<api address>/api/integrations/meta/callback
+      # Data Deletion Request URL (Meta app, App settings, Basic): https://<api address>/api/meta/data-deletion
+      - key: META_APP_ID
+        sync: false
+      - key: META_APP_SECRET
+        sync: false
+      - key: META_LOGIN_CONFIG_ID
+        sync: false
+      - key: META_REDIRECT_URI
+        sync: false
       - key: RESEND_API_KEY
         sync: false
       - key: EMAIL_FROM

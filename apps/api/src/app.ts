@@ -8,6 +8,7 @@ import type { AiClient } from './lib/ai';
 import type { GoogleAdsConnectDeps } from './services/googleAdsConnectService';
 import type { ShopifyDeps } from './services/shopifyService';
 import type { TikTokConnectDeps } from './services/tiktokConnectService';
+import type { MetaDeps } from './services/metaService';
 import { createRequestLogger } from './lib/logger';
 import { createProfileCache } from './lib/profileCache';
 import type { TokenVerifier } from './lib/tokenVerifier';
@@ -47,6 +48,8 @@ export type AppDeps = {
   shopify?: Omit<ShopifyDeps, 'logger'>;
   /** Present only when the server is configured to link TikTok ad accounts. */
   tiktok?: Omit<TikTokConnectDeps, 'logger'>;
+  /** Present only when the server is configured to connect Meta ad accounts. */
+  meta?: Omit<MetaDeps, 'logger'>;
   /** The email service; absent, AdNest sends no email of its own. */
   email?: EmailSender;
   /** Model prices for the internal AI cost estimate (AI_PRICES). */
@@ -76,6 +79,7 @@ export function createApp({
   googleAds,
   shopify,
   tiktok,
+  meta,
   email,
   ai,
   aiPrices,
@@ -147,6 +151,7 @@ export function createApp({
     googleAds: googleAds ? { ...googleAds, logger } : undefined,
     shopify: shopify ? { ...shopify, logger } : undefined,
     tiktok: tiktok ? { ...tiktok, logger } : undefined,
+    meta: meta ? { ...meta, logger } : undefined,
     ai: { ai: ai?.ai ?? null, now: ai?.now, logger },
     aiPrices,
     aiContextRecording,
@@ -164,6 +169,17 @@ export function createApp({
   // the API's version. They are the same routes as /api/v1/tiktok/*, with the same checks.
   app.use('/api/tiktok', (req, res, next) => {
     req.url = `/tiktok${req.url}`;
+    v1(req, res, next);
+  });
+
+  // Meta's addresses as first specified, without the version: /api/integrations/meta/* and
+  // /api/meta/*. The same routes as /api/v1/integrations/meta/* and /api/v1/meta/*.
+  app.use('/api/integrations', (req, res, next) => {
+    req.url = `/integrations${req.url}`;
+    v1(req, res, next);
+  });
+  app.use('/api/meta', (req, res, next) => {
+    req.url = `/meta${req.url}`;
     v1(req, res, next);
   });
 

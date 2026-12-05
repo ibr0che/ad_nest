@@ -1,6 +1,6 @@
 import { Link } from 'react-router';
 import { ContentPage, type ContentSection } from '@/components/ContentPage';
-import { LEGAL_UPDATED, SITE_NAME } from '@/lib/site';
+import { PRIVACY_UPDATED, SITE_NAME } from '@/lib/site';
 import { SupportContact } from './ContactPage';
 
 const SECTIONS: ContentSection[] = [
@@ -40,14 +40,27 @@ const SECTIONS: ContentSection[] = [
           first and say what is read.
         </li>
         <li>
+          <strong>Meta (Facebook and Instagram) ads,</strong> if an owner connects them: the access
+          token Meta issues and when it expires, the permissions you granted or declined, the number
+          Meta uses for your Facebook sign-in within {SITE_NAME} (an id that only works for our app,
+          kept so that a deletion request from Facebook can find your connections), the ad accounts
+          your Meta sign-in can reach (their ids and names) and the one you chose, who in your
+          organization connected them and when, when your campaigns were last read, and any error
+          Meta returns. Your campaigns (names, status, objective, budgets and dates) and their
+          figures (spend, impressions, clicks, click-through rate, cost per click and actions such
+          as purchases or leads) are read from Meta each time you look at them and are not stored.
+          We do not read your Facebook profile, your pages, your posts or your friends.
+        </li>
+        <li>
           <strong>Events from Zapier,</strong> if an owner connects it: the business events your
           Zaps send us, such as a sale, a lead or a booking, with their amount, product and where
           the visitor came from. A customer reference sent with an event is stored only in a
           scrambled form that cannot be read back.
         </li>
         <li>
-          <strong>Access tokens</strong> that Google, Shopify and TikTok issue when you connect.
-          They are encrypted before they are stored and are never shown to anyone, including you.
+          <strong>Access tokens</strong> that Google, Shopify, TikTok and Meta issue when you
+          connect. They are encrypted before they are stored and are never shown to anyone,
+          including you.
         </li>
         <li>
           <strong>What you do in {SITE_NAME}:</strong> the changes you propose, approve or reject;
@@ -92,6 +105,14 @@ const SECTIONS: ContentSection[] = [
           with other advertisers, not combined with other organizations’ data, and not used to train
           AI models.
         </p>
+        <p>
+          What we receive from Meta is used only to show your organization its own Meta campaigns
+          and their results, and to keep the connection working. It is not sold, not shared with
+          other advertisers or data brokers, not combined with other organizations’ data, not used
+          for advertising of our own, and not used to train AI models. {SITE_NAME} does not change
+          anything in your Meta ad accounts today; if that changes, we will update this policy
+          first.
+        </p>
       </>
     ),
   },
@@ -133,7 +154,8 @@ const SECTIONS: ContentSection[] = [
           <li>our database and sign-in provider, which stores your account and your data;</li>
           <li>
             Google and Shopify, to read your accounts and to make the changes you approved or
-            allowed, and TikTok, to set up and end a connection;
+            allowed; TikTok, to set up and end a connection; and Meta, to read your ad accounts,
+            campaigns and figures (Meta also tells us when you ask Facebook to delete your data);
           </li>
           <li>the AI model providers described above;</li>
           <li>
@@ -195,6 +217,18 @@ const SECTIONS: ContentSection[] = [
             with the list of ad accounts and permissions, straight away.
           </li>
           <li>
+            Disconnecting Meta asks Meta to withdraw {SITE_NAME}’s access and deletes our copy of
+            the access token, the list of ad accounts and the permissions straight away. A Meta
+            sign-in ends by itself after about 60 days unless an owner connects again.
+          </li>
+          <li>
+            When Facebook sends us a deletion request, we delete the Meta connections made with that
+            Facebook sign-in straight away. We keep only a record that a request was handled: its
+            confirmation code, when it arrived and was completed, and how many connections were
+            deleted. That record contains nothing that identifies you, and is kept so the status
+            page can answer for the code Facebook gave you.
+          </li>
+          <li>
             Ending a Zapier connection cancels its access at once. Events Zapier already sent us are
             kept until you close your account or ask us to delete them.
           </li>
@@ -214,13 +248,44 @@ const SECTIONS: ContentSection[] = [
     heading: 'Your choices',
     body: (
       <p>
-        You can disconnect Google Ads, Shopify, TikTok or Zapier at any time under Settings,
-        Connections, and you can also withdraw {SITE_NAME}’s access from your Google or Shopify
-        account settings. Autopilot is off until an owner switches it on, and can be switched off at
-        any time. You can ask us for a copy of your data, to correct it, or to delete it, by writing
-        to <SupportContact />. Depending on where you live, you may have further rights under your
-        local data-protection law, including the right to complain to your regulator.
+        You can disconnect Google Ads, Shopify, TikTok, Meta or Zapier at any time under Settings,
+        Connections, and you can also withdraw {SITE_NAME}’s access from your Google, Shopify or
+        Facebook account settings. Autopilot is off until an owner switches it on, and can be
+        switched off at any time. You can ask us for a copy of your data, to correct it, or to
+        delete it, by writing to <SupportContact />. Depending on where you live, you may have
+        further rights under your local data-protection law, including the right to complain to your
+        regulator.
       </p>
+    ),
+  },
+  {
+    id: 'delete-your-data',
+    heading: 'Deleting your data',
+    body: (
+      <>
+        <p>You can have your data deleted in any of these ways:</p>
+        <ul>
+          <li>
+            <strong>Disconnect a service</strong> under Settings, Connections. What we hold from
+            that service is deleted at once, as described above.
+          </li>
+          <li>
+            <strong>Remove {SITE_NAME} from Facebook:</strong> in Facebook, open Settings and
+            privacy, Settings, then Business integrations (or Apps and websites), remove {SITE_NAME}{' '}
+            and send the request to delete your data. Facebook tells us, and we delete every Meta
+            connection you made, with its access token, ad account list and permissions, straight
+            away. Facebook gives you a confirmation code and a link to our{' '}
+            <Link to="/data-deletion">data deletion page</Link>, which shows the request’s status
+            for that code. The page also explains every way to have your data deleted.
+          </li>
+          <li>
+            <strong>Ask us</strong> by writing to <SupportContact /> from the email address you sign
+            in with, saying what you want deleted: a connection’s data (for example everything from
+            Meta), or your whole account. We confirm by email and complete the deletion within 30
+            days, keeping only the records the law requires us to keep.
+          </li>
+        </ul>
+      </>
     ),
   },
   {
@@ -249,7 +314,7 @@ export function PrivacyPage() {
   return (
     <ContentPage
       title="Privacy Policy"
-      updated={LEGAL_UPDATED}
+      updated={PRIVACY_UPDATED}
       intro={
         <p>
           This policy explains what {SITE_NAME} collects when you use it, what we do with it, and

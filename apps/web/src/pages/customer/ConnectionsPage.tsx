@@ -10,6 +10,7 @@ import { Benefits, SyncButton, SyncedPageLink } from '@/components/ConnectionPar
 import { FormError, FormSuccess } from '@/components/FormField';
 import { Metric } from '@/components/Metric';
 import { PageHeader } from '@/components/PageHeader';
+import { MetaDetails } from '@/components/MetaConnection';
 import { ShopifyConnect, ShopifyDetails } from '@/components/ShopifyConnection';
 import { DataState } from '@/components/states';
 import {
@@ -35,6 +36,7 @@ import {
   useStartGoogleAds,
   useStartTikTok,
   useDisconnectTikTok,
+  useStartMeta,
   useEntitlements,
 } from '@/hooks/queries';
 import { errorMessage, formatDate, formatDateTime } from '@/lib/format';
@@ -82,16 +84,34 @@ export const CONNECTION_OPTIONS: ConnectionOption[] = [
     ],
     connectLabel: 'Connect TikTok',
   },
+  {
+    provider: 'meta_ads',
+    name: 'Meta Ads',
+    benefits: [
+      'Your Facebook and Instagram ad campaigns and their results, read from Meta',
+      'Read-only for now: AdNest does not change anything in Meta',
+    ],
+    connectLabel: 'Connect Meta Ads',
+  },
 ];
 
 /** Shown only where the server can link it, or it is already linked: it is not built out yet. */
-const OPTIONAL_PROVIDERS: ConnectionProvider[] = ['tiktok_ads'];
+const OPTIONAL_PROVIDERS: ConnectionProvider[] = ['tiktok_ads', 'meta_ads'];
 
 /** The coloured bar along the top of each card, a different one per provider. */
 const PROVIDER_ACCENT: Record<ConnectionProvider, string> = {
   google_ads: 'bg-gradient-to-r from-primary via-chart-1 to-chart-4',
   shopify: 'bg-gradient-to-r from-chart-2 via-accent to-chart-3',
   tiktok_ads: 'bg-gradient-to-r from-chart-4 via-primary to-chart-2',
+  meta_ads: 'bg-gradient-to-r from-chart-1 via-primary to-chart-3',
+};
+
+/** Where an owner is sent to grant access. */
+const PROVIDER_SITE: Record<ConnectionProvider, string> = {
+  google_ads: 'Google',
+  shopify: 'Shopify',
+  tiktok_ads: 'TikTok',
+  meta_ads: 'Meta',
 };
 
 /** When a connection last brought its data in, for the tiles at the top of the page. */
@@ -146,6 +166,23 @@ const OUTCOME_MESSAGES: Record<string, Record<string, { ok: boolean; text: strin
       text: 'That TikTok sign-in has no ad accounts. Approve with one that does.',
     },
     failed: { ok: false, text: 'TikTok could not be connected. Please try again.' },
+  },
+  meta: {
+    connected: { ok: true, text: 'Meta is connected.' },
+    choose_account: {
+      ok: true,
+      text: 'Meta is connected. Choose the ad account AdNest should read.',
+    },
+    denied: { ok: false, text: 'Meta was not connected because access was not approved.' },
+    missing_permissions: {
+      ok: false,
+      text: 'Meta was not connected because not every permission was allowed. Connect again and allow them all.',
+    },
+    no_accounts: {
+      ok: false,
+      text: 'That Meta sign-in has no ad accounts. Sign in with one that does.',
+    },
+    failed: { ok: false, text: 'Meta could not be connected. Please try again.' },
   },
 };
 const OUTCOME_PARAMS = Object.keys(OUTCOME_MESSAGES);
@@ -369,11 +406,12 @@ export function ConnectionsPage() {
   const connections = useConnections();
   const startGoogleAds = useStartGoogleAds();
   const startTikTok = useStartTikTok();
+  const startMeta = useStartMeta();
   const plan = useEntitlements();
   // Checked before a connection starts, so nothing is half connected. The API checks again.
   const atLimit = (provider: ConnectionProvider) => {
-    // No plan limit counts TikTok connections.
-    if (!plan.data || provider === 'tiktok_ads') return false;
+    // No plan limit counts TikTok or Meta connections.
+    if (!plan.data || provider === 'tiktok_ads' || provider === 'meta_ads') return false;
     const key = provider === 'google_ads' ? 'maxGoogleAdsAccounts' : 'maxShopifyStores';
     const limit = plan.data.limits[key] ?? null;
     return limit !== null && (plan.data.usage[key] ?? 0) >= limit;
@@ -391,6 +429,14 @@ export function ConnectionsPage() {
   function connectTikTok() {
     startTikTok.mutate(undefined, {
       // Leaves AdNest for TikTok's authorization page; TikTok sends the browser back here.
+      onSuccess: ({ url }) => window.location.assign(url),
+      onError: (error) => toast.error(errorMessage(error)),
+    });
+  }
+
+  function connectMeta() {
+    startMeta.mutate(undefined, {
+      // Leaves AdNest for Meta's login dialog; Meta sends the browser back here.
       onSuccess: ({ url }) => window.location.assign(url),
       onError: (error) => toast.error(errorMessage(error)),
     });
@@ -484,6 +530,8 @@ export function ConnectionsPage() {
                             <GoogleAdsDetails connection={connection} isOwner={isOwner} />
                           ) : connection && provider === 'tiktok_ads' ? (
                             <TikTokDetails connection={connection} isOwner={isOwner} />
+                          ) : connection && provider === 'meta_ads' ? (
+                            <MetaDetails connection={connection} isOwner={isOwner} />
                           ) : connection ? (
                             <ShopifyDetails connection={connection} isOwner={isOwner} />
                           ) : (
@@ -523,6 +571,13 @@ export function ConnectionsPage() {
                                     >
                                       {connectLabel}
                                     </Button>
+                                  ) : provider === 'meta_ads' ? (
+                                    <Button
+                                      disabled={!canConnect || startMeta.isPending}
+                                      onClick={connectMeta}
+                                    >
+                                      {connectLabel}
+                                    </Button>
                                   ) : (
                                     <Button disabled aria-label={connectLabel}>
                                       Connect
@@ -532,7 +587,7 @@ export function ConnectionsPage() {
                                     {!page.connectable.includes(provider)
                                       ? 'Coming soon'
                                       : isOwner
-                                        ? `You will be sent to ${provider === 'tiktok_ads' ? 'TikTok' : 'Google'} to grant access.`
+                                        ? `You will be sent to ${PROVIDER_SITE[provider]} to grant access.`
                                         : 'Only an owner of your organization can connect it.'}
                                   </p>
                                 </div>

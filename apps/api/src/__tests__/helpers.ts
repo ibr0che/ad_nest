@@ -57,6 +57,8 @@ import {
   type NewOAuthToken,
   type NewExternalEvent,
   type StoredOAuthGrant,
+  type MetaGrant,
+  type MetaDataDeletionRequest,
 } from '../repositories/types';
 import type { ProductDay, ProductLink } from '../metrics/productMapping';
 import type { AiRunFacts } from '../metrics/aiUsage';
@@ -193,6 +195,9 @@ export function createFakeRepos() {
   /** TikTok grants and ad accounts, each with its organization (not part of the API shape). */
   const tiktokGrants: Array<TikTokGrant & { organization_id: string }> = [];
   const tiktokAdAccounts: Array<TikTokAdAccount & { organization_id: string }> = [];
+  /** Meta sign-ins (the token is in the connection). */
+  const metaGrants: MetaGrant[] = [];
+  const metaDataDeletions: MetaDataDeletionRequest[] = [];
   /** Every subscription read, by organization, to check caching. */
   const subscriptionReads: string[] = [];
   /** The job queue, with the lock the database keeps. */
@@ -1010,6 +1015,56 @@ export function createFakeRepos() {
         entitlementOverrides.splice(index, 1);
         return true;
       },
+    },
+    metaGrants: {
+      save: async (grant, at) => {
+        const index = metaGrants.findIndex((g) => g.connection_id === grant.connection_id);
+        if (index >= 0) metaGrants.splice(index, 1);
+        metaGrants.push({
+          ...grant,
+          last_error: null,
+          last_error_code: null,
+          last_error_at: null,
+          granted_at: at,
+          updated_at: at,
+        });
+      },
+      find: async (organizationId) =>
+        metaGrants.find((g) => g.organization_id === organizationId) ?? null,
+      findByMetaUserId: async (metaUserId) =>
+        metaGrants.filter((g) => g.meta_user_id === metaUserId),
+      recordError: async (connectionId, failure) => {
+        const row = metaGrants.find((g) => g.connection_id === connectionId);
+        if (!row) return;
+        Object.assign(row, {
+          last_error: failure.message,
+          last_error_code: failure.code,
+          last_error_at: failure.at,
+          updated_at: failure.at,
+        });
+      },
+      clearError: async (connectionId, at) => {
+        const row = metaGrants.find((g) => g.connection_id === connectionId);
+        if (!row || row.last_error === null) return;
+        Object.assign(row, {
+          last_error: null,
+          last_error_code: null,
+          last_error_at: null,
+          updated_at: at,
+        });
+      },
+      deleteByConnection: async (connectionId) => {
+        for (let i = metaGrants.length - 1; i >= 0; i -= 1) {
+          if (metaGrants[i]!.connection_id === connectionId) metaGrants.splice(i, 1);
+        }
+      },
+    },
+    metaDataDeletions: {
+      insert: async (request) => {
+        metaDataDeletions.push({ ...request });
+      },
+      find: async (confirmationCode) =>
+        metaDataDeletions.find((r) => r.confirmation_code === confirmationCode) ?? null,
     },
     tiktokAccounts: {
       saveGrant: async (grant, advertiserIds, at) => {
@@ -1962,6 +2017,8 @@ export function createFakeRepos() {
     shopifyStoreLog,
     tiktokGrants,
     tiktokAdAccounts,
+    metaGrants,
+    metaDataDeletions,
     subscriptionReads,
     jobs,
     clock,
@@ -2007,6 +2064,7 @@ export async function createTestContext(
     googleAds?: AppDeps['googleAds'];
     shopify?: AppDeps['shopify'];
     tiktok?: AppDeps['tiktok'];
+    meta?: AppDeps['meta'];
     email?: AppDeps['email'];
     ai?: AppDeps['ai'];
     aiPrices?: AppDeps['aiPrices'];
@@ -2039,6 +2097,7 @@ export async function createTestContext(
     googleAds: options.googleAds,
     shopify: options.shopify,
     tiktok: options.tiktok,
+    meta: options.meta,
     email: options.email,
     ai: options.ai,
     aiPrices: options.aiPrices,

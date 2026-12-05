@@ -1,6 +1,6 @@
 import { Link } from 'react-router';
 import { ContentPage, type ContentSection } from '@/components/ContentPage';
-import { LEGAL_UPDATED, SITE_NAME } from '@/lib/site';
+import { SITE_NAME, TERMS_UPDATED } from '@/lib/site';
 import { SupportContact } from './ContactPage';
 
 const SECTIONS: ContentSection[] = [
@@ -178,7 +178,7 @@ export function TermsPage() {
   return (
     <ContentPage
       title="Terms of Service"
-      updated={LEGAL_UPDATED}
+      updated={TERMS_UPDATED}
       intro={
         <p>
           These terms are the agreement between you and {SITE_NAME} for using the service. By
