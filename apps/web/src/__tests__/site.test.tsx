@@ -117,7 +117,6 @@ describe('the public site', () => {
     ).toEqual([
       ['About', '/about'],
       ['Privacy', '/privacy'],
-      ['Data deletion', '/data-deletion'],
       ['Terms', '/terms'],
       ['Contact', '/contact'],
     ]);

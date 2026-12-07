@@ -20,7 +20,6 @@ export const TERMS_UPDATED = 'December 3, 2026';
 export const SITE_LINKS: ReadonlyArray<{ to: string; label: string; visitorsOnly?: boolean }> = [
   { to: '/about', label: 'About' },
   { to: '/privacy', label: 'Privacy' },
-  { to: '/data-deletion', label: 'Data deletion' },
   { to: '/terms', label: 'Terms' },
   { to: '/contact', label: 'Contact' },
 ];
