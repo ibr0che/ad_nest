@@ -26,11 +26,21 @@ export class GoogleAdsError extends Error {
     message: string,
     public readonly status?: number,
     public readonly detail: string | null = null,
+    /**
+     * The OAuth error code from the token endpoint (`invalid_grant`, `invalid_client`, …),
+     * or null for any other failure. Only `invalid_grant` means the stored sign-in is dead;
+     * the others are AdNest's own settings.
+     */
+    public readonly oauthError: string | null = null,
   ) {
     super(message);
     this.name = 'GoogleAdsError';
   }
 }
+
+/** Google no longer accepts the stored refresh token: only connecting again can fix it. */
+export const isDeadGoogleGrant = (error: unknown): error is GoogleAdsError =>
+  error instanceof GoogleAdsError && error.oauthError === 'invalid_grant';
 
 const MAX_DETAIL_LENGTH = 300;
 
@@ -99,10 +109,12 @@ export function createGoogleAdsClient(options: {
     const body: unknown = await response.json().catch(() => null);
     if (!response.ok) {
       // Google's error bodies describe the problem and never contain our secrets.
+      const oauthError = (body as { error?: unknown } | null)?.error;
       throw new GoogleAdsError(
         `${what} failed: ${JSON.stringify(body)}`,
         response.status,
         googleErrorDetail(body),
+        typeof oauthError === 'string' ? oauthError : null,
       );
     }
     if (typeof body !== 'object' || body === null) {

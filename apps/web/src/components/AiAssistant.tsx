@@ -1,31 +1,58 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { UsageNote } from '@/components/UsageNote';
 import { ArrowUpIcon } from '@/components/icons';
 import { BrandLogo } from '@/components/BrandName';
+import { AiMark, Answer, Asked } from '@/components/ChatParts';
+import {
+  LandingExchange,
+  savedLandingEntries,
+  type LandingEntry,
+} from '@/components/LandingPageChat';
 import { Link } from 'react-router';
 import { toast } from 'sonner';
 import {
+  AI_SAVED_CHATS_REMEMBERED,
+  asksForLandingPage,
   asksForNewCampaign,
   CAMPAIGN_PLAN_BRIEF_MAX,
+  LANDING_PAGE_NOTE_MAX,
   MAX_AI_REQUEST_LENGTH,
   type AiExchange,
   type AiReview,
   type AiSkippedSuggestion,
   type ApprovalRequest,
   type CampaignPlan,
+  type Product,
+  productsNamedIn,
 } from '@adnest/shared';
 import { useCurrentUser } from '@/auth/AuthContext';
 import { UpgradePrompt } from '@/components/UpgradePrompt';
 import { DiscardPlanButton } from '@/components/DiscardPlanButton';
 import { Button } from '@/components/ui/button';
 import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
+import {
   useAiConversation,
   useAiSuggestionStatus,
   useAskAi,
   useCampaigns,
+  useClearAiChat,
+  useForgetAiChats,
+  useSaveAiChat,
   useCampaignPlans,
   useGenerateCampaignPlan,
+  useGenerateLandingPages,
+  useLandingPages,
   usePlanAllows,
+  useProducts,
   useProposeCampaignPlan,
   useSuggestApprovals,
   useWaitingApprovals,
@@ -43,13 +70,21 @@ const PLANS_PATH = '/app/campaigns?view=waiting';
 /** The readable column the conversation and the box to type in share. */
 const COLUMN = 'mx-auto w-full max-w-3xl px-1 sm:px-4';
 
+/** How a review of every campaign appears in the conversation. */
+const REVIEW_ALL = 'Review all my campaigns';
+
 /** Things to ask when the conversation is empty. Pressing one fills the box; nothing is sent. */
 const STARTERS = [
   'Which campaigns need my attention?',
-  'Why is my most expensive campaign expensive?',
   'Pause the campaigns with no conversions this month',
   'Create a campaign for my best-selling product',
+  'Make a landing page for one of my products',
 ];
+
+/** True when `at` came after the chat was last cleared (always, when it never was). */
+function afterClear(clearedAt: string | null, at: string): boolean {
+  return clearedAt === null || Date.parse(at) > Date.parse(clearedAt);
+}
 
 /** Whole seconds since `running` became true; 0 while it is false. */
 function useElapsedSeconds(running: boolean): number {
@@ -82,37 +117,6 @@ type AiEntry = {
   /** A campaign plan written for a request to create a campaign. */
   plan?: CampaignPlan;
 };
-
-/** What the owner asked: the only bubble in the conversation. */
-function Asked({ children }: { children: ReactNode }) {
-  return (
-    <p className="ml-auto w-fit max-w-[85%] rounded-3xl rounded-br-lg bg-primary px-4 py-2 text-sm whitespace-pre-line text-primary-foreground">
-      {children}
-    </p>
-  );
-}
-
-/** AdNest's logo in a small circle, beside everything the AI says. */
-function AiMark() {
-  return (
-    <span className="flex size-8 shrink-0 items-center justify-center rounded-full border bg-card">
-      <BrandLogo className="icon size-5" />
-    </span>
-  );
-}
-
-/** What the AI said: plain text across the column, with when and which model underneath. */
-function Answer({ children, meta }: { children: ReactNode; meta: ReactNode }) {
-  return (
-    <div className="flex gap-3">
-      <AiMark />
-      <div className="min-w-0 flex-1 space-y-3 pt-1 text-sm leading-relaxed">
-        {children}
-        <p className="text-xs text-muted-foreground">{meta}</p>
-      </div>
-    </div>
-  );
-}
 
 /**
  * The changes an answer added to the approval list: how many, each one in plain words when
@@ -283,14 +287,28 @@ function Assistant() {
   const suggest = useSuggestApprovals();
   const ask = useAskAi();
   const generatePlan = useGenerateCampaignPlan();
+  const generateLanding = useGenerateLandingPages();
+  const landingPages = useLandingPages();
+  const products = useProducts({ limit: 100, offset: 0 });
+  const canBuildPages = usePlanAllows('LANDING_PAGE_BUILDER');
   // Their names tell a request for a new campaign from one about a campaign that exists.
   const campaigns = useCampaigns({ limit: 100, offset: 0 });
   const conversation = useAiConversation(true);
+  const saveChat = useSaveAiChat();
+  const clearChat = useClearAiChat();
+  const forgetChats = useForgetAiChats();
+  /** Which confirmation is open: clearing the chat, or deleting the saved chats. */
+  const [confirming, setConfirming] = useState<'clear' | 'forget' | null>(null);
   // The waiting changes in the order the page numbers them, sent with each request so that
   // "reject 2" means the second one on screen.
   const waiting = useWaitingApprovals();
   const waitingCount = waiting.data?.total ?? 0;
   const [message, setMessage] = useState('');
+  /**
+   * What the owner just sent, shown in the conversation at once while the answer is on its
+   * way, so the chat never looks stuck on what was typed. Null when nothing is waiting.
+   */
+  const [pending, setPending] = useState<string | null>(null);
   /** What was just received, shown until the saved copy of it has been fetched. */
   const [freshReview, setFreshReview] = useState<AiReview | null>(null);
   const [freshExchange, setFreshExchange] = useState<AiExchange | null>(null);
@@ -307,19 +325,31 @@ function Assistant() {
    * conversation: the plans themselves are listed on the Campaigns page.
    */
   const [planEntries, setPlanEntries] = useState<AiEntry[]>([]);
+  /**
+   * Landing-page requests made in this visit. Pages written before it come from the saved list
+   * (`landingPages`), each shown once.
+   */
+  const [landingEntries, setLandingEntries] = useState<LandingEntry[]>([]);
   const thread = useRef<HTMLDivElement>(null);
 
   // Only a definite "no" disables the controls; while unknown, pressing gives the real reason.
   const aiOff = ai.data?.enabled === false;
   // One call to the model at a time: a local model cannot do two at once.
-  const busy = suggest.isPending || ask.isPending || generatePlan.isPending;
+  const busy =
+    suggest.isPending || ask.isPending || generatePlan.isPending || generateLanding.isPending;
   const elapsed = useElapsedSeconds(busy);
 
   // What was just received is shown until the saved list contains it. If saving failed it
   // is not there, so the fresh copy stays visible beside the older saved ones.
+  // Nothing from before the chat was last saved or cleared is shown (the API leaves those
+  // runs out too; landing pages are filtered here).
+  const clearedAt = conversation.data?.cleared_at ?? null;
+  const savedChats = conversation.data?.saved_chats ?? 0;
   const lastSaved = ai.data?.last_review ?? null;
-  const review =
+  const latestReview =
     freshReview && lastSaved?.summary !== freshReview.summary ? freshReview : lastSaved;
+  const review =
+    latestReview && afterClear(clearedAt, latestReview.created_at) ? latestReview : null;
   const saved = conversation.data?.data ?? [];
   const exchanges =
     freshExchange &&
@@ -330,7 +360,8 @@ function Assistant() {
       ? [...saved, freshExchange]
       : saved;
   // Oldest first, as in a chat: typed requests and reviews of every campaign in one thread.
-  const entries: AiEntry[] = [
+  const shownPages = new Set(landingEntries.flatMap((entry) => entry.drafts.map((d) => d.id)));
+  const entries: Array<AiEntry | LandingEntry> = [
     ...exchanges.map((exchange) => ({
       created_at: exchange.created_at,
       model: exchange.model,
@@ -352,10 +383,18 @@ function Assistant() {
         ]
       : []),
     ...planEntries,
+    ...savedLandingEntries(
+      (landingPages.data?.data ?? []).filter((draft) => afterClear(clearedAt, draft.created_at)),
+      shownPages,
+    ),
+    ...landingEntries,
     ...(failure ? [failure] : []),
   ]
     .map((entry) =>
-      freshChanges && entry.request === freshChanges.request && entry.text === freshChanges.text
+      !('kind' in entry) &&
+      freshChanges &&
+      entry.request === freshChanges.request &&
+      entry.text === freshChanges.text
         ? { ...entry, changes: freshChanges.items }
         : entry,
     )
@@ -368,12 +407,43 @@ function Assistant() {
     if (thread.current) thread.current.scrollTop = thread.current.scrollHeight;
   }, [newest, count, busy]);
 
+  // What "Save context" keeps: the AI's answers and reviews. Plans and landing pages shown
+  // in the chat are kept on their own pages, not in the saved chat.
+  const hasAnswers = exchanges.length > 0 || review !== null;
+  const chatBusy = saveChat.isPending || clearChat.isPending || forgetChats.isPending;
+
+  /** Empties what this page holds of the conversation; the saved list is refetched. */
+  function resetChat() {
+    setFreshReview(null);
+    setFreshExchange(null);
+    setFreshChanges(null);
+    setFailure(null);
+    setPlanEntries([]);
+    setLandingEntries([]);
+  }
+
+  /** "Save context": the AI keeps this conversation for later requests; the chat is cleared. */
+  function saveAndClear() {
+    saveChat.mutate(undefined, {
+      onSuccess: (result) => {
+        resetChat();
+        toast.success(
+          `Saved ${result.saved_exchanges} ${result.saved_exchanges === 1 ? 'message' : 'messages'} for AdNest AI to remember. The chat is clear.`,
+        );
+      },
+      onError: (error) => toast.error(errorMessage(error)),
+    });
+  }
+
   /** Builds a campaign plan from the owner's words and shows it in the conversation. */
   function buildPlan(text: string) {
+    setPending(text);
+    setMessage('');
     generatePlan.mutate(
       { brief: text.slice(0, CAMPAIGN_PLAN_BRIEF_MAX) },
       {
         onSuccess: (plan) => {
+          setPending(null);
           setPlanEntries((list) => [
             ...list,
             {
@@ -386,7 +456,6 @@ function Assistant() {
               plan,
             },
           ]);
-          setMessage('');
           toast.success(
             plan.status === 'proposed'
               ? 'Campaign plan built and sent for your approval'
@@ -394,6 +463,8 @@ function Assistant() {
           );
         },
         onError: (error) => {
+          setPending(null);
+          restore(text);
           setFailure({
             created_at: new Date().toISOString(),
             model: ai.data?.model ?? 'AI',
@@ -409,10 +480,75 @@ function Assistant() {
     );
   }
 
+  /** Puts words that got no answer back in the box to send again, unless something new is there. */
+  function restore(text: string) {
+    setMessage((current) => (current.trim() ? current : text));
+  }
+
+  function updateLanding(key: string, patch: Partial<LandingEntry>) {
+    setLandingEntries((list) =>
+      list.map((entry) => (entry.key === key ? { ...entry, ...patch } : entry)),
+    );
+  }
+
+  /** Has AdNest's landing-page writer write page ideas for one product. */
+  function writeLanding(key: string, request: string, product: Product) {
+    updateLanding(key, { state: 'writing', product_title: product.title, error: undefined });
+    generateLanding.mutate(
+      { product_id: product.id, note: request.slice(0, LANDING_PAGE_NOTE_MAX) },
+      {
+        onSuccess: (result) => {
+          updateLanding(key, {
+            state: 'written',
+            drafts: result.drafts,
+            refused: result.refused,
+            model: result.drafts[0]?.model,
+          });
+          toast.success(
+            result.drafts.length === 0
+              ? 'No page passed AdNest’s checks this time'
+              : `${result.drafts.length} landing page idea${result.drafts.length === 1 ? '' : 's'} written`,
+          );
+        },
+        onError: (error) => {
+          updateLanding(key, { state: 'failed', error: errorMessage(error) });
+          toast.error(errorMessage(error));
+        },
+      },
+    );
+  }
+
+  /**
+   * A request for landing pages: written for the product the words name, or, when they name
+   * none or several, for the one the owner then chooses. The chat model is not asked.
+   */
+  function startLanding(text: string) {
+    const key = `landing-${Date.now()}`;
+    const named = productsNamedIn(text, products.data?.data ?? []);
+    const entry: LandingEntry = {
+      kind: 'landing',
+      key,
+      created_at: new Date().toISOString(),
+      request: text,
+      state: canBuildPages === false ? 'upgrade' : 'choose',
+      choices: named.length > 1 ? named : undefined,
+      drafts: [],
+      refused: [],
+    };
+    setLandingEntries((list) => [...list, entry]);
+    setMessage('');
+    if (canBuildPages !== false && named.length === 1) writeLanding(key, text, named[0]!);
+  }
+
   function send() {
     const text = message.trim();
     if (!text || busy || aiOff) return;
     setFailure(null);
+    // Landing pages are written by AdNest's landing-page writer, not the chat model.
+    if (asksForLandingPage(text)) {
+      startLanding(text);
+      return;
+    }
     // The chat cannot create a campaign; the campaign planner writes all of it (ad groups,
     // keywords, ads), so a request for one, or for ad groups or ads for something new, goes
     // there. The API checks and meters it as usual.
@@ -422,10 +558,13 @@ function Assistant() {
       return;
     }
     const listed = waiting.data?.data.map((request) => request.id);
+    setPending(text);
+    setMessage('');
     ask.mutate(
       { message: text, waiting: listed && listed.length > 0 ? listed : undefined },
       {
         onSuccess: (result) => {
+          setPending(null);
           // Words the patterns above did not recognise, but the AI did: the API says the
           // request is for a new campaign, so the planner builds it from the same words.
           if (result.handoff === 'campaign_plan') {
@@ -453,6 +592,8 @@ function Assistant() {
           toast.success(parts.length > 0 ? parts.join(', ') : 'The AI answered');
         },
         onError: (error) => {
+          setPending(null);
+          restore(text);
           // The reason stays in the conversation: a notice alone is gone in a few seconds.
           setFailure({
             created_at: new Date().toISOString(),
@@ -471,8 +612,10 @@ function Assistant() {
 
   function reviewAll() {
     setFailure(null);
+    setPending(REVIEW_ALL);
     suggest.mutate(undefined, {
       onSuccess: (result) => {
+        setPending(null);
         setFreshReview({
           created_at: new Date().toISOString(),
           model: ai.data?.model ?? 'AI',
@@ -489,6 +632,7 @@ function Assistant() {
         );
       },
       onError: (error) => {
+        setPending(null);
         setFailure({
           created_at: new Date().toISOString(),
           model: ai.data?.model ?? 'AI',
@@ -530,8 +674,9 @@ function Assistant() {
                 <p className="mx-auto max-w-xl text-sm text-pretty text-muted-foreground">
                   Ask a question, ask for a change, or have every campaign reviewed. AdNest AI can
                   suggest budget and bid changes (up to 20% either way), pausing or resuming a
-                  campaign or keyword, and new or negative keywords, and it can build a whole new
-                  campaign. It can reject waiting changes when you tell it to; approving is always
+                  campaign or keyword, and new or negative keywords. It can build a whole new
+                  campaign, and write landing page ideas for a product to preview in a temporary
+                  sandbox. It can reject waiting changes when you tell it to; approving is always
                   yours.
                 </p>
               </div>
@@ -553,29 +698,48 @@ function Assistant() {
           ) : (
             <div role="log" aria-label="Conversation with AdNest AI">
               <ul className="space-y-8">
-                {entries.map((entry) => (
-                  <Exchange
-                    key={`${entry.created_at}-${entry.request ?? 'review'}`}
-                    entry={entry}
-                  />
-                ))}
+                {entries.map((entry) =>
+                  'kind' in entry ? (
+                    <LandingExchange
+                      key={entry.key}
+                      entry={entry}
+                      canPreview={landingPages.data?.sandbox_preview === true}
+                      writing={generateLanding.isPending}
+                      onWrite={(product) =>
+                        writeLanding(entry.key, entry.request ?? product.title, product)
+                      }
+                    />
+                  ) : (
+                    <Exchange
+                      key={`${entry.created_at}-${entry.request ?? 'review'}`}
+                      entry={entry}
+                    />
+                  ),
+                )}
               </ul>
             </div>
           )}
           {busy ? (
-            <div className="mt-8 flex items-center gap-3 text-sm text-muted-foreground">
-              <AiMark />
-              <p aria-live="polite">
-                {generatePlan.isPending
-                  ? 'Building your campaign plan…'
-                  : suggest.isPending
-                    ? 'Reviewing your campaigns…'
-                    : 'Thinking…'}{' '}
-                {elapsed}s.{' '}
-                {ai.data?.local
-                  ? 'A local model can take a minute or two. You can leave this page.'
-                  : 'This usually takes under a minute.'}
-              </p>
+            <div className="mt-8 space-y-4">
+              {/* What was just sent, until its answer takes its place. Landing pages show
+                  their own request in their entry. */}
+              {pending && !generateLanding.isPending ? <Asked>{pending}</Asked> : null}
+              <div className="flex items-center gap-3 text-sm text-muted-foreground">
+                <AiMark />
+                <p aria-live="polite">
+                  {generateLanding.isPending
+                    ? 'Writing your landing pages…'
+                    : generatePlan.isPending
+                      ? 'Building your campaign plan…'
+                      : suggest.isPending
+                        ? 'Reviewing your campaigns…'
+                        : 'Thinking…'}{' '}
+                  {elapsed}s.{' '}
+                  {ai.data?.local
+                    ? 'A local model can take a minute or two. You can leave this page.'
+                    : 'This usually takes under a minute.'}
+                </p>
+              </div>
             </div>
           ) : null}
         </div>
@@ -600,6 +764,29 @@ function Assistant() {
           >
             {suggest.isPending ? `Reviewing your campaigns… ${elapsed}s` : 'Review all campaigns'}
           </Button>
+          {/* Keeps the conversation for the AI to remember, then clears the chat. */}
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            className="rounded-full"
+            disabled={busy || chatBusy || !hasAnswers}
+            onClick={saveAndClear}
+            title="Saves this conversation so AdNest AI remembers it in later chats, then clears the chat"
+          >
+            {saveChat.isPending ? 'Saving…' : 'Save context'}
+          </Button>
+          {/* Empties the chat without saving it. */}
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            className="rounded-full"
+            disabled={busy || chatBusy || entries.length === 0}
+            onClick={() => setConfirming('clear')}
+          >
+            Clear chat
+          </Button>
           {/* Where what the AI proposes waits for a decision. */}
           {waitingCount > 0 ? (
             <Button asChild size="sm" variant="outline" className="rounded-full">
@@ -619,7 +806,7 @@ function Assistant() {
             onChange={(event) => setMessage(event.target.value)}
             onKeyDown={onKeyDown}
             disabled={aiOff}
-            placeholder="Ask about your campaigns…"
+            placeholder="Ask about your campaigns, or for a landing page…"
             className="field-sizing-content max-h-40 min-h-8 min-w-0 flex-1 resize-none bg-transparent py-1.5 text-sm outline-none placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50"
           />
           <Button
@@ -646,8 +833,79 @@ function Assistant() {
           </Link>
           : “reject 2”.
         </p>
+        {savedChats > 0 ? (
+          <p className="text-center text-xs text-muted-foreground">
+            AdNest AI remembers{' '}
+            {savedChats > AI_SAVED_CHATS_REMEMBERED
+              ? `your newest ${AI_SAVED_CHATS_REMEMBERED} of ${savedChats} saved chats`
+              : `${savedChats} saved ${savedChats === 1 ? 'chat' : 'chats'}`}
+            .{' '}
+            <button
+              type="button"
+              className="font-medium underline disabled:opacity-50"
+              disabled={chatBusy}
+              onClick={() => setConfirming('forget')}
+            >
+              Forget {savedChats === 1 ? 'it' : 'them'}
+            </button>
+          </p>
+        ) : null}
         <UsageNote limit="maxAIUsage" label="AI requests" className="text-center text-xs" />
       </form>
+
+      <AlertDialog
+        open={confirming !== null}
+        onOpenChange={(open) => (open ? undefined : setConfirming(null))}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {confirming === 'forget' ? 'Forget the saved chats?' : 'Clear the chat?'}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {confirming === 'forget'
+                ? 'Every saved chat is deleted, and AdNest AI no longer remembers them. This cannot be undone.'
+                : 'The chat is emptied for every owner, and AdNest AI will not remember it. To keep it for the AI, use Save context instead. Changes waiting for approval, plans and landing pages are not affected.'}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={chatBusy}>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              variant="reject"
+              disabled={chatBusy}
+              onClick={(event) => {
+                event.preventDefault();
+                if (confirming === 'forget') {
+                  forgetChats.mutate(undefined, {
+                    onSuccess: () => {
+                      setConfirming(null);
+                      toast.success('AdNest AI no longer remembers your saved chats');
+                    },
+                    onError: (error) => toast.error(errorMessage(error)),
+                  });
+                } else {
+                  clearChat.mutate(undefined, {
+                    onSuccess: () => {
+                      setConfirming(null);
+                      resetChat();
+                      toast.success('Chat cleared');
+                    },
+                    onError: (error) => toast.error(errorMessage(error)),
+                  });
+                }
+              }}
+            >
+              {confirming === 'forget'
+                ? forgetChats.isPending
+                  ? 'Forgetting…'
+                  : 'Forget saved chats'
+                : clearChat.isPending
+                  ? 'Clearing…'
+                  : 'Clear chat'}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </section>
   );
 }

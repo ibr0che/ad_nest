@@ -6,7 +6,6 @@ import { MemoryRouter } from 'react-router';
 import { CurrentUserContext } from '@/auth/AuthContext';
 import type * as ApiModule from '@/lib/api';
 import { planStanding } from '@/lib/planGroups';
-import { CampaignPlansPanel } from '@/pages/customer/CampaignPlansPanel';
 import { CampaignsPanel } from '@/pages/customer/CampaignsPage';
 import { parseKeywordLines } from '@/pages/customer/PlanEditor';
 
@@ -17,7 +16,6 @@ const org = vi.hoisted(() => ({
   listMembers: vi.fn(),
   editCampaignPlan: vi.fn(),
   discardCampaignPlan: vi.fn(),
-  listProducts: vi.fn(),
 }));
 vi.mock('@/lib/api', async (importOriginal) => {
   const actual = await importOriginal<typeof ApiModule>();
@@ -118,7 +116,6 @@ function renderAs(role: 'owner' | 'member', ui: React.ReactNode = <CampaignsPane
 
 beforeEach(() => {
   org.listCampaignPlans.mockReset().mockResolvedValue({ data: [PLAN] });
-  org.listProducts.mockReset().mockResolvedValue({ data: [], total: 0 });
   org.listCampaigns.mockReset().mockResolvedValue({ data: [], total: 0 });
   org.listApprovals.mockReset().mockResolvedValue({ data: [], total: 0 });
   org.listMembers.mockReset().mockResolvedValue({ data: [], total: 0 });
@@ -259,17 +256,6 @@ describe('planned campaigns on the Campaigns page', () => {
     ]);
   });
 
-  it('keeps the form for a new campaign on the Create page, pointing here for the plans', async () => {
-    renderAs('owner', <CampaignPlansPanel />);
-    expect(screen.getByRole('button', { name: 'Build the plan' })).toBeInTheDocument();
-    expect(await screen.findByText(/1 planned campaign is on the/)).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Campaigns' })).toHaveAttribute(
-      'href',
-      '/app/campaigns?view=waiting',
-    );
-    expect(screen.queryByText('Snowboards - US')).toBeNull();
-  });
-
   it('makes creating the plan in Google green and discarding it red', async () => {
     renderAs('owner');
     expect(
@@ -358,6 +344,59 @@ describe('editing a plan', () => {
         },
       ],
     });
+  });
+
+  it('sets a plan up without conversion tracking, for awareness, with a highest bid per click', async () => {
+    org.editCampaignPlan.mockResolvedValue({ ...PLAN, checks: { ...PLAN.checks, warnings: [] } });
+    renderAs('owner');
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit plan' }));
+    expect(screen.getByLabelText('Conversion tracking')).toHaveValue('on');
+    fireEvent.change(screen.getByLabelText('Conversion tracking'), { target: { value: 'off' } });
+    // Conversion bidding is hidden; the objective takes its place.
+    expect(screen.queryByLabelText('Bidding')).toBeNull();
+    fireEvent.change(screen.getByLabelText('What the campaign is for'), {
+      target: { value: 'awareness' },
+    });
+    fireEvent.change(screen.getByLabelText('Highest amount to pay for a click (USD)'), {
+      target: { value: '1.50' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(org.editCampaignPlan).toHaveBeenCalledTimes(1));
+    expect(org.editCampaignPlan.mock.calls[0]![1]).toMatchObject({
+      conversion_tracking_enabled: false,
+      objective: 'awareness',
+      bidding: {
+        strategy: 'target_impression_share',
+        target_cpa_micros: null,
+        cpc_bid_ceiling_micros: 1_500_000,
+      },
+    });
+  });
+
+  it('keeps conversion tracking on and says so when the owner does not change it', async () => {
+    org.editCampaignPlan.mockResolvedValue({ ...PLAN, checks: { ...PLAN.checks, warnings: [] } });
+    renderAs('owner');
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit plan' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(org.editCampaignPlan).toHaveBeenCalledTimes(1));
+    expect(org.editCampaignPlan.mock.calls[0]![1]).toMatchObject({
+      conversion_tracking_enabled: true,
+      objective: null,
+    });
+  });
+
+  it('lists an awareness plan without its highest bid per click as needing attention', () => {
+    const standing = planStanding({
+      ...PLAN,
+      plan: {
+        ...PLAN.plan,
+        conversion_tracking_enabled: false,
+        objective: 'awareness',
+        bidding: { strategy: 'target_impression_share', target_cpa_micros: null, why: '' },
+      },
+    });
+    expect(standing.group).toBe('attention');
+    expect(standing.blockers).toContain('It needs the highest amount to pay for a click.');
   });
 
   it('shows the API’s reasons when it refuses a change', async () => {

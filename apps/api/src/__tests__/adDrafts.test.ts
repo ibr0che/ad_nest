@@ -288,7 +288,7 @@ describe('ad drafts through the API', () => {
     expect(res.body.drafts[0].final_url).toBe('https://mugs.example.com');
   });
 
-  it('refuses a campaign with no ad group before asking the AI, and points to a new campaign', async () => {
+  it('refuses a campaign with no ad group before asking the AI, and points to a new campaign in the chat', async () => {
     const { createAdDraftService, NO_AD_GROUP } = await import('../services/adDraftService');
     const service = createAdDraftService(ctx.repos, {
       ai,
@@ -313,7 +313,7 @@ describe('ad drafts through the API', () => {
       status: 409,
       message: NO_AD_GROUP,
     });
-    expect(NO_AD_GROUP).toMatch(/Campaign plans/);
+    expect(NO_AD_GROUP).toMatch(/Ask AdNest AI to create a new campaign/);
     expect(generate).not.toHaveBeenCalled();
   });
 

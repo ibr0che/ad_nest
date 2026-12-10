@@ -1,10 +1,12 @@
 import type {
+  NoTrackingObjective,
   PlanAdGroup,
+  PlanBiddingStrategy,
   PlanKeyword,
   SearchCampaignPlan,
   UpdateCampaignPlanInput,
 } from '@adnest/shared';
-import { RSA_LIMITS } from '@adnest/shared';
+import { OBJECTIVE_BIDDING, RSA_LIMITS } from '@adnest/shared';
 import { allowedFrom, ownerLineCheck, pathProblem } from '../ai/adCopyRules';
 import { keywordTextProblem, negativeBlocks, normalizeKeywordText } from '../ai/keywords';
 import type { TrackingStatus } from '../metrics/accountSignals';
@@ -57,15 +59,43 @@ export function checkPlanEdit(input: UpdateCampaignPlanInput, facts: EditFacts):
   const errors: string[] = [];
   const warnings: string[] = [];
 
+  // Conversion tracking: on unless the owner sets the campaign up without it, for traffic or
+  // awareness. Then the objective decides the bidding, and nothing about conversions is kept.
+  const trackingOn = input.conversion_tracking_enabled !== false;
+  let strategy: PlanBiddingStrategy = input.bidding.strategy;
+  let objective: NoTrackingObjective | null = null;
+  let ceiling: number | null = null;
+  if (!trackingOn) {
+    if (!input.objective) {
+      errors.push(
+        'Choose what the campaign is for without conversion tracking: traffic or awareness.',
+      );
+    } else {
+      objective = input.objective;
+      strategy = OBJECTIVE_BIDDING[objective];
+    }
+    if (strategy === 'target_impression_share') {
+      ceiling = input.bidding.cpc_bid_ceiling_micros ?? null;
+      if (ceiling === null) {
+        errors.push('Enter the highest amount to pay for a click: awareness bidding needs one.');
+      } else if (input.daily_budget_micros !== null && ceiling > input.daily_budget_micros) {
+        errors.push('The highest amount to pay for a click cannot be more than the daily budget.');
+      }
+    }
+  } else if (strategy === 'target_impression_share') {
+    errors.push(
+      'Bidding to be seen at the top of the page is for campaigns without conversion tracking: choose "No conversion tracking" and Awareness.',
+    );
+  }
+
   // Bidding: what the account's evidence allows, whatever is chosen.
-  const { strategy } = input.bidding;
   const recording = facts.tracking === 'recording';
-  if (strategy !== 'maximize_clicks' && !recording) {
+  if (trackingOn && strategy !== 'maximize_clicks' && !recording) {
     errors.push(
       'Bidding for conversions needs conversion tracking that records results; until it does, the campaign can only bid for clicks.',
     );
   }
-  if (strategy === 'target_cpa') {
+  if (trackingOn && strategy === 'target_cpa') {
     if (facts.conversions30d < MIN_CONVERSIONS_FOR_TARGET) {
       errors.push(
         `A target cost per conversion needs at least ${MIN_CONVERSIONS_FOR_TARGET} conversions in the last 30 days; the account had ${facts.conversions30d}.`,
@@ -174,7 +204,16 @@ export function checkPlanEdit(input: UpdateCampaignPlanInput, facts: EditFacts):
     changes: {
       name: input.name,
       daily_budget_micros: input.daily_budget_micros,
-      bidding: { strategy, target_cpa_micros: targetCpa, why: '' },
+      // Undefined (left out of the stored JSON) when on, so a plan switched back to tracking
+      // loses its objective and looks like one that never used the choice.
+      conversion_tracking_enabled: trackingOn ? undefined : false,
+      objective: trackingOn ? undefined : objective,
+      bidding: {
+        strategy,
+        target_cpa_micros: targetCpa,
+        ...(ceiling === null ? {} : { cpc_bid_ceiling_micros: ceiling }),
+        why: '',
+      },
       locations: input.locations,
       final_url: input.final_url,
       ad_groups: adGroups,

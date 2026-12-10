@@ -1,11 +1,12 @@
 import { useId, useState } from 'react';
 import type {
   CampaignPlan,
+  NoTrackingObjective,
   PlanBiddingStrategy,
   PlanKeyword,
   UpdateCampaignPlanInput,
 } from '@adnest/shared';
-import { PLAN_MAX_AD_GROUPS } from '@adnest/shared';
+import { AWARENESS_TARGET, conversionTrackingOn, PLAN_MAX_AD_GROUPS } from '@adnest/shared';
 import { toast } from 'sonner';
 import { FormError } from '@/components/FormField';
 import { Button } from '@/components/ui/button';
@@ -24,6 +25,11 @@ const BIDDING_OPTIONS: Array<[PlanBiddingStrategy, string]> = [
   ['maximize_clicks', 'Maximize clicks'],
   ['maximize_conversions', 'Maximize conversions'],
   ['target_cpa', 'Target cost per conversion'],
+];
+
+const OBJECTIVE_OPTIONS: Array<[NoTrackingObjective, string]> = [
+  ['traffic', 'Traffic: as many clicks as the budget allows'],
+  ['awareness', 'Awareness: be seen at the top of the search results'],
 ];
 
 /** "[running shoes]" is exact, "\"running shoes\"" or plain words are phrase. */
@@ -103,8 +109,14 @@ export function PlanEditor({ plan: record, onDone }: { plan: CampaignPlan; onDon
   const { plan } = record;
   const [name, setName] = useState(plan.name);
   const [budget, setBudget] = useState(moneyText(plan.daily_budget_micros));
-  const [strategy, setStrategy] = useState<PlanBiddingStrategy>(plan.bidding.strategy);
+  const [tracking, setTracking] = useState(conversionTrackingOn(plan));
+  const [objective, setObjective] = useState<NoTrackingObjective>(plan.objective ?? 'traffic');
+  const [strategy, setStrategy] = useState<PlanBiddingStrategy>(
+    // Target impression share belongs to awareness; with tracking on it starts at clicks.
+    plan.bidding.strategy === 'target_impression_share' ? 'maximize_clicks' : plan.bidding.strategy,
+  );
   const [target, setTarget] = useState(moneyText(plan.bidding.target_cpa_micros));
+  const [ceiling, setCeiling] = useState(moneyText(plan.bidding.cpc_bid_ceiling_micros ?? null));
   const [locations, setLocations] = useState(plan.locations.join('\n'));
   const [finalUrl, setFinalUrl] = useState(plan.final_url ?? '');
   const [negatives, setNegatives] = useState(keywordLines(plan.negative_keywords));
@@ -119,17 +131,24 @@ export function PlanEditor({ plan: record, onDone }: { plan: CampaignPlan; onDon
     setError(null);
     const daily = inputToMicros(budget);
     const targetMicros = inputToMicros(target);
-    if (Number.isNaN(daily) || Number.isNaN(targetMicros)) {
+    const ceilingMicros = inputToMicros(ceiling);
+    if (Number.isNaN(daily) || Number.isNaN(targetMicros) || Number.isNaN(ceilingMicros)) {
       setError('Enter amounts like 25 or 25.50.');
       return;
     }
     const body: UpdateCampaignPlanInput = {
       name: name.trim(),
       daily_budget_micros: daily,
-      bidding: {
-        strategy,
-        target_cpa_micros: strategy === 'target_cpa' ? targetMicros : null,
-      },
+      conversion_tracking_enabled: tracking,
+      objective: tracking ? null : objective,
+      // Without tracking the API sets the bidding from the objective.
+      bidding: tracking
+        ? { strategy, target_cpa_micros: strategy === 'target_cpa' ? targetMicros : null }
+        : {
+            strategy: objective === 'awareness' ? 'target_impression_share' : 'maximize_clicks',
+            target_cpa_micros: null,
+            cpc_bid_ceiling_micros: objective === 'awareness' ? ceilingMicros : null,
+          },
       locations: lines(locations),
       final_url: finalUrl.trim() || null,
       negative_keywords: parseKeywordLines(negatives),
@@ -188,25 +207,86 @@ export function PlanEditor({ plan: record, onDone }: { plan: CampaignPlan; onDon
           )}
         </Field>
         <Field
-          label="Bidding"
-          hint="AdNest checks this against your conversion tracking and conversions."
+          label="Conversion tracking"
+          hint={
+            tracking
+              ? 'Judged by sales or leads. AdNest switches it on only once tracking records them.'
+              : 'Judged by impressions, clicks, click rate, cost per click and spend. No conversion action or tag is needed.'
+          }
         >
           {(id) => (
             <select
               id={id}
               className={SELECT}
-              value={strategy}
-              onChange={(e) => setStrategy(e.target.value as PlanBiddingStrategy)}
+              value={tracking ? 'on' : 'off'}
+              onChange={(e) => setTracking(e.target.value === 'on')}
             >
-              {BIDDING_OPTIONS.map(([value, text]) => (
-                <option key={value} value={value}>
-                  {text}
-                </option>
-              ))}
+              <option value="on">Conversion tracking enabled</option>
+              <option value="off">No conversion tracking</option>
             </select>
           )}
         </Field>
-        {strategy === 'target_cpa' ? (
+        {tracking ? (
+          <Field
+            label="Bidding"
+            hint="AdNest checks this against your conversion tracking and conversions."
+          >
+            {(id) => (
+              <select
+                id={id}
+                className={SELECT}
+                value={strategy}
+                onChange={(e) => setStrategy(e.target.value as PlanBiddingStrategy)}
+              >
+                {BIDDING_OPTIONS.map(([value, text]) => (
+                  <option key={value} value={value}>
+                    {text}
+                  </option>
+                ))}
+              </select>
+            )}
+          </Field>
+        ) : (
+          <Field
+            label="What the campaign is for"
+            hint={
+              objective === 'awareness'
+                ? `Bids with Target impression share: Google aims for the top of the results in ${AWARENESS_TARGET.fraction_micros / 10_000}% of searches.`
+                : 'Bids with Maximize clicks.'
+            }
+          >
+            {(id) => (
+              <select
+                id={id}
+                className={SELECT}
+                value={objective}
+                onChange={(e) => setObjective(e.target.value as NoTrackingObjective)}
+              >
+                {OBJECTIVE_OPTIONS.map(([value, text]) => (
+                  <option key={value} value={value}>
+                    {text}
+                  </option>
+                ))}
+              </select>
+            )}
+          </Field>
+        )}
+        {!tracking && objective === 'awareness' ? (
+          <Field
+            label={`Highest amount to pay for a click (${plan.currency})`}
+            hint="Google needs one for this bidding. It cannot be more than the daily budget."
+          >
+            {(id) => (
+              <Input
+                id={id}
+                value={ceiling}
+                inputMode="decimal"
+                onChange={(e) => setCeiling(e.target.value)}
+              />
+            )}
+          </Field>
+        ) : null}
+        {tracking && strategy === 'target_cpa' ? (
           <Field label={`Target cost per conversion (${plan.currency})`}>
             {(id) => (
               <Input

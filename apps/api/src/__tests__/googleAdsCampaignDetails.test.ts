@@ -39,7 +39,9 @@ const googleFetch = vi.fn<typeof fetch>(async (input, init) => {
   const raw = String(init?.body ?? '');
   if (url === 'https://oauth2.googleapis.com/token') {
     return new URLSearchParams(raw).get('grant_type') === 'refresh_token'
-      ? json(google.refreshStatus, { access_token: 'access-2' })
+      ? google.refreshStatus === 200
+        ? json(200, { access_token: 'access-2' })
+        : json(google.refreshStatus, { error: 'invalid_grant' })
       : json(200, { access_token: 'access-1', refresh_token: 'refresh-1' });
   }
   if (url.endsWith('/customers:listAccessibleCustomers')) {

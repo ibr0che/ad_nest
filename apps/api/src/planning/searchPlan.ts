@@ -1,7 +1,9 @@
+import { AWARENESS_TARGET } from '@adnest/shared';
 import type {
   BusinessProfile,
   BusinessProfileResponse,
   Campaign,
+  NoTrackingObjective,
   PlanAdGroup,
   PlanBiddingStrategy,
   PlanChecks,
@@ -135,6 +137,26 @@ export function decideBidding(input: {
         ? `Tracking works, but the account had only ${input.conversions30d} conversions in the last 30 days: too few for a target. Google aims for as many conversions as the budget allows.`
         : `The account had ${input.conversions30d} conversions in the last 30 days: enough for automatic bidding, not yet for a fixed target (AdNest waits for about ${TARGET_CPA_CONVERSIONS}).`,
   };
+}
+
+/**
+ * Why a campaign set up without conversion tracking bids as it does: the objective decides
+ * the strategy (`OBJECTIVE_BIDDING`), never the account's history.
+ */
+export function noTrackingBiddingWhy(
+  objective: NoTrackingObjective,
+  ceilingMicros: number | null,
+  currency: string,
+): string {
+  if (objective === 'traffic') {
+    return 'You set this campaign up for traffic, without conversion tracking: it bids for as many clicks as the budget allows (Maximize clicks).';
+  }
+  const share = AWARENESS_TARGET.fraction_micros / 10_000;
+  return `You set this campaign up for awareness, without conversion tracking: Google aims to show its ads at the top of the search results in ${share}% of the searches they can show in (Target impression share)${
+    ceilingMicros === null
+      ? ', and needs the highest amount you will pay for a click.'
+      : `, paying at most ${money(ceilingMicros, currency)} for a click.`
+  }`;
 }
 
 /** What the AI answers with. Loose: every rule is checked afterwards in code. */
@@ -536,8 +558,16 @@ export function planChecks(input: {
   missing: BusinessProfileResponse['missing'];
   dropped: string[];
   assumptions: string[];
+  /**
+   * Set when the owner set the plan up without conversion tracking: its objective, and
+   * whether the highest amount per click that awareness bidding needs is still missing.
+   */
+  noTracking?: { objective: NoTrackingObjective | null; ceilingMissing: boolean } | null;
 }): PlanChecks {
-  const recording = input.tracking === 'recording';
+  const noTracking = input.noTracking ?? null;
+  // Without conversion tracking the campaign is not judged by conversions, so tracking that
+  // does not record lowers neither confidence nor raises risk.
+  const recording = input.tracking === 'recording' || noTracking !== null;
   const complete =
     input.adGroups.length > 0 &&
     input.adGroups.every((group) => group.keywords.length > 0 && group.ad !== null);
@@ -547,13 +577,28 @@ export function planChecks(input: {
       done: input.googleAdsConnected,
       why: 'The campaign would be created in your Google Ads account.',
     },
-    {
-      what: 'Conversion tracking records results',
-      done: recording,
-      why: recording
-        ? 'Sales or leads from the ads can be counted.'
-        : 'Without it, nobody can tell whether the campaign brings sales or leads. Verify it before launching.',
-    },
+    noTracking
+      ? {
+          what: 'Conversion tracking',
+          done: true,
+          why: `Not used: you set this campaign up for ${noTracking.objective ?? 'traffic or awareness'}. AdNest reports its impressions, clicks, click rate, cost per click and spend instead of sales or leads.`,
+        }
+      : {
+          what: 'Conversion tracking records results',
+          done: recording,
+          why: recording
+            ? 'Sales or leads from the ads can be counted.'
+            : 'Without it, nobody can tell whether the campaign brings sales or leads. Verify it before launching.',
+        },
+    ...(noTracking?.ceilingMissing
+      ? [
+          {
+            what: 'The highest amount to pay for a click',
+            done: false,
+            why: 'Awareness bidding needs one: press Edit plan.',
+          },
+        ]
+      : []),
     {
       what: 'Where to show the ads',
       done: input.locations.length > 0,
@@ -596,7 +641,7 @@ export function planChecks(input: {
 
   const confidence_reasons: string[] = [];
   if (!recording) confidence_reasons.push('conversion tracking does not record results yet');
-  if (recording && input.conversions30d < FEW_CONVERSIONS) {
+  if (recording && !noTracking && input.conversions30d < FEW_CONVERSIONS) {
     confidence_reasons.push(
       `only ${input.conversions30d} conversions in the last 30 days to learn from`,
     );
@@ -611,7 +656,9 @@ export function planChecks(input: {
     confidence_reasons.length === 0 ? 'high' : confidence_reasons.length <= 1 ? 'medium' : 'low';
   if (confidence === 'high')
     confidence_reasons.push(
-      'tracking works, there is history to learn from and the business profile is complete',
+      noTracking
+        ? 'the plan is complete and the business profile is answered; results will be judged by clicks and views'
+        : 'tracking works, there is history to learn from and the business profile is complete',
     );
 
   const risk_reasons: string[] = [];
@@ -627,7 +674,9 @@ export function planChecks(input: {
       risk_reasons.push('the campaign could spend at most a fifth of your monthly budget');
     } else risk_reasons.push('the campaign could spend a moderate share of your monthly budget');
   } else risk_reasons.push('the budget is not known yet');
-  if (!recording) {
+  if (noTracking) {
+    risk_reasons.push('results are judged by clicks and views, not by sales or leads');
+  } else if (!recording) {
     level = Math.min(2, level + 1);
     risk_reasons.push('money would be spent without results being measured');
   }

@@ -37,7 +37,7 @@ const RECENT_CONCEPTS = 6;
 
 /** Said when ad ideas are asked for a campaign that has no ad group to put an ad in. */
 export const NO_AD_GROUP =
-  'This campaign has no ad group yet, so a new ad has nowhere to go. Build a new campaign under Create, then Campaign plans: AdNest writes its ad groups, keywords and ads.';
+  'This campaign has no ad group yet, so a new ad has nowhere to go. Ask AdNest AI to create a new campaign instead: it writes the ad groups, keywords and ads.';
 
 export type AdDraftDeps = {
   ai: AiClient | null;

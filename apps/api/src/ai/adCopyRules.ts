@@ -120,6 +120,40 @@ const CLAIMS = new RegExp(
 );
 
 /**
+ * Lines that speak as if the advertiser knew something sensitive about the reader: their age,
+ * health, money troubles or insurance situation ("Are you over 65?", "Struggling with debt?",
+ * "Your diabetes diagnosis", "You're uninsured"). AdNest's own rule, in line with Google's
+ * personalized advertising policy against implying knowledge of sensitive information (that
+ * page was not re-read for this rule). Refused for the AI and owners alike. Plain offers stay
+ * allowed: "Life insurance for retirees", "Need car insurance?".
+ */
+const PERSONAL_KNOWLEDGE = new RegExp(
+  [
+    // "Are you over 65", "if you're pregnant", "you are in debt".
+    String.raw`\b(?:are you|you're|youre|you are|if you're|if you are)\s+(?:\w+\s+){0,2}?(?:over|under|aged?|turning|pregnant|diabetic|disabled|sick|ill|in debt|broke|bankrupt|unemployed|uninsured|underinsured|low[- ]income|struggling|retired|elderly|a senior)\b`,
+    // "your diagnosis", "your bad credit", "your medical history".
+    // Not "your income", "your age" or "your condition": "Protect your income", "Whatever your
+    // age" and "Keep your car in top condition" claim nothing about the reader.
+    String.raw`\byour\s+(?:\w+\s+)?(?:diagnosis|illness|disease|medical history|(?:health|medical|pre-?existing) (?:problems?|issues?|conditions?)|credit score|bad credit|bankruptcy)\b`,
+    // "Struggling with debt?", "you're living with diabetes".
+    String.raw`\b(?:struggling|suffering|living|dealing|battling|diagnosed)\s+with\s+[^?.!]{1,30}\?`,
+    String.raw`\byou(?:'re| are)?\s+(?:\w+\s+)?(?:struggling|suffering|living|dealing|battling|diagnosed)\s+with\b`,
+    // "You were denied coverage", "your policy lapsed", "you need insurance".
+    String.raw`\byou\s+(?:were|have been|got)\s+(?:denied|refused|rejected|dropped)\b`,
+    String.raw`\byour\s+(?:\w+\s+)?(?:policy|coverage|insurance)\s+(?:lapsed|expired|was cancell?ed|ends?)\b`,
+    String.raw`\byou\s+need\s+(?:\w+\s+)?(?:insurance|coverage)\b`,
+  ].join('|'),
+  'i',
+);
+
+/** Why a line speaks as if it knew the reader's sensitive circumstances, or null. */
+export function personalKnowledgeProblem(text: string): string | null {
+  return PERSONAL_KNOWLEDGE.test(text)
+    ? "it speaks as if it knew the reader's age, health, money or insurance situation"
+    : null;
+}
+
+/**
  * The same claims in words, for the prompts: a model that is told exactly what the check
  * refuses writes fewer lines that are dropped. A test checks every one is refused by CLAIMS.
  */
@@ -211,8 +245,9 @@ export function lineProblem(
 
 /**
  * The same checks for any text AdNest shows or publishes on an owner's behalf: length,
- * spacing, emoji, repeated punctuation, capitals, phone numbers, unverifiable claims, web
- * addresses and numbers not in AdNest's facts. `noRepeats` refuses a word used twice (fine
+ * spacing, emoji, repeated punctuation, capitals, phone numbers, web addresses, lines implying
+ * knowledge of the reader's sensitive circumstances (also for owners' own lines), unverifiable
+ * claims and numbers not in AdNest's facts. `noRepeats` refuses a word used twice (fine
  * for an ad line, wrong for a paragraph); `noExclamation` refuses "!".
  */
 export function textProblem(
@@ -250,6 +285,8 @@ export function textProblem(
   }
   if (PHONE.test(text)) return 'it looks like it has a phone number';
   if (/https?:\/\/|www\./i.test(text)) return 'it has a web address';
+  const personal = personalKnowledgeProblem(text);
+  if (personal) return personal;
   if (!facts) return null;
   if (CLAIMS.test(text))
     return 'it makes a claim AdNest cannot check (best, #1, guarantee, shipping promises, deals…)';

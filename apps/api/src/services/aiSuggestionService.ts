@@ -4,7 +4,10 @@ import type { z } from 'zod';
 import type {
   AccountAudit,
   AiAnswerResponse,
+  AiChatClearedResponse,
+  AiChatSavedResponse,
   AiConversation,
+  AiSavedChatsDeletedResponse,
   AiSkippedSuggestion,
   AiSuggestionStatus,
   AiSuggestionsResponse,
@@ -14,7 +17,7 @@ import type {
   ExternalEventSummary,
   PerformanceBucket,
 } from '@adnest/shared';
-import { mentionsCreatingAds } from '@adnest/shared';
+import { AI_SAVED_CHATS_REMEMBERED, mentionsCreatingAds } from '@adnest/shared';
 import type { KeywordContext } from '../ai/keywords';
 import { groupPerformance } from '../metrics/performance';
 import { comparePeriods, comparisonStart, type PeriodComparison } from '../metrics/periods';
@@ -45,7 +48,7 @@ import {
 import { AiError, modelFor, type AiClient, type AiFailure } from '../lib/ai';
 import { conflict, rateLimited } from '../lib/errors';
 import { requireOrgOwner, requireOrganizationId } from '../lib/orgScope';
-import type { NewAiRun, Repositories } from '../repositories/types';
+import type { AiSavedChat, NewAiRun, Repositories } from '../repositories/types';
 import type { AuthUser } from '../types/auth';
 import { emptyProfile, missingAnswers, storeFigures } from './businessProfileService';
 
@@ -92,8 +95,10 @@ export const PROPOSAL_REVIEW_PURPOSE = 'proposal_review';
 const REVIEW = REVIEW_PURPOSE;
 const OWNER_REQUEST = OWNER_REQUEST_PURPOSE;
 const MAX_SUMMARY_LENGTH = 2000;
-/** How many past typed requests the Approvals page shows. */
+/** How many past typed requests the chat shows. */
 const MAX_EXCHANGES = 10;
+/** The runs the chat is made of: typed requests and reviews of every campaign. */
+const CHAT_PURPOSES = [OWNER_REQUEST_PURPOSE, REVIEW_PURPOSE] as const;
 
 const FAILURE_MESSAGES: Record<AiFailure, string> = {
   not_authorized: 'The AI service rejected this server’s key. Nothing was changed.',
@@ -217,6 +222,7 @@ export function createAiSuggestionService(
     | 'approvals'
     | 'auditLog'
     | 'aiRuns'
+    | 'aiChat'
     | 'metricsDaily'
     | 'businessProfiles'
     | 'accountSignals'
@@ -365,6 +371,14 @@ export function createAiSuggestionService(
       logger.warn({ err: error }, 'Could not judge which campaigns waste money for the AI');
     }
 
+    // Conversations the owners saved, so the AI remembers them. Without them it still answers.
+    let savedChats: AiSavedChat[] = [];
+    try {
+      savedChats = await repos.aiChat.listSaved(organizationId, AI_SAVED_CHATS_REMEMBERED);
+    } catch (error) {
+      logger.warn({ err: error }, 'Could not read the saved chats for the AI');
+    }
+
     // Only a typed request can name waiting changes by number; a review never rejects.
     const waiting = request === null ? undefined : numberWaiting(pendingPage.data, listed);
 
@@ -387,6 +401,7 @@ export function createAiSuggestionService(
       signals,
       audit,
       otherEvents,
+      savedChats,
       today,
     };
     /** `read` trusts the answer only once our own schema accepts it; otherwise it says why not. */
@@ -697,6 +712,16 @@ export function createAiSuggestionService(
     return { text, created, skipped, rejected: rejected.map((item) => item.request), handoff };
   }
 
+  /**
+   * When the chat counts as cleared: now, or the newest run's own time when the database's
+   * clock is ahead of this server's, so that run is never shown again.
+   */
+  function clearTime(newest: string | undefined): string {
+    const at = now();
+    if (newest && Date.parse(newest) > at.getTime()) return newest;
+    return at.toISOString();
+  }
+
   return {
     /**
      * Whether AI suggestions can be asked for here, which model answers, and what the
@@ -704,7 +729,9 @@ export function createAiSuggestionService(
      */
     async status(user: AuthUser): Promise<AiSuggestionStatus> {
       const organizationId = requireOrganizationId(user);
-      const last = await repos.aiRuns.findLatestReview(organizationId, REVIEW);
+      // A review from before the chat was last cleared is no longer shown.
+      const cleared = await repos.aiChat.clearedAt(organizationId);
+      const last = await repos.aiRuns.findLatestReview(organizationId, REVIEW, cleared);
       return {
         enabled: ai !== null,
         provider: ai?.provider ?? null,
@@ -726,12 +753,96 @@ export function createAiSuggestionService(
       return { answer: text, created, skipped, rejected, handoff };
     },
 
-    /** The organization's most recent typed requests and their answers, newest first. */
+    /**
+     * The organization's most recent typed requests and their answers since the chat was last
+     * cleared, newest first, and how many saved chats the AI remembers.
+     */
     async conversation(user: AuthUser): Promise<AiConversation> {
       const organizationId = requireOrgOwner(user);
+      const cleared = await repos.aiChat.clearedAt(organizationId);
+      const [data, savedChats] = await Promise.all([
+        repos.aiRuns.listRequests(organizationId, OWNER_REQUEST, MAX_EXCHANGES, cleared),
+        repos.aiChat.countSaved(organizationId),
+      ]);
+      return { data, cleared_at: cleared, saved_chats: savedChats };
+    },
+
+    /**
+     * "Save context": copies what the chat shows (the newest MAX_EXCHANGES typed requests and
+     * the latest review of every campaign, since the chat was last cleared) into a saved chat
+     * the AI reads with later requests, then clears the chat for every owner, older runs
+     * included. Owners only. The words are read from AdNest's own record of the runs, never
+     * from what the page sends.
+     */
+    async saveChat(actor: AuthUser): Promise<AiChatSavedResponse> {
+      const organizationId = requireOrgOwner(actor);
+      const cleared = await repos.aiChat.clearedAt(organizationId);
+      const [requests, reviews] = await Promise.all([
+        repos.aiRuns.listChat(organizationId, [OWNER_REQUEST], cleared, MAX_EXCHANGES),
+        repos.aiRuns.listChat(organizationId, [REVIEW], cleared, 1),
+      ]);
+      const newestFirst = [...requests, ...reviews].sort(
+        (a, b) => Date.parse(b.created_at) - Date.parse(a.created_at),
+      );
+      if (newestFirst.length === 0) {
+        throw conflict('There is nothing in the chat to save yet. Ask AdNest AI something first.');
+      }
+      await repos.aiChat.saveChat({
+        organization_id: organizationId,
+        saved_by: actor.id,
+        exchanges: [...newestFirst].reverse(),
+      });
+      const clearedAt = clearTime(newestFirst[0]?.created_at);
+      await repos.aiChat.setClearedAt(organizationId, clearedAt, actor.id);
+      await repos.auditLog.insert({
+        organization_id: organizationId,
+        actor_id: actor.id,
+        action: 'ai.chat_saved',
+        target_type: 'organization',
+        target_id: organizationId,
+        metadata: { exchanges: newestFirst.length },
+      });
       return {
-        data: await repos.aiRuns.listRequests(organizationId, OWNER_REQUEST, MAX_EXCHANGES),
+        saved_exchanges: newestFirst.length,
+        cleared_at: clearedAt,
+        saved_chats: await repos.aiChat.countSaved(organizationId),
       };
+    },
+
+    /**
+     * "Clear chat": the chat starts empty for every owner, and nothing is saved for the AI.
+     * Owners only. AdNest's record of each run (ai_runs) is kept.
+     */
+    async clearChat(actor: AuthUser): Promise<AiChatClearedResponse> {
+      const organizationId = requireOrgOwner(actor);
+      const cleared = await repos.aiChat.clearedAt(organizationId);
+      const [newest] = await repos.aiRuns.listChat(organizationId, CHAT_PURPOSES, cleared, 1);
+      const clearedAt = clearTime(newest?.created_at);
+      await repos.aiChat.setClearedAt(organizationId, clearedAt, actor.id);
+      await repos.auditLog.insert({
+        organization_id: organizationId,
+        actor_id: actor.id,
+        action: 'ai.chat_cleared',
+        target_type: 'organization',
+        target_id: organizationId,
+        metadata: {},
+      });
+      return { cleared_at: clearedAt };
+    },
+
+    /** "Forget": deletes every saved chat, so the AI no longer remembers them. Owners only. */
+    async forgetSavedChats(actor: AuthUser): Promise<AiSavedChatsDeletedResponse> {
+      const organizationId = requireOrgOwner(actor);
+      const deleted = await repos.aiChat.deleteSaved(organizationId);
+      await repos.auditLog.insert({
+        organization_id: organizationId,
+        actor_id: actor.id,
+        action: 'ai.saved_chats_deleted',
+        target_type: 'organization',
+        target_id: organizationId,
+        metadata: { deleted },
+      });
+      return { deleted };
     },
   };
 }

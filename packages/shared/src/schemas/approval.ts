@@ -113,9 +113,16 @@ export const approvalCampaignCreateSchema = z.object({
   name: z.string(),
   currency: z.string(),
   daily_budget_micros: z.number().int(),
+  /**
+   * False when the owner set the campaign up without conversion tracking: it then bids for
+   * clicks or impression share only. Absent on requests from before the choice existed (on).
+   */
+  conversion_tracking_enabled: z.boolean().optional(),
   bidding: z.object({
     strategy: z.enum(PLAN_BIDDING_STRATEGIES),
     target_cpa_micros: z.number().int().nullable(),
+    /** Only for Target impression share: the highest amount to pay for a click. */
+    cpc_bid_ceiling_micros: z.number().int().nullable().optional(),
   }),
   /** Google's location ids (geoTargetConstants/…) with their full names. */
   geo_targets: z.array(z.object({ resource_name: z.string(), name: z.string() })),
@@ -339,9 +346,43 @@ export const aiExchangeSchema = z.object({
 });
 export type AiExchange = z.infer<typeof aiExchangeSchema>;
 
-/** GET /org/approvals/ask. Owners only: the most recent typed requests, newest first. */
-export const aiConversationSchema = z.object({ data: z.array(aiExchangeSchema) });
+/**
+ * GET /org/approvals/ask. Owners only: the most recent typed requests since the chat was last
+ * cleared, newest first.
+ */
+export const aiConversationSchema = z.object({
+  data: z.array(aiExchangeSchema),
+  /**
+   * When an owner last saved or cleared the chat; null when never. The chat shows nothing
+   * from before it (landing pages and reviews included).
+   */
+  cleared_at: timestampSchema.nullable().default(null),
+  /** How many saved chats the organization has. The AI reads the newest of them. */
+  saved_chats: z.number().int().min(0).default(0),
+});
 export type AiConversation = z.infer<typeof aiConversationSchema>;
+
+/** The most exchanges one saved chat keeps (the database checks it too). */
+export const MAX_SAVED_CHAT_EXCHANGES = 50;
+/** How many of the newest saved chats the AI is given with each request. */
+export const AI_SAVED_CHATS_REMEMBERED = 5;
+
+/** POST /org/ai-chat/save. Owners only: the chat was saved for the AI and cleared. */
+export const aiChatSavedResponseSchema = z.object({
+  /** How many requests and answers the saved chat holds. */
+  saved_exchanges: z.number().int(),
+  cleared_at: timestampSchema,
+  saved_chats: z.number().int().min(0),
+});
+export type AiChatSavedResponse = z.infer<typeof aiChatSavedResponseSchema>;
+
+/** POST /org/ai-chat/clear. Owners only: the chat was cleared without saving. */
+export const aiChatClearedResponseSchema = z.object({ cleared_at: timestampSchema });
+export type AiChatClearedResponse = z.infer<typeof aiChatClearedResponseSchema>;
+
+/** DELETE /org/ai-chat/saved. Owners only: every saved chat was deleted. */
+export const aiSavedChatsDeletedResponseSchema = z.object({ deleted: z.number().int().min(0) });
+export type AiSavedChatsDeletedResponse = z.infer<typeof aiSavedChatsDeletedResponseSchema>;
 
 /** What an organization's most recent AI review said. */
 export const aiReviewSchema = z.object({

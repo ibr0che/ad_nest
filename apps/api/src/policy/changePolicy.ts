@@ -14,7 +14,7 @@
  * daily cap and monthly budget from the removed Budget page are no longer used.
  */
 import { MAX_CHANGE_PCT, RSA_LIMITS, type ApprovalRequest, type Campaign } from '@adnest/shared';
-import { adTextLength } from '../ai/adCopyRules';
+import { adTextLength, personalKnowledgeProblem } from '../ai/adCopyRules';
 import { keywordTextProblem, negativeBlocks, normalizeKeywordText } from '../ai/keywords';
 import type { TrackingStatus } from '../metrics/accountSignals';
 
@@ -215,6 +215,11 @@ function rsaProblem(ad: {
   for (const path of [ad.path1, ad.path2]) {
     if (path && adTextLength(path) > RSA_LIMITS.pathLength) return 'a display path is too long';
   }
+  for (const line of [...ad.headlines, ...ad.descriptions]) {
+    if (personalKnowledgeProblem(line)) {
+      return `the line "${line.slice(0, 60)}" speaks as if it knew the reader's age, health, money or insurance situation`;
+    }
+  }
   return null;
 }
 
@@ -239,6 +244,30 @@ export function campaignCreateProblem(
   const { strategy, target_cpa_micros: target } = campaign.bidding;
   if (strategy === 'target_cpa' ? !(target !== null && target > 0) : target !== null) {
     return 'its target cost per conversion does not fit its bid strategy';
+  }
+  // Google requires a ceiling for Target impression share; nothing else carries one. It may
+  // not be above the daily budget.
+  const ceiling = campaign.bidding.cpc_bid_ceiling_micros ?? null;
+  if (
+    strategy === 'target_impression_share'
+      ? !(
+          ceiling !== null &&
+          Number.isInteger(ceiling) &&
+          ceiling > 0 &&
+          ceiling % 10_000 === 0 &&
+          ceiling <= budget
+        )
+      : ceiling !== null
+  ) {
+    return 'its highest amount to pay for a click does not fit its bid strategy';
+  }
+  // Set up without conversion tracking: bidding may only aim for clicks or being seen.
+  if (
+    campaign.conversion_tracking_enabled === false &&
+    strategy !== 'maximize_clicks' &&
+    strategy !== 'target_impression_share'
+  ) {
+    return 'it bids for conversions, but it was set up without conversion tracking';
   }
   if (
     campaign.geo_targets.length === 0 ||
@@ -303,16 +332,24 @@ export function campaignCreateProblem(
   return null;
 }
 
+/** The campaign plan AdNest created this campaign from in Google Ads, if any. */
+export function adNestPlanFor<P extends { status: string; google_resource_name: string | null }>(
+  campaign: Pick<Campaign, 'source' | 'external_id'>,
+  plans: ReadonlyArray<P>,
+): P | undefined {
+  if (campaign.source !== 'google_ads') return undefined;
+  const suffix = `/campaigns/${campaign.external_id}`;
+  return plans.find(
+    (plan) => plan.status === 'created' && !!plan.google_resource_name?.endsWith(suffix),
+  );
+}
+
 /** Whether AdNest created this campaign in Google Ads from one of its campaign plans. */
 export function createdByAdNest(
   campaign: Pick<Campaign, 'source' | 'external_id'>,
   plans: ReadonlyArray<{ status: string; google_resource_name: string | null }>,
 ): boolean {
-  if (campaign.source !== 'google_ads') return false;
-  const suffix = `/campaigns/${campaign.external_id}`;
-  return plans.some(
-    (plan) => plan.status === 'created' && !!plan.google_resource_name?.endsWith(suffix),
-  );
+  return adNestPlanFor(campaign, plans) !== undefined;
 }
 
 const TRACKING_NOT_READY: Record<Exclude<TrackingStatus, 'recording'> | 'unknown', string> = {
@@ -325,17 +362,21 @@ const TRACKING_NOT_READY: Record<Exclude<TrackingStatus, 'recording'> | 'unknown
 /**
  * Why a campaign AdNest created may not be switched on (launched, or resumed later), or null
  * when it may. AdNest only lets its own campaigns spend once conversion tracking records
- * results, so what they spend can be judged. Other campaigns are the owner's own: null.
+ * results, so what they spend can be judged. Other campaigns are the owner's own: null. A
+ * campaign the owner set up without conversion tracking (`trackingRequired` false; the
+ * owner's own choice on the plan, 2026-12-10) is judged by views and clicks instead, so the
+ * gate does not apply; launching it is still an owner's approval, dry run and read-back.
  */
 export function launchProblem(
   change: CampaignChange,
   {
     createdByAdNest: ours,
     tracking,
-  }: { createdByAdNest: boolean; tracking: TrackingStatus | null },
+    trackingRequired = true,
+  }: { createdByAdNest: boolean; tracking: TrackingStatus | null; trackingRequired?: boolean },
 ): string | null {
   if (change.kind !== 'campaign.set_status' || change.status !== 'enabled' || !ours) return null;
-  if (tracking === 'recording') return null;
+  if (!trackingRequired || tracking === 'recording') return null;
   return `AdNest created this campaign and switches it on only once conversion tracking records results (${TRACKING_NOT_READY[tracking ?? 'unknown']})`;
 }
 

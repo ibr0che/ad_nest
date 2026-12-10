@@ -411,6 +411,32 @@ describe('Autopilot deleting a wasteful campaign', () => {
     }
   });
 
+  it('never picks an AdNest campaign set up without conversion tracking', async () => {
+    await allow(false);
+    // "Old Promo" was created by AdNest from a plan without conversion tracking.
+    const made = await ctx.repos.campaignPlans.create({
+      organization_id: ORG_A.id,
+      brief: 'Old promo',
+      product_id: null,
+      plan: { conversion_tracking_enabled: false, objective: 'traffic' } as never,
+      checks: {} as never,
+      model: 'test',
+      created_by: CUSTOMER_A.id,
+    });
+    Object.assign(made, {
+      status: 'created',
+      google_resource_name: 'customers/1/campaigns/77',
+    });
+    const campaigns = [...ctx.campaigns.values()].filter((c) => c.source === 'google_ads');
+    const { standings } = await removalStandings(ctx.repos, ORG_A.id, campaigns, Date.now());
+    expect(standings.get(wastefulId)).toMatchObject({
+      ours: true,
+      problem: expect.stringMatching(/without conversion tracking/),
+    });
+    expect(await run()).toBe(0);
+    expect(removals()).toHaveLength(0);
+  });
+
   it('proposes and applies one deletion, recorded as Autopilot’s, and never repeats it that day', async () => {
     await allow(false);
     expect(await run()).toBe(1);

@@ -299,6 +299,10 @@ decisions. The request and the answer are saved in `ai_runs` (purpose `owner_req
 page shows the last ten again after a reload. The account data sent to the model is never
 stored. Audit action: `ai.request_sent`.
 
+**Creating.** The Create page was removed. Landing pages are made from AdNest AI (the chat),
+and new campaigns are planned there too. Ad ideas have no page: Autopilot can still write them,
+and what it writes arrives in the approval list on the Campaigns page.
+
 The model is chosen in `apps/api/.env`, and the feature is off until one is set:
 
 - **OpenRouter.** Set `OPENROUTER_API_KEY`. `OPENROUTER_MODEL` is optional and defaults to
@@ -507,7 +511,7 @@ calls. Switched on by `DAYTONA_API_KEY`; without it the route answers `409`.
   names only) and checks the served page contains the expected text. One preview is kept per
   scope (an organization): a new one deletes the previous one first.
 - **Landing page drafts** (`POST /org/landing-pages/:id/preview`, owners, `LANDING_PAGE_BUILDER`;
-  "Preview in a sandbox" on Create → Landing pages): the page AdNest already builds and escapes
+  "Preview in a sandbox" on a landing page made from AdNest AI): the page AdNest already builds and escapes
   is served from a sandbox for 10 minutes (capped by `SANDBOX_MAX_MINUTES`), so the owner can
   open the real page in any browser or on a phone. The product's other drafts (up to four in
   all) are served from the same sandbox, each at `/p/<id>/`, with a side-by-side page at the

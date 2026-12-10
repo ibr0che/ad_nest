@@ -1,6 +1,7 @@
 import type { Logger } from 'pino';
 import type {
   BusinessSummary,
+  Campaign,
   CampaignPlan,
   GenerateCampaignPlanInput,
   SearchCampaignPlan,
@@ -8,6 +9,7 @@ import type {
   ApprovalCampaignCreate,
   ApprovalRequest,
 } from '@adnest/shared';
+import { conversionTrackingOn } from '@adnest/shared';
 import {
   CAMPAIGN_PLAN_REPAIR_SYSTEM_PROMPT,
   CAMPAIGN_PLAN_SYSTEM_PROMPT,
@@ -26,7 +28,7 @@ import {
 import { allowedFrom, cleanAd } from '../ai/adCopyRules';
 import { AiError, modelFor, type AiClient, type AiTaskType } from '../lib/ai';
 import { badRequest, conflict, notFound } from '../lib/errors';
-import { checkApproval } from '../policy/changePolicy';
+import { adNestPlanFor, checkApproval } from '../policy/changePolicy';
 import { requireOrganizationId, requireOrgOwner } from '../lib/orgScope';
 import { conversionTracking } from '../metrics/accountSignals';
 import { formatAmount } from '../metrics/attention';
@@ -37,6 +39,7 @@ import {
   checkModelPlan,
   decideBidding,
   decideBudget,
+  noTrackingBiddingWhy,
   planChecks,
   planGaps,
 } from '../planning/searchPlan';
@@ -189,6 +192,22 @@ export function createCampaignPlanService(
 
   const service = {
     /** The caller's organization's plans that are not discarded, newest first. Any member. */
+    /**
+     * Whether a campaign counts conversions: false only when AdNest created it from a plan the
+     * owner set up without conversion tracking. Any member; the campaign is already the
+     * caller's organization's.
+     */
+    async conversionTrackingFor(
+      user: AuthUser,
+      campaign: Pick<Campaign, 'source' | 'external_id'>,
+    ): Promise<boolean> {
+      if (campaign.source !== 'google_ads') return true;
+      const organizationId = requireOrganizationId(user);
+      const stored = await repos.campaignPlans.listByOrganization(organizationId, 100);
+      const plan = adNestPlanFor(campaign, stored);
+      return plan ? conversionTrackingOn(plan.plan) : true;
+    },
+
     async list(user: AuthUser): Promise<CampaignPlan[]> {
       const organizationId = requireOrganizationId(user);
       const stored = await repos.campaignPlans.listByOrganization(organizationId, MAX_LISTED);
@@ -316,6 +335,11 @@ export function createCampaignPlanService(
       if (withoutAd.length > 0) {
         throw conflict(`Write an ad for ${withoutAd.join(', ')} first: press Edit plan.`);
       }
+      const trackingOn = conversionTrackingOn(plan);
+      const ceiling = plan.bidding.cpc_bid_ceiling_micros ?? null;
+      if (plan.bidding.strategy === 'target_impression_share' && ceiling === null) {
+        throw conflict('Set the highest amount to pay for a click first: press Edit plan.');
+      }
 
       const places = await resolveLocations(organizationId, plan.locations);
       if (places.unknown.length > 0) {
@@ -328,9 +352,12 @@ export function createCampaignPlanService(
         name: plan.name,
         currency: plan.currency,
         daily_budget_micros: daily,
+        // Only when off: requests for plans with tracking keep their earlier shape.
+        ...(trackingOn ? {} : { conversion_tracking_enabled: false }),
         bidding: {
           strategy: plan.bidding.strategy,
           target_cpa_micros: plan.bidding.target_cpa_micros,
+          ...(ceiling === null ? {} : { cpc_bid_ceiling_micros: ceiling }),
         },
         geo_targets: places.found,
         language: ENGLISH,
@@ -447,6 +474,10 @@ export function createCampaignPlanService(
       }
       input = {
         ...input,
+        // Left out of the request: the plan keeps its conversion tracking choice.
+        conversion_tracking_enabled:
+          input.conversion_tracking_enabled ?? conversionTrackingOn(found.plan),
+        objective: input.objective !== undefined ? input.objective : (found.plan.objective ?? null),
         ad_groups: input.ad_groups.map((g) => ({ ...g, ad: g.ad ? cleanAd(g.ad) : null })),
       };
 
@@ -507,13 +538,17 @@ export function createCampaignPlanService(
         currency,
       });
       const chosen = checked.changes.bidding;
+      const objective = checked.changes.objective ?? null;
       const biddingWhy =
-        chosen.strategy === found.plan.bidding.strategy &&
-        chosen.target_cpa_micros === found.plan.bidding.target_cpa_micros
-          ? found.plan.bidding.why
-          : chosen.strategy === advised.strategy
-            ? advised.why
-            : `Chosen by you. AdNest's advice was different: ${advised.why}`;
+        checked.changes.conversion_tracking_enabled === false && objective
+          ? noTrackingBiddingWhy(objective, chosen.cpc_bid_ceiling_micros ?? null, currency)
+          : chosen.strategy === found.plan.bidding.strategy &&
+              chosen.target_cpa_micros === found.plan.bidding.target_cpa_micros &&
+              conversionTrackingOn(found.plan)
+            ? found.plan.bidding.why
+            : chosen.strategy === advised.strategy
+              ? advised.why
+              : `Chosen by you. AdNest's advice was different: ${advised.why}`;
 
       const plan: SearchCampaignPlan = {
         ...found.plan,
@@ -537,6 +572,14 @@ export function createCampaignPlanService(
         missing: facts.missing,
         dropped: found.checks.dropped,
         assumptions: found.checks.assumptions,
+        noTracking: conversionTrackingOn(plan)
+          ? null
+          : {
+              objective: plan.objective ?? null,
+              ceilingMissing:
+                plan.bidding.strategy === 'target_impression_share' &&
+                (plan.bidding.cpc_bid_ceiling_micros ?? null) === null,
+            },
       });
       checks.warnings = [...checks.warnings, ...warnings];
 
@@ -565,6 +608,9 @@ export function createCampaignPlanService(
           ad_groups: plan.ad_groups.length,
           keywords: plan.ad_groups.reduce((sum, g) => sum + g.keywords.length, 0),
           warnings: warnings.length,
+          // Switching tracking off lifts the launch gate for this campaign: always recorded.
+          conversion_tracking_enabled: conversionTrackingOn(plan),
+          ...(plan.objective ? { objective: plan.objective } : {}),
         },
       });
       return toPlan(saved);

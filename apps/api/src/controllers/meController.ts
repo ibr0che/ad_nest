@@ -76,6 +76,9 @@ type MeController = Record<
   | 'getSuggestionStatus'
   | 'askAi'
   | 'listAiRequests'
+  | 'saveAiChat'
+  | 'clearAiChat'
+  | 'forgetAiChats'
   | 'listConnections'
   | 'startGoogleAds'
   | 'selectGoogleAdsAccount'
@@ -224,15 +227,26 @@ export function createMeController(services: {
       const { id } = campaignIdParamsSchema.parse(req.params);
       // Scoped to the caller's organization: someone else's campaign is a 404 here.
       const campaign = await services.campaigns.getCampaign(currentUser(req), id);
+      // Present only for a campaign AdNest created without conversion tracking.
+      const tracking = (await services.campaignPlans.conversionTrackingFor(
+        currentUser(req),
+        campaign,
+      ))
+        ? {}
+        : { conversion_tracking_enabled: false };
       if (!services.googleAdsSync) {
         const unavailable =
           campaign.source === 'google_ads'
             ? 'Connecting Google Ads is not set up on this server.'
             : 'More details are only available for campaigns synced from Google Ads.';
-        res.json({ campaign, google: null, unavailable });
+        res.json({ campaign, google: null, unavailable, ...tracking });
         return;
       }
-      res.json({ campaign, ...(await services.googleAdsSync.campaignDetails(campaign)) });
+      res.json({
+        campaign,
+        ...(await services.googleAdsSync.campaignDetails(campaign)),
+        ...tracking,
+      });
     },
     async listApprovals(req, res) {
       const query = approvalListQuerySchema.parse(req.query);
@@ -259,6 +273,15 @@ export function createMeController(services: {
     },
     async listAiRequests(req, res) {
       res.json(await services.aiSuggestions.conversation(currentUser(req)));
+    },
+    async saveAiChat(req, res) {
+      res.json(await services.aiSuggestions.saveChat(currentUser(req)));
+    },
+    async clearAiChat(req, res) {
+      res.json(await services.aiSuggestions.clearChat(currentUser(req)));
+    },
+    async forgetAiChats(req, res) {
+      res.json(await services.aiSuggestions.forgetSavedChats(currentUser(req)));
     },
     async listConnections(req, res) {
       res.json(await services.connections.listConnections(currentUser(req)));

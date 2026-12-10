@@ -14,7 +14,6 @@ import { CenteredCard, PublicLayout } from '@/layouts/PublicLayout';
 import { ActivityPage } from '@/pages/customer/ActivityPage';
 import { AdsAndProductsPage, OldApprovalsRedirect } from '@/pages/customer/AdsAndProductsPage';
 import { AssistantPage } from '@/pages/customer/AssistantPage';
-import { CreatePage } from '@/pages/customer/CreatePage';
 import { OverviewPage } from '@/pages/customer/OverviewPage';
 import { NotFoundPage } from '@/pages/NotFoundPage';
 import { AuthCallbackPage } from '@/pages/public/AuthCallbackPage';
@@ -124,8 +123,6 @@ export const routes: RouteObject[] = [
               // more; its old address arrives here.
               { path: 'campaigns', element: <AdsAndProductsPage /> },
               { path: 'products', element: <Navigate to="/app/campaigns" replace /> },
-              // Ad ideas, landing pages and campaign plans.
-              { path: 'create', element: <CreatePage /> },
               // Connections is a Settings section now; old links still arrive.
               { path: 'connections', element: <OldConnectionsRedirect /> },
               // The AI chat; what it proposes waits on the Campaigns page.

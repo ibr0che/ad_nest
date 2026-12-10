@@ -459,6 +459,21 @@ describe('POST /org/connections/google_ads/sync', () => {
     expect(ctx.connections[0]?.status).toBe('error');
   });
 
+  it('keeps the connection when Google refuses AdNest’s own client, not the sign-in', async () => {
+    google.refresh = {
+      status: 401,
+      body: { error: 'invalid_client', error_description: 'Unauthorized' },
+    };
+    const res = await sync(CUSTOMER_A.id);
+
+    expect(res.status).toBeGreaterThanOrEqual(400);
+    expect(ctx.connections[0]?.status).toBe('connected');
+
+    // Once the settings are right, the same stored sign-in works again.
+    google.refresh = { status: 200, body: { access_token: 'access-2' } };
+    expect((await sync(CUSTOMER_A.id)).status).toBe(200);
+  });
+
   it('changes nothing when Google fails', async () => {
     await sync(CUSTOMER_A.id);
     ctx.auditEntries.length = 0;

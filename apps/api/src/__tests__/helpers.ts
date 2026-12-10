@@ -40,6 +40,7 @@ import {
   type StoredLandingPage,
   type NewAiRun,
   type NewAiContext,
+  type AiSavedChat,
   type Repositories,
   type KeywordDataRepository,
   type StoredAccountStatus,
@@ -156,6 +157,9 @@ export function createFakeRepos() {
   /** Recorded AI contexts, and the organizations an admin opted out. */
   const aiContexts: Array<NewAiContext & { created_at: string }> = [];
   const aiContextOptOuts = new Set<string>();
+  /** Saved AI chats, oldest first, and when each organization's chat was last cleared. */
+  const aiSavedChats: AiSavedChat[] = [];
+  const aiChatCleared = new Map<string, string>();
   /**
    * Subscriptions by organization. Both test organizations start on Agency, so tests of
    * other features are not limited by a plan; plan tests set or delete rows themselves.
@@ -944,7 +948,7 @@ export function createFakeRepos() {
             (run.created_at ?? '') >= from &&
             (purposes === null || purposes.includes(run.purpose)),
         ).length,
-      listRequests: async (organizationId, purpose, limit) =>
+      listRequests: async (organizationId, purpose, limit, since) =>
         [...aiRuns]
           .reverse()
           .filter(
@@ -952,7 +956,8 @@ export function createFakeRepos() {
               candidate.organization_id === organizationId &&
               candidate.purpose === purpose &&
               candidate.status === 'succeeded' &&
-              candidate.request !== undefined,
+              candidate.request !== undefined &&
+              (!since || (candidate.created_at ?? '') > since),
           )
           .slice(0, limit)
           .map((run) => ({
@@ -963,14 +968,31 @@ export function createFakeRepos() {
             skipped: run.skipped,
             proposals_created: run.proposals_created,
           })),
-      findLatestReview: async (organizationId, purpose) => {
+      listChat: async (organizationId, purposes, since, limit) =>
+        [...aiRuns]
+          .reverse()
+          .filter(
+            (candidate) =>
+              candidate.organization_id === organizationId &&
+              purposes.includes(candidate.purpose) &&
+              candidate.status === 'succeeded' &&
+              (!since || (candidate.created_at ?? '') > since),
+          )
+          .slice(0, limit)
+          .map((run) => ({
+            created_at: run.created_at ?? '',
+            request: run.request ?? null,
+            answer: run.summary,
+          })),
+      findLatestReview: async (organizationId, purpose, since) => {
         const run = [...aiRuns]
           .reverse()
           .find(
             (candidate) =>
               candidate.organization_id === organizationId &&
               candidate.purpose === purpose &&
-              candidate.status === 'succeeded',
+              candidate.status === 'succeeded' &&
+              (!since || (candidate.created_at ?? '') > since),
           );
         return run
           ? {
@@ -1433,6 +1455,35 @@ export function createFakeRepos() {
         const kept = aiContexts.filter((row) => row.created_at >= before);
         const removed = aiContexts.length - kept.length;
         aiContexts.splice(0, aiContexts.length, ...kept);
+        return removed;
+      },
+    },
+    aiChat: {
+      clearedAt: async (organizationId) => aiChatCleared.get(organizationId) ?? null,
+      setClearedAt: async (organizationId, clearedAt) => {
+        aiChatCleared.set(organizationId, clearedAt);
+      },
+      saveChat: async (chat) => {
+        if (chat.exchanges.length < 1 || chat.exchanges.length > 50) {
+          throw new Error('ai_saved_chats.exchanges must hold 1 to 50 exchanges');
+        }
+        aiSavedChats.push({
+          ...chat,
+          id: crypto.randomUUID(),
+          created_at: new Date(clock.now()).toISOString(),
+        });
+      },
+      listSaved: async (organizationId, limit) =>
+        [...aiSavedChats]
+          .reverse()
+          .filter((chat) => chat.organization_id === organizationId)
+          .slice(0, limit),
+      countSaved: async (organizationId) =>
+        aiSavedChats.filter((chat) => chat.organization_id === organizationId).length,
+      deleteSaved: async (organizationId) => {
+        const kept = aiSavedChats.filter((chat) => chat.organization_id !== organizationId);
+        const removed = aiSavedChats.length - kept.length;
+        aiSavedChats.splice(0, aiSavedChats.length, ...kept);
         return removed;
       },
     },
@@ -2003,6 +2054,8 @@ export function createFakeRepos() {
     aiRuns,
     aiContexts,
     aiContextOptOuts,
+    aiSavedChats,
+    aiChatCleared,
     subscriptions,
     entitlementOverrides,
     usageEvents,

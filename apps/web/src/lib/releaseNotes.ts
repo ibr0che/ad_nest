@@ -27,6 +27,39 @@ export type ReleaseNote = {
 /** Newest first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    id: '2026-12-10-no-conversion-tracking',
+    date: '2026-12-10',
+    title: 'Campaigns without conversion tracking',
+    for: 'customers',
+    points: [
+      'When you edit a planned campaign, you can choose “No conversion tracking” and say whether it is for traffic or awareness.',
+      'Traffic campaigns bid for clicks. Awareness campaigns aim for the top of the search results, up to the most you set for a click.',
+      'These campaigns can be switched on without conversion tracking, and are judged by impressions, clicks, click rate, cost per click and spend.',
+    ],
+  },
+  {
+    id: '2026-12-10-landing-pages-in-ai',
+    date: '2026-12-10',
+    title: 'Landing pages now come from AdNest AI',
+    for: 'customers',
+    points: [
+      'The Create page is gone. Ask AdNest AI instead, for example “Make a landing page for” and a product’s name.',
+      'AdNest AI writes page ideas for that product and shows them in the conversation, with “Preview in a sandbox” to open them as a visitor would or compare them side by side.',
+      'New campaigns are planned from AdNest AI too: ask it to create a campaign.',
+    ],
+  },
+  {
+    id: '2026-12-10-ai-saved-chats',
+    date: '2026-12-10',
+    title: 'AdNest AI can remember your conversations',
+    for: 'customers',
+    points: [
+      '“Save context” in AdNest AI saves the conversation so the AI remembers it in later chats, then clears the chat.',
+      '“Clear chat” empties the chat without saving it.',
+      'The AI uses your newest five saved chats. Choose “Forget” under the message box to delete them.',
+    ],
+  },
+  {
     // "zz" sorts after the day's other notes, so it counts as the newest one.
     id: '2026-12-04-zz-ai-chat',
     date: '2026-12-04',

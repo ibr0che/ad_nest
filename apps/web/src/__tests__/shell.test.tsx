@@ -114,7 +114,6 @@ describe('the customer shell', () => {
       'Overview',
       'AdNest AI',
       'Campaigns',
-      'Create',
       'Activity',
       // Settings: an icon with no words, named for screen readers and on hover.
       '',
@@ -307,7 +306,6 @@ describe('the customer shell', () => {
       'Overview',
       'AdNest AI',
       'Campaigns',
-      'Create',
       'Activity',
       'Settings',
     ]);

@@ -79,3 +79,52 @@ export const discardedLandingPageSchema = z.object({
   id: uuidSchema,
   status: z.literal('discarded'),
 });
+
+/** The longest note the owner's words can give the landing-page writer. */
+export const LANDING_PAGE_NOTE_MAX = 300;
+
+/** "landing page", "landing-pages", "landingpage". */
+const LANDING_PAGE = /\blanding[ -]?pages?\b/i;
+/** A request to write one: "make", "write me", "I need", "can you build". */
+const WRITE_VERB =
+  /\b(create|make|build|write|design|draft|generate|set ?up|need|want|give me|get me|try|new|another|more|some)\b/i;
+/** "landing page for the wax", typed as a command with no verb. */
+const LANDING_PAGE_FIRST = /^\s*landing[ -]?pages?\s+(?:for|about|on)\b/i;
+/** A question ("what makes a good landing page?") is answered by the chat, not the writer. */
+const LANDING_QUESTION =
+  /^\s*(?:why|how|what|which|when|where|who|should|is|are|does|do|did|was|were)\b/i;
+/** A campaign or ads are the campaign planner's, even when a landing page is mentioned. */
+const ABOUT_CAMPAIGNS = /\b(campaigns?|ad[ -]?groups?|keywords?)\b/i;
+
+/**
+ * Whether the owner's words in the AI chat ask for landing pages. Such a request goes to the
+ * landing-page writer (`POST /org/landing-pages/generate`) instead of the chat model. Word
+ * patterns, English only; only decides what the web does, the API checks and meters as usual.
+ */
+export function asksForLandingPage(message: string): boolean {
+  if (!LANDING_PAGE.test(message)) return false;
+  if (LANDING_QUESTION.test(message) || ABOUT_CAMPAIGNS.test(message)) return false;
+  return WRITE_VERB.test(message) || LANDING_PAGE_FIRST.test(message);
+}
+
+/**
+ * The products the owner's words name by title (titles of 4 characters or more, case ignored).
+ * When one title contains another that also matched ("Snowboard" inside "The Complete
+ * Snowboard"), only the longer one counts.
+ */
+export function productsNamedIn<T extends { title: string }>(message: string, products: T[]): T[] {
+  const lower = message.toLowerCase();
+  const named = products.filter((product) => {
+    const title = product.title.trim().toLowerCase();
+    return title.length >= 4 && lower.includes(title);
+  });
+  return named.filter(
+    (product) =>
+      !named.some(
+        (other) =>
+          other !== product &&
+          other.title.trim().length > product.title.trim().length &&
+          other.title.toLowerCase().includes(product.title.trim().toLowerCase()),
+      ),
+  );
+}

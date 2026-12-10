@@ -118,6 +118,78 @@ describe('checkPlanEdit', () => {
     );
     expect(result.ok && result.warnings[0]).toMatch(/needs one before launch/);
   });
+
+  it('refuses an owner’s line that implies knowing the reader’s health, age or money', () => {
+    for (const line of ['Are You Over 65', 'Your Diabetes Diagnosis', 'Struggling With Debt?']) {
+      const result = checkPlanEdit(
+        withAd({
+          ...edit().ad_groups[0]!.ad!,
+          headlines: ['Beginner Snowboards', 'Boards For New Riders', line],
+        }),
+        facts,
+      );
+      expect(!result.ok && result.errors.join(' ')).toMatch(/age, health, money/);
+    }
+  });
+
+  it('without conversion tracking: the objective decides the bidding, tracking is not needed', () => {
+    // Traffic: Maximize clicks, even when the owner sent another strategy.
+    const traffic = checkPlanEdit(
+      edit({
+        conversion_tracking_enabled: false,
+        objective: 'traffic',
+        bidding: { strategy: 'maximize_conversions', target_cpa_micros: null },
+      }),
+      facts,
+    );
+    expect(traffic).toMatchObject({
+      ok: true,
+      changes: {
+        conversion_tracking_enabled: false,
+        objective: 'traffic',
+        bidding: { strategy: 'maximize_clicks', target_cpa_micros: null },
+      },
+    });
+    // Awareness: Target impression share, with a ceiling no higher than the daily budget.
+    const awareness = (cpc_bid_ceiling_micros: number | null) =>
+      checkPlanEdit(
+        edit({
+          conversion_tracking_enabled: false,
+          objective: 'awareness',
+          bidding: { strategy: 'maximize_clicks', target_cpa_micros: null, cpc_bid_ceiling_micros },
+        }),
+        facts,
+      );
+    expect(awareness(2_000_000)).toMatchObject({
+      ok: true,
+      changes: {
+        bidding: { strategy: 'target_impression_share', cpc_bid_ceiling_micros: 2_000_000 },
+      },
+    });
+    expect(awareness(null).ok).toBe(false);
+    const tooHigh = awareness(30_000_000);
+    expect(!tooHigh.ok && tooHigh.errors.join(' ')).toMatch(/more than the daily budget/);
+    // No objective chosen.
+    expect(checkPlanEdit(edit({ conversion_tracking_enabled: false }), facts).ok).toBe(false);
+  });
+
+  it('with conversion tracking: unchanged, and impression share bidding is refused', () => {
+    expect(checkPlanEdit(edit({ conversion_tracking_enabled: true }), facts)).toMatchObject({
+      ok: true,
+      changes: { conversion_tracking_enabled: undefined, objective: undefined },
+    });
+    const share = checkPlanEdit(
+      edit({
+        bidding: {
+          strategy: 'target_impression_share',
+          target_cpa_micros: null,
+          cpc_bid_ceiling_micros: 1_000_000,
+        },
+      }),
+      facts,
+    );
+    expect(!share.ok && share.errors.join(' ')).toMatch(/without conversion tracking/);
+  });
 });
 
 describe('PUT /org/campaign-plans/:id', () => {

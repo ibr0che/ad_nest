@@ -65,7 +65,11 @@ import {
   type StoredOAuthToken,
   type MetaGrant,
   type MetaDataDeletionRequest,
+  type AiSavedChat,
+  type AiSavedExchange,
 } from './types';
+
+const AI_SAVED_CHAT_COLUMNS = 'id, organization_id, saved_by, exchanges, created_at';
 
 // Never the key hash: nothing reads it back.
 /** What the API reads of a connection, a code and a token: never a hash. */
@@ -863,31 +867,45 @@ export function createSupabaseRepositories(db: SupabaseClient): Repositories {
           if ((data ?? []).length < READ_PAGE) return rows;
         }
       },
-      async findLatestReview(organizationId, purpose) {
-        const { data, error } = await db
+      async findLatestReview(organizationId, purpose, since) {
+        let query = db
           .from('ai_runs')
           .select('created_at, model, summary, skipped, proposals_created')
           .eq('organization_id', organizationId)
           .eq('purpose', purpose)
-          .eq('status', 'succeeded')
+          .eq('status', 'succeeded');
+        if (since) query = query.gt('created_at', since);
+        const { data, error } = await query
           .order('created_at', { ascending: false })
           .limit(1)
           .maybeSingle();
         if (error) fail('ai_runs.findLatestReview', error);
         return (data as AiReview | null) ?? null;
       },
-      async listRequests(organizationId, purpose, limit) {
-        const { data, error } = await db
+      async listRequests(organizationId, purpose, limit, since) {
+        let query = db
           .from('ai_runs')
           .select('created_at, model, request, answer:summary, skipped, proposals_created')
           .eq('organization_id', organizationId)
           .eq('purpose', purpose)
           .eq('status', 'succeeded')
-          .not('request', 'is', null)
-          .order('created_at', { ascending: false })
-          .limit(limit);
+          .not('request', 'is', null);
+        if (since) query = query.gt('created_at', since);
+        const { data, error } = await query.order('created_at', { ascending: false }).limit(limit);
         if (error) fail('ai_runs.listRequests', error);
         return (data ?? []) as AiExchange[];
+      },
+      async listChat(organizationId, purposes, since, limit) {
+        let query = db
+          .from('ai_runs')
+          .select('created_at, request, answer:summary')
+          .eq('organization_id', organizationId)
+          .in('purpose', [...purposes])
+          .eq('status', 'succeeded');
+        if (since) query = query.gt('created_at', since);
+        const { data, error } = await query.order('created_at', { ascending: false }).limit(limit);
+        if (error) fail('ai_runs.listChat', error);
+        return (data ?? []) as AiSavedExchange[];
       },
       async countSucceededSince(organizationId, from, purposes) {
         let query = db
@@ -1006,6 +1024,59 @@ export function createSupabaseRepositories(db: SupabaseClient): Repositories {
           .delete({ count: 'exact' })
           .lt('created_at', before);
         if (error) fail('ai_contexts.deleteOld', error);
+        return count ?? 0;
+      },
+    },
+    aiChat: {
+      async clearedAt(organizationId) {
+        const { data, error } = await db
+          .from('ai_chat_state')
+          .select('cleared_at')
+          .eq('organization_id', organizationId)
+          .maybeSingle();
+        if (error) fail('ai_chat_state.find', error);
+        return (data as { cleared_at: string } | null)?.cleared_at ?? null;
+      },
+      async setClearedAt(organizationId, clearedAt, actorId) {
+        const { error } = await db.from('ai_chat_state').upsert(
+          {
+            organization_id: organizationId,
+            cleared_at: clearedAt,
+            cleared_by: actorId,
+            updated_at: new Date().toISOString(),
+          },
+          { onConflict: 'organization_id' },
+        );
+        if (error) fail('ai_chat_state.upsert', error);
+      },
+      async saveChat(chat) {
+        const { error } = await db.from('ai_saved_chats').insert(chat);
+        if (error) fail('ai_saved_chats.insert', error);
+      },
+      async listSaved(organizationId, limit) {
+        const { data, error } = await db
+          .from('ai_saved_chats')
+          .select(AI_SAVED_CHAT_COLUMNS)
+          .eq('organization_id', organizationId)
+          .order('created_at', { ascending: false })
+          .limit(limit);
+        if (error) fail('ai_saved_chats.list', error);
+        return (data ?? []) as AiSavedChat[];
+      },
+      async countSaved(organizationId) {
+        const { count, error } = await db
+          .from('ai_saved_chats')
+          .select('id', { count: 'exact', head: true })
+          .eq('organization_id', organizationId);
+        if (error) fail('ai_saved_chats.count', error);
+        return count ?? 0;
+      },
+      async deleteSaved(organizationId) {
+        const { count, error } = await db
+          .from('ai_saved_chats')
+          .delete({ count: 'exact' })
+          .eq('organization_id', organizationId);
+        if (error) fail('ai_saved_chats.delete', error);
         return count ?? 0;
       },
     },

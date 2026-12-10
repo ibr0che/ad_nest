@@ -366,3 +366,36 @@ describe('the events from other tools repository (Supabase)', () => {
     expect(calls).toContainEqual(['gte', 'received_at', '2026-11-03T12:00:00.000Z']);
   });
 });
+
+describe('the saved AI chats (Supabase)', () => {
+  it('reads the chat after the last clear, both kinds of run, newest first', async () => {
+    const { db, calls } = recordingClient();
+    await createSupabaseRepositories(db).aiRuns.listChat(
+      'org-1',
+      ['owner_request', 'suggest_changes'],
+      '2026-06-20T12:00:00Z',
+      50,
+    );
+    expect(calls).toContainEqual(['from', 'ai_runs']);
+    expect(calls).toContainEqual(['eq', 'organization_id', 'org-1']);
+    expect(calls).toContainEqual(['in', 'purpose', ['owner_request', 'suggest_changes']]);
+    expect(calls).toContainEqual(['eq', 'status', 'succeeded']);
+    expect(calls).toContainEqual(['gt', 'created_at', '2026-06-20T12:00:00Z']);
+    expect(calls).toContainEqual(['order', 'created_at', { ascending: false }]);
+    expect(calls).toContainEqual(['limit', 50]);
+  });
+
+  it('deletes only the organization’s saved chats, and reads back what is saved', async () => {
+    const { db, calls } = recordingClient();
+    const repos = createSupabaseRepositories(db);
+    await repos.aiChat.deleteSaved('org-1');
+    expect(calls).toContainEqual(['from', 'ai_saved_chats']);
+    expect(calls).toContainEqual(['eq', 'organization_id', 'org-1']);
+    calls.length = 0;
+    await repos.aiChat.listSaved('org-1', 5);
+    const select = calls.find(([method]) => method === 'select')!;
+    expect(String(select[1])).toMatch(/\bexchanges\b/);
+    expect(String(select[1])).toMatch(/\bcreated_at\b/);
+    expect(calls).toContainEqual(['limit', 5]);
+  });
+});

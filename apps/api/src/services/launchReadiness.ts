@@ -1,6 +1,6 @@
-import type { Campaign } from '@adnest/shared';
+import { conversionTrackingOn, type Campaign } from '@adnest/shared';
 import { conversionTracking } from '../metrics/accountSignals';
-import { createdByAdNest, launchProblem } from '../policy/changePolicy';
+import { adNestPlanFor, launchProblem } from '../policy/changePolicy';
 import type { Repositories, StoredCampaignPlan } from '../repositories/types';
 
 const isoDate = (ms: number) => new Date(ms).toISOString().slice(0, 10);
@@ -21,16 +21,19 @@ export async function launchBlockers(
   const blocked = new Map<string, string>();
   if (!campaigns.some((c) => c.source === 'google_ads')) return blocked;
   const plans = knownPlans ?? (await repos.campaignPlans.listByOrganization(organizationId, 100));
-  const ours = campaigns.filter((c) => createdByAdNest(c, plans));
+  const ours = campaigns.flatMap((campaign) => {
+    const plan = adNestPlanFor(campaign, plans);
+    return plan ? [{ campaign, plan }] : [];
+  });
   if (ours.length === 0) return blocked;
   const signals = await repos.accountSignals.list(organizationId);
   const tracking = signals.conversionActionsSyncedAt
     ? conversionTracking(signals.conversionActions, isoDate(nowMs)).status
     : null;
-  for (const campaign of ours) {
+  for (const { campaign, plan } of ours) {
     const problem = launchProblem(
       { kind: 'campaign.set_status', status: 'enabled' },
-      { createdByAdNest: true, tracking },
+      { createdByAdNest: true, tracking, trackingRequired: conversionTrackingOn(plan.plan) },
     );
     if (problem) blocked.set(campaign.id, problem);
   }

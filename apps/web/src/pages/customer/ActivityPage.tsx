@@ -53,6 +53,9 @@ const ACTION_LABELS: Record<AuditAction, string> = {
   'campaign_plan.discarded': 'Campaign plan discarded',
   'campaign_plan.edited': 'Campaign plan edited',
   'ai.request_sent': 'Request sent to the AI',
+  'ai.chat_saved': 'AI chat saved for the AI to remember',
+  'ai.chat_cleared': 'AI chat cleared',
+  'ai.saved_chats_deleted': 'Saved AI chats deleted',
   'subscription.updated': 'Plan changed',
   'billing.checkout_started': 'Plan checkout started',
   'billing.portal_opened': 'Billing portal opened',
@@ -134,6 +137,12 @@ function describeEntry(entry: AuditLogEntry, members: Profile[]): string {
   }
   if (entry.action === 'ai.suggestions_requested' || entry.action === 'ai.request_sent') {
     return `${String(entry.metadata.created)} added, ${String(entry.metadata.skipped)} left out`;
+  }
+  if (entry.action === 'ai.chat_saved' && typeof entry.metadata.exchanges === 'number') {
+    return `${entry.metadata.exchanges} ${entry.metadata.exchanges === 1 ? 'message' : 'messages'}`;
+  }
+  if (entry.action === 'ai.saved_chats_deleted' && typeof entry.metadata.deleted === 'number') {
+    return `${entry.metadata.deleted} saved ${entry.metadata.deleted === 1 ? 'chat' : 'chats'}`;
   }
   if (entry.action === 'campaigns.sample_loaded') {
     return `${String(entry.metadata.count)} campaigns`;

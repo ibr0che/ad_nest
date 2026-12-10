@@ -483,6 +483,46 @@ describe('syncing products', () => {
     expect(ctx.products.size).toBe(0);
   });
 
+  it('refreshes once when two syncs need a new token at the same time', async () => {
+    clock += 2 * 3600 * 1000;
+    shopify.token.body = tokens(2);
+    shopify.pages = [page([product(1, 'Blue mug')]), page([product(1, 'Blue mug')])];
+    const [first, second] = await Promise.all([sync(CUSTOMER_A.id), sync(CUSTOMER_A.id)]);
+
+    expect([first.status, second.status]).toEqual([200, 200]);
+    // A second refresh with refresh-1 would retire refresh-2 and break the connection.
+    expect(calls.filter((call) => call.url.endsWith('/admin/oauth/access_token'))).toHaveLength(1);
+    expect(storedTokens()).toMatchObject({ refreshToken: 'refresh-2' });
+    expect(ctx.connections[0]?.status).toBe('connected');
+  });
+
+  it('uses the tokens another process stored while its own refresh was refused', async () => {
+    clock += 2 * 3600 * 1000;
+    const connectionId = ctx.connections[0]!.id;
+    // The other process refreshed first: refresh-1 is spent, and refresh-9 is stored.
+    shopifyFetch.mockImplementationOnce(async () => {
+      ctx.connectionCredentials.set(
+        connectionId,
+        box.encrypt(
+          JSON.stringify({
+            accessToken: 'access-9',
+            refreshToken: 'refresh-9',
+            accessExpiresAt: clock + 3600 * 1000,
+            refreshExpiresAt: clock + 7776000 * 1000,
+          }),
+        ),
+      );
+      return new Response(JSON.stringify({ error: 'invalid_request' }), { status: 401 });
+    });
+    shopify.pages = [page([product(1, 'Blue mug')])];
+    const res = await sync(CUSTOMER_A.id);
+
+    expect(res.status).toBe(200);
+    expect(ctx.connections[0]?.status).toBe('connected');
+    expect(storedTokens()).toMatchObject({ refreshToken: 'refresh-9' });
+    expect(calls.at(-1)?.token).toBe('access-9');
+  });
+
   it('changes nothing when Shopify fails part-way through', async () => {
     shopify.pages = [page([product(1, 'Blue mug'), product(2, 'Red mug')])];
     await sync(CUSTOMER_A.id);

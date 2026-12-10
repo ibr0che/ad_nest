@@ -1,153 +1,28 @@
 import { useId, useState } from 'react';
-import { UsageNote } from '@/components/UsageNote';
 import { UpgradePrompt } from '@/components/UpgradePrompt';
-import type { CampaignPlan, PlanBiddingStrategy } from '@adnest/shared';
-import {
-  ChevronDownIcon,
-  ChevronUpIcon,
-  CircleCheck,
-  CircleDashed,
-  ClipboardList,
-} from '@/components/icons';
-import { Link } from 'react-router';
+import { conversionTrackingOn, type CampaignPlan, type PlanBiddingStrategy } from '@adnest/shared';
+import { ChevronDownIcon, ChevronUpIcon, CircleCheck, CircleDashed } from '@/components/icons';
 import { toast } from 'sonner';
-import { useCurrentUser } from '@/auth/AuthContext';
 import { DiscardPlanButton } from '@/components/DiscardPlanButton';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import {
-  useCampaignPlans,
-  useCreateApproval,
-  useProposeCampaignPlan,
-  useGenerateCampaignPlan,
-  useProducts,
-  usePlanAllows,
-} from '@/hooks/queries';
+import { useCreateApproval, useProposeCampaignPlan, usePlanAllows } from '@/hooks/queries';
 import { errorMessage, formatDateTime } from '@/lib/format';
 import { formatMoney } from '@/lib/money';
 import { planSize, planStanding } from '@/lib/planGroups';
 import { PlanEditor } from './PlanEditor';
 
-const SELECT =
-  'h-9 w-full rounded-md border border-input bg-transparent px-3 text-sm shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
+/*
+ * A planned campaign's row, details and launch controls, shown on the Campaigns page. New
+ * campaigns are planned from the AI chat, which calls the campaign planner.
+ */
 
 const BIDDING_LABELS: Record<PlanBiddingStrategy, string> = {
   maximize_clicks: 'Maximize clicks',
   maximize_conversions: 'Maximize conversions',
   target_cpa: 'Target cost per conversion',
+  target_impression_share: 'Target impression share',
 };
-
-/**
- * Where the plans are listed: the Campaigns page's "Awaiting approval" tab, sorted by what
- * they need next.
- */
-export const PLANS_LIST_PATH = '/app/campaigns?view=waiting';
-
-/**
- * The Create page's "New campaign" tab: the form that asks AdNest to plan a Search campaign
- * from the owner's words. The plans themselves are listed on the Campaigns page, sorted into
- * ready to approve and needing attention.
- */
-export function CampaignPlansPanel() {
-  const { user } = useCurrentUser();
-  const isOwner = user.org_role === 'owner';
-  const plans = useCampaignPlans();
-  const waiting = plans.data?.data.filter((plan) => plan.status !== 'created').length ?? 0;
-  return (
-    <div className="space-y-4">
-      {isOwner ? <WritePlan /> : null}
-      <p className="text-sm">
-        {isOwner ? null : 'An owner can ask AdNest to plan a new campaign. '}
-        {waiting > 0
-          ? `${waiting} planned campaign${waiting === 1 ? ' is' : 's are'} on the `
-          : 'Planned campaigns are listed on the '}
-        <Link to={PLANS_LIST_PATH} className="font-medium underline">
-          Campaigns
-        </Link>{' '}
-        page, sorted into ready to approve and needing attention.
-      </p>
-    </div>
-  );
-}
-
-function WritePlan() {
-  const products = useProducts({ limit: 100, offset: 0 });
-  const generate = useGenerateCampaignPlan();
-  const [brief, setBrief] = useState('');
-  const [productId, setProductId] = useState('');
-
-  function submit(event: React.FormEvent) {
-    event.preventDefault();
-    if (brief.trim().length < 5) return;
-    generate.mutate(
-      { brief: brief.trim(), product_id: productId || null },
-      {
-        onSuccess: (plan) => {
-          setBrief('');
-          toast.success(
-            plan.status === 'proposed'
-              ? 'Campaign planned and sent for approval: approve it on the Campaigns page'
-              : 'Campaign planned: review it on the Campaigns page',
-          );
-        },
-        onError: (error) => toast.error(errorMessage(error)),
-      },
-    );
-  }
-
-  return (
-    <Card className="p-5">
-      <CardHeader className="px-0 pt-0">
-        <CardTitle className="flex items-center gap-2">
-          <ClipboardList className="size-5" aria-hidden />
-          Plan a new campaign
-        </CardTitle>
-      </CardHeader>
-      <CardContent className="px-0">
-        <form onSubmit={submit} className="grid gap-3">
-          <label className="space-y-1 text-sm">
-            <span className="text-muted-foreground">What should the campaign do?</span>
-            <textarea
-              value={brief}
-              onChange={(event) => setBrief(event.target.value)}
-              maxLength={1000}
-              rows={3}
-              placeholder="For example: get more online orders for our snowboards from beginners"
-              className="w-full rounded-lg border border-input bg-transparent px-2.5 py-1.5 text-base outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 md:text-sm dark:bg-input/30"
-            />
-          </label>
-          {(products.data?.data.length ?? 0) > 0 ? (
-            <label className="space-y-1 text-sm md:max-w-sm">
-              <span className="text-muted-foreground">For one product (optional)</span>
-              <select
-                className={SELECT}
-                value={productId}
-                onChange={(event) => setProductId(event.target.value)}
-              >
-                <option value="">The whole business</option>
-                {(products.data?.data ?? []).map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.title}
-                  </option>
-                ))}
-              </select>
-            </label>
-          ) : null}
-          <div className="flex flex-wrap items-center gap-3">
-            <Button type="submit" disabled={brief.trim().length < 5 || generate.isPending}>
-              {generate.isPending ? 'Planning… (up to a minute)' : 'Build the plan'}
-            </Button>
-            <p className="text-xs text-muted-foreground">
-              A plan to review: nothing is created in Google Ads.
-            </p>
-            <UsageNote limit="maxAIUsage" label="AI requests" className="w-full" />
-          </div>
-        </form>
-      </CardContent>
-    </Card>
-  );
-}
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
@@ -352,8 +227,23 @@ export function PlanDetails({ plan: record }: { plan: CampaignPlan }) {
             {plan.bidding.target_cpa_micros !== null
               ? `: ${formatMoney(plan.bidding.target_cpa_micros, plan.currency)}`
               : ''}
+            {plan.bidding.cpc_bid_ceiling_micros != null
+              ? `, at most ${formatMoney(plan.bidding.cpc_bid_ceiling_micros, plan.currency)} a click`
+              : ''}
           </p>
           <p className="text-xs text-muted-foreground">{plan.bidding.why}</p>
+        </Section>
+        <Section title="Conversion tracking">
+          <p className="text-sm font-medium">
+            {conversionTrackingOn(plan)
+              ? 'Enabled'
+              : `No conversion tracking · ${plan.objective === 'awareness' ? 'Awareness' : 'Traffic'}`}
+          </p>
+          <p className="text-xs text-muted-foreground">
+            {conversionTrackingOn(plan)
+              ? 'Judged by sales or leads.'
+              : 'Judged by impressions, clicks, click rate, cost per click and spend.'}
+          </p>
         </Section>
         <Section title="Where and how">
           <p className="text-sm">

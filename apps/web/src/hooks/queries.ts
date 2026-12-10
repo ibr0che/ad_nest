@@ -28,7 +28,6 @@ import type {
   InviteMemberInput,
   UpdateMemberInput,
   UpdateUserInput,
-  GenerateAdDraftsInput,
   GenerateLandingPagesInput,
   GenerateCampaignPlanInput,
   UpdateCampaignPlanInput,
@@ -61,7 +60,6 @@ export const queryKeys = {
   oauthConsent: (request: OAuthAuthorizeRequest | null) => ['oauth-consent', request] as const,
   plans: ['plans'] as const,
   metaDataDeletion: (code: string) => ['meta-data-deletion', code] as const,
-  orgAdDrafts: ['org', 'ad-drafts'] as const,
   orgLandingPages: ['org', 'landing-pages'] as const,
   orgCampaignPlans: ['org', 'campaign-plans'] as const,
   adminOrganizations: (page: PageParams) => ['admin', 'organizations', page] as const,
@@ -436,7 +434,10 @@ export function useSuggestApprovals() {
   const client = useQueryClient();
   return useMutation({
     mutationFn: () => api.org.suggestApprovals(),
-    onSuccess: () => refreshOrg(client, ['ai-suggestions']),
+    // The lists refresh behind the review, which is shown as soon as it arrives.
+    onSuccess: () => {
+      void refreshOrg(client, ['ai-suggestions']);
+    },
   });
 }
 
@@ -449,18 +450,53 @@ export function useAiConversation(enabled: boolean) {
   });
 }
 
+/** What saving, clearing or forgetting the chat changes: the chat itself and the activity log. */
+function refreshChat(client: QueryClient) {
+  return Promise.all([
+    client.invalidateQueries({ queryKey: queryKeys.orgAiConversation }),
+    client.invalidateQueries({ queryKey: queryKeys.orgAiSuggestions }),
+    client.invalidateQueries({ queryKey: ['org', 'activity'] }),
+  ]);
+}
+
+/** Saves the chat for the AI to remember, then clears it. Owners only. */
+export function useSaveAiChat() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: () => api.org.saveAiChat(),
+    onSuccess: () => refreshChat(client),
+  });
+}
+
+/** Clears the chat without saving it. Owners only. */
+export function useClearAiChat() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: () => api.org.clearAiChat(),
+    onSuccess: () => refreshChat(client),
+  });
+}
+
+/** Deletes every saved chat, so the AI no longer remembers them. Owners only. */
+export function useForgetAiChats() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: () => api.org.forgetAiChats(),
+    onSuccess: () => refreshChat(client),
+  });
+}
+
 /** Sends a typed request to the AI; changes it proposes join the waiting requests. */
 export function useAskAi() {
   const client = useQueryClient();
   return useMutation({
     mutationFn: ({ message, waiting }: { message: string; waiting?: string[] }) =>
       api.org.askAi(message, waiting),
-    // A request can reject waiting changes as well as add them, so the lists refresh too.
-    // A request handed to the campaign planner changed nothing yet: the plan starts at once,
-    // without waiting for the refresh.
-    onSuccess: (result) => {
-      const refreshed = refreshOrg(client, ['ai-conversation']);
-      return result.handoff ? undefined : refreshed;
+    // A request can reject waiting changes as well as add them, so the lists refresh too,
+    // behind the answer: the chat shows the answer as soon as it arrives, without waiting for
+    // every list to be fetched again.
+    onSuccess: () => {
+      void refreshOrg(client, ['ai-conversation']);
     },
   });
 }
@@ -800,7 +836,6 @@ export function useGenerateCampaignPlan() {
     // The rest of the workspace refreshes behind the answer, which is shown without waiting.
     onSuccess: () => {
       void refreshOrg(client);
-      return client.invalidateQueries({ queryKey: queryKeys.orgCampaignPlans });
     },
   });
 }
@@ -857,11 +892,11 @@ export function useGenerateLandingPages() {
   const client = useQueryClient();
   return useMutation({
     mutationFn: (input: GenerateLandingPagesInput) => api.org.generateLandingPages(input),
-    onSuccess: () =>
-      Promise.all([
-        client.invalidateQueries({ queryKey: queryKeys.orgLandingPages }),
-        client.invalidateQueries({ queryKey: ['org', 'activity'] }),
-      ]),
+    // The pages written are in the answer; the lists refresh behind it.
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: queryKeys.orgLandingPages });
+      void client.invalidateQueries({ queryKey: ['org', 'activity'] });
+    },
   });
 }
 
@@ -880,45 +915,6 @@ export function useDiscardLandingPage() {
     onSuccess: () =>
       Promise.all([
         client.invalidateQueries({ queryKey: queryKeys.orgLandingPages }),
-        client.invalidateQueries({ queryKey: ['org', 'activity'] }),
-      ]),
-  });
-}
-
-/** The organization's ad ideas that are not discarded, newest first. */
-export function useAdDrafts() {
-  return useQuery({ queryKey: queryKeys.orgAdDrafts, queryFn: () => api.org.listAdDrafts() });
-}
-
-/** Asks the AI for ad ideas (owners). Slow: the model writes several ads. */
-export function useGenerateAdDrafts() {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: (input: GenerateAdDraftsInput) => api.org.generateAdDrafts(input),
-    onSuccess: () =>
-      Promise.all([
-        client.invalidateQueries({ queryKey: queryKeys.orgAdDrafts }),
-        client.invalidateQueries({ queryKey: ['org', 'activity'] }),
-      ]),
-  });
-}
-
-/** Proposes putting an ad idea live: it then waits on the Campaigns page like any change. */
-export function useProposeAdDraft() {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: (id: string) => api.org.proposeAdDraft(id),
-    onSuccess: () => refreshOrg(client),
-  });
-}
-
-export function useDiscardAdDraft() {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: (id: string) => api.org.discardAdDraft(id),
-    onSuccess: () =>
-      Promise.all([
-        client.invalidateQueries({ queryKey: queryKeys.orgAdDrafts }),
         client.invalidateQueries({ queryKey: ['org', 'activity'] }),
       ]),
   });

@@ -17,8 +17,39 @@ export const PLAN_BIDDING_STRATEGIES = [
   'maximize_clicks',
   'maximize_conversions',
   'target_cpa',
+  /** Awareness without conversion tracking: Google's Target impression share. */
+  'target_impression_share',
 ] as const;
 export type PlanBiddingStrategy = (typeof PLAN_BIDDING_STRATEGIES)[number];
+
+/**
+ * What a campaign set up without conversion tracking is for, chosen by the owner: traffic
+ * (visits to the page, bidding Maximize clicks) or awareness (being seen at the top of the
+ * search results, bidding Target impression share). Its results are judged by views, clicks,
+ * click rate, cost per click and spend, never by sales or leads.
+ */
+export const NO_TRACKING_OBJECTIVES = ['traffic', 'awareness'] as const;
+export type NoTrackingObjective = (typeof NO_TRACKING_OBJECTIVES)[number];
+
+/** The bid strategy each objective uses: decided by code, never by the owner or the AI. */
+export const OBJECTIVE_BIDDING: Record<NoTrackingObjective, PlanBiddingStrategy> = {
+  traffic: 'maximize_clicks',
+  awareness: 'target_impression_share',
+};
+
+/**
+ * What an awareness campaign asks Google for: its ads at the top of the search results (above
+ * the other results) in half of the searches they could show in. AdNest's default; the owner
+ * sets only the highest amount to pay for a click, which Google requires.
+ */
+export const AWARENESS_TARGET = { location: 'TOP_OF_PAGE', fraction_micros: 500_000 } as const;
+
+/**
+ * Whether a plan measures conversions. Plans written before the choice existed, and every plan
+ * AdNest or Autopilot writes, have it on: only an owner's edit switches it off.
+ */
+export const conversionTrackingOn = (plan: { conversion_tracking_enabled?: boolean }) =>
+  plan.conversion_tracking_enabled !== false;
 
 export const planKeywordSchema = z.object({
   text: z.string(),
@@ -52,9 +83,18 @@ export const searchCampaignPlanSchema = z.object({
   /** Decided by code from the owner's monthly budget; null when it is not known. */
   daily_budget_micros: z.number().int().nullable(),
   budget_why: z.string(),
+  /**
+   * False when the owner set the campaign up without conversion tracking; absent (true) on
+   * every other plan. See `conversionTrackingOn`.
+   */
+  conversion_tracking_enabled: z.boolean().optional(),
+  /** Set only when conversion tracking is off: what the campaign is for. */
+  objective: z.enum(NO_TRACKING_OBJECTIVES).nullable().optional(),
   bidding: z.object({
     strategy: z.enum(PLAN_BIDDING_STRATEGIES),
     target_cpa_micros: z.number().int().nullable(),
+    /** The highest amount to pay for a click; only for Target impression share. */
+    cpc_bid_ceiling_micros: z.number().int().nullable().optional(),
     why: z.string(),
   }),
   locations: z.array(z.string()),
@@ -254,6 +294,9 @@ export const updateCampaignPlanSchema = z
       .multipleOf(10_000, 'Use whole cents')
       .max(100_000_000 * 1_000_000)
       .nullable(),
+    /** Left out: the plan keeps what it had. */
+    conversion_tracking_enabled: z.boolean().optional(),
+    objective: z.enum(NO_TRACKING_OBJECTIVES).nullable().optional(),
     bidding: z.object({
       strategy: z.enum(PLAN_BIDDING_STRATEGIES),
       target_cpa_micros: z
@@ -262,6 +305,13 @@ export const updateCampaignPlanSchema = z
         .positive()
         .multipleOf(10_000, 'Use whole cents')
         .nullable(),
+      cpc_bid_ceiling_micros: z
+        .number()
+        .int()
+        .positive('Enter an amount greater than zero')
+        .multipleOf(10_000, 'Use whole cents')
+        .nullable()
+        .optional(),
     }),
     locations: z.array(z.string().trim().min(1).max(100)).max(20),
     final_url: z

@@ -484,12 +484,70 @@ export type AiCostFacts = {
   duration_ms: number | null;
 };
 
+/** One request and answer as a saved chat keeps it. */
+export type AiSavedExchange = {
+  created_at: string;
+  /** What the owner typed; null for a review of every campaign. */
+  request: string | null;
+  answer: string | null;
+};
+
+/** A conversation an owner saved for the AI to remember (`ai_saved_chats`). */
+export type AiSavedChat = {
+  id: string;
+  organization_id: string;
+  saved_by: string | null;
+  /** Oldest first. */
+  exchanges: AiSavedExchange[];
+  created_at: string;
+};
+
+export type NewAiSavedChat = Pick<AiSavedChat, 'organization_id' | 'saved_by' | 'exchanges'>;
+
+/** Saved chats and when the organization's chat was last cleared. */
+export interface AiChatRepository {
+  /** When the chat was last saved or cleared; null when never. */
+  clearedAt(organizationId: string): Promise<string | null>;
+  setClearedAt(organizationId: string, clearedAt: string, actorId: string): Promise<void>;
+  saveChat(chat: NewAiSavedChat): Promise<void>;
+  /** The newest saved chats first. */
+  listSaved(organizationId: string, limit: number): Promise<AiSavedChat[]>;
+  countSaved(organizationId: string): Promise<number>;
+  /** Deletes every saved chat of the organization; returns how many. */
+  deleteSaved(organizationId: string): Promise<number>;
+}
+
 export interface AiRunRepository {
   insert(run: NewAiRun): Promise<void>;
-  /** The organization's most recent successful run for this purpose, if any. */
-  findLatestReview(organizationId: string, purpose: string): Promise<AiReview | null>;
-  /** The organization's successful typed requests for this purpose, newest first. */
-  listRequests(organizationId: string, purpose: string, limit: number): Promise<AiExchange[]>;
+  /**
+   * The organization's most recent successful run for this purpose, if any; only one created
+   * after `since` when it is given.
+   */
+  findLatestReview(
+    organizationId: string,
+    purpose: string,
+    since?: string | null,
+  ): Promise<AiReview | null>;
+  /**
+   * The organization's successful typed requests for this purpose, newest first; only those
+   * created after `since` when it is given.
+   */
+  listRequests(
+    organizationId: string,
+    purpose: string,
+    limit: number,
+    since?: string | null,
+  ): Promise<AiExchange[]>;
+  /**
+   * The organization's successful runs for these purposes created after `since` (all when
+   * null), newest first, as a saved chat keeps them.
+   */
+  listChat(
+    organizationId: string,
+    purposes: readonly string[],
+    since: string | null,
+    limit: number,
+  ): Promise<AiSavedExchange[]>;
   /** Every organization's runs since `from`. For the admin's usage page only. */
   listSince(from: string): Promise<AiRunFacts[]>;
   /**
@@ -1408,6 +1466,7 @@ export type Repositories = {
   products: ProductRepository;
   aiRuns: AiRunRepository;
   aiContexts: AiContextRepository;
+  aiChat: AiChatRepository;
   jobs: JobRepository;
   syncRuns: SyncRunRepository;
   metricsDaily: MetricsDailyRepository;

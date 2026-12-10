@@ -57,7 +57,16 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 
 const missing = <p className="text-muted-foreground">Google Ads did not provide this.</p>;
 
-function GoogleDetails({ google, currency }: { google: GoogleCampaignDetails; currency: string }) {
+function GoogleDetails({
+  google,
+  currency,
+  tracking = true,
+}: {
+  google: GoogleCampaignDetails;
+  currency: string;
+  /** False for a campaign set up without conversion tracking: no conversion figures. */
+  tracking?: boolean;
+}) {
   const { settings, last_30_days: period, ad_groups: adGroups } = google;
   const totals = period?.totals;
   // Newest first, and only the most recent fortnight: the totals above cover the rest.
@@ -99,16 +108,30 @@ function GoogleDetails({ google, currency }: { google: GoogleCampaignDetails; cu
                     ? formatMoney(Math.round(totals.cost_micros / totals.clicks), currency)
                     : '—',
                 ],
-                ['Conversions', decimal.format(totals.conversions)],
-                [
-                  'Cost per conversion',
-                  totals.conversions > 0
-                    ? formatMoney(Math.round(totals.cost_micros / totals.conversions), currency)
-                    : '—',
-                ],
-                ['Conversion value', formatMoney(totals.conversions_value_micros, currency)],
+                ...(tracking
+                  ? ([
+                      ['Conversions', decimal.format(totals.conversions)],
+                      [
+                        'Cost per conversion',
+                        totals.conversions > 0
+                          ? formatMoney(
+                              Math.round(totals.cost_micros / totals.conversions),
+                              currency,
+                            )
+                          : '—',
+                      ],
+                      ['Conversion value', formatMoney(totals.conversions_value_micros, currency)],
+                    ] satisfies Array<[string, ReactNode]>)
+                  : []),
               ]}
             />
+            {tracking ? null : (
+              <p className="text-muted-foreground">
+                Set up without conversion tracking, so it is judged by impressions, clicks, click
+                rate, cost per click and spend. AdNest does not read reach (unique people) or calls
+                from Google yet.
+              </p>
+            )}
             {recentDays.length === 0 ? (
               <p className="text-muted-foreground">
                 Google Ads reports no activity in the last 30 days. Test accounts never report any.
@@ -210,6 +233,7 @@ function GoogleDetails({ google, currency }: { google: GoogleCampaignDetails; cu
 
 function Details({ details }: { details: CampaignDetails }) {
   const { campaign, google, unavailable } = details;
+  const tracking = details.conversion_tracking_enabled !== false;
   return (
     <div className="space-y-6">
       <Section title="In AdNest">
@@ -224,13 +248,17 @@ function Details({ details }: { details: CampaignDetails }) {
             ],
             ['Spend this month', formatMoney(campaign.spend_month_micros, campaign.currency)],
             ['Clicks this month', number.format(campaign.clicks_month)],
-            ['Conversions this month', number.format(campaign.conversions_month)],
+            ...(tracking
+              ? ([
+                  ['Conversions this month', number.format(campaign.conversions_month)],
+                ] satisfies Array<[string, ReactNode]>)
+              : []),
             ['Last synced', formatDateTime(campaign.synced_at)],
           ]}
         />
       </Section>
       {google ? (
-        <GoogleDetails google={google} currency={campaign.currency} />
+        <GoogleDetails google={google} currency={campaign.currency} tracking={tracking} />
       ) : (
         <p className="rounded-lg border border-dashed p-4 text-muted-foreground">
           {campaign.source === SAMPLE_CAMPAIGN_SOURCE

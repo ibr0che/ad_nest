@@ -1580,6 +1580,98 @@ select throws_ok(
 
 reset role;
 
+-- ---------------------------------------------------------------------------
+-- Saved AI chats and when the chat was cleared: members read their own organization's, nobody
+-- but the API writes, and a saved chat holds 1 to 50 exchanges.
+-- ---------------------------------------------------------------------------
+insert into public.ai_saved_chats (organization_id, saved_by, exchanges) values
+  ('11111111-1111-4111-8111-111111111111', 'aaaaaaaa-0000-4000-8000-000000000001',
+   '[{"created_at": "2026-12-10T09:00:00Z", "request": "A question", "answer": "A answer"}]'),
+  ('22222222-2222-4222-8222-222222222222', 'bbbbbbbb-0000-4000-8000-000000000001',
+   '[{"created_at": "2026-12-10T09:00:00Z", "request": "B question", "answer": "B answer"}]');
+
+insert into public.ai_chat_state (organization_id, cleared_at, cleared_by) values
+  ('11111111-1111-4111-8111-111111111111', now(), 'aaaaaaaa-0000-4000-8000-000000000001'),
+  ('22222222-2222-4222-8222-222222222222', now(), 'bbbbbbbb-0000-4000-8000-000000000001');
+
+select throws_ok(
+  $$ insert into public.ai_saved_chats (organization_id, exchanges)
+     values ('11111111-1111-4111-8111-111111111111', '[]') $$,
+  '23514',
+  null,
+  'a saved chat holds at least one exchange'
+);
+
+select throws_ok(
+  $$ insert into public.ai_saved_chats (organization_id, exchanges)
+     values ('11111111-1111-4111-8111-111111111111', '{"request": "not a list"}') $$,
+  '23514',
+  null,
+  'a saved chat''s exchanges are a list'
+);
+
+set local role authenticated;
+select set_config(
+  'request.jwt.claims',
+  '{"sub": "aaaaaaaa-0000-4000-8000-000000000001", "role": "authenticated"}',
+  true
+);
+
+select results_eq(
+  $$ select organization_id from public.ai_saved_chats $$,
+  $$ values ('11111111-1111-4111-8111-111111111111'::uuid) $$,
+  'customer A sees only their own organization''s saved AI chats'
+);
+
+select results_eq(
+  $$ select organization_id from public.ai_chat_state $$,
+  $$ values ('11111111-1111-4111-8111-111111111111'::uuid) $$,
+  'customer A sees only their own organization''s chat state'
+);
+
+select throws_ok(
+  $$ insert into public.ai_saved_chats (organization_id, exchanges)
+     values ('11111111-1111-4111-8111-111111111111',
+             '[{"created_at": "2026-12-10T09:00:00Z", "request": "forged", "answer": null}]') $$,
+  '42501',
+  null,
+  'customers cannot save AI chats directly'
+);
+
+select throws_ok(
+  $$ delete from public.ai_saved_chats $$,
+  '42501',
+  null,
+  'customers cannot delete saved AI chats directly'
+);
+
+select throws_ok(
+  $$ update public.ai_chat_state set cleared_at = now() $$,
+  '42501',
+  null,
+  'customers cannot clear the chat directly'
+);
+
+reset role;
+set local role anon;
+select set_config('request.jwt.claims', '{"role": "anon"}', true);
+
+select throws_ok(
+  $$ select 1 from public.ai_saved_chats $$,
+  '42501',
+  null,
+  'anonymous visitors cannot read saved AI chats'
+);
+
+select throws_ok(
+  $$ select 1 from public.ai_chat_state $$,
+  '42501',
+  null,
+  'anonymous visitors cannot read the chat state'
+);
+
+reset role;
+
 select * from finish();
 
 rollback;

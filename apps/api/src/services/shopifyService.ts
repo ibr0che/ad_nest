@@ -19,6 +19,11 @@ const PROVIDER = 'shopify';
 const STATE_LIFETIME_MS = 10 * 60 * 1000;
 /** Refresh a little early so a token cannot expire in the middle of a sync. */
 const EXPIRY_MARGIN_MS = 60 * 1000;
+/**
+ * The token read or refresh under way for each connection in this process. Shared by every
+ * Shopify service here (the API's and the worker's), so one store is refreshed at a time.
+ */
+const refreshesInProgress = new Map<string, Promise<string>>();
 /** 100 products per page: a ceiling of 10,000 products per sync. */
 const MAX_PAGES = 100;
 /** Orders read per sync at most: 500 pages of 12. A larger backlog continues next sync. */
@@ -135,8 +140,24 @@ export function createShopifyService(
     }
   }
 
-  /** A usable access token for the connection, refreshing (and storing) it when needed. */
-  async function accessTokenFor(connectionId: string, shop: string): Promise<string> {
+  /**
+   * A usable access token for the connection, refreshing (and storing) it when needed.
+   * Shopify retires a refresh token once its successor is used, so two refreshes at once
+   * (the Sync button during an automatic sync) leave one of them holding a dead token: in
+   * this process they share one refresh; across processes the loser finds the winner's
+   * tokens stored and uses those.
+   */
+  function accessTokenFor(connectionId: string, shop: string): Promise<string> {
+    const running = refreshesInProgress.get(connectionId);
+    if (running) return running;
+    const work = readOrRefresh(connectionId, shop).finally(() =>
+      refreshesInProgress.delete(connectionId),
+    );
+    refreshesInProgress.set(connectionId, work);
+    return work;
+  }
+
+  async function readOrRefresh(connectionId: string, shop: string, again = false) {
     const stored = await repos.connections.getCredentials(connectionId);
     if (!stored) throw conflict('Shopify needs to be connected again');
     const tokens = JSON.parse(box.decrypt(stored)) as ShopifyTokens;
@@ -148,8 +169,20 @@ export function createShopifyService(
       await repos.connections.setCredentials(connectionId, seal(fresh));
       return fresh.accessToken;
     } catch (error) {
-      // 400/401: the refresh token is dead (expired, or the app was uninstalled).
+      // 400/401: Shopify no longer accepts this refresh token.
       if (error instanceof ShopifyError && (error.status === 400 || error.status === 401)) {
+        // Another process may have refreshed meanwhile and stored newer tokens (each
+        // encryption differs, so a changed value means new tokens): use those.
+        if (!again && (await repos.connections.getCredentials(connectionId)) !== stored) {
+          return readOrRefresh(connectionId, shop, true);
+        }
+        // Dead for good: the store was connected again elsewhere (Shopify keeps one current
+        // token per app and store, so the newest connection retires this one), the app was
+        // uninstalled, or the token went 90 days unused.
+        logger.warn(
+          { shop, status: error.status },
+          'Shopify no longer accepts the stored sign-in; the store must be connected again',
+        );
         await repos.connections.setStatus(connectionId, 'error');
         throw conflict('Shopify access has expired or was removed. Connect the store again.');
       }

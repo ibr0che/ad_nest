@@ -35,6 +35,12 @@ export function planStanding(record: CampaignPlan): PlanStanding {
   if (plan.daily_budget_micros === null) blockers.push('It has no daily budget yet.');
   if (plan.locations.length === 0) blockers.push('It does not say where to show the ads.');
   if (!plan.final_url) blockers.push('It has no page for the ads to lead to.');
+  if (
+    plan.bidding.strategy === 'target_impression_share' &&
+    (plan.bidding.cpc_bid_ceiling_micros ?? null) === null
+  ) {
+    blockers.push('It needs the highest amount to pay for a click.');
+  }
   const noAd = plan.ad_groups.filter((group) => group.ad === null).map((group) => group.name);
   if (noAd.length > 0) blockers.push(`No ad is written for ${names(noAd)}.`);
   const noKeywords = plan.ad_groups

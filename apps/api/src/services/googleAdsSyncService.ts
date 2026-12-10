@@ -11,7 +11,12 @@ import type {
 } from '@adnest/shared';
 import { keywordId, type KeywordContext } from '../ai/keywords';
 import { AppError, conflict } from '../lib/errors';
-import { GoogleAdsError, type GoogleAdsClient, type GoogleAdsTarget } from '../lib/googleAds';
+import {
+  GoogleAdsError,
+  isDeadGoogleGrant,
+  type GoogleAdsClient,
+  type GoogleAdsTarget,
+} from '../lib/googleAds';
 import { requireOrgOwner } from '../lib/orgScope';
 import type { SecretBox } from '../lib/secretBox';
 import { normalizeItemId, type ProductDay } from '../metrics/productMapping';
@@ -403,10 +408,25 @@ export function createGoogleAdsSyncService(
     try {
       accessToken = await client.refreshAccessToken(refresh_token);
     } catch (error) {
-      // 400/401: access was withdrawn, or the stored sign-in expired.
-      if (error instanceof GoogleAdsError && (error.status === 400 || error.status === 401)) {
+      // invalid_grant: the grant was withdrawn (in the Google account, or by disconnecting
+      // with the same Google user anywhere: revoking ends every token of that grant), it
+      // expired (a Cloud project in "Testing" gives 7-day tokens), or it was pushed out by
+      // newer ones. Only connecting again helps.
+      if (isDeadGoogleGrant(error)) {
+        logger.warn(
+          { organizationId: connection.organization_id, reason: error.detail },
+          'Google no longer accepts the stored Google Ads sign-in; it must be connected again',
+        );
         await repos.connections.setStatus(connection.id, 'error');
         throw conflict('Google Ads access has expired or was removed. Connect it again.');
+      }
+      // Any other refusal (invalid_client: AdNest's own client id or secret) is not the
+      // customer's: the connection stays as it is and the next sync tries again.
+      if (error instanceof GoogleAdsError) {
+        logger.warn(
+          { organizationId: connection.organization_id, oauthError: error.oauthError },
+          'Google refused to refresh the Google Ads sign-in; check GOOGLE_ADS_CLIENT_ID and _SECRET',
+        );
       }
       throw error;
     }

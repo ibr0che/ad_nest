@@ -5,7 +5,6 @@ import {
   metaCampaignsResponseSchema,
   metaDataDeletionStatusSchema,
   metaStatusSchema,
-  adDraftListSchema,
   landingPageListSchema,
   landingPagePreviewSchema,
   generateLandingPagesResponseSchema,
@@ -15,9 +14,6 @@ import {
   type UpdateCampaignPlanInput,
   discardedLandingPageSchema as discardedSchema,
   type GenerateLandingPagesInput,
-  adDraftSchema,
-  generateAdDraftsResponseSchema,
-  type GenerateAdDraftsInput,
   aiUsageSchema,
   billingOverviewSchema,
   planCatalogSchema,
@@ -47,6 +43,9 @@ import {
   type UpdateBusinessProfileInput,
   aiAnswerResponseSchema,
   aiConversationSchema,
+  aiChatSavedResponseSchema,
+  aiChatClearedResponseSchema,
+  aiSavedChatsDeletedResponseSchema,
   aiSuggestionStatusSchema,
   aiSuggestionsResponseSchema,
   approvalListItemSchema,
@@ -222,6 +221,14 @@ export function createApiClient(options: {
       suggestApprovals: () =>
         request('/org/approvals/suggest', aiSuggestionsResponseSchema, { method: 'POST' }),
       listAiRequests: () => request('/org/approvals/ask', aiConversationSchema),
+      /** Saves the chat for the AI to remember, then clears it for every owner. */
+      saveAiChat: () => request('/org/ai-chat/save', aiChatSavedResponseSchema, { method: 'POST' }),
+      /** Clears the chat for every owner without saving it. */
+      clearAiChat: () =>
+        request('/org/ai-chat/clear', aiChatClearedResponseSchema, { method: 'POST' }),
+      /** Deletes every saved chat: the AI no longer remembers them. */
+      forgetAiChats: () =>
+        request('/org/ai-chat/saved', aiSavedChatsDeletedResponseSchema, { method: 'DELETE' }),
       /** `waiting`: the ids of the waiting requests in the order the page numbers them. */
       askAi: (message: string, waiting?: string[]) =>
         request('/org/approvals/ask', aiAnswerResponseSchema, {
@@ -310,12 +317,6 @@ export function createApiClient(options: {
         request('/org/zapier/events', externalEventPageSchema, { query: page }),
       updateAutopilot: (input: UpdateAutopilotInput) =>
         request('/org/autopilot', autopilotStatusSchema, { method: 'PUT', body: input }),
-      listAdDrafts: () => request('/org/ad-drafts', adDraftListSchema),
-      generateAdDrafts: (input: GenerateAdDraftsInput) =>
-        request('/org/ad-drafts/generate', generateAdDraftsResponseSchema, {
-          method: 'POST',
-          body: input,
-        }),
       listLandingPages: () => request('/org/landing-pages', landingPageListSchema),
       listCampaignPlans: () =>
         request('/org/campaign-plans', z.object({ data: campaignPlanListSchema })),
@@ -350,14 +351,6 @@ export function createApiClient(options: {
         }),
       discardLandingPage: (id: string) =>
         request(`/org/landing-pages/${encodeURIComponent(id)}/discard`, discardedSchema, {
-          method: 'POST',
-        }),
-      proposeAdDraft: (id: string) =>
-        request(`/org/ad-drafts/${encodeURIComponent(id)}/propose`, adDraftSchema, {
-          method: 'POST',
-        }),
-      discardAdDraft: (id: string) =>
-        request(`/org/ad-drafts/${encodeURIComponent(id)}/discard`, adDraftSchema, {
           method: 'POST',
         }),
       syncGoogleAds: () =>

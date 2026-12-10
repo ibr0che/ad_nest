@@ -1,6 +1,11 @@
-import { DEFAULT_AUTOPILOT_REMOVAL, type AutopilotRemoval, type Campaign } from '@adnest/shared';
+import {
+  conversionTrackingOn,
+  DEFAULT_AUTOPILOT_REMOVAL,
+  type AutopilotRemoval,
+  type Campaign,
+} from '@adnest/shared';
 import { conversionTracking } from '../metrics/accountSignals';
-import { createdByAdNest } from '../policy/changePolicy';
+import { adNestPlanFor } from '../policy/changePolicy';
 import type { Repositories } from '../repositories/types';
 import { judgeWaste, wasteLookbackStart, type WasteVerdict } from '../rules/wastefulCampaigns';
 
@@ -45,14 +50,18 @@ export async function removalStandings(
 
   const standings = new Map<string, RemovalStanding>();
   for (const campaign of campaigns) {
-    const ours = createdByAdNest(campaign, plans);
+    const plan = adNestPlanFor(campaign, plans);
+    const ours = plan !== undefined;
     const verdict = judgeWaste(campaign, { rows, tracking, now: nowMs });
     const problem =
-      settings.only_adnest_campaigns && !ours
-        ? 'your settings let AdNest pick only campaigns it created for deletion (Settings, Autopilot); you can still delete this one yourself on the Campaigns page'
-        : verdict.wasteful
-          ? null
-          : `it does not meet AdNest’s rule for a campaign that wastes money: ${verdict.why}`;
+      // Set up without conversion tracking: no conversions is what the owner expects, not waste.
+      plan && !conversionTrackingOn(plan.plan)
+        ? 'it was set up without conversion tracking, so having no conversions does not mean it wastes money; you can still delete it yourself on the Campaigns page'
+        : settings.only_adnest_campaigns && !ours
+          ? 'your settings let AdNest pick only campaigns it created for deletion (Settings, Autopilot); you can still delete this one yourself on the Campaigns page'
+          : verdict.wasteful
+            ? null
+            : `it does not meet AdNest’s rule for a campaign that wastes money: ${verdict.why}`;
     standings.set(campaign.id, { problem, verdict, ours });
   }
   return { settings, standings };

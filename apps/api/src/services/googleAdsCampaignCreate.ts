@@ -1,4 +1,4 @@
-import type { ApprovalCampaignCreate } from '@adnest/shared';
+import { AWARENESS_TARGET, type ApprovalCampaignCreate } from '@adnest/shared';
 
 /*
  * Creating an approved Search campaign in Google Ads: the operations for one all-or-nothing
@@ -15,6 +15,14 @@ import type { ApprovalCampaignCreate } from '@adnest/shared';
  * delivery_method, explicitly_shared defaults to true and then needs a name); CampaignCriterion
  * (location.geo_target_constant, language.language_constant, negative, keyword);
  * KeywordInfo (text, match_type). TargetSpend's target_spend_micros is deprecated and unused.
+ *
+ * TargetImpressionShare (v26 reference read 2026-12-10): location (TOP_OF_PAGE: the top box of
+ * ads), location_fraction_micros (1% = 10,000) and cpc_bid_ceiling_micros, which Google says
+ * is required. Setting it straight on a new Search campaign (not as a portfolio strategy) is
+ * unverified until a live creation.
+ *
+ * A campaign set up without conversion tracking bids with TargetSpend or TargetImpressionShare
+ * only: nothing about conversions is sent (no conversion goals, actions or targets).
  *
  * The ad groups and ads are created enabled inside the paused campaign, so launching later is
  * one change (the campaign's status) and nothing can serve until then.
@@ -34,12 +42,7 @@ export function campaignCreateOperations(
     text: k.text,
     matchType: MATCH[k.match_type],
   });
-  const bidding =
-    campaign.bidding.strategy === 'maximize_clicks'
-      ? { targetSpend: {} }
-      : campaign.bidding.strategy === 'maximize_conversions'
-        ? { maximizeConversions: {} }
-        : { maximizeConversions: { targetCpaMicros: String(campaign.bidding.target_cpa_micros) } };
+  const bidding = biddingFields(campaign.bidding);
 
   return [
     {
@@ -132,6 +135,26 @@ export function campaignCreateOperations(
       },
     })),
   ];
+}
+
+/** The campaign's bidding scheme, as Google's Campaign fields. */
+function biddingFields(bidding: ApprovalCampaignCreate['bidding']): Record<string, unknown> {
+  switch (bidding.strategy) {
+    case 'maximize_clicks':
+      return { targetSpend: {} };
+    case 'target_impression_share':
+      return {
+        targetImpressionShare: {
+          location: AWARENESS_TARGET.location,
+          locationFractionMicros: String(AWARENESS_TARGET.fraction_micros),
+          cpcBidCeilingMicros: String(bidding.cpc_bid_ceiling_micros),
+        },
+      };
+    case 'maximize_conversions':
+      return { maximizeConversions: {} };
+    case 'target_cpa':
+      return { maximizeConversions: { targetCpaMicros: String(bidding.target_cpa_micros) } };
+  }
 }
 
 /** The created campaign's resource name from Google's per-operation results. */

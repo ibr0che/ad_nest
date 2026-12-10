@@ -1,5 +1,5 @@
 import { useCurrentUser } from '@/auth/AuthContext';
-import { ActivityIcon, HomeIcon, MegaphoneIcon, WandSparklesIcon } from '@/components/icons';
+import { ActivityIcon, HomeIcon, MegaphoneIcon } from '@/components/icons';
 import { AppShell, type NavItem } from '@/components/AppShell';
 import { BrandLogo } from '@/components/BrandName';
 import { NotificationsButton } from '@/components/NotificationsButton';
@@ -19,8 +19,6 @@ const ITEMS: NavItem[] = [
   { to: ASSISTANT, label: 'AdNest AI', icon: AssistantIcon },
   // The campaigns, and where what the AI (or anyone) proposes waits for a decision.
   { to: '/app/campaigns', label: 'Campaigns', icon: MegaphoneIcon },
-  // Ad ideas, landing pages and campaign plans.
-  { to: '/app/create', label: 'Create', icon: WandSparklesIcon },
   // Connections is a section of Settings (/settings/connections).
   { to: '/app/activity', label: 'Activity', icon: ActivityIcon },
 ];

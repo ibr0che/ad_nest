@@ -536,6 +536,11 @@ export function createV1Router({
   );
   router.get('/org/approvals/ask', me.listAiRequests);
   router.post('/org/approvals/ask', can('AI_ADVISOR'), meter('ai_question'), me.askAi);
+  // The chat's own record (owners): saved for the AI to remember and cleared, cleared only,
+  // or every saved chat deleted. No model is called, so nothing is metered.
+  router.post('/org/ai-chat/save', me.saveAiChat);
+  router.post('/org/ai-chat/clear', me.clearAiChat);
+  router.delete('/org/ai-chat/saved', me.forgetAiChats);
   router.post('/org/approvals/:id/decision', me.decideApproval);
   router.get('/org/connections', me.listConnections);
   // Finishes a Google Ads, Shopify, TikTok or Meta connection with the ticket the public callback

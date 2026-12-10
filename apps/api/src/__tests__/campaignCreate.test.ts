@@ -101,6 +101,36 @@ describe('campaignCreateOperations', () => {
     expect(create({ strategy: 'target_cpa', target_cpa_micros: 20_000_000 })).toMatchObject({
       maximizeConversions: { targetCpaMicros: '20000000' },
     });
+    expect(
+      create({
+        strategy: 'target_impression_share',
+        target_cpa_micros: null,
+        cpc_bid_ceiling_micros: 2_000_000,
+      }),
+    ).toMatchObject({
+      targetImpressionShare: {
+        location: 'TOP_OF_PAGE',
+        locationFractionMicros: '500000',
+        cpcBidCeilingMicros: '2000000',
+      },
+    });
+  });
+
+  it('sends nothing about conversions, and no audience or demographic targeting, without tracking', () => {
+    for (const bidding of [
+      { strategy: 'maximize_clicks' as const, target_cpa_micros: null },
+      {
+        strategy: 'target_impression_share' as const,
+        target_cpa_micros: null,
+        cpc_bid_ceiling_micros: 2_000_000,
+      },
+    ]) {
+      const sent = JSON.stringify(
+        campaignCreateOperations(CLIENT, campaign({ conversion_tracking_enabled: false, bidding })),
+      );
+      expect(sent).not.toMatch(/conversion|targetCpa|targetRoas/i);
+      expect(sent).not.toMatch(/ageRange|gender|incomeRange|parentalStatus|userList|audience/i);
+    }
   });
 
   it('finds the created campaign in Google’s results', () => {
@@ -141,6 +171,60 @@ describe('campaignCreateProblem', () => {
         campaign({ ad_groups: [{ ...group, ad: { ...group.ad, headlines: ['One', 'Two'] } }] }),
       ),
     ).toMatch(/headlines/);
+  });
+
+  it('checks the bidding of a campaign without conversion tracking', () => {
+    const share = (cpc_bid_ceiling_micros: number | null) => ({
+      strategy: 'target_impression_share' as const,
+      target_cpa_micros: null,
+      cpc_bid_ceiling_micros,
+    });
+    // Awareness: a ceiling in whole cents, no more than the daily budget.
+    expect(
+      campaignCreateProblem(
+        campaign({ conversion_tracking_enabled: false, bidding: share(2_000_000) }),
+      ),
+    ).toBeNull();
+    expect(campaignCreateProblem(campaign({ bidding: share(null) }))).toMatch(/click/);
+    expect(campaignCreateProblem(campaign({ bidding: share(20_000_000) }))).toMatch(/click/);
+    expect(
+      campaignCreateProblem(
+        campaign({
+          bidding: {
+            strategy: 'maximize_clicks',
+            target_cpa_micros: null,
+            cpc_bid_ceiling_micros: 1,
+          },
+        }),
+      ),
+    ).toMatch(/click/);
+    // Traffic: Maximize clicks. Bidding for conversions is refused without tracking.
+    expect(campaignCreateProblem(campaign({ conversion_tracking_enabled: false }))).toBeNull();
+    expect(
+      campaignCreateProblem(
+        campaign({
+          conversion_tracking_enabled: false,
+          bidding: { strategy: 'maximize_conversions', target_cpa_micros: null },
+        }),
+      ),
+    ).toMatch(/without conversion tracking/);
+    // Requests from before the choice existed (no flag) keep working, conversion bidding too.
+    expect(
+      campaignCreateProblem(
+        campaign({ bidding: { strategy: 'maximize_conversions', target_cpa_micros: null } }),
+      ),
+    ).toBeNull();
+  });
+
+  it('refuses ad copy that implies knowing the reader’s sensitive circumstances', () => {
+    const group = campaign().ad_groups[0]!;
+    const withHeadline = (line: string) =>
+      campaign({
+        ad_groups: [{ ...group, ad: { ...group.ad, headlines: [...group.ad.headlines, line] } }],
+      });
+    expect(campaignCreateProblem(withHeadline('Are You Over 65?'))).toMatch(/age, health/);
+    expect(campaignCreateProblem(withHeadline('Struggling With Debt?'))).toMatch(/age, health/);
+    expect(campaignCreateProblem(withHeadline('Life Cover For Retirees'))).toBeNull();
   });
 });
 
@@ -689,6 +773,132 @@ describe('creating a campaign from a plan', () => {
     expect(decided.body.error.message).toMatch(/no conversion was recorded in the last 30 days/);
     expect(google.mutates).toHaveLength(sent);
     expect(ctx.approvals.get(waiting.body.id)!.status).toBe('pending');
+  });
+
+  it('creates a campaign without conversion tracking, sends nothing about conversions and may launch it', async () => {
+    const saved = await putEdit(
+      edit({
+        conversion_tracking_enabled: false,
+        objective: 'awareness',
+        bidding: {
+          strategy: 'maximize_clicks',
+          target_cpa_micros: null,
+          cpc_bid_ceiling_micros: 1_500_000,
+        },
+      }),
+    );
+    expect(saved.status).toBe(200);
+    // The objective decides the bidding; nothing about conversions is required.
+    expect(saved.body.plan).toMatchObject({
+      conversion_tracking_enabled: false,
+      objective: 'awareness',
+      bidding: { strategy: 'target_impression_share', cpc_bid_ceiling_micros: 1_500_000 },
+    });
+    expect(saved.body.checks.launch_requirements).toContainEqual(
+      expect.objectContaining({ what: 'Conversion tracking', done: true }),
+    );
+    expect(ctx.auditEntries.at(-1)).toMatchObject({
+      action: 'campaign_plan.edited',
+      metadata: { conversion_tracking_enabled: false, objective: 'awareness' },
+    });
+
+    // No conversion action is set up at all: proposing is not blocked.
+    const proposed = await post(CUSTOMER_A.id, `/org/campaign-plans/${planId}/propose`);
+    expect(proposed.status).toBe(201);
+    const [create] = [...ctx.approvals.values()].filter((a) => a.kind === 'campaign.create');
+    expect(create!.proposed.campaign).toMatchObject({
+      conversion_tracking_enabled: false,
+      bidding: { strategy: 'target_impression_share', cpc_bid_ceiling_micros: 1_500_000 },
+    });
+    const approved = await post(CUSTOMER_A.id, `/org/approvals/${create!.id}/decision`, {
+      decision: 'approve',
+    });
+    expect(approved.status).toBe(200);
+    expect(google.mutates.map((m) => m.validateOnly)).toEqual([true, false]);
+    for (const mutate of google.mutates) {
+      expect(JSON.stringify(mutate.operations)).not.toMatch(/conversion|targetCpa/i);
+    }
+    expect(JSON.stringify(google.mutates[1]!.operations)).toMatch(/targetImpressionShare/);
+
+    // Launching is not held back by conversion tracking that never recorded.
+    await ctx.repos.campaigns.upsertMany(ORG_A.id, [
+      {
+        source: 'google_ads',
+        external_id: '777',
+        name: 'Snowboards - US',
+        status: 'paused',
+        currency: 'USD',
+        daily_budget_micros: 15_000_000,
+        spend_month_micros: 0,
+        clicks_month: 0,
+        conversions_month: 0,
+      },
+    ]);
+    const id = [...ctx.campaigns.values()].find((c) => c.external_id === '777')!.id;
+    const plans = await request(ctx.app)
+      .get('/api/v1/org/campaign-plans')
+      .set(await as(CUSTOMER_A.id));
+    expect(plans.body.data[0].launch.blocked_because).toBeNull();
+    const launch = await post(MEMBER_A.id, '/org/approvals', {
+      kind: 'campaign.set_status',
+      campaign_id: id,
+      status: 'enabled',
+    });
+    expect(launch.status).toBe(201);
+  });
+
+  it('validates the choice: an objective without tracking, a ceiling for awareness', async () => {
+    const off = (overrides: Record<string, unknown>) =>
+      putEdit(edit({ conversion_tracking_enabled: false, ...overrides }));
+    expect((await off({})).body.error.message).toMatch(/traffic or awareness/);
+    expect((await off({ objective: 'awareness' })).body.error.message).toMatch(
+      /highest amount to pay for a click/,
+    );
+    // With tracking on, impression share bidding and (without recording tracking) conversion
+    // bidding stay refused, as before.
+    expect(
+      (
+        await putEdit(
+          edit({
+            bidding: {
+              strategy: 'target_impression_share',
+              target_cpa_micros: null,
+              cpc_bid_ceiling_micros: 1_000_000,
+            },
+          }),
+        )
+      ).body.error.message,
+    ).toMatch(/without conversion tracking/);
+    expect(
+      (
+        await putEdit(
+          edit({ bidding: { strategy: 'maximize_conversions', target_cpa_micros: null } }),
+        )
+      ).status,
+    ).toBe(400);
+
+    // Traffic: Maximize clicks; switching tracking back on drops the objective.
+    const traffic = await off({ objective: 'traffic' });
+    expect(traffic.body.plan).toMatchObject({
+      conversion_tracking_enabled: false,
+      objective: 'traffic',
+      bidding: { strategy: 'maximize_clicks', target_cpa_micros: null },
+    });
+    const back = await putEdit(edit({ conversion_tracking_enabled: true }));
+    expect(back.body.plan.conversion_tracking_enabled).toBeUndefined();
+    expect(back.body.plan.objective).toBeUndefined();
+    expect(back.body.checks.launch_requirements).toContainEqual(
+      expect.objectContaining({ what: 'Conversion tracking records results', done: false }),
+    );
+  });
+
+  it('keeps the earlier choice when an edit leaves it out', async () => {
+    await putEdit(edit({ conversion_tracking_enabled: false, objective: 'traffic' }));
+    const again = await putEdit(edit({ name: 'Snowboards - United States' }));
+    expect(again.body.plan).toMatchObject({
+      conversion_tracking_enabled: false,
+      objective: 'traffic',
+    });
   });
 
   it('turns the plan back into a draft when the request is rejected', async () => {

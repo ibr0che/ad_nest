@@ -96,6 +96,11 @@ export const campaignDetailsSchema = z.object({
   google: googleCampaignDetailsSchema.nullable(),
   /** Why `google` is null, in words for the page. Null when it is present. */
   unavailable: z.string().nullable(),
+  /**
+   * False when AdNest created the campaign from a plan the owner set up without conversion
+   * tracking: it is judged by views, clicks and cost, not conversions. Absent otherwise.
+   */
+  conversion_tracking_enabled: z.boolean().optional(),
 });
 export type CampaignDetails = z.infer<typeof campaignDetailsSchema>;
 

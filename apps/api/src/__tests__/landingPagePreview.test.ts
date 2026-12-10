@@ -132,7 +132,7 @@ describe('landing page preview in a sandbox', () => {
       variants: 1,
       expires_at: expect.any(String),
     });
-    // The very page the Create tab shows, built and escaped by AdNest.
+    // The very page the AI chat shows, built and escaped by AdNest.
     expect(sandboxes.files.get('/home/daytona/adnest-preview/index.html')).toBe(
       list.body.data[0].html,
     );
