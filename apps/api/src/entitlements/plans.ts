@@ -175,8 +175,11 @@ export const PLANS: Readonly<Record<PlanId, PlanDefinition>> = {
   },
 };
 
-/** The plan of an organization with no subscription row (every new sign-up, for now). */
-export const DEFAULT_PLAN: PlanId = 'starter';
+/**
+ * The plan of an organization with no subscription row (every new sign-up). Agency for now
+ * (the owner, 2026-12-10), while customers are not shown plans.
+ */
+export const DEFAULT_PLAN: PlanId = 'agency';
 
 /**
  * What approving each kind of change needs, on top of being an owner. Checked when the

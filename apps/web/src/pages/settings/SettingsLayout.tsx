@@ -105,12 +105,9 @@ export function OldConnectionsRedirect() {
 
 /**
  * The old Settings addresses (/app/settings, /admin/settings) still work: links in emails,
- * and bookmarks. The plan card's link (#plan, or an upgrade prompt) goes to Plan & usage,
- * with its query kept; anything else goes to the profile.
+ * and bookmarks. They go to the profile (Plan & usage was removed: customers are not shown
+ * plans).
  */
 export function OldSettingsRedirect() {
-  const { search, hash } = useLocation();
-  const query = new URLSearchParams(search);
-  const toPlan = hash === '#plan' || query.has('upgrade');
-  return <Navigate to={toPlan ? `/settings/plan${search}` : '/settings/profile'} replace />;
+  return <Navigate to="/settings/profile" replace />;
 }

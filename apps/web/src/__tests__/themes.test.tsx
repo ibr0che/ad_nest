@@ -70,7 +70,7 @@ describe('colours', () => {
     expect([...list.matchAll(/'([a-z-]+)'/g)].map((match) => match[1])).toEqual(others);
   });
 
-  it('fills things in a plain grey inside see-through hairline borders, by day and at night', () => {
+  it('fills things in green with white text inside see-through hairline borders, by day and at night', () => {
     // The section itself (the colours' header only names it).
     const section = css.slice(css.lastIndexOf('EDGES AND FILLS'));
     const block = (selector: string) =>
@@ -78,10 +78,15 @@ describe('colours', () => {
 
     for (const selector of [':root,\n[data-theme] {', '.dark,\n.dark [data-theme] {']) {
       const rules = block(selector);
-      // A grey with no colour in it, and a dark one, so white text reads on it.
-      expect(rules).toMatch(/--primary: oklch\(0\.[0-3]\d* 0 0\)/);
-      // Black or white, mostly see-through.
-      expect(rules).toMatch(/--border: oklch\([01] 0 0 \/ \d{1,2}%\)/);
+      // A green (more green than red or blue), with white text and a darker green edge.
+      const green = /--primary: #([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2});/.exec(rules);
+      const [r, g, b] = (green?.slice(1) ?? []).map((hex) => parseInt(hex, 16));
+      expect(g).toBeGreaterThan(r ?? 255);
+      expect(g).toBeGreaterThan(b ?? 255);
+      expect(rules).toContain('--primary-foreground: #ffffff;');
+      expect(rules).toMatch(/--primary-edge: #[0-9a-f]{6};/);
+      // Mostly see-through.
+      expect(rules).toMatch(/--border: rgb\(\d+ \d+ \d+ \/ \d{1,2}%\)/);
     }
   });
 

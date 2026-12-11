@@ -19,10 +19,13 @@ export function AccountButton() {
       asChild
       variant="ghost"
       size="icon"
-      className={cn('rounded-full', onProfile && 'ring-2 ring-primary')}
+      className={cn(
+        'size-9 rounded-full p-0 hover:bg-transparent',
+        onProfile && '[&>span]:ring-primary',
+      )}
     >
       <Link to={PROFILE_SETTINGS_PATH} aria-label="Your profile" title={name}>
-        <Avatar name={name} path={user.avatar_path} />
+        <Avatar name={name} path={user.avatar_path} className="size-8" />
       </Link>
     </Button>
   );

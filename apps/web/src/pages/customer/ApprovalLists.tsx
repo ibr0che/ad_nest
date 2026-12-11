@@ -2,7 +2,7 @@ import { useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import type { ApprovalListItem } from '@adnest/shared';
 import { useCurrentUser } from '@/auth/AuthContext';
-import { UpgradePrompt } from '@/components/UpgradePrompt';
+import { NotAvailableNote } from '@/components/NotAvailableNote';
 import { PAGE_SIZE, Pagination } from '@/components/Pagination';
 import { DataState } from '@/components/states';
 import { Badge } from '@/components/ui/badge';
@@ -50,8 +50,8 @@ function PendingRequest({
   deciding: 'approve' | 'reject' | null;
   disabled: boolean;
   /**
-   * The plan includes applying this kind of change (as the API reports). When it does not,
-   * the recommendation still shows, with Reject, and the page shows one upgrade note.
+   * The organization may apply this kind of change (as the API reports). When it may not,
+   * the recommendation still shows, with Reject, and the page shows one plain note.
    */
   canApply: boolean;
   /** Absent for members, who cannot decide. */
@@ -114,9 +114,7 @@ function PendingRequest({
                 {deciding === 'approve' ? 'Approving…' : 'Approve'}
               </Button>
             ) : (
-              <span className="self-center text-xs text-muted-foreground">
-                Recommendation only on your plan
-              </span>
+              <span className="self-center text-xs text-muted-foreground">Recommendation only</span>
             )}
             <Button
               size="sm"
@@ -322,10 +320,10 @@ export function WaitingApprovals({
   return (
     <div className="space-y-3">
       {isOwner && someNeedUpgrade ? (
-        <UpgradePrompt capabilities={['GOOGLE_ADS_WRITE']}>
-          Your plan gets AdNest’s full analysis and recommendations. With an upgrade you approve
-          them here and AdNest applies them in Google Ads, checked first and read back after.
-        </UpgradePrompt>
+        <NotAvailableNote>
+          You can read and reject these recommendations. Approving them, so AdNest applies them in
+          Google Ads, is not switched on.
+        </NotAvailableNote>
       ) : null}
       <DataState
         query={pending}

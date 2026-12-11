@@ -127,7 +127,7 @@ describe('AI usage metering', () => {
     const refused = await ask();
     expect(refused.status).toBe(403);
     expect(refused.body.error.code).toBe('limit_reached');
-    expect(refused.body.error.message).toMatch(/allows 2 AI requests this period, and 2 are used/);
+    expect(refused.body.error.message).toMatch(/can use 2 AI requests this period, and 2 are used/);
     expect(generate).toHaveBeenCalledTimes(2);
     expect(ctx.limitEvents).toContainEqual(
       expect.objectContaining({
@@ -368,17 +368,16 @@ describe('ad spend thresholds', () => {
     return campaign;
   }
 
-  it('tells the customer and records it once, without touching the campaign', async () => {
+  it('records it once for admins, tells the customer nothing and leaves the campaign', async () => {
     setPlan(ORG_A.id, 'starter'); // covers up to $5,000 a month
     const campaign = await spend(ORG_A.id, 6_000_000_000);
     const plan = await get(CUSTOMER_A.id, '/org/entitlements');
     expect(plan.body.ad_spend).toEqual({ micros: 6_000_000_000, currency: 'USD', over_plan: true });
     const attention = await get(CUSTOMER_A.id, '/org/attention');
-    const item = attention.body.items.find(
-      (i: { kind: string }) => i.kind === 'ad_spend_over_plan',
+    // Customers are not shown plans, so the Overview says nothing about it.
+    expect(attention.body.items.map((i: { kind: string }) => i.kind)).not.toContain(
+      'ad_spend_over_plan',
     );
-    expect(item).toMatchObject({ review: 'plan', severity: 'warning' });
-    expect(item.detail).toMatch(/never pauses/);
 
     const logger = { warn: vi.fn() };
     await checkAdSpendThreshold(ctx.repos, ORG_A.id, logger);

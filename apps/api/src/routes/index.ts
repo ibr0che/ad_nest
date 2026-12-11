@@ -7,7 +7,6 @@ import { requireRole } from '../middleware/requireRole';
 import { createEntitlementAdminService } from '../entitlements/adminService';
 import { createAiContextAdmin, recordingAiRuns } from '../billing/aiContextRecording';
 import { meteredAiRuns, type AiPrices } from '../billing/aiMetering';
-import { adSpendSince, overPlan } from '../billing/adSpend';
 import { createBillingOverviewService } from '../billing/overview';
 import { createAutopilotService, type AutopilotRunner } from '../autopilot/service';
 import type { EmailSender } from '../lib/email';
@@ -242,18 +241,6 @@ export function createV1Router({
     business,
     attention: createAttentionService(repos, {
       business: business.summaryFor,
-      // Ad spend against the plan's threshold: a notice only, never a change in Google Ads.
-      adSpend: async (organizationId) => {
-        const plan = await entitlements.forOrganization(organizationId);
-        const limit = plan.limits.maxMonthlyAdSpend;
-        const spend = await adSpendSince(repos, organizationId, plan.usagePeriod.start);
-        return {
-          ...spend,
-          limit,
-          over: plan.active && overPlan(spend, limit) === true,
-          planName: plan.planName,
-        };
-      },
     }),
     audit,
     performance: createPerformanceService(repos),

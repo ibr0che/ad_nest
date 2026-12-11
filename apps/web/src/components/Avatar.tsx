@@ -24,7 +24,7 @@ export function Avatar({
     <span
       aria-hidden
       className={cn(
-        'flex size-7 shrink-0 items-center justify-center overflow-hidden rounded-full bg-primary text-xs font-semibold text-primary-foreground uppercase',
+        'flex size-7 shrink-0 items-center justify-center overflow-hidden rounded-full bg-primary text-xs font-semibold text-primary-foreground uppercase ring-2 ring-foreground/15',
         className,
       )}
     >

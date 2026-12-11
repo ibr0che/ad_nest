@@ -143,10 +143,11 @@ export function createEntitlementService(
     const what = CAPABILITY_NAMES[capability];
     if (!entitlements.active) {
       throw notEntitled(
-        `Your subscription is not active, so ${what} is not available. Contact support to restore it.`,
+        `Your organization's access is paused, so ${what} is not available. Contact support to restore it.`,
       );
     }
-    throw notEntitled(`Your plan (${entitlements.planName}) does not include ${what}.`);
+    // Customers are not shown plans: the refusal names the feature, never a plan.
+    throw notEntitled(`Your organization does not have access to ${what}.`);
   }
 
   /** An attempt over a limit, for admins. Never fails the request it describes. */
@@ -178,10 +179,10 @@ export function createEntitlementService(
     limit: number,
   ): never {
     if (!entitlements.active) {
-      throw limitReached('Your subscription is not active. Contact support to restore it.');
+      throw limitReached("Your organization's access is paused. Contact support to restore it.");
     }
     throw limitReached(
-      `Your plan (${entitlements.planName}) allows ${limit} ${LIMIT_NAMES[key]}, and ${used} ${used === 1 ? 'is' : 'are'} used.`,
+      `Your organization can use ${limit} ${LIMIT_NAMES[key]}, and ${used} ${used === 1 ? 'is' : 'are'} used.`,
     );
   }
 
@@ -251,7 +252,7 @@ export function createEntitlementService(
     ): Promise<{ settle: (status: 'counted' | 'released') => void }> {
       const entitlements = await forOrganization(organizationId);
       if (!entitlements.active) {
-        throw limitReached('Your subscription is not active. Contact support to restore it.');
+        throw limitReached("Your organization's access is paused. Contact support to restore it.");
       }
       const checks = FEATURE_LIMITS[feature].flatMap((key) => {
         const limit = entitlements.limits[key];

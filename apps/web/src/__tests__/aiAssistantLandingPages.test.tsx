@@ -22,13 +22,12 @@ const mocks = vi.hoisted(() => ({
     previewLandingPage: vi.fn(),
     discardLandingPage: vi.fn(),
   },
-  getPlans: vi.fn(),
 }));
 vi.mock('@/lib/api', async (importOriginal) => {
   const actual = await importOriginal<typeof ApiModule>();
   return {
     ...actual,
-    api: { ...actual.api, org: { ...actual.api.org, ...mocks.org }, getPlans: mocks.getPlans },
+    api: { ...actual.api, org: { ...actual.api.org, ...mocks.org } },
   };
 });
 const org = mocks.org;
@@ -146,7 +145,6 @@ beforeEach(() => {
     .mockResolvedValue({ drafts: [DRAFT_A, DRAFT_B], refused: [] });
   org.previewLandingPage.mockReset();
   org.discardLandingPage.mockReset();
-  mocks.getPlans.mockReset().mockResolvedValue({ plans: [] });
 });
 
 describe('landing pages in the AI chat', () => {
@@ -219,11 +217,12 @@ describe('landing pages in the AI chat', () => {
     expect(screen.queryByRole('button', { name: 'Preview in a sandbox' })).not.toBeInTheDocument();
   });
 
-  it('says the feature is not in the plan instead of writing', async () => {
+  it('says the feature is not available instead of writing, naming no plan', async () => {
     org.getEntitlements.mockResolvedValue(entitlements([]));
     renderChat();
     await type('Make a landing page for The Complete Snowboard');
-    expect(await screen.findByText('Not in your plan.')).toBeInTheDocument();
+    expect(await screen.findByText('Not available for your organization.')).toBeInTheDocument();
+    expect(screen.queryByText(/upgrade/i)).toBeNull();
     expect(org.generateLandingPages).not.toHaveBeenCalled();
   });
 

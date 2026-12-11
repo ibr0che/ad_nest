@@ -38,19 +38,17 @@ const SECTIONS: ContentSection[] = [
     ),
   },
   {
-    heading: 'Plans and payment',
+    heading: 'What your organization can use',
     body: (
       <>
         <p>
-          What {SITE_NAME} does for you, and how much, depends on your plan. Your plan and its price
-          are agreed with us before your organization starts using it, and {SITE_NAME} does not take
-          payment inside the app. To change or end your plan, write to <SupportContact />; an ended
-          plan runs until the end of the period already paid for.
+          Which of {SITE_NAME}’s features your organization can use, and how much, is agreed with us
+          before your organization starts using it. To ask about it, write to <SupportContact />.
         </p>
         <p>
-          When a plan ends, a payment fails or a limit is reached, the features that depend on it
-          stop working. {SITE_NAME} does not pause your ads, change your campaigns or delete your
-          data because of your plan. For a question about a charge, write to <SupportContact />.
+          When access ends or a limit is reached, the features that depend on it stop working.{' '}
+          {SITE_NAME} does not pause your ads, change your campaigns or delete your data because of
+          it.
         </p>
       </>
     ),

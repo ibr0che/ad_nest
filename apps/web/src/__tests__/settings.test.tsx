@@ -123,7 +123,6 @@ describe('the Settings page', () => {
       '/settings/organization',
       '/settings/connections',
       '/settings/business',
-      '/settings/plan',
       '/settings/autopilot',
     ]);
     expect(within(nav).getByRole('link', { name: 'Profile' })).toHaveAttribute(
@@ -146,11 +145,9 @@ describe('the Settings page', () => {
     ).toEqual(['Back to the appBack', 'Profile', 'Appearance', 'Security']);
   });
 
-  it('sends the old Settings addresses to the right section, keeping an upgrade', async () => {
+  it('sends the old Settings addresses, even an old upgrade link, to the profile', async () => {
     renderAt('/app/settings?upgrade=growth&return=%2Fapp%2Fapprovals#plan', owner);
-    expect(
-      await screen.findByText('at /settings/plan?upgrade=growth&return=%2Fapp%2Fapprovals'),
-    ).toBeInTheDocument();
+    expect(await screen.findByText('at /settings/profile')).toBeInTheDocument();
   });
 
   it('sends the old Connections address to its Settings section, keeping what came back', async () => {

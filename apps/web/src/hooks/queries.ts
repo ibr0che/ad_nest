@@ -11,7 +11,6 @@ import type {
   Campaign,
   PerformancePeriod,
   Capability,
-  LimitKey,
   UpdateAutopilotInput,
   UpdateApprovalEmailsInput,
   OAuthAuthorizeRequest,
@@ -58,7 +57,6 @@ export const queryKeys = {
   orgZapier: ['org', 'zapier'] as const,
   orgZapierEvents: (page: PageParams) => ['org', 'zapier-events', page] as const,
   oauthConsent: (request: OAuthAuthorizeRequest | null) => ['oauth-consent', request] as const,
-  plans: ['plans'] as const,
   metaDataDeletion: (code: string) => ['meta-data-deletion', code] as const,
   orgLandingPages: ['org', 'landing-pages'] as const,
   orgCampaignPlans: ['org', 'campaign-plans'] as const,
@@ -675,23 +673,6 @@ export function usePlanAllows(...capabilities: Capability[]): boolean | undefine
   const plan = useEntitlements();
   if (!plan.data) return undefined;
   return capabilities.every((c) => plan.data.capabilities.includes(c));
-}
-
-/** How many are left of a usage limit this period: null for no limit, undefined while loading. */
-export function useUsageLeft(key: LimitKey): number | null | undefined {
-  const plan = useEntitlements();
-  if (!plan.data) return undefined;
-  const limit = plan.data.limits[key] ?? null;
-  return limit === null ? null : Math.max(0, limit - (plan.data.usage[key] ?? 0));
-}
-
-/** The plan catalog from the API's plan module. Rarely changes. */
-export function usePlanCatalog() {
-  return useQuery({
-    queryKey: queryKeys.plans,
-    queryFn: () => api.getPlans(),
-    staleTime: 3_600_000,
-  });
 }
 
 /** A Meta data deletion request's status (public; no sign-in). Not retried: 404 is an answer. */

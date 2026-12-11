@@ -82,10 +82,10 @@ describe('plan catalog', () => {
     }
   });
 
-  it('the default plan for an organization with no subscription is Starter', () => {
-    expect(DEFAULT_PLAN).toBe('starter');
+  it('the default plan for an organization with no subscription is Agency', () => {
+    expect(DEFAULT_PLAN).toBe('agency');
     const resolved = resolveEntitlements(null, [], NOW);
-    expect(resolved).toMatchObject({ plan: 'starter', source: 'default', active: true });
+    expect(resolved).toMatchObject({ plan: 'agency', source: 'default', active: true });
     expect(resolved.status).toBeNull();
   });
 });

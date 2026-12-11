@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
-import { UsageNote } from '@/components/UsageNote';
 import { ArrowUpIcon } from '@/components/icons';
 import { BrandLogo } from '@/components/BrandName';
 import { AiMark, Answer, Asked } from '@/components/ChatParts';
@@ -26,7 +25,7 @@ import {
   productsNamedIn,
 } from '@adnest/shared';
 import { useCurrentUser } from '@/auth/AuthContext';
-import { UpgradePrompt } from '@/components/UpgradePrompt';
+import { NotAvailableNote } from '@/components/NotAvailableNote';
 import { DiscardPlanButton } from '@/components/DiscardPlanButton';
 import { Button } from '@/components/ui/button';
 import {
@@ -205,9 +204,9 @@ function PlanExchange({ entry, plan: written }: { entry: AiEntry; plan: Campaign
           <div className="flex flex-wrap items-center gap-2">
             {record.status === 'draft' ? (
               canCreateInGoogle === false ? (
-                <UpgradePrompt compact capabilities={['CAMPAIGN_CREATION', 'GOOGLE_ADS_WRITE']}>
+                <NotAvailableNote compact>
                   Create the plan in Google Ads, paused, after your approval.
-                </UpgradePrompt>
+                </NotAvailableNote>
               ) : (
                 <Button
                   size="sm"
@@ -530,7 +529,7 @@ function Assistant() {
       key,
       created_at: new Date().toISOString(),
       request: text,
-      state: canBuildPages === false ? 'upgrade' : 'choose',
+      state: canBuildPages === false ? 'unavailable' : 'choose',
       choices: named.length > 1 ? named : undefined,
       drafts: [],
       refused: [],
@@ -850,7 +849,6 @@ function Assistant() {
             </button>
           </p>
         ) : null}
-        <UsageNote limit="maxAIUsage" label="AI requests" className="text-center text-xs" />
       </form>
 
       <AlertDialog

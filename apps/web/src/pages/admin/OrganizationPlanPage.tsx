@@ -18,7 +18,7 @@ import {
 } from '@adnest/shared';
 import { FormError } from '@/components/FormField';
 import { PageHeader } from '@/components/PageHeader';
-import { FEATURE_LABELS, RESERVED_LABELS } from '@/components/PlanUsageCard';
+import { FEATURE_LABELS, RESERVED_LABELS } from '@/lib/features';
 import { DataState } from '@/components/states';
 import {
   AlertDialog,

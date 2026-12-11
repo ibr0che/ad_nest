@@ -35,7 +35,6 @@ const ORDER: Record<AttentionItem['kind'], number> = {
   no_conversions_recorded: 9,
   spend_without_conversions: 10,
   fresh_creative: 11,
-  ad_spend_over_plan: 12,
 };
 
 /** "$12.50", "€8.00": the amount in its own currency. */

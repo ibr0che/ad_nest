@@ -12,7 +12,6 @@ const REVIEW_PATH: Record<AttentionItem['review'], string> = {
   approvals: '/app/campaigns?view=waiting',
   campaigns: '/app/campaigns',
   ideas: '/app/campaigns',
-  plan: '/settings/plan',
 };
 
 /** Items shown before "Show all". */

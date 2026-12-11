@@ -56,9 +56,10 @@ const ACTION_LABELS: Record<AuditAction, string> = {
   'ai.chat_saved': 'AI chat saved for the AI to remember',
   'ai.chat_cleared': 'AI chat cleared',
   'ai.saved_chats_deleted': 'Saved AI chats deleted',
-  'subscription.updated': 'Plan changed',
-  'billing.checkout_started': 'Plan checkout started',
-  'billing.portal_opened': 'Billing portal opened',
+  // Customers are not shown plans or payments (the owner, 2026-12-10).
+  'subscription.updated': 'Features changed by AdNest',
+  'billing.checkout_started': 'Older account action',
+  'billing.portal_opened': 'Older account action',
   'autopilot.updated': 'Autopilot settings changed',
   'approval_emails.updated': 'Approval emails switched on or off',
   'zapier.connected': 'Zapier connected',

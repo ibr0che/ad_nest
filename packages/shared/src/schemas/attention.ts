@@ -13,7 +13,6 @@ export const ATTENTION_KINDS = [
   'no_conversions_recorded',
   'spend_without_conversions',
   'fresh_creative',
-  'ad_spend_over_plan',
 ] as const;
 
 /** Where the Review link goes. The web app turns it into a page address. */
@@ -23,7 +22,6 @@ export const ATTENTION_REVIEW = [
   'approvals',
   'campaigns',
   'ideas',
-  'plan',
 ] as const;
 
 /**

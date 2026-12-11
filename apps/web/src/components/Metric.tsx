@@ -31,7 +31,7 @@ export function Metric({ title, icon, value, format, display, caption, chart }: 
           {icon}
         </span>
       </div>
-      <div className="mt-2 text-2xl font-semibold tracking-tight text-balance tabular-nums">
+      <div className="mt-2 text-2xl font-semibold tracking-tight text-balance text-figure tabular-nums">
         {shown}
       </div>
       {caption ? <div className="mt-1 text-xs text-muted-foreground">{caption}</div> : null}

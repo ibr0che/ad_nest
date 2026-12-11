@@ -95,7 +95,7 @@ export const routes: RouteObject[] = [
       },
       {
         // Settings, for customers and admins: its own page with its own navigation. The
-        // sections load on demand (the plan, billing and Autopilot cards are only needed here).
+        // sections load on demand (the Autopilot and team cards are only needed here).
         path: '/settings',
         element: <SettingsLayout />,
         children: [
@@ -106,7 +106,6 @@ export const routes: RouteObject[] = [
           { path: 'organization', lazy: settings('OrganizationSettingsPage') },
           { path: 'connections', lazy: settings('ConnectionsSettingsPage') },
           { path: 'business', lazy: settings('BusinessSettingsPage') },
-          { path: 'plan', lazy: settings('PlanSettingsPage') },
           { path: 'autopilot', lazy: settings('AutopilotSettingsPage') },
           { path: '*', element: <Navigate to="/settings/profile" replace /> },
         ],

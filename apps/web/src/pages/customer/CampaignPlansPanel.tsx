@@ -1,5 +1,5 @@
 import { useId, useState } from 'react';
-import { UpgradePrompt } from '@/components/UpgradePrompt';
+import { NotAvailableNote } from '@/components/NotAvailableNote';
 import { conversionTrackingOn, type CampaignPlan, type PlanBiddingStrategy } from '@adnest/shared';
 import { ChevronDownIcon, ChevronUpIcon, CircleCheck, CircleDashed } from '@/components/icons';
 import { toast } from 'sonner';
@@ -85,9 +85,9 @@ export function PlanRow({
       <div className="flex flex-wrap items-center gap-2">
         {canManage && record.status === 'draft' && !blocked ? (
           canCreateInGoogle === false ? (
-            <UpgradePrompt compact capabilities={['CAMPAIGN_CREATION', 'GOOGLE_ADS_WRITE']}>
+            <NotAvailableNote compact>
               Create the plan in Google Ads, paused, after your approval.
-            </UpgradePrompt>
+            </NotAvailableNote>
           ) : (
             <Button
               size="sm"

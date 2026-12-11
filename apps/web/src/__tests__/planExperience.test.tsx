@@ -8,14 +8,12 @@ import type {
   Capability,
   Entitlements,
   MeResponse,
-  PlanCatalog,
 } from '@adnest/shared';
 import { CurrentUserContext } from '@/auth/AuthContext';
 import { AccountLimitNotice } from '@/components/AccountLimitNotice';
 import { AutopilotCard } from '@/components/AutopilotCard';
-import { UsageNote } from '@/components/UsageNote';
 import type * as ApiModule from '@/lib/api';
-import { lowestPlanWith, usageLevel } from '@/lib/plan';
+import { usageLevel } from '@/lib/plan';
 import { ApprovalHistory, WaitingApprovals } from '@/pages/customer/ApprovalLists';
 
 const mocks = vi.hoisted(() => ({
@@ -30,13 +28,12 @@ const mocks = vi.hoisted(() => ({
     listAiRequests: vi.fn(),
     listConnections: vi.fn(),
   },
-  getPlans: vi.fn(),
 }));
 vi.mock('@/lib/api', async (importOriginal) => {
   const actual = await importOriginal<typeof ApiModule>();
   return {
     ...actual,
-    api: { ...actual.api, org: { ...actual.api.org, ...mocks.org }, getPlans: mocks.getPlans },
+    api: { ...actual.api, org: { ...actual.api.org, ...mocks.org } },
   };
 });
 const { org } = mocks;
@@ -72,7 +69,6 @@ const GROWTH: Capability[] = [
   'SEARCH_TERM_OPTIMIZATION',
   'MERCHANT_CENTER',
 ];
-const PRO: Capability[] = [...GROWTH, 'AUTOPILOT', 'LANDING_PAGE_BUILDER'];
 const limits = (over: Partial<Entitlements['limits']> = {}): Entitlements['limits'] => ({
   maxGoogleAdsAccounts: 1,
   maxShopifyStores: 1,
@@ -83,52 +79,6 @@ const limits = (over: Partial<Entitlements['limits']> = {}): Entitlements['limit
   maxTeamMembers: 2,
   ...over,
 });
-const CATALOG: PlanCatalog = {
-  ad_spend_limit_currency: 'USD',
-  plans: [
-    {
-      id: 'starter',
-      name: 'Starter',
-      tagline: 'Tell me what to do.',
-      price_label: '$29 a month',
-      highlight: false,
-      mode: 'advisor',
-      capabilities: STARTER,
-      limits: limits(),
-    },
-    {
-      id: 'growth',
-      name: 'Growth',
-      tagline: 'Do it after I approve.',
-      price_label: '$79 a month',
-      highlight: true,
-      mode: 'copilot',
-      capabilities: GROWTH,
-      limits: limits({ maxGoogleAdsAccounts: 2 }),
-    },
-    {
-      id: 'pro',
-      name: 'Pro',
-      tagline: 'Handle approved routine work automatically.',
-      price_label: '$199 a month',
-      highlight: false,
-      mode: 'autopilot',
-      capabilities: PRO,
-      limits: limits({ maxGoogleAdsAccounts: 5, maxLandingPageBuilds: 100 }),
-    },
-    {
-      id: 'agency',
-      name: 'Agency',
-      tagline: 'Manage many businesses.',
-      price_label: 'Custom',
-      highlight: false,
-      mode: 'autopilot',
-      capabilities: [...PRO, 'API_ACCESS'],
-      limits: limits({ maxMonthlyAdSpend: null }),
-    },
-  ],
-};
-
 function entitlements(capabilities: Capability[], over: Partial<Entitlements> = {}): Entitlements {
   return {
     plan: 'starter',
@@ -213,7 +163,6 @@ function renderAs(as: MeResponse, ui: React.ReactNode, path = '/app/approvals') 
 
 beforeEach(() => {
   for (const fn of Object.values(org)) fn.mockReset();
-  mocks.getPlans.mockReset().mockResolvedValue(CATALOG);
   org.getEntitlements.mockResolvedValue(entitlements(STARTER));
   org.listMembers.mockResolvedValue({ data: [owner.user], total: 1 });
   org.getSuggestionStatus.mockResolvedValue({
@@ -231,22 +180,21 @@ beforeEach(() => {
 });
 
 describe('Advisor and Copilot on the Approvals page', () => {
-  it('shows a Starter owner the recommendation and Reject, an upgrade note, and no Approve', async () => {
+  it('shows an owner without applying the recommendation and Reject, a plain note, and no Approve', async () => {
     renderAs(owner, <ApprovalsPage />);
     expect(await screen.findByText('Cost per conversion rose 35%.')).toBeInTheDocument();
-    expect(await screen.findByText('Recommendation only on your plan')).toBeInTheDocument();
+    expect(await screen.findByText('Recommendation only')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^Approve:/ })).toBeNull();
     expect(screen.getByRole('button', { name: /^Reject:/ })).toBeInTheDocument();
-    expect(await screen.findByText('Available on Growth.')).toBeInTheDocument();
-    const upgrade = screen.getByRole('link', { name: 'Upgrade to Growth' });
-    expect(upgrade.getAttribute('href')).toBe(
-      '/settings/plan?upgrade=growth&return=%2Fapp%2Fapprovals',
-    );
+    expect(await screen.findByText('Not available for your organization.')).toBeInTheDocument();
+    // Customers are not shown plans, prices or upgrades (the owner, 2026-12-10).
+    expect(screen.queryByText(/plan|upgrade/i)).toBeNull();
+    expect(screen.queryByRole('link', { name: /upgrade/i })).toBeNull();
     // No business-name line (removed at the owner's request, 2026-11-30).
     expect(screen.queryByLabelText('Business these changes apply to')).toBeNull();
   });
 
-  it('gives a Growth owner Approve and no upgrade note', async () => {
+  it('gives an owner who can apply changes Approve and no note', async () => {
     org.getEntitlements.mockResolvedValue(
       entitlements(GROWTH, { plan: 'growth', plan_name: 'Growth' }),
     );
@@ -260,7 +208,7 @@ describe('Advisor and Copilot on the Approvals page', () => {
       'data-variant',
       'reject',
     );
-    expect(screen.queryByText(/Available on/)).toBeNull();
+    expect(screen.queryByText('Not available for your organization.')).toBeNull();
   });
 
   it('marks automatic changes in History with the limit they were checked against', async () => {
@@ -331,10 +279,11 @@ const autopilotStatus = (over: Partial<AutopilotStatus> = {}): AutopilotStatus =
 });
 
 describe('AutopilotCard', () => {
-  it('explains Autopilot and how to get it on plans without it', async () => {
+  it('explains Autopilot where it is not available, naming no plan', async () => {
     org.getAutopilot.mockResolvedValue(autopilotStatus());
     renderAs(owner, <AutopilotCard />, '/settings/autopilot');
-    expect(await screen.findByText('Available on Pro.')).toBeInTheDocument();
+    expect(await screen.findByText('Not available for your organization.')).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /upgrade/i })).toBeNull();
     expect(screen.getByText('Creating or launching campaigns')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Save Autopilot settings' })).toBeNull();
   });
@@ -444,17 +393,6 @@ describe('limits', () => {
     expect(usageLevel(90, 100)).toBe('very_high');
     expect(usageLevel(100, 100)).toBe('full');
     expect(usageLevel(5, null)).toBe('ok');
-    expect(lowestPlanWith(CATALOG, ['AUTOPILOT'])?.id).toBe('pro');
-  });
-
-  it('shows real usage and what is left', async () => {
-    org.getEntitlements.mockResolvedValue(
-      entitlements(STARTER, { usage: { ...entitlements(STARTER).usage, maxAIUsage: 82 } }),
-    );
-    renderAs(owner, <UsageNote limit="maxAIUsage" label="AI requests" />);
-    expect(
-      await screen.findByText('82 of 100 AI requests used this period · 18 left.'),
-    ).toBeInTheDocument();
   });
 
   it('explains an account limit before any connection starts', async () => {
@@ -463,8 +401,10 @@ describe('limits', () => {
       <AccountLimitNotice limit="maxGoogleAdsAccounts" label="Google Ads accounts" />,
       '/settings/connections',
     );
-    expect(await screen.findByText(/Current plan: Starter/)).toBeInTheDocument();
-    expect(screen.getByText(/Google Ads accounts: 1 of 1/)).toBeInTheDocument();
-    expect(await screen.findByRole('link', { name: 'Upgrade to Growth' })).toBeInTheDocument();
+    expect(await screen.findByText(/1 of 1/)).toBeInTheDocument();
+    expect(screen.getByText('Google Ads accounts:')).toBeInTheDocument();
+    expect(screen.getByText(/cannot add another one/)).toBeInTheDocument();
+    expect(screen.queryByText(/plan|upgrade/i)).toBeNull();
+    expect(screen.queryByRole('link')).toBeNull();
   });
 });

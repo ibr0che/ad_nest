@@ -178,8 +178,8 @@ export function createAutopilotService(
         if (!entitlements.capabilities.has('AUTOPILOT')) {
           throw notEntitled(
             entitlements.active
-              ? `Your plan (${entitlements.planName}) does not include Autopilot.`
-              : 'Your subscription is not active, so Autopilot is not available.',
+              ? 'Autopilot is not available for your organization.'
+              : "Your organization's access is paused, so Autopilot is not available.",
           );
         }
       }

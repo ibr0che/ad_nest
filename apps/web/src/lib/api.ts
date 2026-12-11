@@ -16,7 +16,6 @@ import {
   type GenerateLandingPagesInput,
   aiUsageSchema,
   billingOverviewSchema,
-  planCatalogSchema,
   autopilotStatusSchema,
   type UpdateAutopilotInput,
   approvalEmailStatusSchema,
@@ -357,8 +356,6 @@ export function createApiClient(options: {
         request('/org/connections/google_ads/sync', syncResponseSchema, { method: 'POST' }),
       disconnectGoogleAds: () => requestEmpty('/org/connections/google_ads', { method: 'DELETE' }),
     },
-    /** The plan catalog (public): upgrade prompts and plan names. */
-    getPlans: () => request('/plans', planCatalogSchema),
     /** A Meta data deletion request's status, by its confirmation code (public). */
     metaDataDeletionStatus: (code: string) =>
       request(`/meta/data-deletion/${encodeURIComponent(code)}`, metaDataDeletionStatusSchema, {

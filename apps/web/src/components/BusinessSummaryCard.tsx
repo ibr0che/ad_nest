@@ -260,7 +260,7 @@ function Stat({
     <div>
       <dt className="text-xs font-medium text-muted-foreground">{label}</dt>
       <dd
-        className={`mt-1 text-2xl font-semibold tabular-nums ${tone === 'negative' ? 'text-destructive' : ''}`}
+        className={`mt-1 text-2xl font-semibold tabular-nums ${tone === 'negative' ? 'text-destructive' : 'text-figure'}`}
       >
         {value}
       </dd>

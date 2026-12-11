@@ -27,6 +27,15 @@ export type ReleaseNote = {
 /** Newest first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    id: '2026-12-10-zz-new-look',
+    date: '2026-12-10',
+    title: 'A warmer new look',
+    points: [
+      'AdNest has new colours: warm charcoal at night and light wood by day, with bright green buttons.',
+      'Corners are sharper, and cards and buttons have a soft green glow.',
+    ],
+  },
+  {
     id: '2026-12-10-no-conversion-tracking',
     date: '2026-12-10',
     title: 'Campaigns without conversion tracking',

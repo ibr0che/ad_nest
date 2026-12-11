@@ -4,7 +4,7 @@ import { toast } from 'sonner';
 import { useCurrentUser } from '@/auth/AuthContext';
 import { FormError } from '@/components/FormField';
 import { DataState } from '@/components/states';
-import { UpgradePrompt } from '@/components/UpgradePrompt';
+import { NotAvailableNote } from '@/components/NotAvailableNote';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -194,7 +194,6 @@ function Settings({ status, canEdit }: { status: AutopilotStatus; canEdit: boole
         <p className="text-sm text-muted-foreground">
           Autopilot can write these on its own after a sync and put them in your approval list. It
           never approves them: a new ad or campaign is only created, paused, once you approve it.
-          Each one uses your plan’s AI allowance like one you asked for.
         </p>
         <label className="flex items-start gap-2 text-sm">
           <input
@@ -329,9 +328,9 @@ function Settings({ status, canEdit }: { status: AutopilotStatus; canEdit: boole
 
 /**
  * Autopilot in Settings: what it may and may not do, the owner's limits and the switch.
- * Shown on every plan; without Autopilot in the plan it explains the feature with an
- * upgrade note. The API refuses turning it on without the plan, and checks the plan again
- * before every automatic change.
+ * Shown to every organization; where Autopilot is not available it explains the feature in a
+ * plain note (no plans or upgrades). The API refuses turning it on without the capability,
+ * and checks it again before every automatic change.
  */
 export function AutopilotCard() {
   const { user } = useCurrentUser();
@@ -363,14 +362,14 @@ export function AutopilotCard() {
                 />
               ) : (
                 <>
-                  <UpgradePrompt capabilities={['AUTOPILOT']}>
+                  <NotAvailableNote>
                     AdNest can apply approved kinds of routine change by itself, such as small
                     budget cuts on products that are selling out, within limits you set.
-                  </UpgradePrompt>
+                  </NotAvailableNote>
                   {data.settings.enabled ? (
                     <p className="text-sm text-muted-foreground">
-                      Your Autopilot settings are kept, but Autopilot does nothing on your current
-                      plan.
+                      Your Autopilot settings are kept, but Autopilot does nothing while it is not
+                      available.
                     </p>
                   ) : null}
                 </>

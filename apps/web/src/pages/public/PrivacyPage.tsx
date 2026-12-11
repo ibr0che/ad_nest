@@ -69,9 +69,8 @@ const SECTIONS: ContentSection[] = [
           edits to them; and a log of who changed what and when.
         </li>
         <li>
-          <strong>Your plan:</strong> which plan your organization is on, its status and dates, and
-          how much of the plan’s allowance has been used. Plans are arranged with us directly;{' '}
-          {SITE_NAME} does not take card payments, and we never see or store your card details.
+          <strong>Your organization’s access:</strong> which features your organization can use,
+          since when, and how much of them has been used.
         </li>
       </ul>
     ),

@@ -3,10 +3,9 @@ import { Link } from 'react-router';
 import type { LandingPageDraft, Product } from '@adnest/shared';
 import { Answer, Asked } from '@/components/ChatParts';
 import { LandingPageCard } from '@/components/LandingPageCard';
-import { UpgradePrompt } from '@/components/UpgradePrompt';
-import { UsageNote } from '@/components/UsageNote';
+import { NotAvailableNote } from '@/components/NotAvailableNote';
 import { Button } from '@/components/ui/button';
-import { useProducts, useUsageLeft } from '@/hooks/queries';
+import { useProducts } from '@/hooks/queries';
 import { formatDateTime } from '@/lib/format';
 import { CONNECTIONS_PATH } from '@/pages/settings/sections';
 
@@ -28,7 +27,7 @@ export type LandingEntry = {
   created_at: string;
   /** What the owner typed; null for pages written before this visit. */
   request: string | null;
-  state: 'choose' | 'writing' | 'written' | 'failed' | 'upgrade';
+  state: 'choose' | 'writing' | 'written' | 'failed' | 'unavailable';
   product_title?: string;
   /** The products the words named, when they named more than one. */
   choices?: Product[];
@@ -111,12 +110,12 @@ function LandingAnswer({
   onWrite: (product: Product) => void;
 }) {
   switch (entry.state) {
-    case 'upgrade':
+    case 'unavailable':
       return (
-        <UpgradePrompt capabilities={['LANDING_PAGE_BUILDER']}>
+        <NotAvailableNote>
           AdNest writes landing page ideas for a product from its own description, each checked
           against the same copy rules as your ads, and previews them in a temporary sandbox.
-        </UpgradePrompt>
+        </NotAvailableNote>
       );
     case 'choose':
       return <ChooseProduct choices={entry.choices} writing={writing} onWrite={onWrite} />;
@@ -201,7 +200,6 @@ function ChooseProduct({
   onWrite: (product: Product) => void;
 }) {
   const products = useProducts({ limit: 100, offset: 0 });
-  const left = useUsageLeft('maxLandingPageBuilds');
   const list = choices ?? products.data?.data ?? [];
   const [productId, setProductId] = useState('');
   if (!choices && products.isPending) return <p>Reading your products…</p>;
@@ -245,13 +243,12 @@ function ChooseProduct({
         </select>
       </label>
       <div className="flex flex-wrap items-center gap-3">
-        <Button type="submit" size="sm" disabled={!chosen || writing || left === 0}>
+        <Button type="submit" size="sm" disabled={!chosen || writing}>
           Write page ideas
         </Button>
         <p className="text-xs text-muted-foreground">
           Previews only: nothing is published to your store.
         </p>
-        <UsageNote limit="maxLandingPageBuilds" label="landing page builds" className="w-full" />
       </div>
     </form>
   );

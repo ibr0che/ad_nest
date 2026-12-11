@@ -7,16 +7,7 @@ import type { AuthUser } from '../types/auth';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-export type AdSpendNotice = {
-  micros: number | null;
-  currency: string | null;
-  limit: number | null;
-  over: boolean;
-  planName: string;
-};
 const isoDate = (ms: number) => new Date(ms).toISOString().slice(0, 10);
-const formatMicros = (micros: number, currency: string) =>
-  new Intl.NumberFormat('en-US', { style: 'currency', currency }).format(micros / 1_000_000);
 
 /**
  * "N things need your attention" for the Overview: read only from AdNest's synced copies,
@@ -36,12 +27,9 @@ export function createAttentionService(
   >,
   {
     business,
-    adSpend,
     now = Date.now,
   }: {
     business: (organizationId: string) => Promise<BusinessSummary>;
-    /** Ad spend this usage period against the plan's threshold; absent: not checked. */
-    adSpend?: (organizationId: string) => Promise<AdSpendNotice>;
     now?: () => number;
   },
 ) {
@@ -105,18 +93,6 @@ export function createAttentionService(
             .sort()
             .at(-1) ?? null,
       });
-      // Over the plan's ad spend threshold: told, never paused or limited.
-      const spend = adSpend ? await adSpend(organizationId).catch(() => null) : null;
-      if (spend?.over && spend.micros !== null && spend.currency && spend.limit !== null) {
-        items.push({
-          kind: 'ad_spend_over_plan',
-          severity: 'warning',
-          title: `Ad spend is above your ${spend.planName} allowance`,
-          detail: `Your Google Ads account has spent about ${formatMicros(spend.micros, spend.currency)} this period, above the ${formatMicros(spend.limit, spend.currency)} a month your ${spend.planName} plan covers. Your ads keep running normally: AdNest never pauses them for this. Upgrade AdNest to keep full optimization coverage.`,
-          review: 'plan',
-          campaign_id: null,
-        });
-      }
       return { count: items.length, items };
     },
   };

@@ -112,7 +112,7 @@ describe('GET /org/entitlements', () => {
   it('an organization with no subscription is on the default plan', async () => {
     ctx.subscriptions.delete(ORG_A.id);
     const res = await get(CUSTOMER_A.id, '/org/entitlements');
-    expect(res.body).toMatchObject({ plan: 'starter', source: 'default', status: null });
+    expect(res.body).toMatchObject({ plan: 'agency', source: 'default', status: null });
   });
 
   it('refuses admins and people with no organization', async () => {
@@ -134,7 +134,7 @@ describe('features a plan controls', () => {
       expect(res.body.error.code).toBe('not_entitled');
     }
     expect(refusals[0]!.body.error.message).toBe(
-      'Your plan (Starter) does not include landing pages.',
+      'Your organization does not have access to landing pages.',
     );
   });
 
@@ -175,7 +175,7 @@ describe('features a plan controls', () => {
     expect((await get(CUSTOMER_A.id, '/org/campaigns')).status).toBe(200);
     const audit = await get(CUSTOMER_A.id, '/org/audit');
     expect(audit.status).toBe(403);
-    expect(audit.body.error.message).toMatch(/subscription is not active/);
+    expect(audit.body.error.message).toMatch(/access is paused/);
   });
 
   it('one organization’s plan never applies to another', async () => {
@@ -274,7 +274,7 @@ describe('numeric limits', () => {
     expect(res.status).toBe(403);
     expect(res.body.error.code).toBe('limit_reached');
     expect(res.body.error.message).toBe(
-      'Your plan (Agency) allows 1 AI requests this period, and 1 is used.',
+      'Your organization can use 1 AI requests this period, and 1 is used.',
     );
     // Another organization's allowance is its own.
     const b = await post(CUSTOMER_B.id, '/org/approvals/ask', { message: 'hello' });
