@@ -42,6 +42,7 @@ import {
   useAiConversation,
   useAiSuggestionStatus,
   useAskAi,
+  useAutopilot,
   useCampaigns,
   useClearAiChat,
   useForgetAiChats,
@@ -117,19 +118,41 @@ type AiEntry = {
   plan?: CampaignPlan;
 };
 
+/** "1 change applied by Autopilot, 2 changes added for approval"; empty when there are none. */
+function changesSummary(changes: ApprovalRequest[]): string {
+  const applied = changes.filter((change) => change.decided_mode === 'autopilot').length;
+  const waiting = changes.length - applied;
+  const counted = (count: number) => `${count} ${count === 1 ? 'change' : 'changes'}`;
+  return [
+    applied > 0 ? `${counted(applied)} applied by Autopilot` : '',
+    waiting > 0 ? `${counted(waiting)} added for approval` : '',
+  ]
+    .filter(Boolean)
+    .join(', ');
+}
+
 /**
- * The changes an answer added to the approval list: how many, each one in plain words when
- * known (an answer received since the page opened), and where to decide them.
+ * The changes an answer proposed: how many, each one in plain words when known (an answer
+ * received since the page opened), and where to decide them, or to see them once Autopilot
+ * applied them all. After a reload only the number is known, not what became of them.
  */
 function ProposedChanges({ count, changes }: { count: number; changes?: ApprovalRequest[] }) {
+  const allApplied =
+    !!changes?.length && changes.every((change) => change.decided_mode === 'autopilot');
   return (
-    <div className="space-y-3 rounded-2xl border bg-card p-4">
+    <div className="space-y-3 rounded-xl border bg-card p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="font-medium">
-          {count} {count === 1 ? 'change' : 'changes'} added for approval
+          {changes
+            ? changesSummary(changes)
+            : `${count} ${count === 1 ? 'change' : 'changes'} proposed`}
         </p>
-        <Button asChild size="sm" variant="outline" className="rounded-full">
-          <Link to={PLANS_PATH}>Review in Campaigns</Link>
+        <Button asChild size="sm" variant="outline">
+          {allApplied ? (
+            <Link to="/app/activity?view=approvals">See in Activity</Link>
+          ) : (
+            <Link to={PLANS_PATH}>Review in Campaigns</Link>
+          )}
         </Button>
       </div>
       {changes && changes.length > 0 ? (
@@ -169,7 +192,7 @@ function PlanExchange({ entry, plan: written }: { entry: AiEntry; plan: Campaign
           {plan.ad_groups.length} {plan.ad_groups.length === 1 ? 'ad group' : 'ad groups'},{' '}
           {keywords} {keywords === 1 ? 'keyword' : 'keywords'} and an ad for each group.
         </p>
-        <div className="space-y-3 rounded-2xl border bg-card p-4">
+        <div className="space-y-3 rounded-xl border bg-card p-4">
           <ul className="list-disc space-y-0.5 pl-4 text-muted-foreground">
             <li>
               Budget:{' '}
@@ -241,7 +264,7 @@ function FailedExchange({ entry }: { entry: AiEntry }) {
     <li className="space-y-4">
       <Asked>{entry.request ?? 'Review all my campaigns'}</Asked>
       <Answer meta={`Nothing was changed. ${formatDateTime(entry.created_at)}`}>
-        <div className="space-y-1 rounded-2xl border border-destructive/40 bg-destructive/10 p-4">
+        <div className="space-y-1 rounded-xl border border-destructive/40 bg-destructive/10 p-4">
           <p className="font-medium text-destructive">The AI could not answer this.</p>
           <p className="whitespace-pre-line">{entry.text}</p>
         </div>
@@ -283,6 +306,9 @@ function Exchange({ entry }: { entry: AiEntry }) {
 
 function Assistant() {
   const ai = useAiSuggestionStatus();
+  const approvalNote = useAutopilot().data?.active
+    ? 'Autopilot can apply changes within your limits; everything else waits for you.'
+    : 'Nothing changes until you approve.';
   const suggest = useSuggestApprovals();
   const ask = useAskAi();
   const generatePlan = useGenerateCampaignPlan();
@@ -580,13 +606,10 @@ function Assistant() {
           });
           setFreshChanges({ request: text, text: result.answer, items: result.created });
           setMessage('');
-          const count = result.created.length;
           const rejected = result.rejected.length;
           const parts = [
             rejected > 0 ? `${rejected} ${rejected === 1 ? 'change' : 'changes'} rejected` : '',
-            count > 0
-              ? `${count} ${count === 1 ? 'change' : 'changes'} added for your approval`
-              : '',
+            changesSummary(result.created),
           ].filter(Boolean);
           toast.success(parts.length > 0 ? parts.join(', ') : 'The AI answered');
         },
@@ -623,12 +646,7 @@ function Assistant() {
           proposals_created: result.created.length,
         });
         setFreshChanges({ request: null, text: result.summary, items: result.created });
-        const count = result.created.length;
-        toast.success(
-          count === 0
-            ? 'The AI suggested no changes'
-            : `${count} AI ${count === 1 ? 'suggestion' : 'suggestions'} added for your approval`,
-        );
+        toast.success(changesSummary(result.created) || 'The AI suggested no changes');
       },
       onError: (error) => {
         setPending(null);
@@ -665,11 +683,11 @@ function Assistant() {
         <div className={`${COLUMN} flex min-h-full flex-col py-4`}>
           {entries.length === 0 && !busy ? (
             <div className="m-auto w-full space-y-5 py-6 text-center">
-              <span className="mx-auto flex size-12 items-center justify-center rounded-full border bg-card">
-                <BrandLogo className="icon size-7" />
+              <span className="mx-auto flex size-16 items-center justify-center rounded-xl bg-accent">
+                <BrandLogo className="size-10 text-brand" />
               </span>
               <div className="space-y-2">
-                <p className="text-xl font-semibold tracking-tight">What can I help with?</p>
+                <p className="font-heading text-2xl font-bold">What can I help with?</p>
                 <p className="mx-auto max-w-xl text-sm text-pretty text-muted-foreground">
                   Ask a question, ask for a change, or have every campaign reviewed. AdNest AI can
                   suggest budget and bid changes (up to 20% either way), pausing or resuming a
@@ -686,7 +704,7 @@ function Assistant() {
                       type="button"
                       disabled={aiOff}
                       onClick={() => setMessage(starter)}
-                      className="h-full w-full rounded-2xl border bg-card px-4 py-3 text-left transition-colors hover:bg-foreground/5 disabled:opacity-50"
+                      className="h-full w-full rounded-xl border bg-card px-4 py-3 text-left font-medium transition-colors hover:border-brand hover:bg-muted disabled:opacity-50"
                     >
                       {starter}
                     </button>
@@ -757,7 +775,7 @@ function Assistant() {
             type="button"
             size="sm"
             variant="outline"
-            className="rounded-full"
+
             disabled={busy || aiOff}
             onClick={reviewAll}
           >
@@ -768,7 +786,7 @@ function Assistant() {
             type="button"
             size="sm"
             variant="outline"
-            className="rounded-full"
+
             disabled={busy || chatBusy || !hasAnswers}
             onClick={saveAndClear}
             title="Saves this conversation so AdNest AI remembers it in later chats, then clears the chat"
@@ -780,7 +798,7 @@ function Assistant() {
             type="button"
             size="sm"
             variant="outline"
-            className="rounded-full"
+
             disabled={busy || chatBusy || entries.length === 0}
             onClick={() => setConfirming('clear')}
           >
@@ -788,12 +806,12 @@ function Assistant() {
           </Button>
           {/* Where what the AI proposes waits for a decision. */}
           {waitingCount > 0 ? (
-            <Button asChild size="sm" variant="outline" className="rounded-full">
+            <Button asChild size="sm" variant="outline">
               <Link to={PLANS_PATH}>Approve changes ({waitingCount} waiting)</Link>
             </Button>
           ) : null}
         </div>
-        <div className="flex items-end gap-2 rounded-3xl border bg-card p-2 pl-4 shadow-xs focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50">
+        <div className="flex items-end gap-2 rounded-xl border border-input bg-card p-2 pl-4 focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50">
           <label htmlFor="ai-request" className="sr-only">
             Your request
           </label>
@@ -812,7 +830,7 @@ function Assistant() {
             type="submit"
             size="icon"
             aria-label="Send"
-            className="shrink-0 rounded-full"
+            className="shrink-0"
             disabled={busy || aiOff || !message.trim()}
           >
             <ArrowUpIcon aria-hidden />
@@ -823,8 +841,8 @@ function Assistant() {
             {aiOff
               ? 'AI suggestions are not set up on this server.'
               : ai.data?.model
-                ? `Uses ${ai.data.model}${ai.data.local ? ', running locally' : ''}. Nothing changes until you approve.`
-                : 'Nothing changes until you approve.'}
+                ? `Uses ${ai.data.model}${ai.data.local ? ', running locally' : ''}. ${approvalNote}`
+                : approvalNote}
           </span>{' '}
           Name a waiting change by its number on the{' '}
           <Link to={PLANS_PATH} className="underline">

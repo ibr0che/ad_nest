@@ -17,9 +17,9 @@ import { errorMessage } from '@/lib/format';
 import { inputToMicros } from '@/lib/money';
 
 const SELECT =
-  'h-9 w-full rounded-md border border-input bg-transparent px-3 text-sm shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
+  'h-9 w-full rounded-lg border border-input bg-card px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
 const AREA =
-  'w-full min-w-0 rounded-lg border border-input bg-transparent px-2.5 py-1.5 text-base outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 md:text-sm dark:bg-input/30';
+  'w-full min-w-0 rounded-lg border border-input bg-card px-3 py-1.5 text-base outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 md:text-sm';
 
 const BIDDING_OPTIONS: Array<[PlanBiddingStrategy, string]> = [
   ['maximize_clicks', 'Maximize clicks'],

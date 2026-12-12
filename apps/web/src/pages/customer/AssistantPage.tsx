@@ -16,7 +16,7 @@ export function AssistantPage() {
       {isOwner ? (
         // As tall as the screen allows, so the conversation scrolls on the page itself (no card
         // around it) and the box to type in stays in view at the bottom.
-        <div className="h-[calc(100svh-13rem)] min-h-[28rem]">
+        <div className="h-[calc(100svh-15.5rem)] min-h-[28rem]">
           <AiAssistant />
         </div>
       ) : (

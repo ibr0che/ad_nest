@@ -1,72 +1,72 @@
-import { MegaphoneIcon, SmartphoneIcon } from '@/components/icons';
+import { SmartphoneIcon } from '@/components/icons';
 import type { ConnectionProvider } from '@adnest/shared';
 import googleSignIn1x from '@/assets/google-signin-light-1x.png';
 import googleSignIn2x from '@/assets/google-signin-light-2x.png';
 import googleSignIn3x from '@/assets/google-signin-light-3x.png';
+import googleAds from '@/assets/google-ads.svg';
+import meta from '@/assets/meta.svg';
 import shopifyBag from '@/assets/shopify-bag.svg';
+import zapier from '@/assets/zapier.svg';
 import { cn } from '@/lib/utils';
 
 /**
- * The brand artwork of the two services AdNest connects to. Only official files are used,
- * unchanged, and only where each company's rules allow.
+ * The logos of the services AdNest works with. Showing all four is the owner's decision
+ * (2026-12-12), taken knowing that Google and Meta restrict the use of theirs.
  *
  * - Shopify: the official full-colour Shopping Bag, `assets/shopify-bag.svg`, from
- *   shopify.com/brand-assets (2026-11-27). Shopify's rules: do not alter or recolour it,
- *   keep clear space around it, and link it to www.shopify.com.
- * - Google: the official "Sign in with Google" button, `assets/google-signin-light-*.png`,
- *   from the sign-in assets on developers.google.com/identity/branding-guidelines
- *   (2026-11-27). Google allows its "G" on the button that sends someone to Google to sign
- *   in, which is what connecting Google Ads does. It is not used anywhere else.
- * - Google Ads has no logo here. Google's product logos are behind an application to its
- *   Partner Marketing Hub; until the official file is in hand the card shows a plain icon.
- *   Do not draw a look-alike.
- * - TikTok has no logo here either (no official file in hand): a plain icon.
+ *   shopify.com/brand-assets (2026-11-27), unchanged. Shopify asks that it link to
+ *   www.shopify.com.
+ * - Google Ads, Meta, Zapier: `assets/google-ads.svg`, `meta.svg`, `zapier.svg`. The shapes
+ *   are those of the Simple Icons set (through react-icons), filled with each company's own
+ *   colours; they are not files the companies supplied. To use a supplied file, replace the
+ *   asset.
+ * - Google's "Sign in with Google" button: `assets/google-signin-light-*.png`, from
+ *   developers.google.com/identity/branding-guidelines (2026-11-27), unchanged.
+ * - TikTok has no logo here: a plain icon.
  */
+const LOGOS = { google_ads: googleAds, meta_ads: meta, shopify: shopifyBag, zapier };
+export type Brand = keyof typeof LOGOS;
 
-/** Shopify's official Shopping Bag, shown as an image so the file is used exactly as given. */
-function ShopifyLogo({ className }: { className?: string }) {
-  return <img src={shopifyBag} alt="" className={cn('object-contain', className)} />;
+/** White in both modes: the logos are made for a light background. */
+const TILE =
+  'flex size-12 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-border bg-white';
+
+/** A service's logo on a white tile. Decorative: its name is always written beside it. */
+export function BrandTile({ brand, className }: { brand: Brand; className?: string }) {
+  return (
+    <span className={cn(TILE, className)}>
+      <img
+        src={LOGOS[brand]}
+        alt=""
+        className={brand === 'zapier' ? 'size-full' : 'size-[62%] object-contain'}
+      />
+    </span>
+  );
 }
 
-const TILE =
-  'flex size-12 shrink-0 items-center justify-center rounded-xl shadow-xs transition-transform duration-300 group-hover:scale-105 motion-reduce:transform-none motion-reduce:transition-none';
-
-/** The mark at the top of a connection's card: Shopify's logo, or a plain icon for Google Ads. */
-export function ProviderLogo({
-  provider,
-  className,
-}: {
-  provider: ConnectionProvider;
-  className?: string;
-}) {
+/** The mark at the top of a connection's card: its logo, or a plain icon for TikTok. */
+export function ProviderLogo({ provider }: { provider: ConnectionProvider }) {
+  if (provider === 'tiktok_ads') {
+    return (
+      <span className="icon-chip flex size-12 shrink-0 items-center justify-center rounded-lg">
+        <SmartphoneIcon className="size-7" aria-hidden />
+      </span>
+    );
+  }
   if (provider === 'shopify') {
-    // White in both themes: the logo is made for a light background. Shopify asks that it
-    // link to its homepage wherever it is shown on a web page.
     return (
       <a
         href="https://www.shopify.com"
         target="_blank"
         rel="noreferrer"
         aria-label="Shopify website (opens in a new tab)"
-        className={cn(
-          TILE,
-          'bg-white ring-1 ring-black/10 focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none',
-          className,
-        )}
+        className="rounded-lg focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
       >
-        <ShopifyLogo className="size-8" />
+        <BrandTile brand="shopify" />
       </a>
     );
   }
-  return (
-    <span className={cn(TILE, 'bg-primary/15 text-primary', className)}>
-      {provider === 'tiktok_ads' ? (
-        <SmartphoneIcon className="size-6" aria-hidden />
-      ) : (
-        <MegaphoneIcon className="size-6" aria-hidden />
-      )}
-    </span>
-  );
+  return <BrandTile brand={provider} />;
 }
 
 /**

@@ -290,9 +290,10 @@ Shopify; it is told to say so.
 
 When a typed request leads to proposals, the reply the owner sees is written by code
 (`ai/outcome.ts`) from the requests that were really queued: "Nothing has changed yet. Waiting
-for your approval: …". A model asked to change something tends to answer "done" even when the
-change was refused or only waits for approval, so its own sentence is shown only for
-questions and for full reviews.
+for your approval: …", or "Applied by Autopilot, within your limits: …" for what Autopilot
+applied (the reply waits for it). A model asked to change something tends to answer "done"
+even when the change was refused or only waits for approval, so its own sentence is shown only
+for questions and for full reviews.
 
 Each request is read on its own: the model does not see earlier messages, only the owner's past
 decisions. The request and the answer are saved in `ai_runs` (purpose `owner_request`), so the

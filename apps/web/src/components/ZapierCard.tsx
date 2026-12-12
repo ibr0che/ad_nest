@@ -7,7 +7,7 @@ import type {
   ZapierStatus,
 } from '@adnest/shared';
 import { useCurrentUser } from '@/auth/AuthContext';
-import { ArrowsExchangeIcon } from '@/components/icons';
+import { BrandTile } from '@/components/BrandLogos';
 import { DataState } from '@/components/states';
 import {
   AlertDialog,
@@ -21,8 +21,7 @@ import {
 } from '@/components/ui/alert-dialog';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { VividCard } from '@/components/VividCard';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { useDisconnectZapier, useRevokeZapierGrant, useZapier } from '@/hooks/queries';
 import { errorMessage, formatDate, formatDateTime } from '@/lib/format';
 import { formatMoney } from '@/lib/money';
@@ -223,11 +222,11 @@ export function ZapierCard() {
   const isOwner = user.org_role === 'owner';
   const status = useZapier();
   return (
-    <VividCard gradientClassName="bg-gradient-to-r from-chart-3 via-primary to-chart-5">
+    <Card>
       <CardHeader>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <CardTitle className="flex items-center gap-3 text-lg">
-            <ArrowsExchangeIcon className="size-6" />
+            <BrandTile brand="zapier" />
             Zapier
           </CardTitle>
           {status.data ? (
@@ -263,6 +262,6 @@ export function ZapierCard() {
           )}
         </DataState>
       </CardContent>
-    </VividCard>
+    </Card>
   );
 }

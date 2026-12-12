@@ -11,13 +11,10 @@ export function SyncedPageLink({ to, children }: { to: string; children: ReactNo
   return (
     <Link
       to={to}
-      className="group/link flex items-center justify-between gap-3 rounded-xl border bg-background px-4 py-3 text-sm font-medium transition-colors hover:border-primary/50 hover:bg-primary/5 focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
+      className="group/link flex items-center justify-between gap-3 rounded-xl border bg-muted px-4 py-3 text-sm font-semibold transition-colors hover:border-brand focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
     >
       {children}
-      <ArrowRightIcon
-        className="size-4 shrink-0 text-muted-foreground transition-transform group-hover/link:translate-x-1 group-hover/link:text-primary motion-reduce:transform-none"
-        aria-hidden
-      />
+      <ArrowRightIcon className="size-4 shrink-0 text-brand" aria-hidden />
     </Link>
   );
 }
@@ -49,7 +46,7 @@ export function Benefits({ items }: { items: string[] }) {
     <ul className="space-y-2 text-sm">
       {items.map((item) => (
         <li key={item} className="flex items-start gap-2">
-          <span className="mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full bg-primary/15 text-primary">
+          <span className="mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-md bg-success/15 text-success">
             <CheckIcon className="size-3" aria-hidden />
           </span>
           <span className="text-muted-foreground">{item}</span>

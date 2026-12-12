@@ -102,7 +102,7 @@ export function ProductsPanel() {
             />
           ) : (
             <>
-              <div className="rounded-lg border">
+              <div className="overflow-hidden rounded-xl border bg-card">
                 <Table>
                   <TableHeader>
                     <TableRow>
@@ -138,12 +138,12 @@ export function ProductsPanel() {
                             {product.variants.length === 0 ? (
                               <span className="text-muted-foreground">—</span>
                             ) : (
-                              <button
-                                type="button"
+                              <Button
+                                variant="outline"
+                                size="sm"
                                 aria-expanded={open.has(product.id)}
                                 aria-controls={`variants-${product.id}`}
                                 onClick={() => toggle(product.id)}
-                                className="inline-flex items-center gap-1 rounded-full border border-border px-2.5 py-0.5 text-xs font-medium hover:bg-foreground/5"
                               >
                                 {product.variants.length}{' '}
                                 {product.variants.length === 1 ? 'variant' : 'variants'}
@@ -151,7 +151,7 @@ export function ProductsPanel() {
                                   className={`size-3.5 transition-transform ${open.has(product.id) ? 'rotate-180' : ''}`}
                                   aria-hidden
                                 />
-                              </button>
+                              </Button>
                             )}
                           </TableCell>
                           <TableCell className="whitespace-nowrap text-muted-foreground tabular-nums">

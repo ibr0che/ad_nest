@@ -18,6 +18,7 @@ import {
   WandSparklesIcon,
 } from '@/components/icons';
 import { Link } from 'react-router';
+import { BrandTile, type Brand } from '@/components/BrandLogos';
 import { GrowBar } from '@/components/GrowBar';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -29,6 +30,13 @@ import { SITE_NAME } from '@/lib/site';
  * Everything this page says must be true of what is built today (see CLAUDE.md, "Features").
  * The one exception is the "Coming later" section, which is labelled as plans, with no dates.
  */
+
+const WORKS_WITH: { brand: Brand; name: string }[] = [
+  { brand: 'google_ads', name: 'Google Ads' },
+  { brand: 'shopify', name: 'Shopify' },
+  { brand: 'meta_ads', name: 'Meta Ads' },
+  { brand: 'zapier', name: 'Zapier' },
+];
 
 const STEPS = [
   {
@@ -152,11 +160,11 @@ const QUESTIONS = [
   {
     question: 'What does it see?',
     answer:
-      'Your campaigns, keywords, the searches that showed your ads, and their figures; your products’ titles, prices, costs and stock; and the answers you give about your business. It never sees passwords or access tokens.',
+      'Your campaigns, keywords, the searches that showed your ads, and their figures; your products’ titles, prices, costs and stock; and the answers you give about your business. If you connect them, also your Meta campaigns and their results, and the events Zapier sends. It never sees passwords or access tokens.',
   },
   {
     question: 'Does it work with YouTube, TikTok or Instagram ads?',
-    answer: `${SITE_NAME} works with Google Search ads today. You can already connect your TikTok ad accounts; reading their figures and suggesting changes there comes next. YouTube and Instagram are planned after that.`,
+    answer: `${SITE_NAME} works with Google Search ads today. If you connect Meta Ads, it also reads your Facebook and Instagram campaigns and their results, but changes nothing there. You can already connect your TikTok ad accounts; reading their figures and suggesting changes there comes next. Managing YouTube and Instagram ads is planned after that.`,
   },
   {
     question: 'Can I disconnect?',
@@ -176,8 +184,8 @@ function Section({
   children: ReactNode;
 }) {
   return (
-    <section aria-labelledby={id} className="mx-auto w-full max-w-5xl px-4 py-12 sm:px-8">
-      <h2 id={id} className="text-2xl font-semibold tracking-tight text-balance">
+    <section aria-labelledby={id} className="mx-auto w-full max-w-6xl px-4 py-14 sm:px-8">
+      <h2 id={id} className="text-3xl font-bold text-balance">
         {title}
       </h2>
       {intro ? <p className="mt-2 max-w-2xl text-pretty text-muted-foreground">{intro}</p> : null}
@@ -194,7 +202,9 @@ function ExampleSuggestion() {
         <Badge variant="outline">Example</Badge>
         <Badge variant="secondary">Stock check</Badge>
       </div>
-      <p className="font-medium">Change daily budget from $50.00 to $40.00</p>
+      <p className="font-heading text-xl font-semibold">
+        Change daily budget from $50.00 to $40.00
+      </p>
       <p className="text-sm text-muted-foreground">
         Most of what Winter jackets spent in the last 7 days went on two products that have 4 days
         of stock left. Spending less there until they are restocked keeps the budget for what you
@@ -217,10 +227,10 @@ function ExampleSuggestion() {
         <GrowBar percent={71} />
       </div>
       <div className="flex gap-2" aria-hidden>
-        <span className="rounded-lg bg-success-solid px-3 py-1.5 text-sm font-medium text-on-solid">
+        <span className="rounded-lg border border-transparent bg-success-solid px-3 py-1.5 text-sm font-semibold text-on-solid">
           Approve
         </span>
-        <span className="rounded-lg bg-destructive-solid px-3 py-1.5 text-sm font-medium text-on-solid">
+        <span className="rounded-lg border border-destructive/50 px-3 py-1.5 text-sm font-semibold text-destructive">
           Reject
         </span>
       </div>
@@ -234,9 +244,9 @@ export function LandingPage() {
 
   return (
     <>
-      <section className="mx-auto grid w-full max-w-5xl items-center gap-10 px-4 py-14 sm:px-8 sm:py-20 lg:grid-cols-[1.1fr_1fr]">
+      <section className="mx-auto grid w-full max-w-6xl items-center gap-12 px-4 py-14 sm:px-8 sm:py-20 lg:grid-cols-[1.1fr_1fr]">
         <div>
-          <h1 className="text-4xl font-semibold tracking-tight text-balance sm:text-5xl">
+          <h1 className="text-4xl leading-[1.08] font-bold text-balance sm:text-6xl">
             Google Ads for your shop, with an assistant that asks before it acts
           </h1>
           <p className="mt-5 max-w-xl text-lg text-pretty text-muted-foreground">
@@ -252,9 +262,19 @@ export function LandingPage() {
               <Link to="/login">Sign in</Link>
             </Button>
           </div>
-          <p className="mt-4 text-sm text-muted-foreground">
-            For owners of small online shops. Works with Google Ads and Shopify. TikTok ad accounts
-            can be connected too, with more on the way.
+          <ul aria-label="Works with" className="mt-8 grid w-fit grid-cols-2 gap-x-6 gap-y-3">
+            {WORKS_WITH.map(({ brand, name }) => (
+              <li key={brand} className="flex items-center gap-2.5 font-semibold">
+                <BrandTile brand={brand} className="size-10" />
+                {name}
+              </li>
+            ))}
+          </ul>
+          <p className="mt-4 max-w-xl text-sm text-muted-foreground">
+            For owners of small online shops. Works with Google Ads and Shopify. Connect Meta Ads
+            and {SITE_NAME} reads your campaigns and results there, but changes nothing. Zapier, by
+            invitation for now, sends in events such as leads and sales; it can never approve or
+            change a campaign. TikTok ad accounts can be connected too, with more on the way.
           </p>
         </div>
         <ExampleSuggestion />
@@ -265,10 +285,10 @@ export function LandingPage() {
           <ol className="grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
             {STEPS.map(({ icon: Icon, title, text }, index) => (
               <li key={title}>
-                <span className="mb-3 flex size-10 items-center justify-center rounded-full bg-primary/15 text-primary">
-                  <Icon className="size-5" aria-hidden />
+                <span className="icon-chip mb-3 flex size-12 items-center justify-center rounded-lg">
+                  <Icon className="size-7" aria-hidden />
                 </span>
-                <h3 className="font-medium">
+                <h3 className="text-lg font-semibold">
                   {index + 1}. {title}
                 </h3>
                 <p className="mt-1 text-sm text-pretty text-muted-foreground">{text}</p>
@@ -287,8 +307,10 @@ export function LandingPage() {
           {FEATURES.map(({ icon: Icon, title, text }) => (
             <li key={title}>
               <Card className="h-full gap-2 p-5">
-                <Icon className="size-5 text-primary" aria-hidden />
-                <h3 className="font-medium">{title}</h3>
+                <span className="icon-chip mb-1 flex size-12 items-center justify-center rounded-lg">
+                  <Icon className="size-7" aria-hidden />
+                </span>
+                <h3 className="text-lg font-semibold">{title}</h3>
                 <p className="text-sm text-pretty text-muted-foreground">{text}</p>
               </Card>
             </li>
@@ -301,9 +323,11 @@ export function LandingPage() {
           <ul className="grid gap-x-8 gap-y-6 sm:grid-cols-2">
             {PROMISES.map(({ icon: Icon, title, text }) => (
               <li key={title} className="flex gap-3">
-                <Icon className="mt-0.5 size-5 shrink-0 text-primary" aria-hidden />
+                <span className="icon-chip flex size-12 shrink-0 items-center justify-center rounded-lg">
+                  <Icon className="size-7" aria-hidden />
+                </span>
                 <div>
-                  <h3 className="font-medium">{title}</h3>
+                  <h3 className="text-lg font-semibold">{title}</h3>
                   <p className="mt-1 text-sm text-pretty text-muted-foreground">{text}</p>
                 </div>
               </li>
@@ -322,18 +346,20 @@ export function LandingPage() {
             <li key={title}>
               <Card className="h-full gap-2 p-5">
                 <div className="flex items-center justify-between gap-2">
-                  <Icon className="size-5 text-primary" aria-hidden />
+                  <span className="icon-chip flex size-12 items-center justify-center rounded-lg">
+                    <Icon className="size-7" aria-hidden />
+                  </span>
                   <Badge variant="outline">{badge}</Badge>
                 </div>
-                <h3 className="font-medium">{title}</h3>
+                <h3 className="text-lg font-semibold">{title}</h3>
                 <p className="text-sm text-pretty text-muted-foreground">{text}</p>
               </Card>
             </li>
           ))}
         </ul>
         <p className="mt-6 text-sm text-muted-foreground">
-          Reading TikTok figures, YouTube ads and Instagram ads are plans, not yet available, and we
-          have not set dates for them.
+          Reading TikTok figures and managing YouTube and Instagram ads are plans, not yet
+          available, and we have not set dates for them.
         </p>
       </Section>
 
@@ -342,7 +368,7 @@ export function LandingPage() {
           <dl className="grid gap-x-10 gap-y-6 md:grid-cols-2">
             {QUESTIONS.map(({ question, answer }) => (
               <div key={question}>
-                <dt className="font-medium">{question}</dt>
+                <dt className="font-heading text-lg font-semibold">{question}</dt>
                 <dd className="mt-1 text-sm text-pretty text-muted-foreground">{answer}</dd>
               </div>
             ))}
@@ -366,7 +392,7 @@ export function LandingPage() {
       </div>
 
       <section aria-labelledby="start-heading" className="px-4 py-14 text-center sm:px-8">
-        <h2 id="start-heading" className="text-2xl font-semibold tracking-tight text-balance">
+        <h2 id="start-heading" className="text-3xl font-bold text-balance">
           See what your ads are really doing
         </h2>
         <p className="mx-auto mt-2 max-w-md text-pretty text-muted-foreground">

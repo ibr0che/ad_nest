@@ -30,14 +30,14 @@ export function NotificationsButton() {
         <Button
           variant="ghost"
           size="icon"
-          className="relative rounded-full"
+          className="relative"
           aria-label={total > 0 ? `Notifications: ${total} waiting` : 'Notifications'}
         >
-          <BellIcon aria-hidden />
+          <BellIcon className="size-6" aria-hidden />
           {total > 0 ? (
             <span
               aria-hidden
-              className="absolute -top-0.5 -right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-destructive-solid px-1 text-[10px] leading-none font-semibold text-on-solid tabular-nums"
+              className="absolute -top-0.5 -right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-destructive-solid px-1 text-[11px] leading-none font-semibold text-on-solid tabular-nums"
             >
               {total > 99 ? '99+' : total}
             </span>

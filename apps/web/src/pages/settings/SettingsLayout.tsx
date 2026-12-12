@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import { ArrowLeftIcon } from '@/components/icons';
 import { Link, NavLink, Navigate, Outlet, useLocation } from 'react-router';
 import { useCurrentUser } from '@/auth/AuthContext';
@@ -16,15 +16,24 @@ function useSections(): SettingsSection[] {
 
 /** The Settings navigation: a list on the left from `md` up, a row of tabs on phones. */
 function SettingsNav({ sections }: { sections: SettingsSection[] }) {
+  const nav = useRef<HTMLElement>(null);
+  const { pathname } = useLocation();
+  // On phones the row of tabs scrolls sideways: bring the chosen one into view.
+  useEffect(() => {
+    const row = nav.current;
+    const tab = row?.querySelector<HTMLElement>('[aria-current="page"]');
+    if (row && tab) row.scrollLeft = tab.offsetLeft - (row.clientWidth - tab.offsetWidth) / 2;
+  }, [pathname]);
   const groups = [...new Set(sections.map((section) => section.group))];
   return (
     <nav
+      ref={nav}
       aria-label="Settings"
-      className="flex min-w-0 items-center gap-1 overflow-x-auto [scrollbar-width:none] md:flex-col md:items-stretch md:gap-4 md:overflow-x-visible md:overflow-y-auto"
+      className="relative flex min-w-0 items-center gap-1 overflow-x-auto [scrollbar-width:none] md:flex-col md:items-stretch md:gap-4 md:overflow-x-visible md:overflow-y-auto"
     >
       <Link
         to="/home"
-        className="flex shrink-0 items-center gap-2 rounded-2xl px-3 py-2 text-sm font-medium text-foreground/70 transition-colors hover:bg-foreground/10 hover:text-foreground"
+        className="flex shrink-0 items-center gap-2 h-11 rounded-lg px-3 text-sm font-semibold transition-colors hover:bg-secondary"
       >
         <ArrowLeftIcon className="size-4" aria-hidden />
         <span className="hidden md:inline">Back to the app</span>
@@ -43,14 +52,12 @@ function SettingsNav({ sections }: { sections: SettingsSection[] }) {
                 to={`/settings/${path}`}
                 className={({ isActive }) =>
                   cn(
-                    'flex shrink-0 items-center gap-2.5 rounded-2xl px-3 py-2 text-sm font-medium whitespace-nowrap transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring',
-                    isActive
-                      ? 'bg-primary text-primary-foreground shadow-sm'
-                      : 'text-foreground/70 hover:bg-foreground/10 hover:text-foreground',
+                    'flex shrink-0 items-center h-11 gap-3 rounded-lg px-3 text-sm font-semibold whitespace-nowrap transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                    isActive ? 'bg-primary text-primary-foreground' : 'hover:bg-secondary',
                   )
                 }
               >
-                <Icon className="size-4 shrink-0" aria-hidden />
+                <Icon className="size-6 shrink-0" aria-hidden />
                 {label}
               </NavLink>
             ))}
@@ -70,17 +77,17 @@ export function SettingsLayout() {
   const sections = useSections();
 
   return (
-    <div className="flex h-dvh flex-col gap-2 overflow-hidden bg-background p-2 md:gap-3 md:p-3">
+    <div className="flex h-dvh flex-col overflow-hidden bg-background">
       <ShellHeader notifications={organization ? <NotificationsButton /> : undefined} />
-      <div className="flex min-h-0 flex-1 flex-col gap-2 md:flex-row md:gap-3">
-        <aside className="shrink-0 rounded-3xl border bg-card p-1.5 shadow-xs md:w-60 md:p-3">
+      <div className="flex min-h-0 flex-1 flex-col md:flex-row">
+        <aside className="shrink-0 border-b bg-card p-2 md:w-64 md:border-r md:border-b-0 md:px-3 md:py-5">
           <SettingsNav sections={sections} />
         </aside>
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto">
-          <main className="mx-auto w-full max-w-3xl flex-1 px-1 py-3 sm:px-6 sm:py-6">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto [scrollbar-gutter:stable]">
+          <main className="mx-auto w-full max-w-4xl flex-1 px-4 py-6 sm:px-8 sm:py-8">
             <Outlet />
           </main>
-          <SiteFooter className="shrink-0 gap-y-1 px-2 py-3 sm:px-6" />
+          <SiteFooter className="shrink-0" />
         </div>
       </div>
     </div>

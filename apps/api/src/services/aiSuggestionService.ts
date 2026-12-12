@@ -82,7 +82,7 @@ export type AiSuggestionDeps = {
    * failing or empty: the model is told nothing about them.
    */
   otherEvents?: (organizationId: string) => Promise<ExternalEventSummary>;
-  /** After the AI queued changes: Autopilot applies what it may (in the background). */
+  /** After the AI queued changes: Autopilot applies what it may, before the reply is written. */
   onProposed?: (organizationId: string) => Promise<unknown>;
 };
 
@@ -600,7 +600,7 @@ export function createAiSuggestionService(
       }
     }
 
-    const created: ApprovalRequest[] = [];
+    let created: ApprovalRequest[] = [];
     for (const proposal of accepted) {
       const aiReview = reviews.get(proposal);
       // One proposal that cannot be saved (for example a kind the database does not accept
@@ -632,6 +632,19 @@ export function createAiSuggestionService(
       } catch (error) {
         logger.error({ err: error, kind: proposal.kind }, 'Could not save an AI proposal');
         skipped.push({ campaign_name: proposal.campaign.name, why: 'it could not be saved' });
+      }
+    }
+
+    // Waited for, then read again: the reply must not say a change waits when Autopilot has
+    // just applied it.
+    if (created.length > 0 && onProposed) {
+      try {
+        await onProposed(organizationId);
+        created = await Promise.all(
+          created.map(async (item) => (await repos.approvals.findById(item.id)) ?? item),
+        );
+      } catch (error) {
+        logger.warn({ err: error }, 'Could not read what Autopilot did with the AI proposals');
       }
     }
 
@@ -707,8 +720,6 @@ export function createAiSuggestionService(
       },
     });
 
-    // Not awaited: the owner gets the answer now; Autopilot's changes show in History.
-    if (created.length > 0 && onProposed) void onProposed(organizationId);
     return { text, created, skipped, rejected: rejected.map((item) => item.request), handoff };
   }
 

@@ -147,7 +147,7 @@ export function OrganizationsPage() {
       >
         {(page) => (
           <>
-            <div className="rounded-lg border">
+            <div className="overflow-hidden rounded-xl border bg-card">
               <Table>
                 <TableHeader>
                   <TableRow>

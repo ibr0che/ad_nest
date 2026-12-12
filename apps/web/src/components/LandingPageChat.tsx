@@ -10,7 +10,7 @@ import { formatDateTime } from '@/lib/format';
 import { CONNECTIONS_PATH } from '@/pages/settings/sections';
 
 const SELECT =
-  'h-9 w-full rounded-md border border-input bg-transparent px-3 text-sm shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
+  'h-9 w-full rounded-lg border border-input bg-card px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
 
 /** Drafts written within this long of each other, for one product, came from one request. */
 const SAME_REQUEST_MS = 2 * 60 * 1000;
@@ -127,7 +127,7 @@ function LandingAnswer({
       );
     case 'failed':
       return (
-        <div className="space-y-1 rounded-2xl border border-destructive/40 bg-destructive/10 p-4">
+        <div className="space-y-1 rounded-xl border border-destructive/40 bg-destructive/10 p-4">
           <p className="font-medium text-destructive">
             The landing pages for {entry.product_title ?? 'this product'} could not be written.
           </p>
@@ -217,7 +217,7 @@ function ChooseProduct({
   const chosen = list.find((product) => product.id === productId);
   return (
     <form
-      className="space-y-3 rounded-2xl border bg-card p-4"
+      className="space-y-3 rounded-xl border bg-card p-4"
       onSubmit={(event) => {
         event.preventDefault();
         if (chosen) onWrite(chosen);

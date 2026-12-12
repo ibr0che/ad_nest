@@ -137,7 +137,7 @@ function GoogleDetails({
                 Google Ads reports no activity in the last 30 days. Test accounts never report any.
               </p>
             ) : (
-              <div className="rounded-lg border">
+              <div className="overflow-hidden rounded-xl border bg-card">
                 <Table>
                   <TableHeader>
                     <TableRow>
@@ -182,7 +182,7 @@ function GoogleDetails({
         ) : adGroups.length === 0 ? (
           <p className="text-muted-foreground">This campaign has no ad groups.</p>
         ) : (
-          <div className="rounded-lg border">
+          <div className="overflow-hidden rounded-xl border bg-card">
             <Table>
               <TableHeader>
                 <TableRow>

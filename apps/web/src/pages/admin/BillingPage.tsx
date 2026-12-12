@@ -50,7 +50,7 @@ function SimpleTable({
 }) {
   if (rows.length === 0) return <p className="text-sm text-muted-foreground">{empty}</p>;
   return (
-    <div className="rounded-lg border">
+    <div className="overflow-hidden rounded-xl border bg-card">
       <Table>
         <TableHeader>
           <TableRow>
@@ -188,7 +188,11 @@ export function BillingPage() {
   return (
     <>
       <PageHeader title="Billing and usage" />
-      <div className="mb-6 inline-flex rounded-full border p-1" role="group" aria-label="Period">
+      <div
+        className="mb-6 inline-flex rounded-lg bg-secondary p-1"
+        role="group"
+        aria-label="Period"
+      >
         {PERIODS.map((value) => (
           <button
             key={value}
@@ -196,8 +200,8 @@ export function BillingPage() {
             aria-pressed={days === value}
             onClick={() => setDays(value)}
             className={cn(
-              'rounded-full px-3 py-1 text-sm font-medium',
-              days === value ? 'bg-primary text-primary-foreground' : 'hover:bg-foreground/5',
+              'rounded-md px-3 py-1 text-sm font-semibold transition-colors',
+              days === value ? 'bg-card text-brand' : 'text-foreground/75 hover:text-foreground',
             )}
           >
             {value} days

@@ -47,7 +47,11 @@ export function AiUsagePage() {
   return (
     <>
       <PageHeader title="AI usage" />
-      <div className="mb-6 inline-flex rounded-full border p-1" role="group" aria-label="Period">
+      <div
+        className="mb-6 inline-flex rounded-lg bg-secondary p-1"
+        role="group"
+        aria-label="Period"
+      >
         {PERIODS.map((value) => (
           <button
             key={value}
@@ -55,8 +59,8 @@ export function AiUsagePage() {
             aria-pressed={days === value}
             onClick={() => setDays(value)}
             className={cn(
-              'rounded-full px-3 py-1 text-sm font-medium',
-              days === value ? 'bg-primary text-primary-foreground' : 'hover:bg-foreground/5',
+              'rounded-md px-3 py-1 text-sm font-semibold transition-colors',
+              days === value ? 'bg-card text-brand' : 'text-foreground/75 hover:text-foreground',
             )}
           >
             {value} days
@@ -114,7 +118,7 @@ function Usage({ data }: { data: AiUsage }) {
           <CardTitle>What owners did with the proposals</CardTitle>
         </CardHeader>
         <CardContent className="space-y-3 px-0">
-          <div className="rounded-lg border">
+          <div className="overflow-hidden rounded-xl border bg-card">
             <Table>
               <TableHeader>
                 <TableRow>
@@ -149,7 +153,7 @@ function Usage({ data }: { data: AiUsage }) {
             {data.by_model.length === 0 ? (
               <p className="text-sm text-muted-foreground">No runs in this period.</p>
             ) : (
-              <div className="rounded-lg border">
+              <div className="overflow-hidden rounded-xl border bg-card">
                 <Table>
                   <TableHeader>
                     <TableRow>
@@ -210,7 +214,7 @@ function Usage({ data }: { data: AiUsage }) {
           {data.by_organization.length === 0 ? (
             <p className="text-sm text-muted-foreground">No runs in this period.</p>
           ) : (
-            <div className="rounded-lg border">
+            <div className="overflow-hidden rounded-xl border bg-card">
               <Table>
                 <TableHeader>
                   <TableRow>

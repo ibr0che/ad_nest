@@ -53,7 +53,7 @@ import { errorMessage, formatDate } from '@/lib/format';
 import { formatMoney, inputToMicros } from '@/lib/money';
 
 const SELECT =
-  'h-9 w-full rounded-md border border-input bg-transparent px-3 text-sm shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
+  'h-9 w-full rounded-lg border border-input bg-card px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
 const INPUT = SELECT;
 
 const STATUS_LABELS: Record<SubscriptionStatus, string> = {
@@ -140,7 +140,7 @@ function ResultCard({ data }: { data: AdminEntitlements }) {
             {formatDate(e.scheduled_change.effective_at)}.
           </p>
         ) : null}
-        <div className="rounded-lg border">
+        <div className="overflow-hidden rounded-xl border bg-card">
           <Table>
             <TableHeader>
               <TableRow>
@@ -499,7 +499,7 @@ function OverridesCard({
         {overrides.length === 0 ? (
           <p className="text-sm text-muted-foreground">No exceptions.</p>
         ) : (
-          <div className="rounded-lg border">
+          <div className="overflow-hidden rounded-xl border bg-card">
             <Table>
               <TableHeader>
                 <TableRow>

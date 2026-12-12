@@ -123,7 +123,7 @@ function TextArea({
         id={id}
         rows={3}
         aria-invalid={error ? true : undefined}
-        className="w-full min-w-0 rounded-lg border border-input bg-transparent px-2.5 py-1.5 text-base outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 aria-invalid:border-destructive md:text-sm dark:bg-input/30"
+        className="w-full min-w-0 rounded-lg border border-input bg-card px-3 py-1.5 text-base outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 aria-invalid:border-destructive md:text-sm"
         {...props}
       />
       {hint ? <p className="text-sm text-muted-foreground">{hint}</p> : null}

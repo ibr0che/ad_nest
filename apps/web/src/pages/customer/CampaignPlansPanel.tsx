@@ -146,7 +146,7 @@ export function PlanRow({
 
   return (
     <li>
-      <article aria-labelledby={titleId} className="space-y-3 rounded-lg border bg-card p-4">
+      <article aria-labelledby={titleId} className="space-y-3 rounded-xl border bg-card p-5">
         <header className="space-y-1">
           <div className="flex flex-wrap items-center gap-2">
             <h3 id={titleId} className="text-base font-semibold">
@@ -296,7 +296,7 @@ export function PlanDetails({ plan: record }: { plan: CampaignPlan }) {
               ) : null}
               {group.ad ? (
                 <div className="rounded-md bg-muted/40 p-2 text-sm">
-                  <p className="font-medium text-primary">
+                  <p className="font-medium text-brand">
                     {group.ad.headlines.slice(0, 3).join(' | ')}
                   </p>
                   <p className="text-xs text-muted-foreground">{group.ad.descriptions[0]}</p>

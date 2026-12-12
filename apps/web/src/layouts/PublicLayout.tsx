@@ -22,18 +22,18 @@ export function PublicLayout() {
 
   return (
     <div className="flex min-h-dvh flex-col bg-background">
-      <header className="flex items-center gap-2 border-b bg-card px-4 py-3 sm:gap-6 sm:px-8">
+      <header className="flex items-center gap-2 border-b bg-card px-4 py-3 sm:h-16 sm:gap-6 sm:px-8">
         <div className="flex shrink-0 items-center gap-2">
-          <Link
-            to="/"
-            className="flex items-center gap-2 text-base font-semibold tracking-tight sm:text-lg"
-          >
+          <Link to="/" className="flex items-center gap-2 font-heading text-xl font-bold">
             <BrandLogo />
             <span>
               <BrandName />
             </span>
           </Link>
-          <BetaTag />
+          {/* No room for it on phones, beside the way in. */}
+          <span className="hidden sm:inline-flex">
+            <BetaTag />
+          </span>
         </div>
         {/* On phones About and Contact live in the footer only, so the header stays one row. */}
         <nav aria-label="Main" className="hidden gap-4 text-sm sm:flex">

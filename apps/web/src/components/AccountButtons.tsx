@@ -33,23 +33,28 @@ export function AccountButton() {
 
 export function SignOutButton({
   className,
-  iconClassName,
+  showLabel = false,
 }: {
   className?: string;
-  /** For the icon itself, e.g. a larger size in the rail to match its other icons. */
-  iconClassName?: string;
+  /** The words beside the icon, laid out like the rail's other items. */
+  showLabel?: boolean;
 }) {
   const { signOut } = useAuth();
   return (
     <Button
       variant="ghost"
-      size="icon"
-      className={cn('rounded-full text-muted-foreground hover:text-foreground', className)}
+      size={showLabel ? 'default' : 'icon'}
+      className={cn(
+        'text-muted-foreground hover:text-foreground',
+        showLabel && 'h-11 justify-start gap-3 px-3',
+        className,
+      )}
       aria-label="Sign out"
       title="Sign out"
       onClick={() => void signOut()}
     >
-      <LogOutIcon aria-hidden className={iconClassName} />
+      <LogOutIcon aria-hidden className={showLabel ? 'size-6' : 'size-5'} />
+      {showLabel ? 'Sign out' : null}
     </Button>
   );
 }

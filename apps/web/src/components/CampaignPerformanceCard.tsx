@@ -202,7 +202,7 @@ function Pills<T extends string>({
   onChange: (value: T) => void;
 }) {
   return (
-    <div className="inline-flex rounded-full border p-1" role="group" aria-label={label}>
+    <div className="inline-flex rounded-lg bg-secondary p-1" role="group" aria-label={label}>
       {options.map(([key, text]) => (
         <button
           key={key}
@@ -210,8 +210,8 @@ function Pills<T extends string>({
           aria-pressed={value === key}
           onClick={() => onChange(key)}
           className={cn(
-            'rounded-full px-3 py-1 text-sm font-medium',
-            value === key ? 'bg-primary text-primary-foreground' : 'hover:bg-foreground/5',
+            'rounded-md px-3 py-1 text-sm font-semibold transition-colors',
+            value === key ? 'bg-card text-brand' : 'text-foreground/75 hover:text-foreground',
           )}
         >
           {text}

@@ -123,7 +123,8 @@ function leftOutText(leftOut: LeftOut[]): string {
 
 /**
  * The reply to an owner who asked for changes. The refusals are not repeated here: they
- * are returned beside the answer and shown as their own list. `leftOut` is what the model
+ * are returned beside the answer and shown as their own list. `created` is as it stands
+ * after Autopilot ran, so what it applied is not called waiting. `leftOut` is what the model
  * itself chose not to propose, so a request that was only partly taken up says so.
  */
 export function outcomeText(
@@ -139,12 +140,23 @@ export function outcomeText(
       leftOutText(leftOut)
     );
   }
-  const lines = created.map((request) => `- ${describeRequest(request)}`).join('\n');
+  const list = (requests: ApprovalRequest[]) =>
+    requests.map((request) => `- ${describeRequest(request)}`).join('\n');
+  const applied = created.filter((request) => request.decided_mode === 'autopilot');
+  const waiting = created.filter((request) => request.decided_mode !== 'autopilot');
+  const outcome = [
+    applied.length > 0 ? `Applied by Autopilot, within your limits:\n${list(applied)}` : '',
+    waiting.length > 0
+      ? `${applied.length > 0 ? '' : 'Nothing has changed yet. '}Waiting for your approval:\n${list(waiting)}`
+      : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
   const also =
     refused === 0
       ? ''
       : refused === 1
         ? '\nOne other change was refused.'
         : `\n${refused} other changes were refused.`;
-  return `Nothing has changed yet. Waiting for your approval:\n${lines}${also}${leftOutText(leftOut)}`;
+  return `${outcome}${also}${leftOutText(leftOut)}`;
 }

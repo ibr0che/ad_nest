@@ -3,6 +3,7 @@ import { ArrowRightIcon, CircleAlert, CircleCheck, TriangleAlert } from '@/compo
 import { useState } from 'react';
 import { Link } from 'react-router';
 import { DataState } from '@/components/states';
+import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { useAttention } from '@/hooks/queries';
 
@@ -37,7 +38,7 @@ export function AttentionCard() {
                 <CardTitle className="flex items-center gap-2">
                   {data.count === 0 ? (
                     <>
-                      <CircleCheck className="size-5 text-primary" aria-hidden />
+                      <CircleCheck aria-hidden />
                       Nothing needs your attention
                     </>
                   ) : (
@@ -51,19 +52,15 @@ export function AttentionCard() {
                     {shown.map((item, index) => (
                       <li
                         key={`${item.kind}-${index}`}
-                        className="flex items-start gap-3 py-2.5 first:pt-0 last:pb-0"
+                        className="flex items-center gap-3 py-3 first:pt-0 last:pb-0"
                       >
-                        {item.severity === 'urgent' ? (
-                          <TriangleAlert
-                            className="warning-icon mt-0.5 size-4 shrink-0"
-                            aria-label="Urgent"
-                          />
-                        ) : (
-                          <CircleAlert
-                            className="mt-0.5 size-4 shrink-0 text-muted-foreground"
-                            aria-hidden
-                          />
-                        )}
+                        <span className="icon-chip flex size-9 shrink-0 items-center justify-center rounded-lg">
+                          {item.severity === 'urgent' ? (
+                            <TriangleAlert className="warning-icon size-5" aria-label="Urgent" />
+                          ) : (
+                            <CircleAlert className="size-5" aria-hidden />
+                          )}
+                        </span>
                         <span className="min-w-0 flex-1">
                           <span className="block text-sm font-medium">{item.title}</span>
                           {item.detail && (
@@ -72,13 +69,12 @@ export function AttentionCard() {
                             </span>
                           )}
                         </span>
-                        <Link
-                          to={REVIEW_PATH[item.review]}
-                          className="inline-flex shrink-0 items-center gap-1 rounded-full border border-border px-3 py-1 text-xs font-medium hover:bg-foreground/5"
-                        >
-                          Review
-                          <ArrowRightIcon className="size-3.5" aria-hidden />
-                        </Link>
+                        <Button asChild variant="outline" size="sm">
+                          <Link to={REVIEW_PATH[item.review]}>
+                            Review
+                            <ArrowRightIcon className="size-3.5" aria-hidden />
+                          </Link>
+                        </Button>
                       </li>
                     ))}
                   </ul>

@@ -45,6 +45,7 @@ const mocks = vi.hoisted(() => ({
     getSuggestionStatus: vi.fn(),
     listAiRequests: vi.fn(),
     askAi: vi.fn(),
+    getAutopilot: vi.fn(),
     listConnections: vi.fn(),
     finishConnection: vi.fn(),
     startGoogleAds: vi.fn(),
@@ -899,7 +900,7 @@ describe('ApprovalsPage', () => {
     renderAs(owner, <AssistantPage />);
 
     expect(await screen.findByText('Spending is on pace for the month.')).toBeInTheDocument();
-    expect(screen.getByText(/2 changes added for approval/)).toBeInTheDocument();
+    expect(screen.getByText(/2 changes proposed/)).toBeInTheDocument();
     expect(
       screen.getByText('Left out: Summer sale, the change is larger than 20%'),
     ).toBeInTheDocument();
@@ -979,6 +980,37 @@ describe('ApprovalsPage', () => {
     expect(screen.getByLabelText('Your request')).toHaveValue('');
     // The waiting list is fetched again so the new change appears.
     await waitFor(() => expect(org.listApprovals.mock.calls.length).toBeGreaterThan(1));
+  });
+
+  it('says when Autopilot applied the change instead of calling it waiting', async () => {
+    org.getAutopilot.mockResolvedValue({ active: true });
+    org.askAi.mockResolvedValue({
+      answer: 'Applied by Autopilot, within your limits:\n- Change the daily budget',
+      created: [
+        approval({
+          source: 'ai',
+          requested_by: null,
+          status: 'approved',
+          decided_mode: 'autopilot',
+        }),
+      ],
+      skipped: [],
+      rejected: [],
+    });
+    renderAs(owner, <AssistantPage />);
+
+    fireEvent.change(await screen.findByLabelText('Your request'), {
+      target: { value: 'lower the Summer sale budget by 10%' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+
+    expect(await screen.findByText('1 change applied by Autopilot')).toBeInTheDocument();
+    expect(screen.queryByText(/added for approval/)).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'See in Activity' })).toHaveAttribute(
+      'href',
+      '/app/activity?view=approvals',
+    );
+    expect(screen.queryByText(/Nothing changes until you approve/)).not.toBeInTheDocument();
   });
 
   it('numbers the waiting changes and sends that order with a request to the AI', async () => {

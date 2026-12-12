@@ -8,9 +8,9 @@ import { cn } from '@/lib/utils';
 
 const ASSISTANT = '/app/assistant';
 
-/** AdNest's own logo, coloured like the other navigation icons (the `icon` class). */
+/** AdNest's own logo, in the brand colour like "Nest" (white on the chosen item). */
 function AssistantIcon({ className }: { className?: string }) {
-  return <BrandLogo className={cn('icon', className)} />;
+  return <BrandLogo className={cn('icon text-brand', className)} />;
 }
 
 const ITEMS: NavItem[] = [

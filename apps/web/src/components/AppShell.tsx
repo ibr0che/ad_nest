@@ -14,7 +14,7 @@ export type NavItem = {
 };
 
 /**
- * The header pane across the top of the app and of Settings: AdNest's logo and name, and the
+ * The header bar across the top of the app and of Settings: AdNest's logo and name, and the
  * bell, account and sign-out buttons. It never scrolls away.
  */
 export function ShellHeader({
@@ -36,11 +36,8 @@ export function ShellHeader({
   menu?: ReactNode;
 }) {
   return (
-    <header className="flex h-14 shrink-0 items-center gap-3 rounded-3xl border bg-card pr-2 pl-4 shadow-xs md:pl-5">
-      <Link
-        to="/home"
-        className="flex shrink-0 items-center gap-2 text-base font-semibold tracking-tight"
-      >
+    <header className="flex h-16 shrink-0 items-center gap-3 border-b bg-card px-4 md:px-6">
+      <Link to="/home" className="flex shrink-0 items-center gap-2 font-heading text-xl font-bold">
         <BrandLogo />
         <span>
           <BrandName />
@@ -48,7 +45,7 @@ export function ShellHeader({
       </Link>
       <BetaTag />
       {badge ? (
-        <span className="shrink-0 rounded border border-brand/50 bg-brand/15 px-1.5 py-0.5 text-[10px] leading-none font-medium tracking-wide text-brand uppercase">
+        <span className="shrink-0 rounded-md bg-primary px-2 py-1 text-xs leading-none font-semibold text-primary-foreground">
           {badge}
         </span>
       ) : null}
@@ -82,7 +79,7 @@ export function AppShell({
   badge?: string;
 }) {
   return (
-    <div className="flex h-dvh flex-col gap-2 overflow-hidden bg-background p-2 md:gap-3 md:p-3">
+    <div className="flex h-dvh flex-col overflow-hidden bg-background">
       <ShellHeader
         badge={badge}
         notifications={notifications}
@@ -90,22 +87,19 @@ export function AppShell({
         menu={<NavMenu items={items} className="md:hidden" />}
       />
 
-      <div className="flex min-h-0 flex-1 flex-col gap-2 md:flex-row md:gap-3">
-        <aside className="hidden shrink-0 items-center rounded-3xl border bg-card p-1.5 shadow-xs md:flex md:w-24 md:flex-col md:gap-0 md:px-2 md:py-6">
+      <div className="flex min-h-0 flex-1 flex-col md:flex-row">
+        <aside className="hidden shrink-0 gap-1 border-r bg-card px-3 py-5 md:flex md:w-52 md:flex-col">
           <Rail items={items} />
-          {/* Under the Settings gear; on phones sign out stays in the header instead. */}
-          <SignOutButton
-            className="hidden md:inline-flex md:size-11 md:rounded-2xl"
-            iconClassName="size-5"
-          />
+          {/* Under Settings; on phones sign out stays in the header instead. */}
+          <SignOutButton showLabel className="hidden md:inline-flex" />
         </aside>
 
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto">
-          <main className="mx-auto w-full max-w-5xl flex-1 px-1 py-3 sm:px-6 sm:py-6">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto [scrollbar-gutter:stable]">
+          <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 sm:px-8 sm:py-8">
             <Outlet />
           </main>
           {/* After the page; the page (flex-1) fills any space left, so this is always last. */}
-          <SiteFooter className="shrink-0 gap-y-1 px-2 py-3 sm:px-6" />
+          <SiteFooter className="shrink-0" />
         </div>
       </div>
     </div>

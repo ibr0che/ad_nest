@@ -16,7 +16,7 @@ export const SERIES_COLORS = [
   'var(--series-4)',
   'var(--series-5)',
 ] as const;
-/** The grey for everything past the named series. */
+/** The slate grey for everything past the named series. */
 export const OTHER_COLOR = 'var(--series-other)';
 
 const SPARK_HEIGHT = 32;

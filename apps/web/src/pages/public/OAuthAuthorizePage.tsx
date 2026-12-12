@@ -7,6 +7,7 @@ import {
   type ZapierScope,
 } from '@adnest/shared';
 import { useCurrentUser } from '@/auth/AuthContext';
+import { BrandTile } from '@/components/BrandLogos';
 import { BrandLogo, BrandName } from '@/components/BrandName';
 import { FormError } from '@/components/FormField';
 import { DataState } from '@/components/states';
@@ -30,7 +31,7 @@ const NEVER = ['Approve, change or pause anything', 'See passwords or connection
 function Frame({ title, children }: { title: string; children: ReactNode }) {
   return (
     <div className="flex min-h-dvh flex-col items-center justify-center gap-6 bg-background px-4 py-10">
-      <p className="flex items-center gap-2 text-lg font-semibold tracking-tight">
+      <p className="flex items-center gap-2 font-heading text-2xl font-bold">
         <BrandLogo />
         <span>
           <BrandName />
@@ -76,6 +77,8 @@ function Consent({
 
   return (
     <>
+      {/* Zapier is the only tool that can ask. */}
+      <BrandTile brand="zapier" />
       <section className="space-y-2">
         <h2 className="text-sm font-medium">{consent.client_name} will be able to</h2>
         <ul className="list-disc space-y-1 pl-5 text-sm text-muted-foreground">

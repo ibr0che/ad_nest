@@ -68,14 +68,14 @@ function History({ data }: { data: CampaignPerformance }) {
           <dt className="text-xs text-muted-foreground">
             {now.complete ? bucketLabel(now, 'month') : 'This month so far'}
           </dt>
-          <dd className="text-2xl font-semibold tracking-tight">
+          <dd className="text-2xl font-bold tabular-nums">
             {formatMoney(now.totals.cost_micros, currency)}
           </dd>
         </div>
         {before ? (
           <div>
             <dt className="text-xs text-muted-foreground">{bucketLabel(before, 'month')}</dt>
-            <dd className="text-2xl font-semibold tracking-tight text-muted-foreground">
+            <dd className="text-2xl font-bold tabular-nums text-muted-foreground">
               {formatMoney(before.totals.cost_micros, currency)}
             </dd>
           </div>

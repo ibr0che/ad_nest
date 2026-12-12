@@ -10,6 +10,7 @@ import { useState } from 'react';
 import { Link } from 'react-router';
 import { DataState } from '@/components/states';
 import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { useAccountAudit } from '@/hooks/queries';
 import { formatMoney } from '@/lib/money';
@@ -38,14 +39,12 @@ const SEVERITY_LABEL: Record<AuditFinding['severity'], string> = {
 
 function FindingIcon({ finding }: { finding: AuditFinding }) {
   if (finding.opportunity) {
-    return <Sparkles className="mt-0.5 size-4 shrink-0 text-primary" aria-label="Opportunity" />;
+    return <Sparkles className="size-5" aria-label="Opportunity" />;
   }
   if (finding.severity === 'high') {
-    return (
-      <TriangleAlert className="warning-icon mt-0.5 size-4 shrink-0" aria-label="High impact" />
-    );
+    return <TriangleAlert className="warning-icon size-5" aria-label="High impact" />;
   }
-  return <CircleAlert className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />;
+  return <CircleAlert className="size-5" aria-hidden />;
 }
 
 /** One finding: plain words first, the figures behind it on request. */
@@ -53,7 +52,9 @@ function Finding({ finding }: { finding: AuditFinding }) {
   const [open, setOpen] = useState(false);
   return (
     <li className="flex items-start gap-3 py-3 first:pt-0 last:pb-0">
-      <FindingIcon finding={finding} />
+      <span className="icon-chip flex size-9 shrink-0 items-center justify-center rounded-lg">
+        <FindingIcon finding={finding} />
+      </span>
       <div className="min-w-0 flex-1 space-y-1">
         <p className="text-sm font-medium">{finding.title}</p>
         <p className="text-xs text-muted-foreground">{finding.detail}</p>
@@ -92,13 +93,12 @@ function Finding({ finding }: { finding: AuditFinding }) {
           </dl>
         ) : null}
       </div>
-      <Link
-        to={REVIEW_PATH[finding.review]}
-        className="inline-flex shrink-0 items-center gap-1 rounded-full border border-border px-3 py-1 text-xs font-medium hover:bg-foreground/5"
-      >
-        Review
-        <ArrowRightIcon className="size-3.5" aria-hidden />
-      </Link>
+      <Button asChild variant="outline" size="sm">
+        <Link to={REVIEW_PATH[finding.review]}>
+          Review
+          <ArrowRightIcon className="size-3.5" aria-hidden />
+        </Link>
+      </Button>
     </li>
   );
 }

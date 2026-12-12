@@ -12,7 +12,7 @@ export function GrowBar({
   percent: number;
   className?: string;
   trackClassName?: string;
-  /** The fill's colour (a CSS colour, such as one from usageColor); the main colour if absent. */
+  /** The fill's colour (any CSS colour); the main colour if absent. */
   color?: string;
 }) {
   const reduced = usePrefersReducedMotion();
@@ -35,7 +35,7 @@ export function GrowBar({
   const shown = reduced ? clamped : width;
 
   return (
-    <div className={cn('h-2 overflow-hidden rounded-full bg-foreground/10', trackClassName)}>
+    <div className={cn('h-2 overflow-hidden rounded-full bg-secondary', trackClassName)}>
       <div
         className={cn(
           'h-full rounded-full bg-primary transition-[width] duration-700 ease-out',

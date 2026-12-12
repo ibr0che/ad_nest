@@ -35,7 +35,11 @@ export type GraphRow = {
 
 export type GraphSeries = { key: string; name: string; color: string };
 
-const AXIS_TICK = { fill: 'var(--muted-foreground)', fontSize: 11 };
+const AXIS_TICK = {
+  fill: 'var(--muted-foreground)',
+  fontSize: 13,
+  fontFamily: 'var(--font-figure)',
+};
 const GRAPH_STYLE = { width: '100%', height: '100%' } as const;
 
 /** The hover note: the day (or week, or month), the total, then each series with its key. */
@@ -53,7 +57,7 @@ function HoverNote({
   const items = (payload ?? []).filter((item) => Number(item.value) > 0);
   const total = (payload ?? []).reduce((sum, item) => sum + Number(item.value ?? 0), 0);
   return (
-    <div className="rounded-md border bg-popover px-2.5 py-1.5 text-xs text-popover-foreground shadow-sm">
+    <div className="rounded-lg border bg-popover px-2.5 py-1.5 text-xs text-popover-foreground shadow-sm">
       <div className="text-muted-foreground">{row.label}</div>
       <div className="font-semibold tabular-nums">
         {format(total)}

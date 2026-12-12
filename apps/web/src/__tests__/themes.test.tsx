@@ -70,23 +70,40 @@ describe('colours', () => {
     expect([...list.matchAll(/'([a-z-]+)'/g)].map((match) => match[1])).toEqual(others);
   });
 
-  it('fills things in green with white text inside see-through hairline borders, by day and at night', () => {
-    // The section itself (the colours' header only names it).
-    const section = css.slice(css.lastIndexOf('EDGES AND FILLS'));
-    const block = (selector: string) =>
-      section.slice(section.indexOf(selector)).split('}')[0] ?? '';
-
+  it('keeps text readable on every fill and surface, by day and at night', () => {
+    const block = (selector: string) => css.slice(css.indexOf(selector)).split('}')[0] ?? '';
+    const luminance = (hex: string) => {
+      const [r, g, b] = [1, 3, 5].map((at) => {
+        const c = parseInt(hex.slice(at, at + 2), 16) / 255;
+        return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+      }) as [number, number, number];
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    };
     for (const selector of [':root,\n[data-theme] {', '.dark,\n.dark [data-theme] {']) {
       const rules = block(selector);
-      // A green (more green than red or blue), with white text and a darker green edge.
-      const green = /--primary: #([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2});/.exec(rules);
-      const [r, g, b] = (green?.slice(1) ?? []).map((hex) => parseInt(hex, 16));
-      expect(g).toBeGreaterThan(r ?? 255);
-      expect(g).toBeGreaterThan(b ?? 255);
-      expect(rules).toContain('--primary-foreground: #ffffff;');
-      expect(rules).toMatch(/--primary-edge: #[0-9a-f]{6};/);
-      // Mostly see-through.
-      expect(rules).toMatch(/--border: rgb\(\d+ \d+ \d+ \/ \d{1,2}%\)/);
+      const colour = (name: string) => {
+        const hex = new RegExp(`--${name}: (#[0-9a-f]{6});`).exec(rules)?.[1];
+        if (!hex) throw new Error(`${selector} has no --${name}`);
+        return hex;
+      };
+      const pairs = [
+        ['primary-foreground', 'primary'],
+        ['secondary-foreground', 'secondary'],
+        ['accent-foreground', 'accent'],
+        ['on-solid', 'success-solid'],
+        ['on-solid', 'destructive-solid'],
+        ...['card', 'background', 'muted'].flatMap((surface) =>
+          ['foreground', 'muted-foreground', 'brand', 'success', 'destructive', 'warning'].map(
+            (text) => [text, surface],
+          ),
+        ),
+      ] as [string, string][];
+      for (const [text, fill] of pairs) {
+        const [a, b] = [luminance(colour(text)), luminance(colour(fill))];
+        const contrast = (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+        // WCAG AA for normal text.
+        expect(contrast, `${text} on ${fill}`).toBeGreaterThanOrEqual(4.5);
+      }
     }
   });
 

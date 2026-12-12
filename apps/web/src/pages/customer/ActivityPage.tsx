@@ -184,12 +184,12 @@ export function ActivityPage() {
         }
         className="gap-4"
       >
-        <TabsList className="h-auto max-w-full justify-start overflow-x-auto rounded-full p-1 [scrollbar-width:none] group-data-horizontal/tabs:h-auto *:shrink-0">
-          <TabsTrigger value="events" className="gap-2 rounded-full px-4 py-1.5">
+        <TabsList className="h-auto max-w-full justify-start overflow-x-auto [scrollbar-width:none] group-data-horizontal/tabs:h-auto *:shrink-0">
+          <TabsTrigger value="events" className="gap-2 px-4 py-1.5">
             <ActivityIcon aria-hidden />
             Events
           </TabsTrigger>
-          <TabsTrigger value="approvals" className="gap-2 rounded-full px-4 py-1.5">
+          <TabsTrigger value="approvals" className="gap-2 px-4 py-1.5">
             <ListChecksIcon aria-hidden />
             Approval history
           </TabsTrigger>
@@ -209,7 +209,7 @@ export function ActivityPage() {
           >
             {(page) => (
               <>
-                <div className="rounded-lg border">
+                <div className="overflow-hidden rounded-xl border bg-card">
                   <Table>
                     <TableHeader>
                       <TableRow>

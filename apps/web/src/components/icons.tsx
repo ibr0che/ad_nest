@@ -1,82 +1,85 @@
 import type { IconBaseProps, IconType } from 'react-icons';
 import {
-  TbActivity,
-  TbAlertCircle,
-  TbAlertOctagon,
-  TbAlertTriangle,
-  TbArrowLeft,
-  TbArrowRight,
-  TbArrowUp,
-  TbArrowsExchange,
-  TbBell,
-  TbBolt,
-  TbBriefcase,
-  TbExternalLink,
-  TbBuilding,
-  TbBuildings,
-  TbBuildingStore,
-  TbBulb,
-  TbCamera,
-  TbCheck,
-  TbChevronDown,
-  TbChevronRight,
-  TbChevronUp,
-  TbCircleCheck,
-  TbCircleDashed,
-  TbClick,
-  TbClipboardCheck,
-  TbClipboardList,
-  TbClock,
-  TbCoins,
-  TbCopy,
-  TbCreditCard,
-  TbDeviceDesktop,
-  TbDeviceMobile,
-  TbDeviceTv,
-  TbFileText,
-  TbHome,
-  TbHourglass,
-  TbInbox,
-  TbInfoCircle,
-  TbKey,
-  TbListCheck,
-  TbLoader2,
-  TbLogout,
-  TbMenu2,
-  TbMessage,
-  TbMoon,
-  TbPalette,
-  TbPlayerPause,
-  TbPlug,
-  TbRefresh,
-  TbRobot,
-  TbSettings,
-  TbShieldCheck,
-  TbShoppingBag,
-  TbSparkles,
-  TbSpeakerphone,
-  TbSun,
-  TbTemplate,
-  TbTrendingUp,
-  TbUser,
-  TbUsers,
-  TbWand,
-  TbX,
-  TbZoomCheck,
-} from 'react-icons/tb';
+  PiArrowLeftBold,
+  PiArrowRightBold,
+  PiArrowSquareOutBold,
+  PiArrowUpBold,
+  PiArrowsClockwiseBold,
+  PiArrowsLeftRightDuotone,
+  PiBellDuotone,
+  PiBriefcaseDuotone,
+  PiBuildingDuotone,
+  PiBuildingsDuotone,
+  PiCameraDuotone,
+  PiCaretDownBold,
+  PiCaretRightBold,
+  PiCaretUpBold,
+  PiChatCircleTextDuotone,
+  PiCheckBold,
+  PiCheckCircleDuotone,
+  PiCircleDashedDuotone,
+  PiCircleNotchBold,
+  PiClipboardTextDuotone,
+  PiClockDuotone,
+  PiCoinsDuotone,
+  PiCopyDuotone,
+  PiCreditCardDuotone,
+  PiCursorClickDuotone,
+  PiDeviceMobileDuotone,
+  PiHourglassDuotone,
+  PiHouseDuotone,
+  PiInfoDuotone,
+  PiKeyDuotone,
+  PiLayoutDuotone,
+  PiLightbulbDuotone,
+  PiLightningDuotone,
+  PiListBold,
+  PiListChecksDuotone,
+  PiMagicWandDuotone,
+  PiMagnifyingGlassDuotone,
+  PiMegaphoneSimpleDuotone,
+  PiMonitorDuotone,
+  PiMonitorPlayDuotone,
+  PiMoonStarsDuotone,
+  PiPaletteDuotone,
+  PiPauseCircleDuotone,
+  PiPlugsConnectedDuotone,
+  PiPowerBold,
+  PiPulseDuotone,
+  PiRobotDuotone,
+  PiScrollDuotone,
+  PiShieldCheckDuotone,
+  PiShoppingBagDuotone,
+  PiSlidersHorizontalBold,
+  PiSparkleDuotone,
+  PiStorefrontDuotone,
+  PiSunDuotone,
+  PiTrayDuotone,
+  PiTrendUpDuotone,
+  PiUserCircleDuotone,
+  PiUsersThreeDuotone,
+  PiWarningCircleDuotone,
+  PiWarningDuotone,
+  PiWarningOctagonDuotone,
+  PiXBold,
+} from 'react-icons/pi';
 import { cn } from '@/lib/utils';
 
 /**
- * Every icon the app uses, from the Tabler set (outlines; the owner's choice, 2026-11-30).
- * The names are what each icon shows, so pages import from here and never from an icon
- * package. AdNest's own logo is not here: it is `BrandLogo` (components/BrandName.tsx).
+ * Every icon the app uses, from the Phosphor set: two-tone fills for things, bold outlines
+ * for controls such as arrows and crosses (the owner's choice, 2026-12-12). The names are
+ * what each icon shows, so pages import from here and never from an icon package. AdNest's
+ * own logo is not here: it is `BrandLogo` (components/BrandName.tsx).
  *
- * Each icon carries the `icon` class (index.css colours it), is 24 px unless a size class says
+ * Each icon carries the `icon` class and, for a thing, the tone of its subject; index.css
+ * ("ICONS") says which subject has which colour. It is 24 px unless a size class says
  * otherwise, and is hidden from screen readers unless it has a label of its own.
  */
 export type AppIcon = (props: IconBaseProps) => React.JSX.Element;
 
-function tabler(Base: IconType, name: string): AppIcon {
+type Tone = 'sky' | 'coral' | 'sun' | 'leaf' | 'grape' | 'aqua';
+
+function phosphor(Base: IconType, name: string, tone?: Tone, ownClass?: string): AppIcon {
   function Icon({ className, size = 24, ...props }: IconBaseProps) {
     const labelled = Boolean(props['aria-label'] || props.title);
     return (
@@ -84,8 +87,9 @@ function tabler(Base: IconType, name: string): AppIcon {
         size={size}
         aria-hidden={labelled ? undefined : true}
         role={labelled ? 'img' : undefined}
+        data-tone={tone}
         {...props}
-        className={cn('icon', className)}
+        className={cn('icon', ownClass, className)}
       />
     );
   }
@@ -93,69 +97,79 @@ function tabler(Base: IconType, name: string): AppIcon {
   return Icon;
 }
 
-export const ActivityIcon = tabler(TbActivity, 'ActivityIcon');
-export const ArrowLeftIcon = tabler(TbArrowLeft, 'ArrowLeftIcon');
-export const ArrowRightIcon = tabler(TbArrowRight, 'ArrowRightIcon');
-export const ArrowUpIcon = tabler(TbArrowUp, 'ArrowUpIcon');
-export const ArrowsExchangeIcon = tabler(TbArrowsExchange, 'ArrowsExchangeIcon');
-export const BellIcon = tabler(TbBell, 'BellIcon');
-export const BotIcon = tabler(TbRobot, 'BotIcon');
-export const BriefcaseBusinessIcon = tabler(TbBriefcase, 'BriefcaseBusinessIcon');
-export const Building2Icon = tabler(TbBuildings, 'Building2Icon');
-export const BuildingIcon = tabler(TbBuilding, 'BuildingIcon');
-export const CameraIcon = tabler(TbCamera, 'CameraIcon');
-export const CheckIcon = tabler(TbCheck, 'CheckIcon');
-export const ChevronDownIcon = tabler(TbChevronDown, 'ChevronDownIcon');
-export const ChevronRightIcon = tabler(TbChevronRight, 'ChevronRightIcon');
-export const ChevronUpIcon = tabler(TbChevronUp, 'ChevronUpIcon');
-export const CircleAlertIcon = tabler(TbAlertCircle, 'CircleAlertIcon');
-export const CircleCheckIcon = tabler(TbCircleCheck, 'CircleCheckIcon');
-export const CircleDashed = tabler(TbCircleDashed, 'CircleDashed');
-export const ClipboardCheckIcon = tabler(TbClipboardCheck, 'ClipboardCheckIcon');
-export const ClipboardListIcon = tabler(TbClipboardList, 'ClipboardListIcon');
-export const ClockIcon = tabler(TbClock, 'ClockIcon');
-export const CoinsIcon = tabler(TbCoins, 'CoinsIcon');
-export const CopyIcon = tabler(TbCopy, 'CopyIcon');
-export const CreditCardIcon = tabler(TbCreditCard, 'CreditCardIcon');
-export const ExternalLinkIcon = tabler(TbExternalLink, 'ExternalLinkIcon');
-export const HomeIcon = tabler(TbHome, 'HomeIcon');
-export const InboxIcon = tabler(TbInbox, 'InboxIcon');
-export const InfoIcon = tabler(TbInfoCircle, 'InfoIcon');
-export const KeyIcon = tabler(TbKey, 'KeyIcon');
-export const LayoutTemplateIcon = tabler(TbTemplate, 'LayoutTemplateIcon');
-export const LightbulbIcon = tabler(TbBulb, 'LightbulbIcon');
-export const ListChecksIcon = tabler(TbListCheck, 'ListChecksIcon');
-export const Loader2Icon = tabler(TbLoader2, 'Loader2Icon');
-export const LogOutIcon = tabler(TbLogout, 'LogOutIcon');
-export const MenuIcon = tabler(TbMenu2, 'MenuIcon');
-export const MegaphoneIcon = tabler(TbSpeakerphone, 'MegaphoneIcon');
-export const MessageSquareTextIcon = tabler(TbMessage, 'MessageSquareTextIcon');
-export const MonitorIcon = tabler(TbDeviceDesktop, 'MonitorIcon');
-export const MoonIcon = tabler(TbMoon, 'MoonIcon');
-export const MousePointerClick = tabler(TbClick, 'MousePointerClick');
-export const OctagonXIcon = tabler(TbAlertOctagon, 'OctagonXIcon');
-export const PaletteIcon = tabler(TbPalette, 'PaletteIcon');
-export const PauseCircleIcon = tabler(TbPlayerPause, 'PauseCircleIcon');
-export const PlugIcon = tabler(TbPlug, 'PlugIcon');
-export const RefreshCwIcon = tabler(TbRefresh, 'RefreshCwIcon');
-export const ScrollTextIcon = tabler(TbFileText, 'ScrollTextIcon');
-export const SearchCheckIcon = tabler(TbZoomCheck, 'SearchCheckIcon');
-export const SettingsIcon = tabler(TbSettings, 'SettingsIcon');
-export const ShieldCheckIcon = tabler(TbShieldCheck, 'ShieldCheckIcon');
-export const ShoppingBagIcon = tabler(TbShoppingBag, 'ShoppingBagIcon');
-export const SmartphoneIcon = tabler(TbDeviceMobile, 'SmartphoneIcon');
-export const SparklesIcon = tabler(TbSparkles, 'SparklesIcon');
-export const StoreIcon = tabler(TbBuildingStore, 'StoreIcon');
-export const SunIcon = tabler(TbSun, 'SunIcon');
-export const TimerIcon = tabler(TbHourglass, 'TimerIcon');
-export const TrendingUp = tabler(TbTrendingUp, 'TrendingUp');
-export const TriangleAlertIcon = tabler(TbAlertTriangle, 'TriangleAlertIcon');
-export const TvIcon = tabler(TbDeviceTv, 'TvIcon');
-export const UserRoundIcon = tabler(TbUser, 'UserRoundIcon');
-export const UsersIcon = tabler(TbUsers, 'UsersIcon');
-export const WandSparklesIcon = tabler(TbWand, 'WandSparklesIcon');
-export const XIcon = tabler(TbX, 'XIcon');
-export const Zap = tabler(TbBolt, 'Zap');
+export const ActivityIcon = phosphor(PiPulseDuotone, 'ActivityIcon', 'leaf');
+export const ArrowLeftIcon = phosphor(PiArrowLeftBold, 'ArrowLeftIcon');
+export const ArrowRightIcon = phosphor(PiArrowRightBold, 'ArrowRightIcon');
+export const ArrowUpIcon = phosphor(PiArrowUpBold, 'ArrowUpIcon');
+export const ArrowsExchangeIcon = phosphor(PiArrowsLeftRightDuotone, 'ArrowsExchangeIcon', 'aqua');
+export const BellIcon = phosphor(PiBellDuotone, 'BellIcon', 'sun');
+export const BotIcon = phosphor(PiRobotDuotone, 'BotIcon', 'grape');
+export const BriefcaseBusinessIcon = phosphor(PiBriefcaseDuotone, 'BriefcaseBusinessIcon', 'sun');
+export const Building2Icon = phosphor(PiBuildingsDuotone, 'Building2Icon', 'sky');
+export const BuildingIcon = phosphor(PiBuildingDuotone, 'BuildingIcon', 'sky');
+export const CameraIcon = phosphor(PiCameraDuotone, 'CameraIcon', 'coral');
+export const CheckIcon = phosphor(PiCheckBold, 'CheckIcon');
+export const ChevronDownIcon = phosphor(PiCaretDownBold, 'ChevronDownIcon');
+export const ChevronRightIcon = phosphor(PiCaretRightBold, 'ChevronRightIcon');
+export const ChevronUpIcon = phosphor(PiCaretUpBold, 'ChevronUpIcon');
+export const CircleAlertIcon = phosphor(PiWarningCircleDuotone, 'CircleAlertIcon', 'sun');
+export const CircleCheckIcon = phosphor(PiCheckCircleDuotone, 'CircleCheckIcon', 'leaf');
+export const CircleDashed = phosphor(PiCircleDashedDuotone, 'CircleDashed');
+export const ClipboardCheckIcon = phosphor(PiClipboardTextDuotone, 'ClipboardCheckIcon', 'leaf');
+export const ClipboardListIcon = phosphor(PiClipboardTextDuotone, 'ClipboardListIcon', 'sky');
+export const ClockIcon = phosphor(PiClockDuotone, 'ClockIcon', 'sun');
+export const CoinsIcon = phosphor(PiCoinsDuotone, 'CoinsIcon', 'sun');
+export const CopyIcon = phosphor(PiCopyDuotone, 'CopyIcon', 'sky');
+export const CreditCardIcon = phosphor(PiCreditCardDuotone, 'CreditCardIcon', 'sun');
+export const ExternalLinkIcon = phosphor(PiArrowSquareOutBold, 'ExternalLinkIcon');
+export const HomeIcon = phosphor(PiHouseDuotone, 'HomeIcon', 'sky');
+export const InboxIcon = phosphor(PiTrayDuotone, 'InboxIcon', 'sky');
+export const InfoIcon = phosphor(PiInfoDuotone, 'InfoIcon', 'sky');
+export const KeyIcon = phosphor(PiKeyDuotone, 'KeyIcon', 'sun');
+export const LayoutTemplateIcon = phosphor(PiLayoutDuotone, 'LayoutTemplateIcon', 'aqua');
+export const LightbulbIcon = phosphor(PiLightbulbDuotone, 'LightbulbIcon', 'sun');
+export const ListChecksIcon = phosphor(PiListChecksDuotone, 'ListChecksIcon', 'leaf');
+export const Loader2Icon = phosphor(PiCircleNotchBold, 'Loader2Icon');
+export const LogOutIcon = phosphor(PiPowerBold, 'LogOutIcon');
+export const MenuIcon = phosphor(PiListBold, 'MenuIcon');
+// Phosphor draws it opening to the left; mirrored so it opens to the right (the owner's choice).
+export const MegaphoneIcon = phosphor(
+  PiMegaphoneSimpleDuotone,
+  'MegaphoneIcon',
+  'coral',
+  '-scale-x-100',
+);
+export const MessageSquareTextIcon = phosphor(
+  PiChatCircleTextDuotone,
+  'MessageSquareTextIcon',
+  'grape',
+);
+export const MonitorIcon = phosphor(PiMonitorDuotone, 'MonitorIcon', 'sky');
+export const MoonIcon = phosphor(PiMoonStarsDuotone, 'MoonIcon', 'grape');
+export const MousePointerClick = phosphor(PiCursorClickDuotone, 'MousePointerClick', 'sky');
+export const OctagonXIcon = phosphor(PiWarningOctagonDuotone, 'OctagonXIcon');
+export const PaletteIcon = phosphor(PiPaletteDuotone, 'PaletteIcon', 'coral');
+export const PauseCircleIcon = phosphor(PiPauseCircleDuotone, 'PauseCircleIcon', 'sun');
+export const PlugIcon = phosphor(PiPlugsConnectedDuotone, 'PlugIcon', 'aqua');
+export const RefreshCwIcon = phosphor(PiArrowsClockwiseBold, 'RefreshCwIcon');
+export const ScrollTextIcon = phosphor(PiScrollDuotone, 'ScrollTextIcon', 'sky');
+export const SearchCheckIcon = phosphor(PiMagnifyingGlassDuotone, 'SearchCheckIcon', 'aqua');
+export const SettingsIcon = phosphor(PiSlidersHorizontalBold, 'SettingsIcon', 'sky');
+export const ShieldCheckIcon = phosphor(PiShieldCheckDuotone, 'ShieldCheckIcon', 'leaf');
+export const ShoppingBagIcon = phosphor(PiShoppingBagDuotone, 'ShoppingBagIcon', 'aqua');
+export const SmartphoneIcon = phosphor(PiDeviceMobileDuotone, 'SmartphoneIcon', 'grape');
+export const SparklesIcon = phosphor(PiSparkleDuotone, 'SparklesIcon', 'grape');
+export const StoreIcon = phosphor(PiStorefrontDuotone, 'StoreIcon', 'aqua');
+export const SunIcon = phosphor(PiSunDuotone, 'SunIcon', 'sun');
+export const TimerIcon = phosphor(PiHourglassDuotone, 'TimerIcon', 'sun');
+export const TrendingUp = phosphor(PiTrendUpDuotone, 'TrendingUp', 'leaf');
+export const TriangleAlertIcon = phosphor(PiWarningDuotone, 'TriangleAlertIcon', 'sun');
+export const TvIcon = phosphor(PiMonitorPlayDuotone, 'TvIcon', 'coral');
+export const UserRoundIcon = phosphor(PiUserCircleDuotone, 'UserRoundIcon', 'sky');
+export const UsersIcon = phosphor(PiUsersThreeDuotone, 'UsersIcon', 'sky');
+export const WandSparklesIcon = phosphor(PiMagicWandDuotone, 'WandSparklesIcon', 'grape');
+export const XIcon = phosphor(PiXBold, 'XIcon');
+export const Zap = phosphor(PiLightningDuotone, 'Zap', 'sun');
 
 // The same icons under the shorter names some files use.
 export const ChevronDown = ChevronDownIcon;

@@ -4,17 +4,17 @@ import { BrandLogo } from '@/components/BrandName';
 /** What the owner asked: the only bubble in the AI chat's conversation. */
 export function Asked({ children }: { children: ReactNode }) {
   return (
-    <p className="ml-auto w-fit max-w-[85%] rounded-3xl rounded-br-lg bg-primary px-4 py-2 text-sm whitespace-pre-line text-primary-foreground">
+    <p className="ml-auto w-fit max-w-[85%] rounded-xl bg-primary px-4 py-2 text-sm whitespace-pre-line text-primary-foreground">
       {children}
     </p>
   );
 }
 
-/** AdNest's logo in a small circle, beside everything the AI says. */
+/** AdNest's logo on a small tile, beside everything the AI says. */
 export function AiMark() {
   return (
-    <span className="flex size-8 shrink-0 items-center justify-center rounded-full border bg-card">
-      <BrandLogo className="icon size-5" />
+    <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-accent">
+      <BrandLogo className="size-6 text-brand" />
     </span>
   );
 }

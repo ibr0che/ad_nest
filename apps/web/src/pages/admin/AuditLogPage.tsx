@@ -29,7 +29,7 @@ function RowInfo({ label, items }: { label: string; items: Array<[string, ReactN
   return (
     <Popover>
       <PopoverTrigger asChild>
-        <Button variant="ghost" size="icon" className="size-8 rounded-full" aria-label={label}>
+        <Button variant="ghost" size="icon" className="size-8" aria-label={label}>
           <InfoIcon aria-hidden />
         </Button>
       </PopoverTrigger>
@@ -150,7 +150,7 @@ export function AuditLogPage() {
         >
           {(page) => (
             <>
-              <div className="rounded-lg border">
+              <div className="overflow-hidden rounded-xl border bg-card">
                 <Table aria-label="Logged events">
                   <TableHeader>
                     <TableRow>
@@ -215,7 +215,7 @@ export function AuditLogPage() {
         >
           {(page) => (
             <>
-              <div className="rounded-lg border">
+              <div className="overflow-hidden rounded-xl border bg-card">
                 <Table aria-label="Shopify stores">
                   <TableHeader>
                     <TableRow>

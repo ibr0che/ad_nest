@@ -158,7 +158,7 @@ function ProposeChangeCard({ campaign, onDone }: { campaign: Campaign; onDone: (
 /** How many are in a tab or a group. */
 function Count({ value }: { value: number }) {
   return (
-    <span className="rounded-full bg-foreground/10 px-1.5 py-0.5 text-xs leading-none font-semibold tabular-nums">
+    <span className="rounded-md bg-foreground/10 px-1.5 py-1 text-xs leading-none font-semibold tabular-nums">
       {number.format(value)}
     </span>
   );
@@ -177,7 +177,7 @@ function Group({
   const id = useId();
   return (
     <section aria-labelledby={id} className="space-y-3">
-      <h2 id={id} className="flex items-center gap-2 text-base font-semibold">
+      <h2 id={id} className="flex items-center gap-2 text-lg font-semibold">
         {title}
         <Count value={count} />
       </h2>
@@ -194,7 +194,7 @@ function PagedRows({ rows }: { rows: React.ReactNode[] }) {
   const start = Math.min(offset, Math.floor((rows.length - 1) / PAGE_SIZE) * PAGE_SIZE);
   return (
     <>
-      <ul className="divide-y rounded-lg border bg-card">{rows.slice(start, start + PAGE_SIZE)}</ul>
+      <ul className="divide-y rounded-xl border bg-card">{rows.slice(start, start + PAGE_SIZE)}</ul>
       <Pagination offset={start} total={rows.length} onChange={setOffset} />
     </>
   );
@@ -203,8 +203,8 @@ function PagedRows({ rows }: { rows: React.ReactNode[] }) {
 function Figure({ label, value }: { label: string; value: string }) {
   return (
     <div>
-      <dt className="text-xs text-muted-foreground">{label}</dt>
-      <dd className="font-medium tabular-nums">{value}</dd>
+      <dt className="text-xs text-muted-foreground xl:whitespace-nowrap">{label}</dt>
+      <dd className="text-lg font-semibold tabular-nums">{value}</dd>
     </div>
   );
 }
@@ -228,10 +228,10 @@ function CampaignRow({
   const [planOpen, setPlanOpen] = useState(false);
   const planId = useId();
   return (
-    <li className="space-y-3 p-4">
+    <li className="space-y-3 p-5">
       <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:gap-6">
-        <div className="flex flex-wrap items-center gap-2 lg:w-72 lg:shrink-0">
-          <h3 className="text-sm font-semibold">{campaign.name}</h3>
+        <div className="flex flex-wrap items-center gap-2 lg:w-60 lg:shrink-0">
+          <h3 className="w-full text-base font-semibold">{campaign.name}</h3>
           <Badge variant={campaign.status === 'enabled' ? 'success' : 'secondary'}>
             {CAMPAIGN_STATUS_LABELS[campaign.status]}
           </Badge>
@@ -378,13 +378,13 @@ export function CampaignsPanel() {
         className="gap-4"
       >
         {/* Scrolls sideways on its own when the tabs do not fit, instead of widening the page. */}
-        <TabsList className="h-auto max-w-full justify-start overflow-x-auto rounded-full p-1 [scrollbar-width:none] group-data-horizontal/tabs:h-auto *:shrink-0">
-          <TabsTrigger value="google" className="gap-2 rounded-full px-4 py-1.5">
+        <TabsList className="h-auto max-w-full justify-start overflow-x-auto [scrollbar-width:none] group-data-horizontal/tabs:h-auto *:shrink-0">
+          <TabsTrigger value="google" className="gap-2 px-4 py-1.5">
             <MegaphoneIcon aria-hidden />
             In Google Ads
             {inGoogleCount === null ? null : <Count value={inGoogleCount} />}
           </TabsTrigger>
-          <TabsTrigger value="waiting" className="gap-2 rounded-full px-4 py-1.5">
+          <TabsTrigger value="waiting" className="gap-2 px-4 py-1.5">
             <ClockIcon aria-hidden />
             Awaiting approval
             <Count value={waitingCount} />

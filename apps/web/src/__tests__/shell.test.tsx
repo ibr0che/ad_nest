@@ -104,7 +104,7 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('the customer shell', () => {
-  it('has a navigation rail with the pages, Settings last as an icon, and no Budget', async () => {
+  it('has a navigation rail with the pages, Settings last, and no Budget', async () => {
     setWide(true);
     renderShell(owner);
 
@@ -115,8 +115,7 @@ describe('the customer shell', () => {
       'AdNest AI',
       'Campaigns',
       'Activity',
-      // Settings: an icon with no words, named for screen readers and on hover.
-      '',
+      'Settings',
     ]);
     const settings = links.at(-1)!;
     expect(settings).toHaveAccessibleName('Settings');
@@ -141,7 +140,7 @@ describe('the customer shell', () => {
     expect(screen.queryByRole('menu')).not.toBeInTheDocument();
   });
 
-  it('signs out from under the Settings gear on wider screens, and from the header on phones', () => {
+  it('signs out from under Settings on wider screens, and from the header on phones', () => {
     setWide(true);
     renderShell(owner);
 
@@ -153,7 +152,7 @@ describe('the customer shell', () => {
     );
     expect(inHeader).toHaveClass('md:hidden');
     const nav = screen.getByRole('navigation', { name: 'Main' });
-    // Straight after the navigation, whose last item is the gear.
+    // Straight after the navigation, whose last item is Settings.
     expect(nav.nextElementSibling).toBe(inRail);
     expect(inRail).toHaveClass('hidden', 'md:inline-flex');
 

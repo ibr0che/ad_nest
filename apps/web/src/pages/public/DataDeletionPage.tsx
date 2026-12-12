@@ -82,7 +82,7 @@ function RequestStatus({ code }: { code: string }) {
     );
   }
   return (
-    <div className="space-y-3 rounded-lg border bg-card p-5" aria-live="polite">
+    <div className="space-y-3 rounded-xl border bg-card p-5" aria-live="polite">
       <p className="text-muted-foreground">
         Confirmation code <span className="font-mono">{code}</span>
       </p>

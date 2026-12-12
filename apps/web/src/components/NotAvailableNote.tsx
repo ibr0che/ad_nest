@@ -25,7 +25,7 @@ export function NotAvailableNote({
         className,
       )}
     >
-      <SparklesIcon className="size-4 shrink-0 text-primary" aria-hidden />
+      <SparklesIcon className="size-5 shrink-0" aria-hidden />
       <p className="min-w-0 flex-1 basis-56">
         <span className="font-medium">Not available for your organization.</span>{' '}
         {compact ? null : <span className="text-muted-foreground">{children}</span>}

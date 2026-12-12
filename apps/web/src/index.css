@@ -1,13 +1,32 @@
 @import 'tailwindcss';
 @import 'tw-animate-css';
 @import 'shadcn/tailwind.css';
-@import '@fontsource-variable/inter';
+@import '@fontsource-variable/inter-tight';
+@import '@fontsource-variable/instrument-sans';
+@import '@fontsource-variable/host-grotesk';
+@import '@fontsource-variable/chivo-mono';
 
 @custom-variant dark (&:is(.dark *));
 
+/* Not `inline`: the chart axes read `var(--font-figure)` from JavaScript. */
+@theme {
+  /* Four typefaces, one job each, after Render's dashboard (2026-12-12): Inter Tight stands in
+     for its Roobert, Instrument Sans for PP Neue Montreal and Chivo Mono for PP Neue Montreal
+     Mono, which are all commercial. All four have a plain zero, no slash or dot. */
+  --font-sans: 'Instrument Sans Variable', ui-sans-serif, system-ui, sans-serif;
+  --font-heading: 'Inter Tight Variable', var(--font-sans);
+  --font-figure: 'Host Grotesk Variable', var(--font-sans);
+  --font-label: 'Chivo Mono Variable', ui-monospace, monospace;
+  --font-mono: var(--font-label);
+
+  /* Small text a step larger than Tailwind's, so nothing is a strain to read. */
+  --text-xs: 0.8125rem;
+  --text-xs--line-height: 1.4;
+  --text-sm: 0.9375rem;
+  --text-sm--line-height: 1.5;
+}
+
 @theme inline {
-  --font-heading: var(--font-sans);
-  --font-sans: 'Inter Variable', ui-sans-serif, system-ui, sans-serif;
   --color-sidebar-ring: var(--sidebar-ring);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
@@ -34,12 +53,10 @@
   --color-primary-foreground: var(--primary-foreground);
   --color-primary: var(--primary);
   --color-brand: var(--brand);
-  --color-figure: var(--figure);
   --color-success: var(--success);
   --color-success-solid: var(--success-solid);
   --color-destructive-solid: var(--destructive-solid);
   --color-warning: var(--warning);
-  --color-warning-solid: var(--warning-solid);
   --color-on-solid: var(--on-solid);
   --color-popover-foreground: var(--popover-foreground);
   --color-popover: var(--popover);
@@ -47,111 +64,124 @@
   --color-card: var(--card);
   --color-foreground: var(--foreground);
   --color-background: var(--background);
-  --radius-sm: calc(var(--radius) * 0.6);
-  --radius-md: calc(var(--radius) * 0.8);
+  /* Two corner sizes: 8px on controls (6px on what sits inside one), 12px on cards and
+     panels. Only profile pictures, dots and bars are fully round. */
+  --radius-sm: 0.25rem;
+  --radius-md: 0.375rem;
   --radius-lg: var(--radius);
-  --radius-xl: calc(var(--radius) * 1.4);
-  --radius-2xl: calc(var(--radius) * 1.8);
-  --radius-3xl: calc(var(--radius) * 2.2);
-  --radius-4xl: calc(var(--radius) * 2.6);
+  --radius-xl: 0.75rem;
+  --radius-2xl: 0.75rem;
+  --radius-3xl: 0.75rem;
+  --radius-4xl: 0.75rem;
 }
 
 /* ---------------------------------------------------------------------------------------
    COLOURS
 
-   The app has one colour scheme, Cozy Board (the owner's choice, 2026-12-10, from a
-   screenshot of a chess site's home page, every colour on it kept but made brighter): warm
-   charcoal greys at night, a light wood page by day, a bright green for main buttons, good
-   states and the glow, blue for icons and "Nest", orange and gold (the streak flame and the
-   lightning bolt) for "Worth a look" and charts, red for warnings, and the board's two woods.
-   Corners are round and soft (`--radius`), and cards, buttons and the header carry thin white and
-   green lines that glow (set further down, in "GLOW").
+   One colour scheme, Songbird (the owner's choice, 2026-12-12): cobalt blue on clean white
+   by day and on deep navy at night, with five bright accents that each stand for a subject
+   (see "ICONS"). Colours carry meaning: cobalt is for what you can press and where you are,
+   green for approve and good, red for reject and errors, yellow for "worth a look". Surfaces
+   are flat: no glows, no raised edges.
 
-   The dials below (`--theme-*`) are kept for the theme machinery only; the colours are
-   written out in full. Themes are not offered to people for now, but the way to add one is
-   kept: a block below keyed on `[data-theme='<name>']` (and `.dark [data-theme='<name>']`
-   if it differs at night), its name in `COLOR_THEMES` in components/theme-provider.tsx, and
-   its value in the start-up script's list in index.html (a test keeps those two in step).
-   The chosen theme is the `data-theme` attribute on <html>; none means these defaults.
+   Another colour theme would be a block below keyed on `[data-theme='<name>']`, its name in
+   `COLOR_THEMES` in components/theme-provider.tsx, and its value in the start-up script's
+   list in index.html (a test keeps those in step). None is offered today.
    --------------------------------------------------------------------------------------- */
 
+/* Day. Also set on any element that names a theme, so a part of the page can show another. */
 :root,
 [data-theme] {
-  --theme-neutral-h: 70;
-  --theme-neutral-c: 1;
-  --theme-primary-h: 130;
-  --theme-primary-c: 1;
-  --theme-accent-h: 130;
-}
-
-/* Day: the light squares of a wooden board for the page, cream cards on it. Also set on any
-   element that names a theme, so a part of the page can show another theme. */
-:root,
-[data-theme] {
-  /* The board's two woods, brighter. */
-  --wood-light: #f8e3bf;
-  --wood-dark: #c8945f;
-  /* The streak flame and the lightning bolt. */
-  --orange: #f28a2e;
-  --gold: #e8b100;
-
-  --background: #f6e2bf;
-  --foreground: #2b2724;
-  --card: #fffaf2;
+  --background: #eff3ff;
+  --foreground: #0e1a3d;
+  --card: #ffffff;
   --card-foreground: var(--foreground);
-  --popover: #fffaf2;
+  --popover: #ffffff;
   --popover-foreground: var(--foreground);
-  --secondary: #f0d8ae;
-  --secondary-foreground: #3a332c;
-  --muted: #f4e4c6;
-  --muted-foreground: #6f5a43;
-  --accent: #e3f4cd;
-  --accent-foreground: #3b6b17;
-  /* Red in every theme: an error must always look like one. */
-  --destructive: #d9302a;
-  /* Usage bars run from this green (nothing used) to the warning red (all used). */
-  --meter-low: #6fbf3a;
+  --primary: #2447f5;
+  --primary-foreground: #ffffff;
+  --secondary: #dfe7ff;
+  --secondary-foreground: #1b2c66;
+  --muted: #eef2ff;
+  --muted-foreground: #4d5a80;
+  --accent: #dfe7ff;
+  --accent-foreground: #1a36c9;
+  --border: #d5def5;
+  --input: #aebce8;
+  --ring: #2447f5;
+
+  /* The primary colour as text: "Nest", links, the chosen tab. */
+  --brand: #2447f5;
+  /* Good, bad and "worth a look" as text, then as solid fills with white text on them. */
+  --success: #0a7443;
+  --destructive: #cf1f36;
+  --warning: #875400;
+  --success-solid: #0a8049;
+  --destructive-solid: #cf1f36;
+  --on-solid: #ffffff;
+
+  /* The subjects' accents, for icons. */
+  --sun: #e08a00;
+  --coral: #f0452a;
+  --leaf: #0c9a57;
+  --grape: #7d35f0;
+  --aqua: #0090a8;
+
+  --chart-1: var(--series-1);
+  --chart-2: var(--series-2);
+  --chart-3: var(--series-3);
+  --chart-4: var(--series-4);
+  --chart-5: var(--series-5);
   --sidebar: var(--card);
   --sidebar-foreground: var(--foreground);
   --sidebar-accent: var(--accent);
   --sidebar-accent-foreground: var(--accent-foreground);
+  --sidebar-primary: var(--primary);
+  --sidebar-primary-foreground: var(--primary-foreground);
+  --sidebar-border: var(--border);
+  --sidebar-ring: var(--ring);
 }
 
 :root {
   /* Native controls and scrollbars follow the chosen mode, not the system one. */
   color-scheme: light;
-  /* Round, soft corners (the owner's choice, 2026-12-10): 14px on buttons, more on cards. */
-  --radius: 0.875rem;
+  /* Ticks and radio buttons in the app's blue. */
+  accent-color: var(--primary);
+  --radius: 0.5rem;
 }
 
-/* Night: the warm charcoal of the screenshot, a little lighter, with the panels a shade
-   darker than the page around them. */
+/* Night. What points at another colour above follows by itself. */
 .dark,
 .dark [data-theme] {
-  --wood-light: #f8e3bf;
-  --wood-dark: #d6a46f;
-  --orange: #ff9a3c;
-  --gold: #ffd43b;
-
-  --background: #37332f;
+  --background: #0b1330;
   --foreground: #ffffff;
-  --card: #2b2926;
-  --card-foreground: var(--foreground);
-  --popover: #403c38;
-  --popover-foreground: var(--foreground);
-  --secondary: #4a4642;
-  --secondary-foreground: var(--foreground);
-  --muted: #3e3a36;
-  /* A bright off-white for secondary text. */
-  --muted-foreground: #ebe8e3;
-  --accent: #34472a;
-  --accent-foreground: #c9f3a1;
-  --destructive: #ff5a4f;
-  --meter-low: #8bd14f;
-  --sidebar: var(--card);
-  --sidebar-foreground: var(--foreground);
-  --sidebar-accent: var(--accent);
-  --sidebar-accent-foreground: var(--accent-foreground);
+  --card: #142047;
+  --popover: #1b2a5a;
+  --primary: #3f63ff;
+  --primary-foreground: #ffffff;
+  --secondary: #25356f;
+  --secondary-foreground: #ffffff;
+  --muted: #1c2a59;
+  --muted-foreground: #b4c1ea;
+  --accent: #263a82;
+  --accent-foreground: #ffffff;
+  --border: #2a3a70;
+  --input: #4a5da3;
+  --ring: #8ea4ff;
+
+  --brand: #8ea4ff;
+  --success: #4be29a;
+  --destructive: #ff8594;
+  --warning: #ffc53d;
+  --success-solid: #0a8049;
+  --destructive-solid: #d42a42;
+  --on-solid: #ffffff;
+
+  --sun: #ffc53d;
+  --coral: #ff7a5e;
+  --leaf: #3ddc8e;
+  --grape: #b48aff;
+  --aqua: #45d6ec;
 }
 
 .dark {
@@ -159,106 +189,54 @@
 }
 
 /* ---------------------------------------------------------------------------------------
-   EDGES AND FILLS
-
-   The bright green fill (main buttons, the chosen navigation item, the account picture,
-   your own chat messages) with white text on it, a darker green under it for the raised
-   edge, hairline borders in a see-through wood brown by day and white at night, green focus
-   rings, and the state colours. After the colour blocks above, so these win in light and
-   dark mode.
-   --------------------------------------------------------------------------------------- */
-:root,
-[data-theme] {
-  --primary: #7cc444;
-  --primary-foreground: #ffffff;
-  /* The darker green along the bottom of a main button, so it looks raised. */
-  --primary-edge: #4f8f24;
-  /* Blue, for icons, "Nest" in AdNest's name and the Beta tag. */
-  --brand: #1d8fe1;
-  /* Green, for good states such as an active user. */
-  --success: #3f8a17;
-  /* Orange text, for the "Worth a look" badge. */
-  --warning: #c25f00;
-  /* Yellow gold for the big figures on cards (the owner's choice, 2026-12-10): a deeper
-     gold by day so it reads on the cream cards. */
-  --figure: #a87800;
-  /* The colour of the glow around cards, buttons and the header (see "GLOW"). */
-  --glow: #7cc444;
-  /* The thin light line along the top of cards and buttons. */
-  --edge-light: rgb(255 255 255 / 85%);
-  /* Solid green, red and orange fills (the count on the bell), white text on all three. */
-  --success-solid: #5fa52f;
-  --destructive-solid: #e0362f;
-  --warning-solid: #e07a12;
-  --on-solid: #ffffff;
-  --chart-1: var(--primary);
-  --chart-2: var(--brand);
-  --chart-3: var(--orange);
-  --chart-4: var(--gold);
-  --chart-5: var(--wood-dark);
-  --sidebar-primary: var(--primary);
-  --sidebar-primary-foreground: var(--primary-foreground);
-  --border: rgb(110 70 30 / 20%);
-  --input: rgb(110 70 30 / 28%);
-  --ring: #6fbf3a;
-  --sidebar-border: var(--border);
-  --sidebar-ring: var(--ring);
-}
-.dark,
-.dark [data-theme] {
-  --primary: #8bd14f;
-  --primary-foreground: #ffffff;
-  --primary-edge: #5c9a2e;
-  /* A neon light blue (the owner's choice, 2026-12-10), with a soft glow (see "ICONS"). */
-  --brand: #5ce1ff;
-  --success: #a2e66b;
-  --warning: #ffad42;
-  --figure: #ffd43b;
-  --glow: #8bd14f;
-  --edge-light: rgb(255 255 255 / 18%);
-  --success-solid: #5fa52f;
-  --destructive-solid: #e0362f;
-  --warning-solid: #e07a12;
-  --on-solid: #ffffff;
-  --chart-1: var(--primary);
-  --chart-2: var(--brand);
-  --chart-3: var(--orange);
-  --chart-4: var(--gold);
-  --chart-5: var(--wood-dark);
-  --sidebar-primary: var(--primary);
-  --sidebar-primary-foreground: var(--primary-foreground);
-  --border: rgb(255 255 255 / 9%);
-  --input: rgb(255 255 255 / 15%);
-  --ring: #8bd14f;
-  --sidebar-border: var(--border);
-  --sidebar-ring: var(--ring);
-}
-
-/* ---------------------------------------------------------------------------------------
    ICONS
 
-   Every icon is one colour, the brand blue (the same as "Nest"), in Tabler's regular
-   outlines (the owner's choice, 2026-11-30; all come from components/icons.tsx, which adds
-   the `icon` class). Outside any layer, so it wins over colour classes put on single icons.
-   On the green fill (main buttons, the chosen navigation item, default badges) icons are
-   white like the text. On green or red buttons and badges an icon takes their own text
-   colour, and warning icons stay red (below). Brand artwork is images and is not affected.
+   Two-tone filled icons (Phosphor's duotone set; all come from components/icons.tsx), each
+   in the colour of its subject, which icons.tsx gives as `data-tone`:
+     sky    home, people, settings, reading      sun    money, time, notices
+     coral  campaigns                            leaf   activity, done, safe
+     grape  AI                                   aqua   products, the store, connections
+   Arrows, crosses and other controls have no tone and take the text's colour. On a solid
+   fill every icon takes the fill's text colour. Outside any layer, so these win over colour
+   classes put on single icons. Brand logos are images and are not affected.
+
+   `icon-chip` is the tinted square an icon can sit in; it takes its icon's tone.
    --------------------------------------------------------------------------------------- */
-svg.icon {
-  color: var(--brand);
+.icon-chip {
+  --tone: var(--brand);
+  background-color: color-mix(in srgb, var(--tone) 14%, transparent);
 }
-/* At night the neon blue glows softly: icons, "Nest" and the Beta tag. */
-.dark svg.icon:not(.warning-icon),
-.dark .text-brand {
-  filter: drop-shadow(0 0 3px color-mix(in srgb, var(--brand) 65%, transparent));
+[data-tone='sky'],
+.icon-chip:has([data-tone='sky']) {
+  --tone: var(--brand);
 }
-.dark .bg-primary svg.icon {
-  filter: none;
+[data-tone='coral'],
+.icon-chip:has([data-tone='coral']) {
+  --tone: var(--coral);
 }
-.bg-primary svg.icon {
-  color: var(--primary-foreground);
+[data-tone='sun'],
+.icon-chip:has([data-tone='sun']) {
+  --tone: var(--sun);
 }
-:is(.bg-destructive, .bg-destructive-solid, .bg-success-solid) svg.icon,
+[data-tone='leaf'],
+.icon-chip:has([data-tone='leaf']) {
+  --tone: var(--leaf);
+}
+[data-tone='grape'],
+.icon-chip:has([data-tone='grape']) {
+  --tone: var(--grape);
+}
+[data-tone='aqua'],
+.icon-chip:has([data-tone='aqua']) {
+  --tone: var(--aqua);
+}
+.icon-chip:has(.warning-icon) {
+  --tone: var(--destructive);
+}
+svg.icon[data-tone] {
+  color: var(--tone);
+}
+:is(.bg-primary, .bg-destructive-solid, .bg-success-solid) svg.icon,
 [data-slot='badge']:is(
     [data-variant='success'],
     [data-variant='destructive'],
@@ -275,106 +253,14 @@ svg.icon {
 }
 
 /* ---------------------------------------------------------------------------------------
-   GLOW
-
-   Thin lines that glow, in green and white:
-   - cards, the header pane and the navigation rails: a hairline edge, a thin white line
-     along the top, and a faint green glow around them that brightens (with a green edge)
-     when the pointer is over a card;
-   - the header: a green line along its bottom edge that glows;
-   - green fills (main buttons, the chosen navigation item): a darker green bottom edge so
-     they look raised, a green glow, and a soft shadow under the white text;
-   - grey buttons: a darker bottom edge, raised the same way;
-   - separators: a faint white line with a soft glow.
-   Outside any layer, so these replace the components' own small shadows.
-   --------------------------------------------------------------------------------------- */
-:is([data-slot='card'], header.bg-card, aside.bg-card) {
-  --edge-ring: 0 0 #0000;
-  box-shadow:
-    var(--edge-ring),
-    inset 0 1px 0 0 var(--edge-light),
-    0 2px 0 0 rgb(0 0 0 / 12%),
-    0 0 0 1px color-mix(in oklch, var(--glow) 6%, transparent),
-    0 0 28px -14px color-mix(in oklch, var(--glow) 45%, transparent);
-  transition:
-    box-shadow 200ms ease,
-    border-color 200ms ease;
-}
-/* Cards drawn with a ring instead of a border keep it. */
-[data-slot='card'].ring-1 {
-  --edge-ring: 0 0 0 1px var(--border);
-}
-[data-slot='card']:hover {
-  border-color: color-mix(in oklch, var(--glow) 45%, var(--border));
-  box-shadow:
-    var(--edge-ring),
-    inset 0 1px 0 0 var(--edge-light),
-    0 2px 0 0 rgb(0 0 0 / 12%),
-    0 0 0 1px color-mix(in oklch, var(--glow) 18%, transparent),
-    0 0 32px -10px color-mix(in oklch, var(--glow) 60%, transparent);
-}
-header.bg-card {
-  box-shadow:
-    inset 0 1px 0 0 var(--edge-light),
-    inset 0 -2px 0 0 color-mix(in oklch, var(--glow) 80%, transparent),
-    0 6px 18px -10px color-mix(in oklch, var(--glow) 75%, transparent);
-}
-
-/* Green fills: raised, glowing, and the white text on them shadowed so it reads. */
-.bg-primary,
-[data-slot='button'][data-variant='default'] {
-  text-shadow: 0 1px 1px rgb(0 0 0 / 35%);
-}
-[data-slot='button'][data-variant='default'],
-nav a.bg-primary {
-  box-shadow:
-    inset 0 1px 0 0 rgb(255 255 255 / 30%),
-    inset 0 -3px 0 0 var(--primary-edge),
-    0 0 14px -3px color-mix(in oklch, var(--glow) 75%, transparent);
-  transition:
-    box-shadow 200ms ease,
-    background-color 150ms ease;
-}
-[data-slot='button'][data-variant='default']:hover {
-  box-shadow:
-    inset 0 1px 0 0 rgb(255 255 255 / 35%),
-    inset 0 -3px 0 0 var(--primary-edge),
-    0 0 20px -2px color-mix(in oklch, var(--glow) 90%, transparent);
-}
-/* Grey buttons are raised the same way, with no glow. */
-[data-slot='button']:is([data-variant='secondary'], [data-variant='outline']) {
-  box-shadow:
-    inset 0 1px 0 0 var(--edge-light),
-    inset 0 -2px 0 0 rgb(0 0 0 / 18%);
-}
-[data-slot='separator'] {
-  box-shadow: 0 0 6px 0 color-mix(in oklch, var(--edge-light) 80%, transparent);
-}
-@media (prefers-reduced-motion: reduce) {
-  :is(
-    [data-slot='card'],
-    header.bg-card,
-    aside.bg-card,
-    [data-slot='button'][data-variant='default'],
-    nav a.bg-primary
-  ) {
-    transition: none;
-  }
-}
-
-/* Headings in cards are bold, as on the screenshot. */
-[data-slot='card-title'] {
-  font-weight: 650;
-}
-
-/* ---------------------------------------------------------------------------------------
    CHARTS
 
    The colours that tell campaigns (or the parts of a whole) apart in a chart, always handed
-   out in this order and never reused for good / bad states: blue, orange, green, gold and
-   lavender, with a bright red for everything past the named ones (`--series-other`; the
-   owner's choice, 2026-12-10, such as "Paused" and "Not connected" on the Overview). Each has its own step for the dark page. Components use these
-   through components/charts.tsx; never write a chart colour in a component.
+   out in this order and never reused for good / bad states: cobalt, orange, green, gold and
+   violet, with a slate grey for everything past the named ones (`--series-other`). Each has
+   its own step for the dark page; both sets were checked for colour-blind separation and
+   contrast. Components use these through components/charts.tsx; never write a chart colour in
+   a component.
 
    The small charts' animation plays once when a chart appears and touches only clip-path, so
    it costs nothing while scrolling or typing. People who ask their device for less motion
@@ -382,21 +268,21 @@ nav a.bg-primary {
    --------------------------------------------------------------------------------------- */
 :root,
 [data-theme] {
-  --series-1: #1d8fe1;
-  --series-2: #ec7a1c;
-  --series-3: #4fa526;
-  --series-4: #d9a400;
-  --series-5: #8a6cf0;
-  --series-other: #ef2b2b;
+  --series-1: #2447f5;
+  --series-2: #f0682a;
+  --series-3: #0aa06a;
+  --series-4: #e0a100;
+  --series-5: #9a3df0;
+  --series-other: #8793b8;
 }
 .dark,
 .dark [data-theme] {
-  --series-1: #5ce1ff;
-  --series-2: #ff9a3c;
-  --series-3: #8bd14f;
-  --series-4: #ffd43b;
-  --series-5: #b9a2ff;
-  --series-other: #ff4d4d;
+  --series-1: #5b7bff;
+  --series-2: #f2703a;
+  --series-3: #12b886;
+  --series-4: #c48d00;
+  --series-5: #b06bff;
+  --series-other: #7f8dbd;
 }
 
 /* A line or bar drawn from left to right. */
@@ -417,23 +303,16 @@ nav a.bg-primary {
   }
 }
 
-/* A warning icon (class `warning-icon`: urgent items, errors, failures) stays red in every
-   theme and pulses with a soft red glow, once every 2 seconds. People who ask their device
-   for less motion get the red without the pulse. */
+/* A warning icon (class `warning-icon`: urgent items, errors, failures) is always red and
+   fades gently, once every 2 seconds. People who ask their device for less motion get the
+   red without the fade. */
 svg.icon.warning-icon {
   color: var(--destructive);
   animation: warning-pulse 2s ease-in-out infinite;
 }
 @keyframes warning-pulse {
-  /* Both ends have the same two shadows, so the browser can blend between them; the glow
-     fades from an invisible red rather than from black. */
-  0%,
-  100% {
-    filter: drop-shadow(0 0 0 color-mix(in srgb, var(--destructive) 0%, transparent))
-      drop-shadow(0 0 0 color-mix(in srgb, var(--destructive) 0%, transparent));
-  }
   50% {
-    filter: drop-shadow(0 0 3px var(--destructive)) drop-shadow(0 0 6px var(--destructive));
+    opacity: 0.55;
   }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -451,12 +330,26 @@ svg.icon.warning-icon {
   }
   html {
     @apply font-sans antialiased;
+    letter-spacing: 0.01em;
   }
-  /* Headings set a little tighter, as display type is. */
   h1,
   h2,
   h3 {
-    letter-spacing: -0.015em;
+    @apply font-heading;
+  }
+  h1,
+  h2,
+  h3,
+  .font-heading {
+    letter-spacing: -0.01em;
+  }
+  /* Figures: digits of one width, so columns line up. */
+  .tabular-nums {
+    @apply font-figure;
+  }
+  /* Labels: a monospaced face runs wide, so it is set a little tighter. */
+  .font-label {
+    letter-spacing: -0.02em;
   }
   /* The browser's own dropdown lists (<select>): their options take the field's see-through
      background, which Chrome on Windows draws as white, under dark mode's light text. Give
@@ -499,7 +392,7 @@ svg.icon.warning-icon {
   table[data-stack] > tbody > tr > td,
   table[data-stack] > tfoot > tr > td {
     display: flow-root;
-    padding: 0.25rem;
+    padding: 0.25rem 1rem;
     text-align: right;
     white-space: normal;
     overflow-wrap: anywhere;
@@ -512,8 +405,10 @@ svg.icon.warning-icon {
     padding-top: 0.125rem;
     text-align: left;
     white-space: nowrap;
+    font-family: var(--font-label);
     font-size: var(--text-xs);
     font-weight: 500;
+    letter-spacing: -0.02em;
     color: var(--muted-foreground);
   }
   /* Controls that are blocks (a select's button) line up on the right like the text. */

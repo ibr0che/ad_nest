@@ -10,7 +10,7 @@ export function BrandLogo({ className }: { className?: string }) {
 }
 
 /**
- * AdNest's name as the headers show it: "Nest" in the brand indigo. Read aloud as
+ * AdNest's name as the headers show it: "Nest" in the brand colour. Read aloud as
  * "AdNest" (no space between the two parts).
  */
 export function BrandName() {
@@ -24,7 +24,7 @@ export function BrandName() {
 /** The small "Beta" box shown beside the name while AdNest is in beta. */
 export function BetaTag() {
   return (
-    <span className="shrink-0 rounded border border-brand/50 px-1.5 py-0.5 text-[10px] leading-none font-medium tracking-wide text-brand uppercase">
+    <span className="shrink-0 rounded-md bg-accent px-2 py-1 font-label text-xs leading-none font-medium text-accent-foreground">
       Beta
     </span>
   );

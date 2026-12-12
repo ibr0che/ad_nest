@@ -119,7 +119,7 @@ export function MetaDetails({ connection, isOwner }: { connection: Connection; i
                 key={account.id}
                 className={cn(
                   'flex items-center gap-3 rounded-xl border px-3 py-2 text-sm transition-colors',
-                  account.selected ? 'border-primary/60 bg-primary/5' : 'bg-background',
+                  account.selected ? 'border-brand bg-accent' : 'bg-card',
                   account.usable ? 'cursor-pointer hover:border-primary/50' : 'opacity-60',
                 )}
               >

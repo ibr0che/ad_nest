@@ -104,6 +104,21 @@ describe('outcomeText', () => {
     );
   });
 
+  it('says what Autopilot applied, apart from what waits', () => {
+    const applied = request({ status: 'approved', decided_mode: 'autopilot' });
+    const change = '- Change the daily budget of Shoes – Search from $50.00 to $55.00';
+    expect(outcomeText([applied], 0)).toBe(`Applied by Autopilot, within your limits:\n${change}`);
+    expect(
+      outcomeText(
+        [applied, request({ kind: 'keyword.set_status', proposed: { status: 'paused', keyword } })],
+        1,
+      ),
+    ).toBe(
+      `Applied by Autopilot, within your limits:\n${change}\n` +
+        'Waiting for your approval:\n- Pause keyword “running shoes”\nOne other change was refused.',
+    );
+  });
+
   it('mentions refusals without repeating them', () => {
     expect(outcomeText([request({})], 1)).toMatch(/\nOne other change was refused\.$/);
     expect(outcomeText([request({})], 3)).toMatch(/\n3 other changes were refused\.$/);

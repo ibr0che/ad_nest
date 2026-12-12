@@ -1,6 +1,12 @@
 import request from 'supertest';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ApprovalRequest, AutopilotSettings, Campaign, PlanId } from '@adnest/shared';
+import type {
+  AiAnswerResponse,
+  ApprovalRequest,
+  AutopilotSettings,
+  Campaign,
+  PlanId,
+} from '@adnest/shared';
 import type { ModelAnswer } from '../ai/suggestionPrompt';
 import { autopilotDecision, DEFAULT_SETTINGS } from '../autopilot/policy';
 import { createAutopilotService } from '../autopilot/service';
@@ -187,6 +193,7 @@ describe('autopilotDecision', () => {
 const generate = vi.fn<AiClient['generate']>();
 const ai = { provider: 'ollama', local: true, model: 'm', generate } as unknown as AiClient;
 let answer: ModelAnswer;
+let reply: AiAnswerResponse;
 
 const as = async (userId: string) => ({ Authorization: await ctx.bearer(userId) });
 const getAutopilot = async (userId = CUSTOMER_A.id) =>
@@ -244,6 +251,7 @@ async function aiProposes(dailyBudget: number) {
     .set(await as(CUSTOMER_A.id))
     .send({ message: 'Should I change the Summer sale budget?' });
   expect(res.status).toBe(200);
+  reply = res.body;
   return summer;
 }
 
@@ -358,7 +366,12 @@ describe('Autopilot applying changes', () => {
     setPlan(ORG_A.id, 'pro');
     await putAutopilot(settings());
     const summer = await aiProposes(108); // −10%
-    await vi.waitFor(() => expect(requests()[0]?.status).toBe('approved'));
+    // The reply already knows: it never says the change waits when Autopilot applied it.
+    const said =
+      'Applied by Autopilot, within your limits:\n- Change the daily budget of Summer sale from $120.00 to $108.00';
+    expect(reply.answer).toBe(said);
+    expect(reply.created).toMatchObject([{ status: 'approved', decided_mode: 'autopilot' }]);
+    expect(ctx.aiRuns.at(-1)).toMatchObject({ summary: said });
     const decided = requests()[0]!;
     expect(decided).toMatchObject({
       decided_mode: 'autopilot',
@@ -375,8 +388,8 @@ describe('Autopilot applying changes', () => {
     setPlan(ORG_A.id, 'pro');
     await putAutopilot(settings({ max_decrease_pct: 5 }));
     await aiProposes(108);
-    await new Promise((resolve) => setTimeout(resolve, 50));
     expect(requests()[0]?.status).toBe('pending');
+    expect(reply.answer).toMatch(/^Nothing has changed yet\. Waiting for your approval:/);
   });
 
   it('does nothing on Growth, even with settings saved before a downgrade', async () => {

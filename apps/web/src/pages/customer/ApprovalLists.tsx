@@ -70,12 +70,12 @@ function PendingRequest({
   const attempt = lastAttempt ? describeAttempt(lastAttempt) : null;
 
   return (
-    <li className="space-y-3 rounded-lg border p-4">
+    <li className="space-y-3 rounded-xl border bg-card p-5">
       <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-3">
         <div className="min-w-0 flex-1 basis-64 space-y-1">
           <p className="font-medium">
             <span
-              className="mr-2 inline-flex min-w-6 items-center justify-center rounded-full bg-muted px-1.5 py-0.5 align-middle text-xs font-semibold text-muted-foreground tabular-nums"
+              className="mr-2 inline-flex min-w-6 items-center justify-center rounded-md bg-secondary px-1.5 py-0.5 align-middle text-xs font-semibold text-muted-foreground tabular-nums"
               aria-label={`Number ${number}`}
             >
               {number}
@@ -395,7 +395,7 @@ export function ApprovalHistory() {
     >
       {(page) => (
         <>
-          <div className="rounded-lg border">
+          <div className="overflow-hidden rounded-xl border bg-card">
             <Table>
               <TableHeader>
                 <TableRow>

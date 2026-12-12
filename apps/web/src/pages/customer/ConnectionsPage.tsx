@@ -25,8 +25,7 @@ import {
 } from '@/components/ui/alert-dialog';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { VividCard } from '@/components/VividCard';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { ZapierCard } from '@/components/ZapierCard';
 import {
   useConnections,
@@ -98,14 +97,6 @@ export const CONNECTION_OPTIONS: ConnectionOption[] = [
 
 /** Shown only where the server can link it, or it is already linked: it is not built out yet. */
 const OPTIONAL_PROVIDERS: ConnectionProvider[] = ['tiktok_ads', 'meta_ads'];
-
-/** The coloured bar along the top of each card, a different one per provider. */
-const PROVIDER_ACCENT: Record<ConnectionProvider, string> = {
-  google_ads: 'bg-gradient-to-r from-primary via-chart-1 to-chart-4',
-  shopify: 'bg-gradient-to-r from-chart-2 via-accent to-chart-3',
-  tiktok_ads: 'bg-gradient-to-r from-chart-4 via-primary to-chart-2',
-  meta_ads: 'bg-gradient-to-r from-chart-1 via-primary to-chart-3',
-};
 
 /** Where an owner is sent to grant access. */
 const PROVIDER_SITE: Record<ConnectionProvider, string> = {
@@ -307,7 +298,7 @@ function GoogleAdsDetails({ connection, isOwner }: { connection: Connection; isO
                 key={id}
                 className={cn(
                   'flex items-center gap-3 rounded-xl border px-3 py-2 text-sm transition-colors',
-                  chosen ? 'border-primary/60 bg-primary/5' : 'bg-background',
+                  chosen ? 'border-brand bg-accent' : 'bg-card',
                   isOwner ? 'cursor-pointer hover:border-primary/50' : 'opacity-80',
                 )}
               >
@@ -505,21 +496,21 @@ export function ConnectionsPage() {
                 <div className="grid gap-3 sm:grid-cols-3">
                   <Metric
                     title="Linked accounts"
-                    icon={<PlugIcon className="size-4" />}
+                    icon={<PlugIcon />}
                     value={page.data.length}
                     format={(n) => `${Math.round(n)}/${options.length}`}
                     caption="Google Ads and Shopify"
                   />
                   <Metric
                     title="Campaigns synced"
-                    icon={<MegaphoneIcon className="size-4" />}
-                    display={<span className="text-lg">{lastSynced(find('google_ads'))}</span>}
+                    icon={<MegaphoneIcon />}
+                    display={<span className="text-xl">{lastSynced(find('google_ads'))}</span>}
                     caption="from Google Ads"
                   />
                   <Metric
                     title="Products synced"
-                    icon={<ShoppingBagIcon className="size-4" />}
-                    display={<span className="text-lg">{lastSynced(find('shopify'))}</span>}
+                    icon={<ShoppingBagIcon />}
+                    display={<span className="text-xl">{lastSynced(find('shopify'))}</span>}
                     caption="from Shopify"
                   />
                 </div>
@@ -529,11 +520,7 @@ export function ConnectionsPage() {
                     const connection = find(provider);
                     const canConnect = isOwner && page.connectable.includes(provider);
                     return (
-                      <VividCard
-                        key={provider}
-                        gradientClassName={PROVIDER_ACCENT[provider]}
-                        className="flex h-full flex-col"
-                      >
+                      <Card key={provider} className="h-full">
                         <CardHeader>
                           <div className="flex flex-wrap items-center justify-between gap-3">
                             <CardTitle className="flex items-center gap-3 text-lg">
@@ -632,7 +619,7 @@ export function ConnectionsPage() {
                             </>
                           )}
                         </CardContent>
-                      </VividCard>
+                      </Card>
                     );
                   })}
                 </div>

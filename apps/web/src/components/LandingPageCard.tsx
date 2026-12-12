@@ -33,7 +33,7 @@ export function LandingPageCard({
   }, [live, reset]);
   const discarded = page.status === 'discarded' || discard.isSuccess;
   return (
-    <li className="space-y-3 rounded-2xl border bg-card p-4">
+    <li className="space-y-3 rounded-xl border bg-card p-4">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
           <Badge variant="secondary">{page.concept_name}</Badge>
@@ -121,7 +121,7 @@ function PreviewLink({ href, children }: { href: string; children: React.ReactNo
       href={href}
       target="_blank"
       rel="noopener noreferrer"
-      className="inline-flex items-center gap-1 font-medium text-primary underline underline-offset-4"
+      className="inline-flex items-center gap-1 font-medium text-brand underline underline-offset-4"
     >
       {children}
       <ExternalLinkIcon className="size-4" />

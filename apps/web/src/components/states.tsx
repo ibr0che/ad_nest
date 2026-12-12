@@ -37,9 +37,13 @@ type MessageProps = {
 
 function Message({ title, description, icon, action }: MessageProps) {
   return (
-    <div className="flex flex-col items-center justify-center gap-2 rounded-lg border border-dashed px-6 py-12 text-center">
-      {icon}
-      <p className="font-medium">{title}</p>
+    <div className="flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-input px-6 py-12 text-center">
+      {icon ? (
+        <span className="icon-chip mb-1 flex size-14 items-center justify-center rounded-xl">
+          {icon}
+        </span>
+      ) : null}
+      <p className="font-heading text-lg font-semibold">{title}</p>
       {description ? (
         <p className="max-w-sm text-sm text-pretty text-muted-foreground">{description}</p>
       ) : null}

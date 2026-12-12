@@ -13,12 +13,12 @@ export type Theme = 'light' | 'dark' | 'system';
 
 /**
  * The colour themes. Each one is a block of "dials" in index.css and works in light and in
- * dark mode. Today there is only the app's own colours, Indigo & Graphite, and no way to pick
+ * dark mode. Today there is only the app's own colours, Songbird, and no way to pick
  * another (the owner's choice, 2026-11-30); the rest of the machinery (remembering a choice
  * on the device and in the account, applying it before the first paint) is kept so themes
  * can be offered again by adding entries here and blocks in index.css.
  */
-export const COLOR_THEMES = [{ value: 'default', label: 'Indigo & Graphite' }] as const;
+export const COLOR_THEMES = [{ value: 'default', label: 'Songbird' }] as const;
 export type ColorTheme = (typeof COLOR_THEMES)[number]['value'];
 /** The app's own colours: no `data-theme` on the page. */
 export const DEFAULT_COLOR_THEME: ColorTheme = 'default';
