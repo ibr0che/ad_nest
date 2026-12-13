@@ -268,7 +268,9 @@ describe('the landing page', () => {
     renderSite('/');
 
     expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/asks before it acts/);
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(
+      /your approval on every change/,
+    );
     const main = screen.getByRole('main');
     expect(
       within(main)
@@ -278,9 +280,8 @@ describe('the landing page', () => {
     expect(within(main).getByRole('link', { name: 'Sign in' })).toHaveAttribute('href', '/login');
     for (const section of [
       'How it works',
-      'What it does for you',
+      'What the AI does for your Google Ads',
       'You stay in control',
-      'More places to advertise',
       'Common questions',
     ]) {
       expect(screen.getByRole('heading', { level: 2, name: section })).toBeInTheDocument();
@@ -299,22 +300,22 @@ describe('the landing page', () => {
     expect(within(example).queryByRole('button')).not.toBeInTheDocument();
   });
 
-  it('says TikTok accounts can be connected and the other ad channels are only planned', () => {
+  it('names Google Ads as the only ad platform', () => {
     renderSite('/');
 
-    const coming = screen
-      .getByRole('heading', { level: 2, name: 'More places to advertise' })
-      .closest('section')!;
-    for (const channel of ['YouTube ads', 'TikTok ads', 'Instagram ads']) {
-      expect(within(coming).getByRole('heading', { level: 3, name: channel })).toBeInTheDocument();
+    const text = document.body.textContent ?? '';
+    expect(text).toContain('Google Ads');
+    for (const other of [
+      'Meta',
+      'Facebook',
+      'Instagram',
+      'TikTok',
+      'YouTube',
+      'Shopify',
+      'Zapier',
+    ]) {
+      expect(text).not.toContain(other);
     }
-    const tiktok = within(coming).getByRole('heading', {
-      level: 3,
-      name: 'TikTok ads',
-    }).parentElement!;
-    expect(within(tiktok).getByText('Connect now')).toBeInTheDocument();
-    expect(within(coming).getAllByText('Planned')).toHaveLength(2);
-    expect(within(coming).getByText(/not yet available/)).toBeInTheDocument();
   });
 
   it('sends someone who is signed in straight to their app', async () => {

@@ -10,7 +10,6 @@ import { Benefits, SyncButton, SyncedPageLink } from '@/components/ConnectionPar
 import { FormError, FormSuccess } from '@/components/FormField';
 import { Metric } from '@/components/Metric';
 import { PageHeader } from '@/components/PageHeader';
-import { MetaDetails } from '@/components/MetaConnection';
 import { ShopifyConnect, ShopifyDetails } from '@/components/ShopifyConnection';
 import { StripeConnectButton, StripeDetails } from '@/components/StripeConnection';
 import { DataState } from '@/components/states';
@@ -27,7 +26,6 @@ import {
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { ZapierCard } from '@/components/ZapierCard';
 import {
   useConnections,
   useFinishConnection,
@@ -37,7 +35,6 @@ import {
   useStartGoogleAds,
   useStartTikTok,
   useDisconnectTikTok,
-  useStartMeta,
   useEntitlements,
 } from '@/hooks/queries';
 import { errorMessage, formatDate, formatDateTime } from '@/lib/format';
@@ -86,15 +83,6 @@ export const CONNECTION_OPTIONS: ConnectionOption[] = [
     connectLabel: 'Connect TikTok',
   },
   {
-    provider: 'meta_ads',
-    name: 'Meta Ads',
-    benefits: [
-      'Your Facebook and Instagram ad campaigns and their results, read from Meta',
-      'Read-only for now: AdNest does not change anything in Meta',
-    ],
-    connectLabel: 'Connect Meta Ads',
-  },
-  {
     provider: 'stripe',
     name: 'Stripe',
     benefits: [
@@ -107,7 +95,7 @@ export const CONNECTION_OPTIONS: ConnectionOption[] = [
 ];
 
 /** Shown only where the server can link it, or it is already linked: it is not built out yet. */
-const OPTIONAL_PROVIDERS: ConnectionProvider[] = ['tiktok_ads', 'meta_ads', 'stripe'];
+const OPTIONAL_PROVIDERS: ConnectionProvider[] = ['tiktok_ads', 'stripe'];
 
 /** Where an owner is sent to grant access. */
 const PROVIDER_SITE: Record<ConnectionProvider, string> = {
@@ -446,7 +434,6 @@ export function ConnectionsPage() {
   const connections = useConnections();
   const startGoogleAds = useStartGoogleAds();
   const startTikTok = useStartTikTok();
-  const startMeta = useStartMeta();
   const plan = useEntitlements();
   // Checked before a connection starts, so nothing is half connected. The API checks again.
   const atLimit = (provider: ConnectionProvider) => {
@@ -469,14 +456,6 @@ export function ConnectionsPage() {
   function connectTikTok() {
     startTikTok.mutate(undefined, {
       // Leaves AdNest for TikTok's authorization page; TikTok sends the browser back here.
-      onSuccess: ({ url }) => window.location.assign(url),
-      onError: (error) => toast.error(errorMessage(error)),
-    });
-  }
-
-  function connectMeta() {
-    startMeta.mutate(undefined, {
-      // Leaves AdNest for Meta's login dialog; Meta sends the browser back here.
       onSuccess: ({ url }) => window.location.assign(url),
       onError: (error) => toast.error(errorMessage(error)),
     });
@@ -573,8 +552,6 @@ export function ConnectionsPage() {
                             <GoogleAdsDetails connection={connection} isOwner={isOwner} />
                           ) : connection && provider === 'tiktok_ads' ? (
                             <TikTokDetails connection={connection} isOwner={isOwner} />
-                          ) : connection && provider === 'meta_ads' ? (
-                            <MetaDetails connection={connection} isOwner={isOwner} />
                           ) : connection && provider === 'stripe' ? (
                             <StripeDetails connection={connection} isOwner={isOwner} />
                           ) : connection ? (
@@ -616,13 +593,6 @@ export function ConnectionsPage() {
                                     >
                                       {connectLabel}
                                     </Button>
-                                  ) : provider === 'meta_ads' ? (
-                                    <Button
-                                      disabled={!canConnect || startMeta.isPending}
-                                      onClick={connectMeta}
-                                    >
-                                      {connectLabel}
-                                    </Button>
                                   ) : provider === 'stripe' ? (
                                     <StripeConnectButton
                                       label={connectLabel}
@@ -653,7 +623,6 @@ export function ConnectionsPage() {
             );
           }}
         </DataState>
-        <ZapierCard />
         <p className="text-sm text-muted-foreground">
           Only owners can connect, change or disconnect accounts. Stored sign-ins are encrypted.
         </p>

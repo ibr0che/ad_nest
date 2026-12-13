@@ -1,10 +1,8 @@
 import type { ReactNode } from 'react';
 import {
   BotIcon,
-  CameraIcon,
   CircleCheckIcon,
   ClipboardCheckIcon,
-  LayoutTemplateIcon,
   LightbulbIcon,
   MessageSquareTextIcon,
   PauseCircleIcon,
@@ -12,13 +10,10 @@ import {
   ScrollTextIcon,
   SearchCheckIcon,
   ShieldCheckIcon,
-  SmartphoneIcon,
   StoreIcon,
-  TvIcon,
   WandSparklesIcon,
 } from '@/components/icons';
 import { Link } from 'react-router';
-import { BrandTile, type Brand } from '@/components/BrandLogos';
 import { GrowBar } from '@/components/GrowBar';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -28,21 +23,14 @@ import { SITE_NAME } from '@/lib/site';
 
 /*
  * Everything this page says must be true of what is built today (see CLAUDE.md, "Features").
- * The one exception is the "Coming later" section, which is labelled as plans, with no dates.
+ * This page talks about Google Ads only.
  */
-
-const WORKS_WITH: { brand: Brand; name: string }[] = [
-  { brand: 'google_ads', name: 'Google Ads' },
-  { brand: 'shopify', name: 'Shopify' },
-  { brand: 'meta_ads', name: 'Meta Ads' },
-  { brand: 'zapier', name: 'Zapier' },
-];
 
 const STEPS = [
   {
     icon: PlugIcon,
     title: 'Connect',
-    text: 'Link your Google Ads account and your Shopify store. Campaigns, spend, products, stock and orders come together in one place.',
+    text: 'Link your Google Ads account and your online store. Campaigns, spend, products, stock and orders come together in one place.',
   },
   {
     icon: SearchCheckIcon,
@@ -63,34 +51,34 @@ const STEPS = [
 
 const FEATURES = [
   {
-    icon: ClipboardCheckIcon,
-    title: 'Account check-up',
-    text: 'Finds conversion tracking that never records, campaigns that are not running, searches that cost money and never lead to a sale, and budgets above what you planned to spend. Most important first.',
-  },
-  {
-    icon: StoreIcon,
-    title: 'Ads that know your store',
-    text: 'Ad spend next to sales, cost of goods and stock. When a campaign is spending on products that are sold out or losing money, it suggests spending less there.',
-  },
-  {
     icon: BotIcon,
-    title: 'An assistant you can ask',
-    text: 'Questions about your account in plain words. It can suggest budget changes, pausing or resuming campaigns and keywords, new keywords, and searches to exclude.',
+    title: 'Manages your campaigns',
+    text: 'Suggests daily budget changes, pausing and resuming campaigns, and spending less where it earns nothing. Each change waits for your approval.',
+  },
+  {
+    icon: SearchCheckIcon,
+    title: 'Manages your keywords',
+    text: 'Suggests new keywords, bid changes, pausing keywords that do not sell, and searches to exclude so your ads stop showing for the wrong things.',
   },
   {
     icon: WandSparklesIcon,
-    title: 'New campaign plans',
+    title: 'Creates campaigns',
     text: 'Describe what you want to advertise and get a complete Search campaign built from your real products. Budget and bidding are set from your own figures, and you can edit everything.',
   },
   {
     icon: LightbulbIcon,
-    title: 'Fresh ad ideas',
+    title: 'Creates ads',
     text: 'New ads for a campaign, checked against Google’s rules and free of claims like “best” or “guaranteed” that your business has not stated.',
   },
   {
-    icon: LayoutTemplateIcon,
-    title: 'Landing page drafts',
-    text: 'Two page designs for a product, written mostly from its own description, to preview and use as a starting point.',
+    icon: StoreIcon,
+    title: 'Knows your store',
+    text: 'Connect your store and ad spend sits next to sales, cost of goods and stock. When a campaign spends on products that are sold out or losing money, it suggests spending less there.',
+  },
+  {
+    icon: ClipboardCheckIcon,
+    title: 'Account check-up',
+    text: 'Finds conversion tracking that never records, campaigns that are not running, searches that cost money and never lead to a sale, and budgets above what you planned to spend. Most important first.',
   },
 ];
 
@@ -117,31 +105,6 @@ const PROMISES = [
   },
 ];
 
-/*
- * TikTok ad accounts can be connected today (Connections), but nothing is read from them yet:
- * say exactly that, so the site matches what the TikTok developer app is approved for.
- */
-const COMING = [
-  {
-    icon: SmartphoneIcon,
-    title: 'TikTok ads',
-    badge: 'Connect now',
-    text: 'Connect your TikTok ad accounts today. Next, AdNest will read how your TikTok ads are doing and suggest changes, which wait for your approval like any other.',
-  },
-  {
-    icon: TvIcon,
-    title: 'YouTube ads',
-    badge: 'Planned',
-    text: 'Video ads, alongside your Search campaigns.',
-  },
-  {
-    icon: CameraIcon,
-    title: 'Instagram ads',
-    badge: 'Planned',
-    text: 'Photo and story ads for your shop.',
-  },
-];
-
 const QUESTIONS = [
   {
     question: `Can ${SITE_NAME} spend my money without asking?`,
@@ -151,24 +114,24 @@ const QUESTIONS = [
   {
     question: 'What can the assistant change?',
     answer:
-      'It can suggest a new daily budget or keyword bid (up to 20% either way), pausing or resuming a campaign or keyword, new keywords, and searches to exclude. New campaigns and ads are only created when an owner asks for them and approves, and they start paused.',
+      'It can suggest a new daily budget or keyword bid (up to 20% either way), pausing or resuming a campaign or keyword, new keywords, and searches to exclude. It can also propose new campaigns and ads. Those are created only when an owner approves them, and they start paused.',
   },
   {
-    question: 'Will it change my Shopify store?',
+    question: 'Will it change my store?',
     answer: `No. ${SITE_NAME} only reads your products, stock and orders. It never reads your customers’ details, and landing pages stay as drafts in ${SITE_NAME}.`,
   },
   {
     question: 'What does it see?',
     answer:
-      'Your campaigns, keywords, the searches that showed your ads, and their figures; your products’ titles, prices, costs and stock; and the answers you give about your business. If you connect them, also your Meta campaigns and their results, and the events Zapier sends. It never sees passwords or access tokens.',
+      'Your campaigns, keywords, the searches that showed your ads, and their figures; your products’ titles, prices, costs and stock; and the answers you give about your business. It never sees passwords or access tokens.',
   },
   {
-    question: 'Does it work with YouTube, TikTok or Instagram ads?',
-    answer: `${SITE_NAME} works with Google Search ads today. If you connect Meta Ads, it also reads your Facebook and Instagram campaigns and their results, but changes nothing there. You can already connect your TikTok ad accounts; reading their figures and suggesting changes there comes next. Managing YouTube and Instagram ads is planned after that.`,
+    question: 'How do I get started?',
+    answer: `Create an account, connect your Google Ads account and your store, and ${SITE_NAME} gives you your first check-up.`,
   },
   {
     question: 'Can I disconnect?',
-    answer: `Yes, at any time, on the Connections page. Disconnecting deletes the stored access and ${SITE_NAME}’s copy of your campaigns or products. For Google Ads the access is also withdrawn at Google. For Shopify, uninstall the app in your Shopify admin to remove it from the store.`,
+    answer: `Yes, at any time, on the Connections page. Disconnecting deletes the stored access and ${SITE_NAME}’s copy of your campaigns or products. The access is also withdrawn at Google. To remove the store connection, uninstall the app from your store’s admin.`,
   },
 ];
 
@@ -247,12 +210,12 @@ export function LandingPage() {
       <section className="mx-auto grid w-full max-w-6xl items-center gap-12 px-4 py-14 sm:px-8 sm:py-20 lg:grid-cols-[1.1fr_1fr]">
         <div>
           <h1 className="text-4xl leading-[1.08] font-bold text-balance sm:text-6xl">
-            Google Ads for your shop, with an assistant that asks before it acts
+            Let AI manage your Google Ads, with your approval on every change
           </h1>
           <p className="mt-5 max-w-xl text-lg text-pretty text-muted-foreground">
-            {SITE_NAME} puts your ads and your store side by side, finds what is wasting money,
-            plans new campaigns and writes fresh ads. Every change waits for your approval, and only
-            then reaches Google Ads.
+            Connect your Google Ads account and your online store. {SITE_NAME}’s AI manages your
+            campaigns and keywords, creates new campaigns and ads, and explains every suggestion.
+            Nothing changes in Google Ads until you approve it.
           </p>
           <div className="mt-8 flex flex-wrap gap-3">
             <Button asChild size="lg">
@@ -262,19 +225,8 @@ export function LandingPage() {
               <Link to="/login">Sign in</Link>
             </Button>
           </div>
-          <ul aria-label="Works with" className="mt-8 grid w-fit grid-cols-2 gap-x-6 gap-y-3">
-            {WORKS_WITH.map(({ brand, name }) => (
-              <li key={brand} className="flex items-center gap-2.5 font-semibold">
-                <BrandTile brand={brand} className="size-10" />
-                {name}
-              </li>
-            ))}
-          </ul>
-          <p className="mt-4 max-w-xl text-sm text-muted-foreground">
-            For owners of small online shops. Works with Google Ads and Shopify. Connect Meta Ads
-            and {SITE_NAME} reads your campaigns and results there, but changes nothing. Zapier, by
-            invitation for now, sends in events such as leads and sales; it can never approve or
-            change a campaign. TikTok ad accounts can be connected too, with more on the way.
+          <p className="mt-6 max-w-xl text-sm text-muted-foreground">
+            For owners of small online shops that advertise on Google.
           </p>
         </div>
         <ExampleSuggestion />
@@ -300,8 +252,8 @@ export function LandingPage() {
 
       <Section
         id="features-heading"
-        title="What it does for you"
-        intro="Help with the jobs that keep Google Ads working well, explained in plain words."
+        title="What the AI does for your Google Ads"
+        intro="Campaigns, keywords, ads and the details behind them, explained in plain words."
       >
         <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {FEATURES.map(({ icon: Icon, title, text }) => (
@@ -336,33 +288,6 @@ export function LandingPage() {
         </Section>
       </div>
 
-      <Section
-        id="coming-heading"
-        title="More places to advertise"
-        intro={`Your customers are not only on Google. We plan to bring the same approach (clear advice, your approval, a record of every change) to more of the places they spend time.`}
-      >
-        <ul className="grid gap-4 sm:grid-cols-3">
-          {COMING.map(({ icon: Icon, title, badge, text }) => (
-            <li key={title}>
-              <Card className="h-full gap-2 p-5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="icon-chip flex size-12 items-center justify-center rounded-lg">
-                    <Icon className="size-7" aria-hidden />
-                  </span>
-                  <Badge variant="outline">{badge}</Badge>
-                </div>
-                <h3 className="text-lg font-semibold">{title}</h3>
-                <p className="text-sm text-pretty text-muted-foreground">{text}</p>
-              </Card>
-            </li>
-          ))}
-        </ul>
-        <p className="mt-6 text-sm text-muted-foreground">
-          Reading TikTok figures and managing YouTube and Instagram ads are plans, not yet
-          available, and we have not set dates for them.
-        </p>
-      </Section>
-
       <div className="border-y bg-card">
         <Section id="questions-heading" title="Common questions">
           <dl className="grid gap-x-10 gap-y-6 md:grid-cols-2">
@@ -393,7 +318,7 @@ export function LandingPage() {
 
       <section aria-labelledby="start-heading" className="px-4 py-14 text-center sm:px-8">
         <h2 id="start-heading" className="text-3xl font-bold text-balance">
-          See what your ads are really doing
+          See what your Google Ads are really doing
         </h2>
         <p className="mx-auto mt-2 max-w-md text-pretty text-muted-foreground">
           Create an account, connect Google Ads and your store, and get your first check-up.

@@ -1264,10 +1264,9 @@ describe('ConnectionsPage', () => {
       'google_ads',
       'shopify',
       'tiktok_ads',
-      'meta_ads',
       'stripe',
     ]);
-    // TikTok, Meta and Stripe are left out until the server can connect them.
+    // TikTok and Stripe are left out until the server can connect them.
     for (const { connectLabel } of CONNECTION_OPTIONS.slice(0, 2)) {
       expect(await screen.findByRole('button', { name: connectLabel })).toBeDisabled();
     }
@@ -1487,17 +1486,6 @@ describe('ConnectionsPage', () => {
     expect(await screen.findByText(text)).toBeInTheDocument();
   });
 
-  it('finishes a connection with the ticket the provider left, once', async () => {
-    org.finishConnection.mockResolvedValue({ provider: 'meta', outcome: 'choose_account' });
-    renderAs(owner, <ConnectionsPage />, '/settings/connections?finish=v1.ticket');
-    expect(
-      await screen.findByText('Meta is connected. Choose the ad account AdNest should read.'),
-    ).toBeInTheDocument();
-    expect(org.finishConnection).toHaveBeenCalledTimes(1);
-    expect(org.finishConnection).toHaveBeenCalledWith('v1.ticket');
-    expect(screen.queryByText('Finishing the connection…')).not.toBeInTheDocument();
-  });
-
   it('says so when the connection could not be finished', async () => {
     org.finishConnection.mockRejectedValue(
       new Error('This connection link has expired. Start connecting again.'),
@@ -1560,138 +1548,6 @@ describe('ConnectionsPage', () => {
     expect(org.disconnectTikTok).not.toHaveBeenCalled();
     fireEvent.click(await screen.findByRole('button', { name: 'Disconnect TikTok' }));
     await waitFor(() => expect(org.disconnectTikTok).toHaveBeenCalledTimes(1));
-  });
-
-  const metaStatus = (overrides: Record<string, unknown> = {}) => ({
-    connected: true,
-    status: 'connected' as const,
-    ad_account_id: null,
-    account_name: null,
-    account_count: 2,
-    token_expires_at: '2027-02-01T00:00:00.000Z',
-    token_expired: false,
-    missing_permissions: [],
-    last_synced_at: null,
-    last_error: null,
-    last_error_at: null,
-    ...overrides,
-  });
-  const metaLinked = (overrides: Partial<Connection> = {}): Connection => ({
-    id: '77777777-7777-4777-8777-777777777777',
-    organization_id: ORG_ID,
-    provider: 'meta_ads',
-    status: 'connected',
-    external_account_id: null,
-    account_name: null,
-    pending_account_ids: ['1001', '1002'],
-    connected_by: ME.id,
-    account_options: [],
-    login_account_id: null,
-    last_synced_at: null,
-    connected_at: '2026-07-01T00:00:00.000Z',
-    updated_at: '2026-07-01T00:00:00.000Z',
-    ...overrides,
-  });
-
-  it('sends an owner to Meta when the server can connect it, and keeps members out', async () => {
-    const assign = vi.fn();
-    vi.stubGlobal('location', { ...window.location, assign });
-    org.listConnections.mockResolvedValue(connectionsPage([], ['meta_ads']));
-    org.startMeta.mockResolvedValue({ url: 'https://www.facebook.com/v27.0/dialog/oauth?x=1' });
-    const first = renderAs(owner, <ConnectionsPage />);
-
-    expect(await screen.findByText(/You will be sent to Meta/)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Connect Meta Ads' }));
-    await waitFor(() =>
-      expect(assign).toHaveBeenCalledWith('https://www.facebook.com/v27.0/dialog/oauth?x=1'),
-    );
-    vi.unstubAllGlobals();
-    first.unmount();
-
-    renderAs(member, <ConnectionsPage />);
-    expect(await screen.findByRole('button', { name: 'Connect Meta Ads' })).toBeDisabled();
-  });
-
-  it('lets an owner choose a Meta ad account from the live list', async () => {
-    org.listConnections.mockResolvedValue(connectionsPage([metaLinked()], ['meta_ads']));
-    org.metaStatus.mockResolvedValue(metaStatus());
-    org.metaAccounts.mockResolvedValue({
-      data: [
-        {
-          id: '1001',
-          name: 'Shop ads',
-          currency: 'USD',
-          timezone_name: null,
-          account_status: 1,
-          status_label: 'Active',
-          usable: true,
-          selected: false,
-        },
-        {
-          id: '1002',
-          name: 'Old',
-          currency: 'USD',
-          timezone_name: null,
-          account_status: 101,
-          status_label: 'Closed',
-          usable: false,
-          selected: false,
-        },
-      ],
-    });
-    org.selectMetaAccount.mockResolvedValue(metaStatus({ ad_account_id: '1001' }));
-    renderAs(owner, <ConnectionsPage />);
-
-    expect(await screen.findByText(/No ad account chosen yet/)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Sync now' })).toBeDisabled();
-    // Meta is only asked once the owner wants the list.
-    expect(org.metaAccounts).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: 'Show my ad accounts' }));
-    const closed = await screen.findByRole('radio', { name: /Old \(1002\)/ });
-    expect(closed).toBeDisabled();
-    expect(screen.getByText('Closed')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('radio', { name: /Shop ads \(1001\)/ }));
-    await waitFor(() => expect(org.selectMetaAccount).toHaveBeenCalledWith('1001'));
-  });
-
-  it('shows the chosen Meta account, its last read, and reads campaigns on request', async () => {
-    org.listConnections.mockResolvedValue(
-      connectionsPage(
-        [
-          metaLinked({
-            external_account_id: '1001',
-            account_name: 'Shop ads',
-            last_synced_at: '2026-12-04T09:30:00.000Z',
-          }),
-        ],
-        ['meta_ads'],
-      ),
-    );
-    org.metaStatus.mockResolvedValue(metaStatus({ ad_account_id: '1001' }));
-    org.metaCampaigns.mockResolvedValue({ ad_account_id: '1001', currency: 'USD', data: [] });
-    renderAs(member, <ConnectionsPage />);
-
-    expect(await screen.findByText(/Ad account Shop ads \(1001\)/)).toBeInTheDocument();
-    expect(screen.getByText(/Campaigns last read from Meta/)).toBeInTheDocument();
-    // Members see the state but no owner buttons.
-    expect(screen.queryByRole('button', { name: 'Disconnect' })).not.toBeInTheDocument();
-  });
-
-  it('says when the Meta sign-in has expired', async () => {
-    org.listConnections.mockResolvedValue(
-      connectionsPage([metaLinked({ status: 'error', external_account_id: '1001' })], ['meta_ads']),
-    );
-    org.metaStatus.mockResolvedValue(metaStatus({ status: 'error', token_expired: true }));
-    org.disconnectMeta.mockResolvedValue(undefined);
-    renderAs(owner, <ConnectionsPage />);
-
-    expect(
-      await screen.findByText(/Meta sign-in has expired or was withdrawn/),
-    ).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Sync now' })).toBeDisabled();
-    fireEvent.click(screen.getByRole('button', { name: 'Disconnect' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Disconnect Meta' }));
-    await waitFor(() => expect(org.disconnectMeta).toHaveBeenCalledTimes(1));
   });
 
   it('shows an error state when connections cannot be loaded', async () => {
