@@ -502,11 +502,13 @@ export function ConnectionsPage() {
           {(page) => {
             const find = (provider: ConnectionProvider) =>
               page.data.find((candidate) => candidate.provider === provider);
+            // shortcut: Stripe's card is hidden until its connection works end to end; remove this line to show it again.
             const options = CONNECTION_OPTIONS.filter(
               ({ provider }) =>
-                !OPTIONAL_PROVIDERS.includes(provider) ||
-                page.connectable.includes(provider) ||
-                find(provider),
+                provider !== 'stripe' &&
+                (!OPTIONAL_PROVIDERS.includes(provider) ||
+                  page.connectable.includes(provider) ||
+                  find(provider)),
             );
             return (
               <>
