@@ -357,7 +357,7 @@ describe('AutopilotCard', () => {
     org.getAutopilot.mockResolvedValue(autopilotStatus({ available: true }));
     org.updateAutopilot.mockImplementation(async () => autopilotStatus({ available: true }));
     renderAs(owner, <AutopilotCard />, '/settings/autopilot');
-    fireEvent.click(await screen.findByLabelText(/Campaigns for best sellers/));
+    fireEvent.click(await screen.findByLabelText(/New campaigns/));
     fireEvent.click(screen.getByLabelText(/Fresh ad ideas/));
     // It says plainly that nothing it writes is approved by Autopilot.
     expect(screen.getByText(/It\s+never approves them/)).toBeInTheDocument();

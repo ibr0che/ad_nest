@@ -5,10 +5,16 @@ import { chooseWork, DEFAULT_WRITING, type WriterFacts } from '../autopilot/writ
 import { autopilotDecision, DEFAULT_SETTINGS } from '../autopilot/policy';
 import { createEntitlementService } from '../entitlements/service';
 import type { AiClient } from '../lib/ai';
-import { unadvertisedBestSellers } from '../metrics/business';
+import { unadvertisedBestSellers, unadvertisedProducts } from '../metrics/business';
 import { emptyProfile } from '../services/businessProfileService';
 import { CUSTOMER_A, ORG_A, ORG_B, createFakeRepos } from './helpers';
 
+const OFF = {
+  ...DEFAULT_WRITING,
+  write_ad_ideas: false,
+  write_campaign_plans: false,
+  write_followup_ads: false,
+};
 const DAY = 24 * 60 * 60 * 1000;
 const HOUR = 60 * 60 * 1000;
 const ALL: Capability[] = [
@@ -38,6 +44,9 @@ const facts = (over: Partial<WriterFacts> = {}): WriterFacts => ({
   freshIdeas: [],
   bestSellers: [],
   followUps: [],
+  otherCampaigns: [],
+  otherProducts: [],
+  offering: null,
   ...over,
 });
 const fresh = { campaign_id: 'c1', campaign_name: 'Mugs Search', change_pct: -32 };
@@ -47,9 +56,9 @@ const followUp = { campaign_id: 'c2', campaign_name: 'Mugs - US' };
 describe('chooseWork: what Autopilot writes, decided by code', () => {
   it('writes nothing unless Autopilot is on and the owner asked for something', () => {
     expect(chooseWork(facts({ autopilotOn: false, freshIdeas: [fresh] })).kind).toBe('none');
-    expect(chooseWork(facts({ writing: DEFAULT_WRITING, freshIdeas: [fresh] })).kind).toBe('none');
+    expect(chooseWork(facts({ writing: OFF, freshIdeas: [fresh] })).kind).toBe('none');
     // Each kind only when its own switch is on.
-    const onlyPlans = { ...DEFAULT_WRITING, write_campaign_plans: true };
+    const onlyPlans = { ...OFF, write_campaign_plans: true };
     expect(chooseWork(facts({ writing: onlyPlans, freshIdeas: [fresh] })).kind).toBe('none');
     expect(chooseWork(facts({ writing: onlyPlans, bestSellers: [seller] })).kind).toBe(
       'campaign_plan',
@@ -81,8 +90,8 @@ describe('chooseWork: what Autopilot writes, decided by code', () => {
   });
 
   it('stops at the owner’s weekly numbers and while an earlier one still waits', () => {
-    expect(chooseWork(facts({ freshIdeas: [fresh], ideaBatchesThisWeek: 2 })).kind).toBe('none');
-    expect(chooseWork(facts({ bestSellers: [seller], plansThisWeek: 1 })).kind).toBe('none');
+    expect(chooseWork(facts({ freshIdeas: [fresh], ideaBatchesThisWeek: 7 })).kind).toBe('none');
+    expect(chooseWork(facts({ bestSellers: [seller], plansThisWeek: 7 })).kind).toBe('none');
     expect(chooseWork(facts({ freshIdeas: [fresh], adWaiting: true })).kind).toBe('none');
     expect(chooseWork(facts({ bestSellers: [seller], planWaiting: true })).kind).toBe('none');
     // A waiting ad does not hold back a plan, nor the other way round.
@@ -90,7 +99,30 @@ describe('chooseWork: what Autopilot writes, decided by code', () => {
       chooseWork(facts({ freshIdeas: [fresh], bestSellers: [seller], adWaiting: true })).kind,
     ).toBe('campaign_plan');
     // The second ad shares the ad-idea number.
-    expect(chooseWork(facts({ followUps: [followUp], ideaBatchesThisWeek: 2 })).kind).toBe('none');
+    expect(chooseWork(facts({ followUps: [followUp], ideaBatchesThisWeek: 7 })).kind).toBe('none');
+  });
+
+  it('still finds something when nothing asks for it: an ad, a product, then the business', () => {
+    const rest = {
+      otherCampaigns: [{ campaign_id: 'c3', campaign_name: 'Bowls' }],
+      otherProducts: [{ product_id: 'p2', title: 'Red Bowl' }],
+      offering: 'handmade mugs',
+    };
+    // What the figures ask for still comes first.
+    expect(chooseWork(facts({ ...rest, followUps: [followUp] }))).toMatchObject({
+      campaign_id: 'c2',
+    });
+    expect(chooseWork(facts(rest))).toMatchObject({ kind: 'ad_ideas', campaign_id: 'c3' });
+    expect(chooseWork(facts({ ...rest, adWaiting: true }))).toMatchObject({
+      kind: 'campaign_plan',
+      product_id: 'p2',
+    });
+    expect(chooseWork(facts({ offering: rest.offering }))).toMatchObject({
+      kind: 'campaign_plan',
+      brief: 'Get more customers for handmade mugs',
+    });
+    // One of each waits at most.
+    expect(chooseWork(facts({ ...rest, adWaiting: true, planWaiting: true })).kind).toBe('none');
   });
 
   it('needs the plan’s own capabilities for each kind', () => {
@@ -139,6 +171,36 @@ describe('unadvertisedBestSellers', () => {
 });
 
 // ---------------------------------------------------------------- the writer, end to end
+describe('unadvertisedProducts', () => {
+  it('keeps active products in stock that nothing advertises, plans or loses money on', () => {
+    const item = (id: string, over = {}) => ({
+      id,
+      title: id,
+      status: 'active' as const,
+      total_inventory: 5 as number | null,
+      ...over,
+    });
+    const summary = {
+      products: [{ product_id: 'loss', contribution_micros: -1 }],
+      product_links: [{ product_id: 'linked' }],
+      stock_alerts: [{ product_id: 'low' }],
+    } as unknown as BusinessSummary;
+    const catalog = [
+      item('linked'),
+      item('low'),
+      item('loss'),
+      item('planned'),
+      item('draft', { status: 'draft' }),
+      item('empty', { total_inventory: 0 }),
+      item('ok'),
+      item('untracked', { total_inventory: null }),
+    ];
+    expect(
+      unadvertisedProducts(summary, catalog, ['planned', null]).map((p) => p.product_id),
+    ).toEqual(['ok', 'untracked']);
+  });
+});
+
 describe('Autopilot writing after a sync', () => {
   let fakes: ReturnType<typeof createFakeRepos>;
   let clock: number;
@@ -178,11 +240,7 @@ describe('Autopilot writing after a sync', () => {
       enabled: true,
       updated_by: CUSTOMER_A.id,
     });
-    await fakes.repos.autopilotWriting.upsert(
-      ORG_A.id,
-      { ...DEFAULT_WRITING, ...writing },
-      CUSTOMER_A.id,
-    );
+    await fakes.repos.autopilotWriting.upsert(ORG_A.id, { ...OFF, ...writing }, CUSTOMER_A.id);
   };
   const adAnswer = () => ({
     output: {
@@ -334,17 +392,114 @@ describe('Autopilot writing after a sync', () => {
     } as unknown as BusinessSummary;
   });
 
-  it('writes nothing until an owner asks for it', async () => {
+  it('writes nothing while Autopilot is off, its writing is off, or the choice cannot be read', async () => {
     expect(await writer()(ORG_A.id)).toBe('none');
+    await turnOn({});
+    expect(await writer()(ORG_A.id)).toBe('none');
+    vi.spyOn(fakes.repos.autopilotWriting, 'find').mockRejectedValue(new Error('down'));
+    expect(await writer()(ORG_A.id)).toBe('none');
+    expect(generate).not.toHaveBeenCalled();
+    expect(waiting()).toEqual([]);
+  });
+
+  it('keeps an ad and a campaign waiting with nothing sold, no falling clicks and no choices saved', async () => {
     await fakes.repos.autopilotSettings.upsert(ORG_A.id, {
       ...DEFAULT_SETTINGS,
       enabled: true,
       updated_by: CUSTOMER_A.id,
     });
-    // Autopilot on, but none of the writing switches: still nothing, and no AI call.
+    summary = { ...summary, products: [] };
+    generate.mockImplementationOnce(async () => adAnswer());
+    generate.mockImplementation(async () => planAnswer());
+    const run = writer();
+    expect(await run(ORG_A.id)).toBe('ad_ideas');
+    expect(await run(ORG_A.id)).toBe('campaign_plan');
+    expect(
+      waiting()
+        .map((r) => r.kind)
+        .sort(),
+    ).toEqual(['ad.create_rsa', 'campaign.create']);
+    // Both wait: the next sync adds nothing.
+    generate.mockClear();
+    expect(await run(ORG_A.id)).toBe('none');
+    expect(generate).not.toHaveBeenCalled();
+  });
+
+  it('writes once when two syncs end together', async () => {
+    await turnOn({ write_campaign_plans: true });
+    generate.mockImplementation(async () => planAnswer());
+    const run = writer();
+    expect(await Promise.all([run(ORG_A.id), run(ORG_A.id)])).toEqual(['campaign_plan', 'none']);
+    expect(fakes.campaignPlans).toHaveLength(1);
+  });
+
+  it('leaves out campaigns that cannot take a Search ad', async () => {
+    await turnOn({ write_ad_ideas: true });
+    await fakes.repos.accountSignals.replaceCampaignStates(
+      ORG_A.id,
+      [
+        {
+          campaign_id: campaignId,
+          channel_type: 'PERFORMANCE_MAX',
+          bidding_strategy_type: null,
+          primary_status: null,
+          primary_status_reasons: [],
+        },
+      ],
+      new Date(clock).toISOString(),
+    );
     expect(await writer()(ORG_A.id)).toBe('none');
     expect(generate).not.toHaveBeenCalled();
-    expect(waiting()).toEqual([]);
+  });
+
+  it('plans a campaign for the business itself in an account with no campaigns and no store', async () => {
+    await turnOn({ write_campaign_plans: true });
+    fakes.campaigns.clear();
+    fakes.products.clear();
+    summary = { ...summary, has_store: false, products: [] };
+    generate.mockImplementation(async () => planAnswer());
+    const run = writer();
+    expect(await run(ORG_A.id)).toBe('campaign_plan');
+    expect(fakes.campaignPlans[0]).toMatchObject({
+      product_id: null,
+      brief: 'Get more customers for handmade mugs',
+      created_by: null,
+    });
+    // Rejected: not the same general campaign again.
+    const [request] = waiting();
+    fakes.approvals.set(request!.id, { ...request!, status: 'rejected' });
+    fakes.campaignPlans[0]!.status = 'draft';
+    expect(await run(ORG_A.id)).toBe('none');
+  });
+
+  it('waits for a plan that needs a detail, and moves on from one the owner rejected', async () => {
+    await turnOn({ write_campaign_plans: true });
+    await fakes.repos.products.upsertMany(
+      ORG_A.id,
+      [
+        {
+          source: 'shopify',
+          external_id: 'gid://shopify/Product/2',
+          title: 'Red Bowl',
+          status: 'active',
+          currency: 'USD',
+          price_micros: 10_000_000,
+          total_inventory: 5,
+          source_updated_at: null,
+        },
+      ],
+      new Date(clock - HOUR).toISOString(),
+    );
+    generate.mockImplementation(async () => planAnswer());
+    const run = writer();
+    expect(await run(ORG_A.id)).toBe('campaign_plan');
+    const [request] = waiting();
+    fakes.approvals.delete(request!.id);
+    fakes.campaignPlans[0]!.status = 'draft';
+    expect(await run(ORG_A.id)).toBe('none');
+    fakes.approvals.set(request!.id, { ...request!, status: 'rejected' });
+    expect(await run(ORG_A.id)).toBe('campaign_plan');
+    expect(fakes.campaignPlans).toHaveLength(2);
   });
 
   it('writes a campaign plan for a best seller nobody advertises and sends it for approval', async () => {

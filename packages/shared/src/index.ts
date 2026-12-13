@@ -12,6 +12,7 @@ export * from './schemas/approval';
 export * from './schemas/connection';
 export * from './schemas/tiktok';
 export * from './schemas/meta';
+export * from './schemas/stripe';
 export * from './schemas/shopifyStores';
 export * from './schemas/product';
 export * from './schemas/health';

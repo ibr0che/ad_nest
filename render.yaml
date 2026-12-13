@@ -85,6 +85,19 @@ services:
         sync: false
       - key: META_REDIRECT_URI
         sync: false
+      # Customers' own Stripe accounts (read only): the first two, or Stripe cannot be
+      # connected. The callback is https://<api address>/api/integrations/stripe/callback and
+      # the webhook address https://<api address>/api/webhooks/stripe.
+      - key: STRIPE_CLIENT_ID
+        sync: false
+      - key: STRIPE_SECRET_KEY
+        sync: false
+      - key: STRIPE_WEBHOOK_SECRET
+        sync: false
+      - key: STRIPE_REDIRECT_URI
+        sync: false
+      - key: STRIPE_APP_ID
+        sync: false
       - key: RESEND_API_KEY
         sync: false
       - key: EMAIL_FROM

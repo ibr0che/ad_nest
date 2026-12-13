@@ -582,7 +582,11 @@ describe('automatic sync, run by the worker', () => {
       handlers: createJobHandlers({
         repos: ctx.repos,
         logger: pino({ level: 'silent' }),
-        env: { SHOPIFY_SYNC_INTERVAL_MINUTES: 360, GOOGLE_ADS_SYNC_INTERVAL_MINUTES: 0 },
+        env: {
+          SHOPIFY_SYNC_INTERVAL_MINUTES: 360,
+          GOOGLE_ADS_SYNC_INTERVAL_MINUTES: 0,
+          STRIPE_SYNC_INTERVAL_MINUTES: 0,
+        },
         shopify: {
           client: createShopifyClient({
             clientId: 'shopify-client',

@@ -72,8 +72,7 @@ export function createAutopilotService(
   async function status(organizationId: string): Promise<AutopilotStatus> {
     const [settings, writing, removal, entitlements, campaigns] = await Promise.all([
       repos.autopilotSettings.find(organizationId),
-      // Before its migration is applied the table is missing: shown as everything off.
-      repos.autopilotWriting.find(organizationId).catch(() => null),
+      repos.autopilotWriting.find(organizationId),
       repos.autopilotRemoval.find(organizationId).catch(() => null),
       plan(organizationId),
       repos.campaigns.listByOrganization(organizationId, { limit: 100, offset: 0 }),
@@ -191,7 +190,7 @@ export function createAutopilotService(
       );
       if (writing) {
         const writingBefore =
-          (await repos.autopilotWriting.find(organizationId).catch(() => null)) ?? DEFAULT_WRITING;
+          (await repos.autopilotWriting.find(organizationId)) ?? DEFAULT_WRITING;
         await repos.autopilotWriting.upsert(organizationId, writing, user.id);
         changed.push(
           ...(Object.keys(writing) as Array<keyof typeof writing>).filter(

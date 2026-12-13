@@ -62,6 +62,9 @@ import {
   type StoredOAuthGrant,
   type MetaGrant,
   type MetaDataDeletionRequest,
+  type NewStripeSubscription,
+  type NewStripeTransaction,
+  type StripeRevenueRow,
 } from '../repositories/types';
 import type { ProductDay, ProductLink } from '../metrics/productMapping';
 import type { AiRunFacts } from '../metrics/aiUsage';
@@ -125,6 +128,20 @@ export const ORPHAN_CUSTOMER = profile({
   id: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',
   email: 'orphan@example.com',
 });
+
+/** The categories the stripe_revenue function counts. */
+const STRIPE_REVENUE_CATEGORIES = [
+  'charge',
+  'partial_capture_reversal',
+  'refund',
+  'refund_failure',
+  'charge_failure',
+  'dispute',
+  'dispute_reversal',
+  'fee',
+  'network_cost',
+  'tax',
+];
 
 /** In-memory stand-in for the Supabase repositories. */
 export function createFakeRepos() {
@@ -204,6 +221,16 @@ export function createFakeRepos() {
   /** Meta sign-ins (the token is in the connection). */
   const metaGrants: MetaGrant[] = [];
   const metaDataDeletions: MetaDataDeletionRequest[] = [];
+  /** Copied Stripe data, keyed by `${organization_id}|${its own id}`, as the database does. */
+  type StripeOwner = { organization_id: string; connection_id: string; synced_at: string };
+  const stripeTransactions = new Map<string, NewStripeTransaction & StripeOwner>();
+  const stripeSubscriptions = new Map<string, NewStripeSubscription & StripeOwner>();
+  /** As the foreign key: rows for a connection that is gone are refused. */
+  const requireConnection = (id: string) => {
+    if (!connections.some((c) => c.id === id)) {
+      throw new Error('Database error during stripe upsert: violates foreign key constraint');
+    }
+  };
   /** Every subscription read, by organization, to check caching. */
   const subscriptionReads: string[] = [];
   /** The job queue, with the lock the database keeps. */
@@ -686,6 +713,10 @@ export function createFakeRepos() {
       listByOrganization: async (organizationId) =>
         connections.filter((c) => c.organization_id === organizationId),
       listByProvider: async (provider) => connections.filter((c) => c.provider === provider),
+      listByExternalAccount: async (provider, externalAccountId) =>
+        connections.filter(
+          (c) => c.provider === provider && c.external_account_id === externalAccountId,
+        ),
       findByProvider: async (organizationId, provider) =>
         connections.find((c) => c.organization_id === organizationId && c.provider === provider) ??
         null,
@@ -717,6 +748,10 @@ export function createFakeRepos() {
         const index = connections.findIndex((c) => c.id === id);
         if (index >= 0) connections.splice(index, 1);
         connectionCredentials.delete(id);
+        // As the database: copied Stripe data goes with its connection (on delete cascade).
+        for (const rows of [stripeTransactions, stripeSubscriptions]) {
+          for (const [key, row] of [...rows]) if (row.connection_id === id) rows.delete(key);
+        }
       },
       setCredentials: async (id, credentialsEncrypted) => {
         connectionCredentials.set(id, credentialsEncrypted);
@@ -1089,6 +1124,93 @@ export function createFakeRepos() {
       },
       find: async (confirmationCode) =>
         metaDataDeletions.find((r) => r.confirmation_code === confirmationCode) ?? null,
+    },
+    stripe: {
+      upsertTransactions: async (connection, rows, syncedAt) => {
+        if (rows.length > 0) requireConnection(connection.id);
+        for (const row of rows) {
+          const key = `${connection.organization_id}|${row.transaction_id}`;
+          stripeTransactions.set(key, {
+            // A column left out of the write keeps what is stored.
+            ...stripeTransactions.get(key),
+            ...row,
+            organization_id: connection.organization_id,
+            connection_id: connection.id,
+            synced_at: syncedAt,
+          });
+        }
+      },
+      latestTransactionAt: async (organizationId) =>
+        [...stripeTransactions.values()]
+          .filter((t) => t.organization_id === organizationId)
+          .map((t) => t.occurred_at)
+          .sort()
+          .at(-1) ?? null,
+      upsertSubscriptions: async (connection, rows, syncedAt) => {
+        if (rows.length > 0) requireConnection(connection.id);
+        for (const row of rows) {
+          stripeSubscriptions.set(`${connection.organization_id}|${row.subscription_id}`, {
+            ...row,
+            organization_id: connection.organization_id,
+            connection_id: connection.id,
+            synced_at: syncedAt,
+          });
+        }
+      },
+      deleteStaleSubscriptions: async (organizationId, syncedBefore) => {
+        for (const [key, row] of [...stripeSubscriptions]) {
+          if (row.organization_id === organizationId && row.synced_at < syncedBefore) {
+            stripeSubscriptions.delete(key);
+          }
+        }
+      },
+      countActiveSubscriptions: async (organizationId) =>
+        [...stripeSubscriptions.values()].filter(
+          (s) => s.organization_id === organizationId && s.status === 'active',
+        ).length,
+      // The stripe_revenue function (migration 20270107000001), in JavaScript.
+      revenue: async (organizationId, from, to) => {
+        const groups = new Map<string, NewStripeTransaction[]>();
+        for (const t of stripeTransactions.values()) {
+          if (t.organization_id !== organizationId || t.occurred_at < from || t.occurred_at >= to) {
+            continue;
+          }
+          if (!STRIPE_REVENUE_CATEGORIES.includes(t.category)) continue;
+          for (const day of ['', t.occurred_at.slice(0, 10)]) {
+            const key = `${day}|${t.currency}`;
+            groups.set(key, [...(groups.get(key) ?? []), t]);
+          }
+        }
+        return [...groups.entries()]
+          .sort(([a], [b]) => a.localeCompare(b))
+          .map(([key, rows]): StripeRevenueRow => {
+            const [day, currency] = key.split('|');
+            const amount = (...categories: string[]) =>
+              rows
+                .filter((t) => categories.includes(t.category))
+                .reduce((sum, t) => sum + t.amount_minor, 0);
+            const charges = rows.filter((t) => t.category === 'charge');
+            const gross = amount('charge', 'partial_capture_reversal');
+            const refunds = 0 - amount('refund', 'refund_failure', 'charge_failure');
+            const disputes = 0 - amount('dispute', 'dispute_reversal');
+            const fees =
+              rows.reduce((sum, t) => sum + t.fee_minor, 0) - amount('fee', 'network_cost', 'tax');
+            return {
+              day: day || null,
+              currency: currency!,
+              payments: charges.length,
+              customers: new Set(charges.map((t) => t.customer_id).filter(Boolean)).size,
+              gross_minor: gross,
+              refunds_minor: refunds,
+              disputes_minor: disputes,
+              fees_minor: fees,
+              net_minor: gross - refunds - disputes - fees,
+              subscription_minor: charges
+                .filter((t) => t.subscription_id)
+                .reduce((sum, t) => sum + t.amount_minor, 0),
+            };
+          });
+      },
     },
     tiktokAccounts: {
       saveGrant: async (grant, advertiserIds, at) => {
@@ -2074,6 +2196,8 @@ export function createFakeRepos() {
     tiktokAdAccounts,
     metaGrants,
     metaDataDeletions,
+    stripeTransactions,
+    stripeSubscriptions,
     subscriptionReads,
     jobs,
     clock,
@@ -2120,6 +2244,7 @@ export async function createTestContext(
     shopify?: AppDeps['shopify'];
     tiktok?: AppDeps['tiktok'];
     meta?: AppDeps['meta'];
+    stripe?: AppDeps['stripe'];
     email?: AppDeps['email'];
     ai?: AppDeps['ai'];
     aiPrices?: AppDeps['aiPrices'];
@@ -2153,6 +2278,7 @@ export async function createTestContext(
     shopify: options.shopify,
     tiktok: options.tiktok,
     meta: options.meta,
+    stripe: options.stripe,
     email: options.email,
     ai: options.ai,
     aiPrices: options.aiPrices,

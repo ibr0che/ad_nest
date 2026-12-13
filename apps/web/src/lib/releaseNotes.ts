@@ -27,6 +27,17 @@ export type ReleaseNote = {
 /** Newest first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    id: '2026-12-12-ready-to-approve',
+    date: '2026-12-12',
+    title: 'Autopilot gets ads and campaigns ready for you',
+    for: 'customers',
+    points: [
+      'With Autopilot on, AdNest now keeps a new ad and a new campaign ready for you to approve or reject, whenever it has something to write about.',
+      'Nothing is created until you approve it, and a new ad or campaign always starts paused.',
+      'Choose what it writes, and how often, under Settings, Autopilot.',
+    ],
+  },
+  {
     id: '2026-12-12-new-design',
     date: '2026-12-12',
     title: 'A brighter, clearer AdNest',

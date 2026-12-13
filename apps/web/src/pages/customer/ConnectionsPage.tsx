@@ -12,6 +12,7 @@ import { Metric } from '@/components/Metric';
 import { PageHeader } from '@/components/PageHeader';
 import { MetaDetails } from '@/components/MetaConnection';
 import { ShopifyConnect, ShopifyDetails } from '@/components/ShopifyConnection';
+import { StripeConnectButton, StripeDetails } from '@/components/StripeConnection';
 import { DataState } from '@/components/states';
 import {
   AlertDialog,
@@ -93,10 +94,20 @@ export const CONNECTION_OPTIONS: ConnectionOption[] = [
     ],
     connectLabel: 'Connect Meta Ads',
   },
+  {
+    provider: 'stripe',
+    name: 'Stripe',
+    benefits: [
+      'Your revenue, refunds, fees and subscriptions on the Overview, next to your ad spend',
+      'No customer names, email addresses or card details are copied',
+      'Read-only: AdNest never changes anything in Stripe',
+    ],
+    connectLabel: 'Connect Stripe',
+  },
 ];
 
 /** Shown only where the server can link it, or it is already linked: it is not built out yet. */
-const OPTIONAL_PROVIDERS: ConnectionProvider[] = ['tiktok_ads', 'meta_ads'];
+const OPTIONAL_PROVIDERS: ConnectionProvider[] = ['tiktok_ads', 'meta_ads', 'stripe'];
 
 /** Where an owner is sent to grant access. */
 const PROVIDER_SITE: Record<ConnectionProvider, string> = {
@@ -104,6 +115,7 @@ const PROVIDER_SITE: Record<ConnectionProvider, string> = {
   shopify: 'Shopify',
   tiktok_ads: 'TikTok',
   meta_ads: 'Meta',
+  stripe: 'Stripe',
 };
 
 /** When a connection last brought its data in, for the tiles at the top of the page. */
@@ -179,6 +191,11 @@ const OUTCOME_MESSAGES: Record<string, Record<string, { ok: boolean; text: strin
       text: 'That Meta sign-in has no ad accounts. Sign in with one that does.',
     },
     failed: { ok: false, text: 'Meta could not be connected. Please try again.' },
+  },
+  stripe: {
+    connected: { ok: true, text: 'Stripe is connected. Sync it to bring in your payments.' },
+    denied: { ok: false, text: 'Stripe was not connected because access was not approved.' },
+    failed: { ok: false, text: 'Stripe could not be connected. Please try again.' },
   },
 };
 const OUTCOME_PARAMS = Object.keys(OUTCOME_MESSAGES);
@@ -433,8 +450,8 @@ export function ConnectionsPage() {
   const plan = useEntitlements();
   // Checked before a connection starts, so nothing is half connected. The API checks again.
   const atLimit = (provider: ConnectionProvider) => {
-    // No plan limit counts TikTok or Meta connections.
-    if (!plan.data || provider === 'tiktok_ads' || provider === 'meta_ads') return false;
+    // No plan limit counts the other connections.
+    if (!plan.data || (provider !== 'google_ads' && provider !== 'shopify')) return false;
     const key = provider === 'google_ads' ? 'maxGoogleAdsAccounts' : 'maxShopifyStores';
     const limit = plan.data.limits[key] ?? null;
     return limit !== null && (plan.data.usage[key] ?? 0) >= limit;
@@ -556,6 +573,8 @@ export function ConnectionsPage() {
                             <TikTokDetails connection={connection} isOwner={isOwner} />
                           ) : connection && provider === 'meta_ads' ? (
                             <MetaDetails connection={connection} isOwner={isOwner} />
+                          ) : connection && provider === 'stripe' ? (
+                            <StripeDetails connection={connection} isOwner={isOwner} />
                           ) : connection ? (
                             <ShopifyDetails connection={connection} isOwner={isOwner} />
                           ) : (
@@ -602,6 +621,11 @@ export function ConnectionsPage() {
                                     >
                                       {connectLabel}
                                     </Button>
+                                  ) : provider === 'stripe' ? (
+                                    <StripeConnectButton
+                                      label={connectLabel}
+                                      disabled={!canConnect}
+                                    />
                                   ) : (
                                     <Button disabled aria-label={connectLabel}>
                                       Connect

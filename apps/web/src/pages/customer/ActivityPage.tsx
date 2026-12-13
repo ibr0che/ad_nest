@@ -77,7 +77,11 @@ const ACTION_LABELS: Record<AuditAction, string> = {
 const labelOf = (action: string): string =>
   action in ACTION_LABELS ? ACTION_LABELS[action as AuditAction] : action;
 
-const PROVIDER_NAMES: Record<string, string> = { google_ads: 'Google Ads', shopify: 'Shopify' };
+const PROVIDER_NAMES: Record<string, string> = {
+  google_ads: 'Google Ads',
+  shopify: 'Shopify',
+  stripe: 'Stripe',
+};
 
 const BUDGET_FIELD_LABELS: Record<string, string> = {
   currency: 'currency',
@@ -130,6 +134,9 @@ function describeEntry(entry: AuditLogEntry, members: Profile[]): string {
     }
     if (typeof entry.metadata.campaigns === 'number') {
       return `${provider}: ${entry.metadata.campaigns} campaigns`;
+    }
+    if (typeof entry.metadata.transactions === 'number') {
+      return `${provider}: ${entry.metadata.transactions} transactions`;
     }
     return provider;
   }

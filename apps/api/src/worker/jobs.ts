@@ -11,6 +11,11 @@ import {
   shopifySyncErrorMessage,
   type ShopifyDeps,
 } from '../services/shopifyService';
+import {
+  createStripeService,
+  stripeSyncErrorMessage,
+  type StripeDeps,
+} from '../services/stripeService';
 import { createWorker, type JobHandler } from './runner';
 import { createApprovalService } from '../services/approvalService';
 import { createAutopilotService, type AutopilotRunner } from '../autopilot/service';
@@ -29,9 +34,15 @@ const MINUTE_MS = 60_000;
 export type BackgroundDeps = {
   repos: Repositories;
   logger: Logger;
-  env: Pick<Env, 'GOOGLE_ADS_SYNC_INTERVAL_MINUTES' | 'SHOPIFY_SYNC_INTERVAL_MINUTES'>;
+  env: Pick<
+    Env,
+    | 'GOOGLE_ADS_SYNC_INTERVAL_MINUTES'
+    | 'SHOPIFY_SYNC_INTERVAL_MINUTES'
+    | 'STRIPE_SYNC_INTERVAL_MINUTES'
+  >;
   googleAds?: Omit<GoogleAdsSyncDeps, 'logger'>;
   shopify?: Omit<ShopifyDeps, 'logger'>;
+  stripe?: StripeDeps;
   /** The AI model, for Autopilot's writing; absent, the worker writes nothing. */
   ai?: { ai: AiClient };
   aiPrices?: AiPrices;
@@ -54,6 +65,7 @@ export function createJobHandlers({
   env,
   googleAds,
   shopify,
+  stripe,
   ai,
   aiPrices,
   aiContextRecording,
@@ -136,6 +148,23 @@ export function createJobHandlers({
         // A part that failed is retried, unless only connecting the store again can fix it
         // (orders not granted): the Connections page says so, and retrying would not help.
         return result?.partialError && !result.needsReconnect
+          ? { status: 'retry', error: result.partialError }
+          : { status: 'done' };
+      },
+    };
+  }
+
+  if (stripe && env.STRIPE_SYNC_INTERVAL_MINUTES > 0) {
+    const service = createStripeService(repos, stripe, { logger, now });
+    handlers['stripe.sync'] = {
+      provider: 'stripe',
+      intervalMs: env.STRIPE_SYNC_INTERVAL_MINUTES * MINUTE_MS,
+      describe: stripeSyncErrorMessage,
+      async run(job) {
+        const connection = await repos.connections.findByProvider(job.organization_id, 'stripe');
+        if (!connection) return { status: 'gone' };
+        const result = await service.syncAutomatically(job.organization_id);
+        return result?.partialError
           ? { status: 'retry', error: result.partialError }
           : { status: 'done' };
       },

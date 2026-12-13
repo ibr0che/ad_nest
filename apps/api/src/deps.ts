@@ -7,6 +7,7 @@ import { createSecretBox } from './lib/secretBox';
 import { createShopifyClient } from './lib/shopify';
 import { createTikTokClient } from './lib/tiktok';
 import { createMetaClient } from './lib/meta';
+import { createStripeClient } from './lib/stripe';
 import { createSupabaseAdmin } from './lib/supabase';
 import { createSupabaseRepositories } from './repositories/supabase';
 import { createSandboxProviderFromEnv } from './lib/sandbox';
@@ -104,6 +105,31 @@ export function createDepsFromEnv(env: Env, logger: Logger) {
       : 'Meta connections are not configured',
   );
 
+  // Customers' own Stripe accounts (read only): the Stripe App's client id and the key of the
+  // Stripe account that owns the app.
+  const stripe =
+    env.STRIPE_CLIENT_ID && env.STRIPE_SECRET_KEY && env.CONNECTIONS_ENCRYPTION_KEY
+      ? {
+          client: createStripeClient({
+            clientId: env.STRIPE_CLIENT_ID,
+            secretKey: env.STRIPE_SECRET_KEY,
+            webhookSecret: env.STRIPE_WEBHOOK_SECRET,
+            appId: env.STRIPE_APP_ID,
+            authorizeUrl: env.STRIPE_AUTHORIZE_URL,
+          }),
+          box: createSecretBox(env.CONNECTIONS_ENCRYPTION_KEY),
+          redirectUri:
+            env.STRIPE_REDIRECT_URI ??
+            new URL('/api/integrations/stripe/callback', publicUrl).toString(),
+          webhooks: env.STRIPE_WEBHOOK_SECRET !== undefined,
+        }
+      : undefined;
+  logger.info(
+    stripe
+      ? `Stripe connections are enabled (${stripe.client.livemode ? 'live' : 'test'} mode); Stripe must redirect to ${stripe.redirectUri}; webhooks are ${stripe.webhooks ? 'on' : 'off (no STRIPE_WEBHOOK_SECRET)'}`
+      : 'Stripe connections are not configured',
+  );
+
   // Email AdNest sends itself: the daily approval email (services/approvalEmailService.ts).
   const email = createEmailSenderFromEnv(env);
   logger.info(
@@ -115,7 +141,7 @@ export function createDepsFromEnv(env: Env, logger: Logger) {
   const repos = createSupabaseRepositories(createSupabaseAdmin(env));
   // Where links in emails lead: the web app's first address.
   const webOrigin = env.CORS_ORIGIN[0] ?? 'http://localhost:5173';
-  return { repos, googleAds, shopify, tiktok, meta, email, webOrigin };
+  return { repos, googleAds, shopify, tiktok, meta, stripe, email, webOrigin };
 }
 
 /**

@@ -1,14 +1,14 @@
 import { z } from 'zod';
 import { decodeEncryptionKey } from '../lib/secretBox';
 
-/** Meta's callback: https (http only on localhost), on AdNest's own path. */
-function isCallbackAddress(value: string): boolean {
+/** A provider's callback: https (http only on localhost), on AdNest's own path for it. */
+function isCallbackAddress(value: string, path: '/meta/callback' | '/stripe/callback'): boolean {
   try {
     const url = new URL(value);
     const local = url.hostname === 'localhost' || url.hostname === '127.0.0.1';
     return (
       (url.protocol === 'https:' || (local && url.protocol === 'http:')) &&
-      url.pathname.endsWith('/meta/callback') &&
+      url.pathname.endsWith(path) &&
       url.search === '' &&
       url.hash === ''
     );
@@ -17,13 +17,12 @@ function isCallbackAddress(value: string): boolean {
   }
 }
 
-/** An https address on tiktok.com: owners are only ever sent to TikTok itself. */
-function isTikTokAddress(value: string): boolean {
+/** An https address on the provider's own site: owners are only ever sent to the provider. */
+function isAddressOn(site: 'tiktok.com' | 'stripe.com', value: string): boolean {
   try {
     const url = new URL(value);
     return (
-      url.protocol === 'https:' &&
-      (url.hostname === 'tiktok.com' || url.hostname.endsWith('.tiktok.com'))
+      url.protocol === 'https:' && (url.hostname === site || url.hostname.endsWith(`.${site}`))
     );
   } catch {
     return false;
@@ -174,7 +173,7 @@ const envSchema = z
     TIKTOK_APP_ID: optionalString,
     TIKTOK_APP_SECRET: optionalString,
     TIKTOK_AUTHORIZATION_URL: optionalString.refine(
-      (value) => value === undefined || isTikTokAddress(value),
+      (value) => value === undefined || isAddressOn('tiktok.com', value),
       { error: 'must be the https address on tiktok.com that TikTok shows for the developer app' },
     ),
     /**
@@ -188,12 +187,50 @@ const envSchema = z
     META_APP_SECRET: optionalString,
     META_LOGIN_CONFIG_ID: optionalString,
     META_REDIRECT_URI: optionalString.refine(
-      (value) => value === undefined || isCallbackAddress(value),
+      (value) => value === undefined || isCallbackAddress(value, '/meta/callback'),
       { error: 'must be an https address (or http on localhost) ending in /meta/callback' },
     ),
     META_API_VERSION: optionalString.refine(
       (value) => value === undefined || /^v\d{1,3}\.\d{1,2}$/.test(value),
       { error: 'must look like v27.0' },
+    ),
+    /**
+     * Customers' own Stripe accounts, read only (lib/stripe.ts), through a Stripe App with
+     * OAuth. This is not AdNest's billing. Connecting is switched on when STRIPE_CLIENT_ID,
+     * STRIPE_SECRET_KEY and CONNECTIONS_ENCRYPTION_KEY are set; the key's mode (live or test)
+     * is the mode of the accounts that can connect. STRIPE_REDIRECT_URI defaults to this API's
+     * address + /api/integrations/stripe/callback. STRIPE_WEBHOOK_SECRET switches the webhook
+     * on, STRIPE_APP_ID lets Disconnect uninstall the app at Stripe, and STRIPE_AUTHORIZE_URL
+     * replaces the authorization page (Stripe shows another one for testing the app).
+     */
+    STRIPE_CLIENT_ID: optionalString,
+    STRIPE_SECRET_KEY: optionalString.refine(
+      (value) => value === undefined || /^(sk|rk)_(live|test)_/.test(value),
+      { error: 'must start with sk_live_, sk_test_, rk_live_ or rk_test_' },
+    ),
+    STRIPE_WEBHOOK_SECRET: optionalString.refine(
+      (value) => value === undefined || value.startsWith('whsec_'),
+      { error: 'must start with whsec_' },
+    ),
+    STRIPE_REDIRECT_URI: optionalString.refine(
+      (value) => value === undefined || isCallbackAddress(value, '/stripe/callback'),
+      { error: 'must be an https address (or http on localhost) ending in /stripe/callback' },
+    ),
+    STRIPE_AUTHORIZE_URL: optionalString.refine(
+      (value) => value === undefined || isAddressOn('stripe.com', value),
+      { error: 'must be an https address on stripe.com' },
+    ),
+    STRIPE_APP_ID: optionalString.refine(
+      (value) => value === undefined || /^app_[A-Za-z0-9]+$/.test(value),
+      { error: 'must look like app_123' },
+    ),
+    /**
+     * How often connected Stripe accounts are synced automatically, in minutes.
+     * Default 360 (every 6 hours); 0 turns automatic syncing off.
+     */
+    STRIPE_SYNC_INTERVAL_MINUTES: z.preprocess(
+      (value) => (value === '' ? undefined : value),
+      z.coerce.number().int().min(0).max(10080).default(360),
     ),
     /**
      * How often connected stores are synced automatically, in minutes.

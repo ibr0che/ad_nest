@@ -37,6 +37,7 @@ import {
   outboundEventParamsSchema,
   metaSelectAccountSchema,
   metaInsightsQuerySchema,
+  stripeRevenueQuerySchema,
   connectFinishSchema,
   type ConnectFinishProvider,
   type ConnectFinishResponse,
@@ -77,6 +78,7 @@ import {
 } from '../services/shopifyService';
 import { createTikTokAccountService } from '../services/tiktokAccountService';
 import { createMetaService, type MetaDeps } from '../services/metaService';
+import { createStripeService, type StripeDeps } from '../services/stripeService';
 import {
   createTikTokConnectService,
   type TikTokConnectDeps,
@@ -96,6 +98,7 @@ type Deps = {
   shopify?: ShopifyDeps;
   tiktok?: TikTokConnectDeps;
   meta?: MetaDeps;
+  stripe?: StripeDeps;
   ai: AiSuggestionDeps;
   /** Model prices for the AI cost estimate (AI_PRICES); empty: costs unknown. */
   aiPrices?: AiPrices;
@@ -121,6 +124,7 @@ export function createV1Router({
   shopify,
   tiktok,
   meta,
+  stripe,
   ai,
   aiPrices = new Map(),
   aiContextRecording = false,
@@ -150,6 +154,8 @@ export function createV1Router({
   const tiktokAccounts = createTikTokAccountService(repos, { logger, now });
   // Meta ads, read only. Status works without Meta settings; everything else refuses.
   const metaService = createMetaService(repos, meta ?? null, { logger, now });
+  // Customers' own Stripe accounts, read only. Stored figures are shown without Stripe settings.
+  const stripeService = createStripeService(repos, stripe ?? null, { logger, now });
   const googleAdsSync = googleAds
     ? createGoogleAdsSyncService(repos, {
         ...googleAds,
@@ -233,6 +239,7 @@ export function createV1Router({
         ...(shopifyService ? (['shopify'] as const) : []),
         ...(tiktokConnect ? (['tiktok_ads'] as const) : []),
         ...(meta ? (['meta_ads'] as const) : []),
+        ...(stripe ? (['stripe'] as const) : []),
       ],
       logger,
     ),
@@ -295,13 +302,13 @@ export function createV1Router({
   // Public
   router.get('/health', getHealth);
 
-  // Google, Shopify, TikTok and Meta send the owner's browser back to these addresses after they
-  // grant (or refuse) access. A browser navigation carries no AdNest sign-in, and the
+  // Google, Shopify, TikTok, Meta and Stripe send the owner's browser back to these addresses
+  // after they grant (or refuse) access. A browser navigation carries no AdNest sign-in, and the
   // encrypted `state` only says who started the flow, not whose browser this is. So nothing
   // is stored here: what the provider sent is sealed into a short-lived ticket and handed to
   // the web app, which finishes through POST /org/connections/finish, signed in. The query is
   // never logged.
-  const connectBox = googleAds?.box ?? shopify?.box ?? tiktok?.box ?? meta?.box;
+  const connectBox = googleAds?.box ?? shopify?.box ?? tiktok?.box ?? meta?.box ?? stripe?.box;
   const connectTickets = connectBox ? createConnectTickets(connectBox, now) : null;
   const connectCallback =
     (provider: ConnectFinishProvider, configured: boolean): RequestHandler =>
@@ -343,6 +350,8 @@ export function createV1Router({
   // Also reachable as /api/integrations/meta/callback (app.ts), the address to register on
   // the Meta app as META_REDIRECT_URI.
   router.get('/integrations/meta/callback', connectCallback('meta', !!meta));
+  // Also /api/integrations/stripe/callback, the address in the Stripe App's manifest.
+  router.get('/integrations/stripe/callback', connectCallback('stripe', !!stripe));
 
   // Meta's data deletion request callback (the "Data Deletion Request URL" in the Meta app's
   // settings): Meta POSTs a form with `signed_request` when a person removes AdNest in
@@ -530,8 +539,8 @@ export function createV1Router({
   router.delete('/org/ai-chat/saved', me.forgetAiChats);
   router.post('/org/approvals/:id/decision', me.decideApproval);
   router.get('/org/connections', me.listConnections);
-  // Finishes a Google Ads, Shopify, TikTok or Meta connection with the ticket the public callback
-  // handed to the web app. Only the signed-in person who started it can: each service
+  // Finishes a Google Ads, Shopify, TikTok, Meta or Stripe connection with the ticket the public
+  // callback handed to the web app. Only the signed-in person who started it can: each service
   // compares the caller with the person its encrypted state names.
   router.post('/org/connections/finish', async (req, res) => {
     const actor = currentUser(req);
@@ -558,6 +567,8 @@ export function createV1Router({
       outcome = tiktokConnect
         ? await tiktokConnect.complete({ authCode: code, state }, actor)
         : 'failed';
+    } else if (ticket.provider === 'stripe') {
+      outcome = await stripeService.complete({ code, state, error }, actor);
     } else {
       outcome = await metaService.complete({ code, state, error }, actor);
     }
@@ -616,6 +627,25 @@ export function createV1Router({
   router.delete('/integrations/meta/disconnect', async (req, res) => {
     await metaService.disconnect(currentUser(req));
     res.status(204).end();
+  });
+  // Customers' own Stripe accounts, read only (also /api/integrations/stripe/*, see app.ts).
+  // Connecting, syncing and disconnecting are for owners; the figures for any member. Checked
+  // in the service.
+  router.get('/integrations/stripe/connect', (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    res.json(stripeService.start(currentUser(req)));
+  });
+  router.post('/integrations/stripe/sync', async (req, res) => {
+    res.json(await stripeService.sync(currentUser(req)));
+  });
+  router.post('/integrations/stripe/disconnect', async (req, res) => {
+    await stripeService.disconnect(currentUser(req));
+    res.status(204).end();
+  });
+  router.get('/integrations/stripe/revenue', async (req, res) => {
+    res.json(
+      await stripeService.revenue(currentUser(req), stripeRevenueQuerySchema.parse(req.query)),
+    );
   });
   router.get('/meta/campaigns', async (req, res) => {
     res.json(await metaService.campaigns(currentUser(req)));

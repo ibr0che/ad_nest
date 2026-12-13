@@ -13,7 +13,7 @@ export const DEFAULT_SUPPORT_EMAIL = 'contact@adnesthub.com';
 export const SUPPORT_EMAIL: string | null = env.VITE_SUPPORT_EMAIL ?? DEFAULT_SUPPORT_EMAIL;
 
 /** When each policy last changed. Update the date with every edit to that page. */
-export const PRIVACY_UPDATED = 'December 10, 2026';
+export const PRIVACY_UPDATED = 'December 12, 2026';
 export const TERMS_UPDATED = 'December 10, 2026';
 
 /** The pages every footer links to. `visitorsOnly`: not shown to someone signed in. */

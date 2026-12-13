@@ -3,10 +3,11 @@ import { describe, expect, it } from 'vitest';
 import { createSupabaseRepositories } from '../repositories/supabase';
 
 /**
- * A stand-in for the Supabase client that records each query's calls and answers with no rows.
+ * A stand-in for the Supabase client that records each query's calls and answers with no rows
+ * (or, for each query in turn, the next of `answers`).
  * The other tests use in-memory fakes, so this pins what the real queries ask the database.
  */
-function recordingClient() {
+function recordingClient(answers: object[] = []) {
   const calls: Array<[string, ...unknown[]]> = [];
   const builder: Record<string, unknown> = {};
   for (const method of [
@@ -33,10 +34,15 @@ function recordingClient() {
       return builder;
     };
   }
-  builder.then = (resolve: (value: unknown) => void) => resolve({ data: [], error: null });
+  builder.then = (resolve: (value: unknown) => void) =>
+    resolve({ data: [], error: null, ...answers.shift() });
   const db = {
     from: (table: string) => {
       calls.push(['from', table]);
+      return builder;
+    },
+    rpc: (name: string, params: unknown) => {
+      calls.push(['rpc', name, params]);
       return builder;
     },
   } as unknown as SupabaseClient;
@@ -397,5 +403,140 @@ describe('the saved AI chats (Supabase)', () => {
     expect(String(select[1])).toMatch(/\bexchanges\b/);
     expect(String(select[1])).toMatch(/\bcreated_at\b/);
     expect(calls).toContainEqual(['limit', 5]);
+  });
+});
+
+describe('the Stripe repository (Supabase)', () => {
+  const AT = '2026-12-12T12:00:00.000Z';
+  const connection = { id: 'conn-1', organization_id: 'org-1' };
+  const owner = { organization_id: 'org-1', connection_id: 'conn-1', synced_at: AT };
+  const transaction = {
+    transaction_id: 'txn_1',
+    category: 'charge',
+    currency: 'USD',
+    amount_minor: 100,
+    fee_minor: 3,
+    customer_id: null,
+    occurred_at: AT,
+  };
+  const subscription = { subscription_id: 'sub_1', status: 'active', started_at: AT };
+  const failure = { error: { message: 'down' } };
+
+  it('writes rows once per organization and Stripe id, 500 at a time, in order', async () => {
+    const { db, calls } = recordingClient();
+    const { stripe } = createSupabaseRepositories(db);
+    const many = Array.from({ length: 501 }, (_, i) => ({
+      ...transaction,
+      transaction_id: `txn_${i}`,
+    }));
+    await stripe.upsertTransactions(connection, many, AT);
+    await stripe.upsertSubscriptions(connection, [subscription], AT);
+    await stripe.upsertTransactions(connection, [], AT);
+    const upserts = calls.filter(([method]) => method === 'upsert');
+    expect(upserts).toEqual([
+      [
+        'upsert',
+        many.slice(0, 500).map((row) => ({ ...row, ...owner })),
+        { onConflict: 'organization_id,transaction_id' },
+      ],
+      ['upsert', [{ ...many[500], ...owner }], { onConflict: 'organization_id,transaction_id' }],
+      [
+        'upsert',
+        [{ ...subscription, ...owner }],
+        { onConflict: 'organization_id,subscription_id' },
+      ],
+    ]);
+  });
+
+  it('reads the newest transaction of one organization', async () => {
+    const { db, calls } = recordingClient([{ data: { occurred_at: AT } }, { data: null }]);
+    const { stripe } = createSupabaseRepositories(db);
+    expect(await stripe.latestTransactionAt('org-1')).toBe(AT);
+    expect(await stripe.latestTransactionAt('org-1')).toBeNull();
+    expect(calls).toContainEqual(['from', 'stripe_transactions']);
+    expect(calls).toContainEqual(['eq', 'organization_id', 'org-1']);
+    expect(calls).toContainEqual(['order', 'occurred_at', { ascending: false }]);
+    expect(calls).toContainEqual(['limit', 1]);
+  });
+
+  it('removes only one organization’s subscriptions from before the sync', async () => {
+    const { db, calls } = recordingClient();
+    await createSupabaseRepositories(db).stripe.deleteStaleSubscriptions('org-1', AT);
+    expect(calls).toEqual([
+      ['from', 'stripe_subscriptions'],
+      ['delete'],
+      ['eq', 'organization_id', 'org-1'],
+      ['lt', 'synced_at', AT],
+    ]);
+  });
+
+  it('counts one organization’s active subscriptions', async () => {
+    const { db, calls } = recordingClient([{ data: null, count: 7 }]);
+    expect(await createSupabaseRepositories(db).stripe.countActiveSubscriptions('org-1')).toBe(7);
+    expect(calls).toContainEqual(['eq', 'organization_id', 'org-1']);
+    expect(calls).toContainEqual(['eq', 'status', 'active']);
+  });
+
+  it('reads every page of the revenue function, with its numbers as numbers', async () => {
+    const row = {
+      day: null,
+      currency: 'USD',
+      payments: '2',
+      customers: '1',
+      gross_minor: '12345678901',
+      refunds_minor: '0',
+      disputes_minor: '0',
+      fees_minor: '59',
+      net_minor: '-5',
+      subscription_minor: '10',
+    };
+    const { db, calls } = recordingClient([{ data: Array(1000).fill(row) }, { data: [row] }]);
+    const rows = await createSupabaseRepositories(db).stripe.revenue('org-1', 'from', 'to');
+    expect(rows).toHaveLength(1001);
+    expect(rows[1000]).toEqual({
+      day: null,
+      currency: 'USD',
+      payments: 2,
+      customers: 1,
+      gross_minor: 12_345_678_901,
+      refunds_minor: 0,
+      disputes_minor: 0,
+      fees_minor: 59,
+      net_minor: -5,
+      subscription_minor: 10,
+    });
+    expect(calls[0]).toEqual([
+      'rpc',
+      'stripe_revenue',
+      { p_organization_id: 'org-1', p_from: 'from', p_to: 'to' },
+    ]);
+    expect(calls.filter(([method]) => method === 'range')).toEqual([
+      ['range', 0, 999],
+      ['range', 1000, 1999],
+    ]);
+  });
+
+  it('finds the connections to one account without their credentials', async () => {
+    const { db, calls } = recordingClient();
+    await createSupabaseRepositories(db).connections.listByExternalAccount('stripe', 'acct_1');
+    expect(calls).toContainEqual(['eq', 'provider', 'stripe']);
+    expect(calls).toContainEqual(['eq', 'external_account_id', 'acct_1']);
+    expect(selected(calls)[0]).toContain('external_account_id');
+    expect(selected(calls)[0]).not.toContain('credentials_encrypted');
+  });
+
+  it('never takes a failed query for an empty answer', async () => {
+    const client = () => createSupabaseRepositories(recordingClient([failure]).db);
+    await expect(
+      client().stripe.upsertTransactions(connection, [transaction], AT),
+    ).rejects.toThrow();
+    await expect(
+      client().stripe.upsertSubscriptions(connection, [subscription], AT),
+    ).rejects.toThrow();
+    await expect(client().stripe.latestTransactionAt('org-1')).rejects.toThrow();
+    await expect(client().stripe.deleteStaleSubscriptions('org-1', AT)).rejects.toThrow();
+    await expect(client().stripe.countActiveSubscriptions('org-1')).rejects.toThrow();
+    await expect(client().stripe.revenue('org-1', 'from', 'to')).rejects.toThrow();
+    await expect(client().connections.listByExternalAccount('stripe', 'a')).rejects.toThrow();
   });
 });

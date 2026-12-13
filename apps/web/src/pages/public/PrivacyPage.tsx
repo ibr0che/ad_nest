@@ -52,14 +52,23 @@ const SECTIONS: ContentSection[] = [
           We do not read your Facebook profile, your pages, your posts or your friends.
         </li>
         <li>
+          <strong>Stripe data,</strong> if an owner connects your Stripe account: from your
+          payments, refunds, disputes, fees, invoices and subscriptions we read and store the
+          amounts, fees, currency and dates, the status and start date of each current subscription,
+          and Stripe’s own ids for your account and for the transactions, subscriptions and
+          customers. Stripe’s answers can contain more about a payment or an invoice, such as a
+          customer’s name or email address; we do not store or log any names, email addresses,
+          postal addresses or card details.
+        </li>
+        <li>
           <strong>Events from Zapier,</strong> if an owner connects it: the business events your
           Zaps send us, such as a sale, a lead or a booking, with their amount, product and where
           the visitor came from. A customer reference sent with an event is stored only in a
           scrambled form that cannot be read back.
         </li>
         <li>
-          <strong>Access tokens</strong> that Google, Shopify, TikTok and Meta issue when you
-          connect. They are encrypted before they are stored and are never shown to anyone,
+          <strong>Access tokens</strong> that Google, Shopify, TikTok, Meta and Stripe issue when
+          you connect. They are encrypted before they are stored and are never shown to anyone,
           including you.
         </li>
         <li>
@@ -112,6 +121,12 @@ const SECTIONS: ContentSection[] = [
           anything in your Meta ad accounts today; if that changes, we will update this policy
           first.
         </p>
+        <p>
+          What we receive from Stripe is used only to show your organization its own revenue next to
+          its ad spend. It is not sold, not shared with other advertisers, not combined with other
+          organizations’ data, and not sent to AI models. {SITE_NAME} cannot take payments, make
+          refunds or change anything in your Stripe account.
+        </p>
       </>
     ),
   },
@@ -155,6 +170,7 @@ const SECTIONS: ContentSection[] = [
             Google and Shopify, to read your accounts and to make the changes you approved or
             allowed; TikTok, to set up and end a connection; and Meta, to read your ad accounts,
             campaigns and figures (Meta also tells us when you ask Facebook to delete your data);
+            Stripe, to read your account (Stripe also tells us when something in it changes);
           </li>
           <li>the AI model providers described above;</li>
           <li>
@@ -221,6 +237,12 @@ const SECTIONS: ContentSection[] = [
             sign-in ends by itself after about 60 days unless an owner connects again.
           </li>
           <li>
+            Disconnecting Stripe deletes the stored access token and our copy of your payments and
+            subscriptions straight away; connecting again replaces that copy. If you only uninstall{' '}
+            {SITE_NAME} in Stripe, we stop reading your account, but the copy stays until an owner
+            disconnects Stripe here.
+          </li>
+          <li>
             When Facebook sends us a deletion request, we delete the Meta connections made with that
             Facebook sign-in straight away. We keep only a record that a request was handled: its
             confirmation code, when it arrived and was completed, and how many connections were
@@ -247,13 +269,13 @@ const SECTIONS: ContentSection[] = [
     heading: 'Your choices',
     body: (
       <p>
-        You can disconnect Google Ads, Shopify, TikTok, Meta or Zapier at any time under Settings,
-        Connections, and you can also withdraw {SITE_NAME}’s access from your Google, Shopify or
-        Facebook account settings. Autopilot is off until an owner switches it on, and can be
-        switched off at any time. You can ask us for a copy of your data, to correct it, or to
-        delete it, by writing to <SupportContact />. Depending on where you live, you may have
-        further rights under your local data-protection law, including the right to complain to your
-        regulator.
+        You can disconnect Google Ads, Shopify, TikTok, Meta, Stripe or Zapier at any time under
+        Settings, Connections, and you can also withdraw {SITE_NAME}’s access from your Google,
+        Shopify, Facebook or Stripe account settings. Autopilot is off until an owner switches it
+        on, and can be switched off at any time. You can ask us for a copy of your data, to correct
+        it, or to delete it, by writing to <SupportContact />. Depending on where you live, you may
+        have further rights under your local data-protection law, including the right to complain to
+        your regulator.
       </p>
     ),
   },

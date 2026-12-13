@@ -1109,7 +1109,11 @@ describe('daily figures and the sync history', () => {
         handlers: createJobHandlers({
           repos: ctx.repos,
           logger: pino({ level: 'silent' }),
-          env: { GOOGLE_ADS_SYNC_INTERVAL_MINUTES: 360, SHOPIFY_SYNC_INTERVAL_MINUTES: 0 },
+          env: {
+            GOOGLE_ADS_SYNC_INTERVAL_MINUTES: 360,
+            SHOPIFY_SYNC_INTERVAL_MINUTES: 0,
+            STRIPE_SYNC_INTERVAL_MINUTES: 0,
+          },
           googleAds: {
             client: createGoogleAdsClient({
               clientId: 'client-id',

@@ -1,4 +1,4 @@
-import { MICROS_PER_CENT, MICROS_PER_UNIT } from '@adnest/shared';
+import { currencyMinorDigits, MICROS_PER_CENT, MICROS_PER_UNIT } from '@adnest/shared';
 
 const AMOUNT_PATTERN = /^\d{1,12}(\.\d{1,2})?$/;
 
@@ -35,6 +35,10 @@ export function formatMoneyCompact(micros: number, currency: string): string {
   }
   return format.format(micros / MICROS_PER_UNIT);
 }
+
+/** An amount as Stripe gives it, in the currency's smallest unit (cents, yen). */
+export const formatMinor = (minor: number, currency: string): string =>
+  formatMoney((minor / 10 ** currencyMinorDigits(currency)) * MICROS_PER_UNIT, currency);
 
 export function formatMoney(micros: number, currency: string): string {
   let format = moneyFormats.get(currency);

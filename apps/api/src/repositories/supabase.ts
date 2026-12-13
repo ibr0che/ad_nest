@@ -64,6 +64,7 @@ import {
   type StoredOAuthGrant,
   type StoredOAuthToken,
   type MetaGrant,
+  type StripeRevenueRow,
   type MetaDataDeletionRequest,
   type AiSavedChat,
   type AiSavedExchange,
@@ -448,6 +449,15 @@ export function createSupabaseRepositories(db: SupabaseClient): Repositories {
           .select(CONNECTION_COLUMNS)
           .eq('provider', provider);
         if (error) fail('connections.listByProvider', error);
+        return (data ?? []) as Connection[];
+      },
+      async listByExternalAccount(provider, externalAccountId) {
+        const { data, error } = await db
+          .from('connections')
+          .select(CONNECTION_COLUMNS)
+          .eq('provider', provider)
+          .eq('external_account_id', externalAccountId);
+        if (error) fail('connections.listByExternalAccount', error);
         return (data ?? []) as Connection[];
       },
       async findByProvider(organizationId, provider) {
@@ -2330,6 +2340,91 @@ export function createSupabaseRepositories(db: SupabaseClient): Repositories {
           .maybeSingle();
         if (error) fail('meta_data_deletion_requests.find', error);
         return (data as MetaDataDeletionRequest | null) ?? null;
+      },
+    },
+    stripe: {
+      async upsertTransactions(connection, transactions, syncedAt) {
+        for (let start = 0; start < transactions.length; start += WRITE_CHUNK) {
+          const { error } = await db.from('stripe_transactions').upsert(
+            transactions.slice(start, start + WRITE_CHUNK).map((transaction) => ({
+              ...transaction,
+              organization_id: connection.organization_id,
+              connection_id: connection.id,
+              synced_at: syncedAt,
+            })),
+            { onConflict: 'organization_id,transaction_id' },
+          );
+          if (error) fail('stripe_transactions.upsert', error);
+        }
+      },
+      async latestTransactionAt(organizationId) {
+        const { data, error } = await db
+          .from('stripe_transactions')
+          .select('occurred_at')
+          .eq('organization_id', organizationId)
+          .order('occurred_at', { ascending: false })
+          .limit(1)
+          .maybeSingle();
+        if (error) fail('stripe_transactions.latest', error);
+        return (data as { occurred_at: string } | null)?.occurred_at ?? null;
+      },
+      async upsertSubscriptions(connection, subscriptions, syncedAt) {
+        for (let start = 0; start < subscriptions.length; start += WRITE_CHUNK) {
+          const { error } = await db.from('stripe_subscriptions').upsert(
+            subscriptions.slice(start, start + WRITE_CHUNK).map((subscription) => ({
+              ...subscription,
+              organization_id: connection.organization_id,
+              connection_id: connection.id,
+              synced_at: syncedAt,
+            })),
+            { onConflict: 'organization_id,subscription_id' },
+          );
+          if (error) fail('stripe_subscriptions.upsert', error);
+        }
+      },
+      async deleteStaleSubscriptions(organizationId, syncedBefore) {
+        const { error } = await db
+          .from('stripe_subscriptions')
+          .delete()
+          .eq('organization_id', organizationId)
+          .lt('synced_at', syncedBefore);
+        if (error) fail('stripe_subscriptions.deleteStale', error);
+      },
+      async countActiveSubscriptions(organizationId) {
+        const { count, error } = await db
+          .from('stripe_subscriptions')
+          .select('subscription_id', { count: 'exact', head: true })
+          .eq('organization_id', organizationId)
+          .eq('status', 'active');
+        if (error) fail('stripe_subscriptions.countActive', error);
+        return count ?? 0;
+      },
+      async revenue(organizationId, from, to) {
+        const rows: StripeRevenueRow[] = [];
+        for (let offset = 0; ; offset += READ_PAGE) {
+          const { data, error } = await db
+            .rpc('stripe_revenue', { p_organization_id: organizationId, p_from: from, p_to: to })
+            .order('day', { ascending: true, nullsFirst: true })
+            .order('currency', { ascending: true })
+            .range(offset, offset + READ_PAGE - 1);
+          if (error) fail('stripe_revenue', error);
+          for (const row of (data ?? []) as StripeRevenueRow[]) {
+            // bigint columns can arrive as text.
+            rows.push({
+              day: row.day,
+              currency: row.currency,
+              payments: Number(row.payments),
+              customers: Number(row.customers),
+              gross_minor: Number(row.gross_minor),
+              refunds_minor: Number(row.refunds_minor),
+              disputes_minor: Number(row.disputes_minor),
+              fees_minor: Number(row.fees_minor),
+              net_minor: Number(row.net_minor),
+              subscription_minor: Number(row.subscription_minor),
+            });
+          }
+          if ((data ?? []).length < READ_PAGE) return rows;
+        }
       },
     },
     tiktokAccounts: {

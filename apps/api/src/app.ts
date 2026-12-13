@@ -9,6 +9,7 @@ import type { GoogleAdsConnectDeps } from './services/googleAdsConnectService';
 import type { ShopifyDeps } from './services/shopifyService';
 import type { TikTokConnectDeps } from './services/tiktokConnectService';
 import type { MetaDeps } from './services/metaService';
+import type { StripeDeps } from './services/stripeService';
 import { createRequestLogger } from './lib/logger';
 import { createProfileCache } from './lib/profileCache';
 import type { TokenVerifier } from './lib/tokenVerifier';
@@ -18,6 +19,7 @@ import { createRateLimiter, type RateLimitOptions } from './middleware/rateLimit
 import type { Repositories } from './repositories/types';
 import { createV1Router } from './routes';
 import { createShopifyWebhookHandler } from './services/shopifyWebhooks';
+import { createStripeWebhookHandler } from './services/stripeWebhooks';
 import { createEntitlementService } from './entitlements/service';
 import type { EmailSender } from './lib/email';
 import type { AiPrices } from './billing/aiMetering';
@@ -50,6 +52,11 @@ export type AppDeps = {
   tiktok?: Omit<TikTokConnectDeps, 'logger'>;
   /** Present only when the server is configured to connect Meta ad accounts. */
   meta?: Omit<MetaDeps, 'logger'>;
+  /**
+   * Present only when the server is configured to connect customers' Stripe accounts.
+   * `webhooks`: receive Stripe's events too (the client then needs a webhook secret).
+   */
+  stripe?: StripeDeps & { webhooks?: boolean };
   /** The email service; absent, AdNest sends no email of its own. */
   email?: EmailSender;
   /** Model prices for the internal AI cost estimate (AI_PRICES). */
@@ -80,6 +87,7 @@ export function createApp({
   shopify,
   tiktok,
   meta,
+  stripe,
   email,
   ai,
   aiPrices,
@@ -112,6 +120,14 @@ export function createApp({
       '/api/v1/webhooks/shopify',
       express.raw({ type: () => true, limit: '1mb' }),
       createShopifyWebhookHandler(repos, { client: shopify.client, logger, now }),
+    );
+  }
+  // Stripe's webhooks, for the same two reasons. The address is the one given to Stripe.
+  if (stripe?.webhooks) {
+    app.post(
+      '/api/webhooks/stripe',
+      express.raw({ type: () => true, limit: '1mb' }),
+      createStripeWebhookHandler(repos, { client: stripe.client, logger, now }),
     );
   }
   app.use(
@@ -152,6 +168,7 @@ export function createApp({
     shopify: shopify ? { ...shopify, logger } : undefined,
     tiktok: tiktok ? { ...tiktok, logger } : undefined,
     meta: meta ? { ...meta, logger } : undefined,
+    stripe,
     ai: { ai: ai?.ai ?? null, now: ai?.now, logger },
     aiPrices,
     aiContextRecording,
@@ -173,7 +190,8 @@ export function createApp({
   });
 
   // Meta's addresses as first specified, without the version: /api/integrations/meta/* and
-  // /api/meta/*. The same routes as /api/v1/integrations/meta/* and /api/v1/meta/*.
+  // /api/meta/*. The same routes as /api/v1/integrations/meta/* and /api/v1/meta/*. Stripe's
+  // are under /api/integrations/stripe/* the same way.
   app.use('/api/integrations', (req, res, next) => {
     req.url = `/integrations${req.url}`;
     v1(req, res, next);

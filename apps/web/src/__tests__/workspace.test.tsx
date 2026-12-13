@@ -1265,8 +1265,9 @@ describe('ConnectionsPage', () => {
       'shopify',
       'tiktok_ads',
       'meta_ads',
+      'stripe',
     ]);
-    // TikTok and Meta are left out until the server can connect them.
+    // TikTok, Meta and Stripe are left out until the server can connect them.
     for (const { connectLabel } of CONNECTION_OPTIONS.slice(0, 2)) {
       expect(await screen.findByRole('button', { name: connectLabel })).toBeDisabled();
     }

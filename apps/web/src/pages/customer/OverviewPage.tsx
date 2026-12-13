@@ -28,6 +28,7 @@ import { ConnectionsNote } from '@/components/ConnectionsNote';
 import { GrowBar } from '@/components/GrowBar';
 import { Metric } from '@/components/Metric';
 import { SpendHistoryCard } from '@/components/SpendHistoryCard';
+import { StripeRevenueCard } from '@/components/StripeRevenueCard';
 import { ErrorState, LoadingState } from '@/components/states';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -253,6 +254,8 @@ export function OverviewPage() {
       <CampaignPerformanceCard />
 
       <BusinessSummaryCard />
+
+      {connections.data.data.some((c) => c.provider === 'stripe') ? <StripeRevenueCard /> : null}
 
       <AccountAuditCard />
 

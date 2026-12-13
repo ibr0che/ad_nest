@@ -1,7 +1,13 @@
 import { z } from 'zod';
 import { listResponseSchema, timestampSchema, uuidSchema } from './common';
 
-export const CONNECTION_PROVIDERS = ['google_ads', 'shopify', 'tiktok_ads', 'meta_ads'] as const;
+export const CONNECTION_PROVIDERS = [
+  'google_ads',
+  'shopify',
+  'tiktok_ads',
+  'meta_ads',
+  'stripe',
+] as const;
 export const connectionProviderSchema = z.enum(CONNECTION_PROVIDERS);
 export type ConnectionProvider = z.infer<typeof connectionProviderSchema>;
 
@@ -74,7 +80,13 @@ export const connectFinishSchema = z.object({ ticket: z.string().min(1).max(16_3
 export type ConnectFinishInput = z.infer<typeof connectFinishSchema>;
 
 /** The name the Connections page knows each of these providers by (`?<name>=<outcome>`). */
-export const connectFinishProviderSchema = z.enum(['google_ads', 'shopify', 'tiktok', 'meta']);
+export const connectFinishProviderSchema = z.enum([
+  'google_ads',
+  'shopify',
+  'tiktok',
+  'meta',
+  'stripe',
+]);
 export type ConnectFinishProvider = z.infer<typeof connectFinishProviderSchema>;
 
 export const connectFinishResponseSchema = z.object({

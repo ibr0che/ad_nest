@@ -9,7 +9,13 @@
  *   entered in the store, or ad spend in a different currency from the store's. Never 0.
  * - Unit costs are today's, from the store; Shopify gives no cost at the time of sale.
  */
-import type { BusinessSummary, ProductLink, ProductPerformance, StockAlert } from '@adnest/shared';
+import type {
+  BusinessSummary,
+  Product,
+  ProductLink,
+  ProductPerformance,
+  StockAlert,
+} from '@adnest/shared';
 
 /** A variant as needed here. */
 export type VariantFacts = {
@@ -74,6 +80,33 @@ export function unadvertisedBestSellers(
       title: product.title,
       units_sold: product.units_sold,
     }));
+}
+
+/**
+ * The store's other products Autopilot may plan a campaign for when no best seller is left:
+ * active, in stock, advertised by no campaign and not in `skip`. One that sold at a loss or
+ * is running out is left out, as for the best sellers.
+ */
+export function unadvertisedProducts(
+  summary: Pick<BusinessSummary, 'products' | 'product_links' | 'stock_alerts'>,
+  catalog: ReadonlyArray<Pick<Product, 'id' | 'title' | 'status' | 'total_inventory'>>,
+  skip: Iterable<string | null>,
+): Array<{ product_id: string; title: string }> {
+  const taken = new Set<string | null>(skip);
+  for (const link of summary.product_links) taken.add(link.product_id);
+  for (const alert of summary.stock_alerts) taken.add(alert.product_id);
+  for (const product of summary.products) {
+    if (product.contribution_micros !== null && product.contribution_micros < 0)
+      taken.add(product.product_id);
+  }
+  return catalog
+    .filter(
+      (product) =>
+        product.status === 'active' &&
+        (product.total_inventory === null || product.total_inventory > 0) &&
+        !taken.has(product.id),
+    )
+    .map((product) => ({ product_id: product.id, title: product.title }));
 }
 
 export function summarizeBusiness(input: {

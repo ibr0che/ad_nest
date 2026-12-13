@@ -19,12 +19,14 @@ export function SyncedPageLink({ to, children }: { to: string; children: ReactNo
   );
 }
 
-/** "Sync now", with an arrow that turns while the sync runs. */
+/** "Sync now" (or `label`), with an arrow that turns while the sync runs. */
 export function SyncButton({
+  label = 'Sync now',
   syncing,
   disabled,
   onClick,
 }: {
+  label?: string;
   syncing: boolean;
   disabled: boolean;
   onClick: () => void;
@@ -35,7 +37,7 @@ export function SyncButton({
         className={cn(syncing && 'animate-spin motion-reduce:animate-none')}
         aria-hidden
       />
-      {syncing ? 'Syncing…' : 'Sync now'}
+      {syncing ? 'Syncing…' : label}
     </Button>
   );
 }

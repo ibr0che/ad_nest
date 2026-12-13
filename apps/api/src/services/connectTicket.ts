@@ -56,7 +56,8 @@ export function createConnectTickets(box: SecretBox, now: () => number = Date.no
           (ticket.provider !== 'google_ads' &&
             ticket.provider !== 'shopify' &&
             ticket.provider !== 'tiktok' &&
-            ticket.provider !== 'meta') ||
+            ticket.provider !== 'meta' &&
+            ticket.provider !== 'stripe') ||
           typeof ticket.expiresAt !== 'number' ||
           ticket.expiresAt < now()
         ) {

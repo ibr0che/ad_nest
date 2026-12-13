@@ -1672,6 +1672,153 @@ select throws_ok(
 
 reset role;
 
+-- ---------------------------------------------------------------------------
+-- Stripe: only the API reads or writes the copied ledger and its totals, currencies stay
+-- apart, and disconnecting deletes the copies. Both organizations hold the same Stripe ids on
+-- purpose.
+-- ---------------------------------------------------------------------------
+insert into public.connections (organization_id, provider, credentials_encrypted) values
+  ('11111111-1111-4111-8111-111111111111', 'stripe', 'v1.secret-a-stripe'),
+  ('22222222-2222-4222-8222-222222222222', 'stripe', 'v1.secret-b-stripe');
+
+insert into public.stripe_transactions
+  (organization_id, connection_id, transaction_id, category, currency, amount_minor, fee_minor,
+   subscription_id, customer_id, occurred_at, synced_at)
+  select c.organization_id, c.id, t.id, t.category, t.currency, t.amount, t.fee, t.sub, t.cus,
+         t.at::timestamptz, now()
+    from public.connections as c
+   cross join (values
+     ('txn_1', 'charge', 'USD', 10000, 320, 'sub_1', 'cus_1', '2026-11-20T10:00:00Z'),
+     ('txn_2', 'charge', 'USD', 2500, 103, null, 'cus_2', '2026-11-20T10:00:00Z'),
+     ('txn_3', 'refund', 'USD', -2500, 0, null, null, '2026-11-20T10:00:00Z'),
+     ('txn_4', 'fee', 'USD', -500, 0, null, null, '2026-11-20T10:00:00Z'),
+     ('txn_5', 'payout', 'USD', -7000, 0, null, null, '2026-11-20T10:00:00Z'),
+     ('txn_6', 'charge', 'EUR', 4000, 146, null, 'cus_1', '2026-11-20T10:00:00Z'),
+     ('txn_7', 'charge', 'USD', 1000, 59, null, 'cus_1', '2026-11-21T10:00:00Z')
+   ) as t (id, category, currency, amount, fee, sub, cus, at)
+   where c.provider = 'stripe';
+
+insert into public.stripe_subscriptions
+  (organization_id, connection_id, subscription_id, status, started_at, synced_at)
+  select organization_id, id, 'sub_1', 'active', now(), now() from public.connections
+   where provider = 'stripe';
+
+select lives_ok(
+  $$ insert into public.sync_runs
+       (organization_id, connection_id, provider, automatic, status, finished_at)
+     select organization_id, id, provider, true, 'succeeded', now() from public.connections
+      where provider = 'stripe' $$,
+  'a Stripe sync is recorded in the sync history'
+);
+
+insert into public.jobs (organization_id, kind) values
+  ('11111111-1111-4111-8111-111111111111', 'stripe.sync');
+
+select ok(
+  exists (select 1 from public.claim_jobs('worker-stripe', 50, 60) where kind = 'stripe.sync'),
+  'a worker claims a Stripe sync job'
+);
+
+select results_eq(
+  $$ select * from public.stripe_revenue(
+       '11111111-1111-4111-8111-111111111111', '2026-11-20T00:00:00Z', '2026-11-22T00:00:00Z') $$,
+  $$ values
+     (null::date, 'EUR', 1::bigint, 1::bigint, 4000::bigint, 0::bigint, 0::bigint, 146::bigint,
+      3854::bigint, 0::bigint),
+     (null::date, 'USD', 3::bigint, 2::bigint, 13500::bigint, 2500::bigint, 0::bigint,
+      982::bigint, 10018::bigint, 10000::bigint),
+     ('2026-11-20'::date, 'EUR', 1::bigint, 1::bigint, 4000::bigint, 0::bigint, 0::bigint,
+      146::bigint, 3854::bigint, 0::bigint),
+     ('2026-11-20'::date, 'USD', 2::bigint, 2::bigint, 12500::bigint, 2500::bigint, 0::bigint,
+      923::bigint, 9077::bigint, 10000::bigint),
+     ('2026-11-21'::date, 'USD', 1::bigint, 1::bigint, 1000::bigint, 0::bigint, 0::bigint,
+      59::bigint, 941::bigint, 0::bigint) $$,
+  'Stripe totals are one organization''s, per currency and day, without payouts'
+);
+
+select is_empty(
+  $$ select * from public.stripe_revenue(
+       '11111111-1111-4111-8111-111111111111', '2026-11-19T00:00:00Z', '2026-11-20T10:00:00Z') $$,
+  'the end of a Stripe period is not included, and a period without payments has no rows'
+);
+
+select throws_ok(
+  $$ insert into public.stripe_transactions
+     select * from public.stripe_transactions where transaction_id = 'txn_1' $$,
+  '23505',
+  null,
+  'a Stripe transaction is stored once per organization'
+);
+
+select throws_ok(
+  $$ update public.stripe_transactions set customer_id = 'person@example.com' $$,
+  '23514',
+  null,
+  'a Stripe customer id can never be an email address'
+);
+
+set local role authenticated;
+select set_config(
+  'request.jwt.claims',
+  '{"sub": "aaaaaaaa-0000-4000-8000-000000000001", "role": "authenticated"}',
+  true
+);
+
+select throws_ok(
+  $$ select 1 from public.stripe_transactions $$,
+  '42501',
+  null,
+  'customers cannot read Stripe transactions directly'
+);
+
+select throws_ok(
+  $$ select 1 from public.stripe_subscriptions $$,
+  '42501',
+  null,
+  'customers cannot read Stripe subscriptions directly'
+);
+
+select throws_ok(
+  $$ select * from public.stripe_revenue(
+       '22222222-2222-4222-8222-222222222222', now(), now()) $$,
+  '42501',
+  null,
+  'customers cannot run the Stripe totals for an organization they name'
+);
+
+reset role;
+set local role anon;
+select set_config('request.jwt.claims', '{"role": "anon"}', true);
+
+select throws_ok(
+  $$ select 1 from public.stripe_transactions $$,
+  '42501',
+  null,
+  'anonymous visitors cannot read Stripe transactions'
+);
+
+select throws_ok(
+  $$ select * from public.stripe_revenue(
+       '11111111-1111-4111-8111-111111111111', now(), now()) $$,
+  '42501',
+  null,
+  'anonymous visitors cannot run the Stripe totals'
+);
+
+reset role;
+
+delete from public.connections
+ where provider = 'stripe' and organization_id = '22222222-2222-4222-8222-222222222222';
+
+select results_eq(
+  $$ select distinct organization_id from public.stripe_transactions
+     union all
+     select organization_id from public.stripe_subscriptions $$,
+  $$ values ('11111111-1111-4111-8111-111111111111'::uuid),
+            ('11111111-1111-4111-8111-111111111111'::uuid) $$,
+  'disconnecting Stripe deletes that organization''s copies and no others'
+);
+
 select * from finish();
 
 rollback;

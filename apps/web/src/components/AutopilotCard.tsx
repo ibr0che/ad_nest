@@ -192,8 +192,9 @@ function Settings({ status, canEdit }: { status: AutopilotStatus; canEdit: boole
       <fieldset className="space-y-3 rounded-lg border p-3" disabled={locked}>
         <legend className="px-1 text-sm font-medium">Write for me</legend>
         <p className="text-sm text-muted-foreground">
-          Autopilot can write these on its own after a sync and put them in your approval list. It
-          never approves them: a new ad or campaign is only created, paused, once you approve it.
+          After a sync, Autopilot keeps an ad and a campaign ready in your approval list, one of
+          each at a time, so there is something to decide on when you sign in. It never approves
+          them: a new ad or campaign is only created, paused, once you approve it.
         </p>
         <label className="flex items-start gap-2 text-sm">
           <input
@@ -205,8 +206,8 @@ function Settings({ status, canEdit }: { status: AutopilotStatus; canEdit: boole
           <span>
             Fresh ad ideas
             <span className="block text-muted-foreground">
-              When a running campaign’s click rate falls, write new ads for it and send one for
-              approval.
+              Write new ads for your running Search campaigns, starting with one whose click rate is
+              falling, and send one for approval.
             </span>
           </span>
         </label>
@@ -218,10 +219,10 @@ function Settings({ status, canEdit }: { status: AutopilotStatus; canEdit: boole
             onChange={(e) => setWritePlans(e.target.checked)}
           />
           <span>
-            Campaigns for best sellers
+            New campaigns
             <span className="block text-muted-foreground">
-              When a product sells and no campaign advertises it, write a campaign plan for it and
-              send it for approval.
+              Plan a campaign for a product no campaign advertises yet, best sellers first, or for
+              what your business sells when nothing is running, and send it for approval.
             </span>
           </span>
         </label>

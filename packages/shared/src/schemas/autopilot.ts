@@ -34,9 +34,9 @@ export type AutopilotSettings = z.infer<typeof autopilotSettingsSchema>;
  * approves any of it: an ad or a campaign it wrote waits for an owner like any other.
  */
 export const autopilotWritingSchema = z.object({
-  /** New ad ideas for a running campaign whose click rate fell. */
+  /** New ad ideas for a running campaign, one whose click rate fell first. */
   write_ad_ideas: z.boolean(),
-  /** A campaign plan for a product that sells and that no campaign advertises. */
+  /** A campaign plan for something no campaign advertises, best sellers first. */
   write_campaign_plans: z.boolean(),
   /** A second ad for a campaign AdNest created, once it has run for a while. */
   write_followup_ads: z.boolean(),
@@ -93,7 +93,7 @@ export const autopilotStatusSchema = z.object({
   active: z.boolean(),
   /** The ad account's currency for the amounts (null without Google Ads campaigns). */
   currency: z.string().nullable(),
-  /** What Autopilot may write on its own for the owner's approval. All off until chosen. */
+  /** What Autopilot may write on its own for the owner's approval. */
   writing: autopilotWritingSchema.default({
     write_ad_ideas: false,
     write_campaign_plans: false,

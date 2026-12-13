@@ -56,6 +56,7 @@ import {
   startConnectionResponseSchema,
   connectFinishResponseSchema,
   productListItemSchema,
+  stripeRevenueResponseSchema,
   syncResponseSchema,
   sampleCampaignsResponseSchema,
   removeSampleCampaignsResponseSchema,
@@ -240,7 +241,7 @@ export function createApiClient(options: {
           body: input,
         }),
       listConnections: () => request('/org/connections', connectionsResponseSchema),
-      /** Finishes a Google Ads, Shopify, TikTok or Meta connection with the ticket the provider's redirect left. */
+      /** Finishes a Google Ads, Shopify, TikTok, Meta or Stripe connection with the ticket the provider's redirect left. */
       finishConnection: (ticket: string) =>
         request('/org/connections/finish', connectFinishResponseSchema, {
           method: 'POST',
@@ -279,6 +280,13 @@ export function createApiClient(options: {
       /** Read live from Meta: the chosen ad account's campaigns. */
       metaCampaigns: () => request('/meta/campaigns', metaCampaignsResponseSchema),
       disconnectMeta: () => requestEmpty('/integrations/meta/disconnect', { method: 'DELETE' }),
+      /** Stripe's own page for this owner; the browser is then sent there. */
+      startStripe: () => request('/integrations/stripe/connect', startConnectionResponseSchema),
+      syncStripe: () =>
+        request('/integrations/stripe/sync', syncResponseSchema, { method: 'POST' }),
+      disconnectStripe: () => requestEmpty('/integrations/stripe/disconnect', { method: 'POST' }),
+      /** The last 30 days' figures, from AdNest's copy. */
+      stripeRevenue: () => request('/integrations/stripe/revenue', stripeRevenueResponseSchema),
       listProducts: (page: PageParams) =>
         request('/org/products', listResponseSchema(productListItemSchema), { query: page }),
       getBusiness: () => request('/org/business', businessSummarySchema),

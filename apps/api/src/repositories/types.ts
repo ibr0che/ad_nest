@@ -220,6 +220,11 @@ export interface ConnectionRepository {
   listByOrganization(organizationId: string): Promise<Connection[]>;
   /** Every organization's connection to one provider. For background jobs only. */
   listByProvider(provider: Connection['provider']): Promise<Connection[]>;
+  /** Every organization's connection to this one external account. Never for a request's caller. */
+  listByExternalAccount(
+    provider: Connection['provider'],
+    externalAccountId: string,
+  ): Promise<Connection[]>;
   findByProvider(
     organizationId: string,
     provider: Connection['provider'],
@@ -563,7 +568,7 @@ export interface AiRunRepository {
   costSince(from: string): Promise<AiCostFacts[]>;
 }
 
-export const JOB_KINDS = ['google_ads.sync', 'shopify.sync'] as const;
+export const JOB_KINDS = ['google_ads.sync', 'shopify.sync', 'stripe.sync'] as const;
 export type JobKind = (typeof JOB_KINDS)[number];
 
 /** A row of the worker's queue. The organization comes from here, never from outside. */
@@ -1248,6 +1253,65 @@ export interface MetaDataDeletionRepository {
   find(confirmationCode: string): Promise<MetaDataDeletionRequest | null>;
 }
 
+/** One Stripe balance transaction, as stored. Amounts in the currency's smallest unit. */
+export type NewStripeTransaction = {
+  transaction_id: string;
+  /** Stripe's reporting_category. */
+  category: string;
+  currency: string;
+  amount_minor: number;
+  fee_minor: number;
+  /** Left out when it could not be read: what is stored then stays. The same for a whole call. */
+  subscription_id?: string | null;
+  customer_id: string | null;
+  occurred_at: string;
+};
+
+export type NewStripeSubscription = {
+  subscription_id: string;
+  status: string;
+  started_at: string;
+};
+
+/** One row of the stripe_revenue function: a UTC day, or the whole period (day null). */
+export type StripeRevenueRow = {
+  day: string | null;
+  currency: string;
+  payments: number;
+  customers: number;
+  gross_minor: number;
+  refunds_minor: number;
+  disputes_minor: number;
+  fees_minor: number;
+  net_minor: number;
+  subscription_minor: number;
+};
+
+/**
+ * An organization's copied Stripe data (tables stripe_transactions and stripe_subscriptions).
+ * It goes with its connection: the database refuses rows for one that is gone.
+ */
+export interface StripeRepository {
+  /** Adds the transactions, or updates those already stored. Written in the order given. */
+  upsertTransactions(
+    connection: Pick<Connection, 'id' | 'organization_id'>,
+    transactions: NewStripeTransaction[],
+    syncedAt: string,
+  ): Promise<void>;
+  /** When the newest stored transaction happened; null with none. */
+  latestTransactionAt(organizationId: string): Promise<string | null>;
+  upsertSubscriptions(
+    connection: Pick<Connection, 'id' | 'organization_id'>,
+    subscriptions: NewStripeSubscription[],
+    syncedAt: string,
+  ): Promise<void>;
+  /** Removes the subscriptions that were last synced before `syncedBefore`. */
+  deleteStaleSubscriptions(organizationId: string, syncedBefore: string): Promise<void>;
+  countActiveSubscriptions(organizationId: string): Promise<number>;
+  /** Figures from `from` up to (not including) `to`, per day and currency and in total. */
+  revenue(organizationId: string, from: string, to: string): Promise<StripeRevenueRow[]>;
+}
+
 export interface ShopifyStoreLogRepository {
   /** Adds the store, or counts one more connection and clears its disconnection. */
   recordConnected(entry: {
@@ -1493,6 +1557,7 @@ export type Repositories = {
   tiktokAccounts: TikTokAccountRepository;
   metaGrants: MetaGrantRepository;
   metaDataDeletions: MetaDataDeletionRepository;
+  stripe: StripeRepository;
   avatarFiles: AvatarFileStore;
   authAdmin: AuthAdmin;
 };

@@ -11,8 +11,8 @@ const SECTIONS: ContentSection[] = [
     heading: 'Disconnect a service',
     body: (
       <p>
-        An owner can disconnect Google Ads, Shopify, TikTok, Meta or Zapier at any time under
-        Settings, Connections. What we hold from that service is deleted at once, as the{' '}
+        An owner can disconnect Google Ads, Shopify, TikTok, Meta, Stripe or Zapier at any time
+        under Settings, Connections. What we hold from that service is deleted at once, as the{' '}
         <Link to="/privacy#delete-your-data">Privacy Policy</Link> describes.
       </p>
     ),

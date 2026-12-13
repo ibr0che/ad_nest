@@ -313,15 +313,15 @@ describe('GET/PUT /org/autopilot', () => {
     expect((await getAutopilot(CUSTOMER_B.id)).body.settings.enabled).toBe(false);
   });
 
-  it('saves what Autopilot may write, off until chosen, and says it never approves it', async () => {
+  it('saves what Autopilot may write, on until an owner says otherwise, and says it never approves it', async () => {
     setPlan(ORG_A.id, 'pro');
     const before = await getAutopilot(CUSTOMER_A.id);
     expect(before.body.writing).toEqual({
-      write_ad_ideas: false,
-      write_campaign_plans: false,
-      write_followup_ads: false,
-      max_idea_batches_per_week: 2,
-      max_plans_per_week: 1,
+      write_ad_ideas: true,
+      write_campaign_plans: true,
+      write_followup_ads: true,
+      max_idea_batches_per_week: 7,
+      max_plans_per_week: 7,
     });
     expect(before.body.automatic_actions.join(' ')).toMatch(/never approves them itself/);
     expect(before.body.always_need_approval).toEqual(
@@ -329,7 +329,7 @@ describe('GET/PUT /org/autopilot', () => {
     );
 
     const writing = {
-      write_ad_ideas: true,
+      write_ad_ideas: false,
       write_campaign_plans: true,
       write_followup_ads: false,
       max_idea_batches_per_week: 3,
@@ -357,7 +357,7 @@ describe('GET/PUT /org/autopilot', () => {
     ).toBe(400);
     expect((await putAutopilot({ ...settings(), writing }, MEMBER_A.id)).status).toBe(403);
     // Another organization's choices are its own.
-    expect((await getAutopilot(CUSTOMER_B.id)).body.writing.write_ad_ideas).toBe(false);
+    expect((await getAutopilot(CUSTOMER_B.id)).body.writing.write_ad_ideas).toBe(true);
   });
 });
 

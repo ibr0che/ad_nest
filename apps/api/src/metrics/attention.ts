@@ -20,6 +20,7 @@ const PROVIDER_NAMES: Record<Connection['provider'], string> = {
   shopify: 'Shopify',
   tiktok_ads: 'TikTok',
   meta_ads: 'Meta',
+  stripe: 'Stripe',
 };
 
 const ORDER: Record<AttentionItem['kind'], number> = {

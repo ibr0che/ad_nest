@@ -48,6 +48,7 @@ export const queryKeys = {
   orgProducts: (page: PageParams) => ['org', 'products', page] as const,
   orgBusiness: ['org', 'business'] as const,
   orgBusinessProfile: ['org', 'business-profile'] as const,
+  orgStripeRevenue: ['org', 'stripe-revenue'] as const,
   orgAttention: ['org', 'attention'] as const,
   orgAudit: ['org', 'audit'] as const,
   orgPerformance: (period: PerformancePeriod) => ['org', 'performance', period] as const,
@@ -643,6 +644,37 @@ export function useDisconnectMeta() {
       client.removeQueries({ queryKey: ['meta-accounts'] });
       return refreshOrg(client);
     },
+  });
+}
+
+export function useStartStripe() {
+  return useMutation({ mutationFn: () => api.org.startStripe() });
+}
+
+export function useSyncStripe() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: () => api.org.syncStripe(),
+    // The figures, the connection's last-synced time and the activity log all change.
+    onSuccess: () => refreshOrg(client),
+    // A failed sync can mark the connection as needing attention.
+    onError: () => client.invalidateQueries({ queryKey: ['org', 'connections'] }),
+  });
+}
+
+export function useDisconnectStripe() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: () => api.org.disconnectStripe(),
+    onSuccess: () => refreshOrg(client),
+  });
+}
+
+/** What the organization's Stripe account took in over the last 30 days (from AdNest's copy). */
+export function useStripeRevenue() {
+  return useQuery({
+    queryKey: queryKeys.orgStripeRevenue,
+    queryFn: () => api.org.stripeRevenue(),
   });
 }
 

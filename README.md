@@ -196,6 +196,12 @@ All routes are under `/api/v1`. Errors always look like
 | `GET`    | `/api/tiktok/callback`                      | Public    | Where TikTok redirects back to; trusts only its encrypted `state`, swaps the code for a token stored encrypted                     |
 | `POST`   | `/api/tiktok/disconnect`                    | Owner     | Revokes the token at TikTok and deletes the stored one                                                                             |
 | `GET`    | `/api/tiktok/status`                        | Signed in | The grant (who approved, permissions, expiry) and each ad account's status, last successful sync and last API error; never a token |
+| `GET`    | `/api/integrations/stripe/connect`          | Owner     | Returns `{ "url" }`: Stripe's page to send the browser to (these also under `/api/v1/integrations/stripe`)                         |
+| `GET`    | `/api/integrations/stripe/callback`         | Public    | Where Stripe redirects back to; stores nothing, hands the web app a ticket to finish signed in                                     |
+| `POST`   | `/api/integrations/stripe/sync`             | Owner     | Copies the Stripe account's transactions and subscriptions. Returns `{ "count" }` (transactions read)                              |
+| `POST`   | `/api/integrations/stripe/disconnect`       | Owner     | Deletes the stored tokens and everything copied; uninstalls the app at Stripe when `STRIPE_APP_ID` is set                          |
+| `GET`    | `/api/integrations/stripe/revenue`          | Signed in | `?days=1-90` (default 30). Revenue, refunds, disputes, fees and net per currency and UTC day                                       |
+| `POST`   | `/api/webhooks/stripe`                      | Public    | Stripe's events, trusted only through their signature; they bring the next sync forward and copy nothing                           |
 | `GET`    | `/org/products`                             | Signed in | The caller's organization's products. `?limit=&offset=`                                                                            |
 | `POST`   | `/admin/organizations/:id/sample-campaigns` | Admin     | Loads or resets the sample campaigns                                                                                               |
 | `GET`    | `/admin/organizations`                      | Admin     | `?limit=&offset=`                                                                                                                  |
@@ -302,7 +308,9 @@ stored. Audit action: `ai.request_sent`.
 
 **Creating.** The Create page was removed. Landing pages are made from AdNest AI (the chat),
 and new campaigns are planned there too. Ad ideas have no page: Autopilot can still write them,
-and what it writes arrives in the approval list on the Campaigns page.
+and what it writes arrives in the approval list on the Campaigns page. With Autopilot on, it
+writes after a sync whenever no ad, or no campaign, of its own is waiting (on by default, up to
+seven of each a week; `autopilot/writer.ts` has the order).
 
 The model is chosen in `apps/api/.env`, and the feature is off until one is set:
 
@@ -450,6 +458,20 @@ Connecting is off until the API has `SHOPIFY_CLIENT_ID`, `SHOPIFY_CLIENT_SECRET`
 production, with `API_PUBLIC_URL` set to match); the client ID and secret are under the app's
 Settings. The Admin API version in use is set in `apps/api/src/lib/shopify.ts` (`2026-10`);
 Shopify retires each version about a year after release.
+
+**Stripe.** An owner can connect the organization's own Stripe account, read only; it has nothing
+to do with billing AdNest's customers. Stripe refuses Connect OAuth with `read_only` access to new
+platforms, so AdNest needs a Stripe App whose manifest has `stripe_api_access_type` `"oauth"`,
+`distribution_type` `"public"`, the callback in `allowed_redirect_uris` and only read permissions
+(listed in `apps/api/.env.example`). A sync copies Stripe's ledger (balance transactions: payments,
+refunds, disputes and fees; 90 days the first time) into `stripe_transactions` and the current
+subscriptions into `stripe_subscriptions`: amounts, dates, statuses and Stripe's own ids, never
+names, emails or card details. Amounts are in the currency's smallest unit (`_minor`), not micros,
+and currencies are never added together. Both tables are readable by the API only. It runs with
+the button, every 6 hours (`STRIPE_SYNC_INTERVAL_MINUTES`), and soon after a webhook. The Overview
+shows the last 30 days, apart from Shopify sales. Connecting again, or disconnecting, deletes
+everything copied. Connecting is off until the API has `STRIPE_CLIENT_ID`, `STRIPE_SECRET_KEY` and
+`CONNECTIONS_ENCRYPTION_KEY`.
 
 **Account.** People can change their own name (Settings). Owners can rename their organization
 and remove people from it; a removed person keeps their account but belongs to no organization.

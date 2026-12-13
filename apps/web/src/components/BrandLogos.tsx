@@ -1,4 +1,4 @@
-import { SmartphoneIcon } from '@/components/icons';
+import { CreditCardIcon, SmartphoneIcon } from '@/components/icons';
 import type { ConnectionProvider } from '@adnest/shared';
 import googleSignIn1x from '@/assets/google-signin-light-1x.png';
 import googleSignIn2x from '@/assets/google-signin-light-2x.png';
@@ -22,7 +22,7 @@ import { cn } from '@/lib/utils';
  *   asset.
  * - Google's "Sign in with Google" button: `assets/google-signin-light-*.png`, from
  *   developers.google.com/identity/branding-guidelines (2026-11-27), unchanged.
- * - TikTok has no logo here: a plain icon.
+ * - TikTok and Stripe have no logo here: a plain icon.
  */
 const LOGOS = { google_ads: googleAds, meta_ads: meta, shopify: shopifyBag, zapier };
 export type Brand = keyof typeof LOGOS;
@@ -44,12 +44,13 @@ export function BrandTile({ brand, className }: { brand: Brand; className?: stri
   );
 }
 
-/** The mark at the top of a connection's card: its logo, or a plain icon for TikTok. */
+/** The mark at the top of a connection's card: its logo, or a plain icon for TikTok and Stripe. */
 export function ProviderLogo({ provider }: { provider: ConnectionProvider }) {
-  if (provider === 'tiktok_ads') {
+  if (provider === 'tiktok_ads' || provider === 'stripe') {
+    const Icon = provider === 'stripe' ? CreditCardIcon : SmartphoneIcon;
     return (
       <span className="icon-chip flex size-12 shrink-0 items-center justify-center rounded-lg">
-        <SmartphoneIcon className="size-7" aria-hidden />
+        <Icon className="size-7" aria-hidden />
       </span>
     );
   }

@@ -245,7 +245,8 @@ function AdsAndProducts({
   );
 }
 
-function Stat({
+/** One labelled figure, for a `<dl>`, with a note under it if given. */
+export function Stat({
   label,
   value,
   tone,
@@ -254,7 +255,7 @@ function Stat({
   label: string;
   value: string;
   tone?: 'negative';
-  children: React.ReactNode;
+  children?: React.ReactNode;
 }) {
   return (
     <div>
@@ -264,7 +265,7 @@ function Stat({
       >
         {value}
       </dd>
-      <dd className="mt-0.5 text-xs text-muted-foreground">{children}</dd>
+      {children ? <dd className="mt-0.5 text-xs text-muted-foreground">{children}</dd> : null}
     </div>
   );
 }
