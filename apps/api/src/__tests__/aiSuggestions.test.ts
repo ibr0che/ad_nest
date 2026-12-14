@@ -317,7 +317,7 @@ describe('POST /org/approvals/suggest', () => {
   });
 
   describe('GET /org/approvals/suggest', () => {
-    it('says which model answers, and that nothing has been reviewed yet', async () => {
+    it('says which model answers', async () => {
       const res = await get(MEMBER_A.id, '/org/approvals/suggest');
       expect(res.status).toBe(200);
       expect(res.body).toEqual({
@@ -325,33 +325,7 @@ describe('POST /org/approvals/suggest', () => {
         provider: 'ollama',
         local: true,
         model: 'test-model',
-        last_review: null,
       });
-    });
-
-    it('keeps the last review, for that organization only', async () => {
-      answerWith(proposal({}), proposal({ campaign_id: 'not-a-campaign' }));
-      await suggest();
-
-      const mine = await get(MEMBER_A.id, '/org/approvals/suggest');
-      expect(mine.body.last_review).toEqual({
-        created_at: expect.any(String),
-        model: 'test-model-1',
-        summary: 'Brand search is the strongest campaign.',
-        skipped: [
-          { campaign_name: null, why: 'it names a campaign this organization does not have' },
-        ],
-        proposals_created: 1,
-      });
-      const theirs = await get(CUSTOMER_B.id, '/org/approvals/suggest');
-      expect(theirs.body.last_review).toBeNull();
-    });
-
-    it('does not count a failed run as a review', async () => {
-      generate.mockRejectedValue(new AiError('unavailable', 'down'));
-      await suggest();
-      const res = await get(CUSTOMER_A.id, '/org/approvals/suggest');
-      expect(res.body.last_review).toBeNull();
     });
 
     it('reports that AI is off when the server has no model', async () => {
@@ -364,7 +338,6 @@ describe('POST /org/approvals/suggest', () => {
         provider: null,
         local: false,
         model: null,
-        last_review: null,
       });
     });
 

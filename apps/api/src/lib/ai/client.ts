@@ -50,6 +50,14 @@ export type AiResult<T> = {
   usage: AiUsage;
 };
 
+/** Turns texts into vectors whose distance says how close they are in meaning. */
+export type AiEmbeddings = {
+  /** Vectors of different models cannot be compared, so this is stored with each one. */
+  model: string;
+  /** One vector per text, in the same order. Throws AiError. */
+  embed(texts: string[]): Promise<number[][]>;
+};
+
 export type AiClient = {
   /** The provider's id from the list in `lib/ai/index.ts`, e.g. `ollama`. For display and logs. */
   provider: string;
@@ -64,6 +72,8 @@ export type AiClient = {
    * every task runs on `model`.
    */
   models?: AiModels;
+  /** Present when AI_EMBEDDING_MODEL is set. */
+  embeddings?: AiEmbeddings;
   /**
    * One request, one answer shaped like `schema`. Throws AiError otherwise. `task` picks the
    * model role (default ROUTINE_ANALYSIS); a provider without roles ignores it.

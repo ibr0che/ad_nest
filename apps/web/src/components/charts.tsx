@@ -19,25 +19,46 @@ export const SERIES_COLORS = [
 /** The slate grey for everything past the named series. */
 export const OTHER_COLOR = 'var(--series-other)';
 
+/**
+ * Trend colours: green when the figure went up over the period, red when it went down, yellow
+ * when it is stale (no change, or too few figures to tell). Matches the status colours.
+ */
+export const TREND_COLORS = {
+  up: 'var(--success-solid)',
+  down: 'var(--destructive-solid)',
+  stale: 'var(--warning)',
+} as const;
+
+/** Up or down by the first and last known figures; stale when they are equal or fewer than two. */
+export function trendColor(values: (number | null)[]): string {
+  const known = values.filter((v): v is number => v !== null);
+  if (known.length < 2) return TREND_COLORS.stale;
+  const first = known[0]!;
+  const last = known.at(-1)!;
+  if (last > first) return TREND_COLORS.up;
+  if (last < first) return TREND_COLORS.down;
+  return TREND_COLORS.stale;
+}
+
 const SPARK_HEIGHT = 32;
 const SPARK_PAD = 3;
 
 /**
  * A small trend line over a soft wash, from zero at the bottom to the largest value at the
- * top. A null value is a gap (nothing to work the figure out from), never drawn as zero.
- * `marker` puts a dot on one point. Decorative: the figure beside it carries the meaning.
+ * top, coloured by `trendColor`. A null value is a gap (nothing to work the figure out from),
+ * never drawn as zero. `marker` puts a dot on one point. Decorative: the figure beside it
+ * carries the meaning.
  */
 export function Sparkline({
   values,
   marker,
-  color = SERIES_COLORS[0],
   className,
 }: {
   values: (number | null)[];
   marker?: number;
-  color?: string;
   className?: string;
 }) {
+  const color = trendColor(values);
   const known = values.filter((v): v is number => v !== null);
   const max = Math.max(0, ...known);
   const last = values.length - 1;
@@ -67,7 +88,7 @@ export function Sparkline({
       style={{ color } as CSSProperties}
     >
       {flat ? (
-        <div className="absolute inset-x-0 bottom-[3px] border-t border-foreground/15" />
+        <div className="absolute inset-x-0 bottom-[3px] border-t border-current opacity-40" />
       ) : (
         <svg
           viewBox={`0 0 100 ${SPARK_HEIGHT}`}

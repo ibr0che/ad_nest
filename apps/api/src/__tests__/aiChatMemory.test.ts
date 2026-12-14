@@ -4,6 +4,7 @@ import {
   MAX_SAVED_EXCHANGES_FOR_AI,
   REQUEST_SYSTEM_PROMPT,
   SUGGESTION_SYSTEM_PROMPT,
+  lookupText,
   savedChatsBlock,
 } from '../ai/suggestionPrompt';
 import type { AiClient } from '../lib/ai';
@@ -38,9 +39,6 @@ const call = async (method: 'get' | 'post' | 'delete', userId: string, path: str
     .send(body);
 const ask = (message: string, userId: string = CUSTOMER_A.id) =>
   call('post', userId, '/org/approvals/ask', { message });
-const conversation = (userId: string = CUSTOMER_A.id) => call('get', userId, '/org/approvals/ask');
-const save = (userId: string = CUSTOMER_A.id) => call('post', userId, '/org/ai-chat/save');
-const clear = (userId: string = CUSTOMER_A.id) => call('post', userId, '/org/ai-chat/clear');
 const forget = (userId: string = CUSTOMER_A.id) => call('delete', userId, '/org/ai-chat/saved');
 
 /** The message the model was given on its last call. */
@@ -65,119 +63,18 @@ beforeEach(async () => {
   answer = { answer: 'Nothing to change.', proposals: [] };
 });
 
-describe('POST /org/ai-chat/save', () => {
-  it('saves the chat, oldest first, with reviews, and clears it for the organization', async () => {
-    answer = { answer: 'First answer.', proposals: [] };
-    await ask('first question');
-    answer = { summary: 'A review.', proposals: [] };
-    await call('post', CUSTOMER_A.id, '/org/approvals/suggest');
-    answer = { answer: 'Second answer.', proposals: [] };
-    await ask('second question');
-
-    const res = await save();
-
-    expect(res.status).toBe(200);
-    expect(res.body).toMatchObject({ saved_exchanges: 3, saved_chats: 1 });
-    expect(ctx.aiSavedChats).toHaveLength(1);
-    expect(ctx.aiSavedChats[0]).toMatchObject({
-      organization_id: ORG_A.id,
-      saved_by: CUSTOMER_A.id,
-      exchanges: [
-        { request: 'first question', answer: 'First answer.' },
-        { request: null, answer: 'A review.' },
-        { request: 'second question', answer: 'Second answer.' },
-      ],
-    });
-
-    const after = await conversation();
-    expect(after.body).toMatchObject({ data: [], saved_chats: 1 });
-    expect(after.body.cleared_at).toBe(res.body.cleared_at);
-    // The review is no longer shown either.
-    expect((await call('get', CUSTOMER_A.id, '/org/approvals/suggest')).body.last_review).toBe(
-      null,
-    );
-    expect(ctx.auditEntries).toContainEqual(
-      expect.objectContaining({
-        action: 'ai.chat_saved',
-        actor_id: CUSTOMER_A.id,
-        organization_id: ORG_A.id,
-        metadata: { exchanges: 3 },
-      }),
-    );
+describe('what the AI remembers', () => {
+  it('gives the AI what was said before, so a follow-up is understood', async () => {
+    answer = { answer: 'Brand search spends the most.', proposals: [] };
+    await ask('Which campaign spends the most?');
+    await ask('why?');
+    expect(lastPrompt().user).toContain('Which campaign spends the most?');
+    expect(lastPrompt().user).toContain('Brand search spends the most.');
   });
 
-  it('refuses when there is nothing to save, and saves nothing', async () => {
-    const res = await save();
-    expect(res.status).toBe(409);
-    expect(res.body.error.message).toMatch(/nothing in the chat to save/i);
-    expect(ctx.aiSavedChats).toHaveLength(0);
-  });
-
-  it('saves only what came after the last save', async () => {
-    await ask('old question');
-    await save();
-    await ask('new question');
-
-    expect((await conversation()).body.data).toEqual([
-      expect.objectContaining({ request: 'new question' }),
-    ]);
-    await save();
-    expect(ctx.aiSavedChats.map((chat) => chat.exchanges.map((e) => e.request))).toEqual([
-      ['old question'],
-      ['new question'],
-    ]);
-  });
-
-  it('saves what the chat shows: the newest 10 questions and the latest review', async () => {
-    const run = (purpose: string, text: string, request?: string) =>
-      ctx.aiRuns.push({
-        organization_id: ORG_A.id,
-        requested_by: CUSTOMER_A.id,
-        purpose,
-        ...(request === undefined ? {} : { request }),
-        model: 'm',
-        status: 'succeeded',
-        input_tokens: 1,
-        output_tokens: 1,
-        proposals_created: 0,
-        proposals_skipped: 0,
-        summary: text,
-        skipped: [],
-        error: null,
-        created_at: new Date(ctx.clock.now()).toISOString(),
-      });
-    run('suggest_changes', 'An older review.');
-    for (let i = 1; i <= 8; i += 1) run('owner_request', `answer ${i}`, `question ${i}`);
-    run('suggest_changes', 'The latest review.');
-    for (let i = 9; i <= 15; i += 1) run('owner_request', `answer ${i}`, `question ${i}`);
-
-    // The chat shows the same ten questions and the latest review.
-    expect((await conversation()).body.data).toHaveLength(10);
-
-    const res = await save();
-    expect(res.body.saved_exchanges).toBe(11);
-    expect(ctx.aiSavedChats[0]!.exchanges.map((e) => e.request ?? e.answer)).toEqual([
-      'question 6',
-      'question 7',
-      'question 8',
-      'The latest review.',
-      'question 9',
-      'question 10',
-      'question 11',
-      'question 12',
-      'question 13',
-      'question 14',
-      'question 15',
-    ]);
-    // Everything older is cleared from the chat too, and not saved.
-    expect((await conversation()).body.data).toEqual([]);
-    expect((await save()).status).toBe(409);
-  });
-
-  it('gives the saved chats to the AI with later requests and reviews', async () => {
+  it('gives it with later requests and reviews, before the request itself', async () => {
     answer = { answer: 'Keep Brand search running.', proposals: [] };
     await ask('I never want Brand search paused');
-    await save();
 
     answer = { answer: 'Fine.', proposals: [] };
     await ask('what should I change?');
@@ -196,84 +93,81 @@ describe('POST /org/ai-chat/save', () => {
     expect(lastPrompt().user).toContain('I never want Brand search paused');
   });
 
-  it('never gives one organization’s saved chats to another’s AI', async () => {
+  it('still gives the conversations saved when the page had one chat', async () => {
+    ctx.aiSavedChats.push({
+      id: 'saved-1',
+      organization_id: ORG_A.id,
+      saved_by: CUSTOMER_A.id,
+      created_at: '2026-06-01T10:00:00Z',
+      exchanges: [
+        { created_at: '2026-06-01T09:00:00Z', request: 'a saved plan', answer: 'Noted.' },
+      ],
+    });
+    await ask('hello');
+    expect(lastPrompt().user).toContain('a saved plan');
+  });
+
+  it('never gives what one organization said to another’s AI', async () => {
     await ask('a private plan for organization A');
-    await save();
     await ask('hello', CUSTOMER_B.id);
     expect(lastPrompt().user).not.toContain('<saved_conversations>');
     expect(lastPrompt().user).not.toContain('a private plan');
   });
 });
 
-describe('POST /org/ai-chat/clear', () => {
-  it('clears the chat without saving it, and the AI does not remember it', async () => {
-    await ask('a question to forget');
-
-    const res = await clear();
-
-    expect(res.status).toBe(200);
-    expect(typeof res.body.cleared_at).toBe('string');
-    expect((await conversation()).body).toMatchObject({ data: [], saved_chats: 0 });
-    expect(ctx.aiSavedChats).toHaveLength(0);
-    // AdNest's own record of the run is kept.
-    expect(ctx.aiRuns.some((run) => run.request === 'a question to forget')).toBe(true);
-    expect(ctx.auditEntries).toContainEqual(
-      expect.objectContaining({ action: 'ai.chat_cleared', actor_id: CUSTOMER_A.id }),
-    );
-
-    await ask('next question');
-    expect(lastPrompt().user).not.toContain('a question to forget');
-    expect((await conversation()).body.data).toEqual([
-      expect.objectContaining({ request: 'next question' }),
-    ]);
-  });
-
-  it('leaves another organization’s chat alone', async () => {
-    await ask('B’s question', CUSTOMER_B.id);
-    await clear(CUSTOMER_A.id);
-    expect((await conversation(CUSTOMER_B.id)).body.data).toEqual([
-      expect.objectContaining({ request: 'B’s question' }),
-    ]);
-  });
-});
-
 describe('DELETE /org/ai-chat/saved', () => {
-  it('deletes the organization’s saved chats, and only theirs', async () => {
+  it('makes the AI forget everything said so far, for that organization only', async () => {
+    ctx.aiSavedChats.push({
+      id: 'saved-1',
+      organization_id: ORG_A.id,
+      saved_by: CUSTOMER_A.id,
+      created_at: '2026-06-01T10:00:00Z',
+      exchanges: [
+        { created_at: '2026-06-01T09:00:00Z', request: 'a saved plan', answer: 'Noted.' },
+      ],
+    });
     await ask('A one');
-    await save();
     await ask('B one', CUSTOMER_B.id);
-    await save(CUSTOMER_B.id);
 
     const res = await forget();
 
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({ deleted: 1 });
-    expect(ctx.aiSavedChats.map((chat) => chat.organization_id)).toEqual([ORG_B.id]);
-    expect((await conversation()).body.saved_chats).toBe(0);
+    expect(ctx.aiSavedChats).toEqual([]);
+    expect((await call('get', CUSTOMER_A.id, '/org/ai-chats')).body.remembers).toBe(false);
+    expect((await call('get', CUSTOMER_B.id, '/org/ai-chats')).body.remembers).toBe(true);
     expect(ctx.auditEntries).toContainEqual(
       expect.objectContaining({ action: 'ai.saved_chats_deleted', metadata: { deleted: 1 } }),
     );
     await ask('anything');
     expect(lastPrompt().user).not.toContain('<saved_conversations>');
+    await ask('and for B?', CUSTOMER_B.id);
+    expect(lastPrompt().user).toContain('B one');
   });
 });
 
-describe('who may save, clear and forget', () => {
+describe('who may make the AI forget', () => {
   it('is owners only', async () => {
     await ask('something');
     for (const userId of [MEMBER_A.id, ADMIN.id]) {
-      expect((await save(userId)).status).toBe(403);
-      expect((await clear(userId)).status).toBe(403);
       expect((await forget(userId)).status).toBe(403);
     }
-    expect(ctx.aiSavedChats).toHaveLength(0);
     expect(ctx.aiChatCleared.size).toBe(0);
   });
 
   it('needs a signed-in user', async () => {
-    expect((await request(ctx.app).post('/api/v1/org/ai-chat/save')).status).toBe(401);
-    expect((await request(ctx.app).post('/api/v1/org/ai-chat/clear')).status).toBe(401);
     expect((await request(ctx.app).delete('/api/v1/org/ai-chat/saved')).status).toBe(401);
+  });
+});
+
+describe('lookupText', () => {
+  const chats = [
+    { created_at: '', exchanges: [{ created_at: '', request: 'What is ROAS?', answer: 'x' }] },
+  ];
+  it('adds the previous request to a short one only', () => {
+    expect(lookupText('why?', chats)).toBe('What is ROAS?\nwhy?');
+    expect(lookupText('why?', [])).toBe('why?');
+    const long = 'How are my campaigns doing compared with the week before this one?';
+    expect(lookupText(long, chats)).toBe(long);
   });
 });
 
@@ -312,6 +206,8 @@ describe('savedChatsBlock', () => {
     expect(data.flatMap((c) => c.exchanges)).toHaveLength(MAX_SAVED_EXCHANGES_FOR_AI);
     expect(data[0]!.exchanges[0]!.owner_asked).toBe('2026-06-02 question 11');
     expect(data[1]!.exchanges[0]!.adnest_answered.length).toBeLessThanOrEqual(401);
+    // The newest answers are whole: a follow-up question is about them.
+    expect(data[1]!.exchanges.at(-1)!.adnest_answered).toHaveLength(1000);
   });
 
   it('names a review of every campaign as such', () => {

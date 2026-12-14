@@ -1,7 +1,7 @@
 import type { UsageFeature } from '@adnest/shared';
 import type { AiRunRepository } from '../repositories/types';
 import { AD_DRAFTS_PURPOSE } from '../services/adDraftService';
-import { OWNER_REQUEST_PURPOSE, REVIEW_PURPOSE } from '../services/aiSuggestionService';
+import { OWNER_REQUEST_PURPOSE, REVIEW_PURPOSE } from '../services/aiChatService';
 import { CAMPAIGN_PLAN_PURPOSE } from '../services/campaignPlanService';
 import { LANDING_PAGES_PURPOSE } from '../services/landingPageService';
 

@@ -382,6 +382,11 @@ const envSchema = z
     ANTHROPIC_API_KEY: optionalString,
     ANTHROPIC_MODEL: optionalString,
     /**
+     * Embedding model for knowledge search (lib/ai/embeddings.ts), served by the same provider
+     * as the AI answers. Empty: knowledge is chosen by words and account signals only.
+     */
+    AI_EMBEDDING_MODEL: modelId,
+    /**
      * A model served by Ollama, e.g. `llama3.1:8b`. No key is needed.
      * OLLAMA_BASE_URL defaults to http://localhost:11434.
      */

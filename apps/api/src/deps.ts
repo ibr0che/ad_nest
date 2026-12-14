@@ -171,5 +171,14 @@ export function createAiFromEnv(env: Env, logger: Logger) {
         : 'not configured'
     }`,
   );
+  if (aiClient) {
+    logger.info(
+      `Knowledge search is ${
+        aiClient.embeddings
+          ? `enabled (${aiClient.embeddings.model})`
+          : 'off (no AI_EMBEDDING_MODEL); knowledge is chosen by words only'
+      }`,
+    );
+  }
   return aiClient ? { ai: aiClient } : undefined;
 }

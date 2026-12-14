@@ -5,8 +5,9 @@ import type {
   AutopilotWriting,
   LimitKey,
   UsageFeature,
+  AiChat,
+  AiChatFolder,
   AiExchange,
-  AiReview,
   ApprovalRequest,
   AuditLogEntry,
   BudgetSettings,
@@ -70,6 +71,8 @@ import {
   type AiSavedExchange,
 } from './types';
 
+const AI_CHAT_FOLDER_COLUMNS = 'id, name, created_at';
+const AI_CHAT_COLUMNS = 'id, folder_id, title, archived_at, last_message_at, created_at';
 const AI_SAVED_CHAT_COLUMNS = 'id, organization_id, saved_by, exchanges, created_at';
 
 // Never the key hash: nothing reads it back.
@@ -117,7 +120,7 @@ const SYNC_RUN_COLUMNS =
 const METRICS_COLUMNS =
   'campaign_id, date, impressions, clicks, cost_micros, conversions, conversion_value_micros';
 const LANDING_PAGE_COLUMNS =
-  'id, organization_id, product_id, concept, content, target_url, status, model, created_by, created_at';
+  'id, organization_id, product_id, concept, content, target_url, status, model, created_by, chat_id, created_at';
 const AUTOPILOT_REMOVAL_COLUMNS = 'remove_wasteful_campaigns, only_adnest_campaigns';
 const AUTOPILOT_WRITING_COLUMNS =
   'write_ad_ideas, write_campaign_plans, write_followup_ads, max_idea_batches_per_week, max_plans_per_week';
@@ -877,45 +880,36 @@ export function createSupabaseRepositories(db: SupabaseClient): Repositories {
           if ((data ?? []).length < READ_PAGE) return rows;
         }
       },
-      async findLatestReview(organizationId, purpose, since) {
-        let query = db
-          .from('ai_runs')
-          .select('created_at, model, summary, skipped, proposals_created')
-          .eq('organization_id', organizationId)
-          .eq('purpose', purpose)
-          .eq('status', 'succeeded');
-        if (since) query = query.gt('created_at', since);
-        const { data, error } = await query
-          .order('created_at', { ascending: false })
-          .limit(1)
-          .maybeSingle();
-        if (error) fail('ai_runs.findLatestReview', error);
-        return (data as AiReview | null) ?? null;
-      },
-      async listRequests(organizationId, purpose, limit, since) {
-        let query = db
+      async listExchanges(organizationId, chatId, purposes, limit) {
+        const { data, error } = await db
           .from('ai_runs')
           .select('created_at, model, request, answer:summary, skipped, proposals_created')
           .eq('organization_id', organizationId)
-          .eq('purpose', purpose)
+          .eq('chat_id', chatId)
+          .in('purpose', [...purposes])
           .eq('status', 'succeeded')
-          .not('request', 'is', null);
-        if (since) query = query.gt('created_at', since);
-        const { data, error } = await query.order('created_at', { ascending: false }).limit(limit);
-        if (error) fail('ai_runs.listRequests', error);
+          .order('created_at', { ascending: false })
+          .limit(limit);
+        if (error) fail('ai_runs.listExchanges', error);
         return (data ?? []) as AiExchange[];
       },
-      async listChat(organizationId, purposes, since, limit) {
+      async listChat(organizationId, purposes, since, limit, chatIds) {
         let query = db
           .from('ai_runs')
-          .select('created_at, request, answer:summary')
+          .select('created_at, request, answer:summary, chat_id')
           .eq('organization_id', organizationId)
           .in('purpose', [...purposes])
           .eq('status', 'succeeded');
         if (since) query = query.gt('created_at', since);
+        if (chatIds) {
+          const ids = chatIds.filter((id) => id !== null);
+          query = chatIds.includes(null)
+            ? query.or(`chat_id.is.null,chat_id.in.(${ids.join(',')})`)
+            : query.in('chat_id', ids);
+        }
         const { data, error } = await query.order('created_at', { ascending: false }).limit(limit);
         if (error) fail('ai_runs.listChat', error);
-        return (data ?? []) as AiSavedExchange[];
+        return (data ?? []) as Array<AiSavedExchange & { chat_id: string | null }>;
       },
       async countSucceededSince(organizationId, from, purposes) {
         let query = db
@@ -1038,6 +1032,96 @@ export function createSupabaseRepositories(db: SupabaseClient): Repositories {
       },
     },
     aiChat: {
+      async listFolders(organizationId) {
+        const { data, error } = await db
+          .from('ai_chat_folders')
+          .select(AI_CHAT_FOLDER_COLUMNS)
+          .eq('organization_id', organizationId)
+          .order('name', { ascending: true });
+        if (error) fail('ai_chat_folders.list', error);
+        return (data ?? []) as AiChatFolder[];
+      },
+      async findFolder(organizationId, id) {
+        const { data, error } = await db
+          .from('ai_chat_folders')
+          .select(AI_CHAT_FOLDER_COLUMNS)
+          .eq('organization_id', organizationId)
+          .eq('id', id)
+          .maybeSingle();
+        if (error) fail('ai_chat_folders.find', error);
+        return data as AiChatFolder | null;
+      },
+      async createFolder(folder) {
+        const { data, error } = await db
+          .from('ai_chat_folders')
+          .insert(folder)
+          .select(AI_CHAT_FOLDER_COLUMNS)
+          .single();
+        if (error) fail('ai_chat_folders.insert', error);
+        return data as AiChatFolder;
+      },
+      async renameFolder(organizationId, id, name) {
+        const { data, error } = await db
+          .from('ai_chat_folders')
+          .update({ name })
+          .eq('organization_id', organizationId)
+          .eq('id', id)
+          .select(AI_CHAT_FOLDER_COLUMNS)
+          .maybeSingle();
+        if (error) fail('ai_chat_folders.rename', error);
+        return data as AiChatFolder | null;
+      },
+      async deleteFolder(organizationId, id) {
+        const { error } = await db
+          .from('ai_chat_folders')
+          .delete()
+          .eq('organization_id', organizationId)
+          .eq('id', id);
+        if (error) fail('ai_chat_folders.delete', error);
+      },
+      async listChats(organizationId, limit, folderId) {
+        let query = db
+          .from('ai_chats')
+          .select(AI_CHAT_COLUMNS)
+          .eq('organization_id', organizationId);
+        if (folderId === null) query = query.is('folder_id', null);
+        else if (folderId !== undefined) query = query.eq('folder_id', folderId);
+        const { data, error } = await query
+          .order('last_message_at', { ascending: false })
+          .limit(limit);
+        if (error) fail('ai_chats.list', error);
+        return (data ?? []) as AiChat[];
+      },
+      async findChat(organizationId, id) {
+        const { data, error } = await db
+          .from('ai_chats')
+          .select(AI_CHAT_COLUMNS)
+          .eq('organization_id', organizationId)
+          .eq('id', id)
+          .maybeSingle();
+        if (error) fail('ai_chats.find', error);
+        return data as AiChat | null;
+      },
+      async createChat(chat) {
+        const { data, error } = await db
+          .from('ai_chats')
+          .insert(chat)
+          .select(AI_CHAT_COLUMNS)
+          .single();
+        if (error) fail('ai_chats.insert', error);
+        return data as AiChat;
+      },
+      async updateChat(organizationId, id, change) {
+        const { data, error } = await db
+          .from('ai_chats')
+          .update(change)
+          .eq('organization_id', organizationId)
+          .eq('id', id)
+          .select(AI_CHAT_COLUMNS)
+          .maybeSingle();
+        if (error) fail('ai_chats.update', error);
+        return data as AiChat | null;
+      },
       async clearedAt(organizationId) {
         const { data, error } = await db
           .from('ai_chat_state')
@@ -1045,7 +1129,27 @@ export function createSupabaseRepositories(db: SupabaseClient): Repositories {
           .eq('organization_id', organizationId)
           .maybeSingle();
         if (error) fail('ai_chat_state.find', error);
-        return (data as { cleared_at: string } | null)?.cleared_at ?? null;
+        return (data as { cleared_at: string | null } | null)?.cleared_at ?? null;
+      },
+      async separateFolders(organizationId) {
+        const { data, error } = await db
+          .from('ai_chat_state')
+          .select('separate_folders')
+          .eq('organization_id', organizationId)
+          .maybeSingle();
+        if (error) fail('ai_chat_state.separateFolders', error);
+        return (data as { separate_folders: boolean } | null)?.separate_folders ?? false;
+      },
+      async setSeparateFolders(organizationId, on) {
+        const { error } = await db.from('ai_chat_state').upsert(
+          {
+            organization_id: organizationId,
+            separate_folders: on,
+            updated_at: new Date().toISOString(),
+          },
+          { onConflict: 'organization_id' },
+        );
+        if (error) fail('ai_chat_state.setSeparateFolders', error);
       },
       async setClearedAt(organizationId, clearedAt, actorId) {
         const { error } = await db.from('ai_chat_state').upsert(
@@ -1059,10 +1163,6 @@ export function createSupabaseRepositories(db: SupabaseClient): Repositories {
         );
         if (error) fail('ai_chat_state.upsert', error);
       },
-      async saveChat(chat) {
-        const { error } = await db.from('ai_saved_chats').insert(chat);
-        if (error) fail('ai_saved_chats.insert', error);
-      },
       async listSaved(organizationId, limit) {
         const { data, error } = await db
           .from('ai_saved_chats')
@@ -1073,14 +1173,6 @@ export function createSupabaseRepositories(db: SupabaseClient): Repositories {
         if (error) fail('ai_saved_chats.list', error);
         return (data ?? []) as AiSavedChat[];
       },
-      async countSaved(organizationId) {
-        const { count, error } = await db
-          .from('ai_saved_chats')
-          .select('id', { count: 'exact', head: true })
-          .eq('organization_id', organizationId);
-        if (error) fail('ai_saved_chats.count', error);
-        return count ?? 0;
-      },
       async deleteSaved(organizationId) {
         const { count, error } = await db
           .from('ai_saved_chats')
@@ -1088,6 +1180,39 @@ export function createSupabaseRepositories(db: SupabaseClient): Repositories {
           .eq('organization_id', organizationId);
         if (error) fail('ai_saved_chats.delete', error);
         return count ?? 0;
+      },
+    },
+    knowledgeEmbeddings: {
+      async hashes(model) {
+        const { data, error } = await db
+          .from('knowledge_embeddings')
+          .select('entry_id, content_hash')
+          .eq('model', model);
+        if (error) fail('knowledge_embeddings.hashes', error);
+        return new Map((data ?? []).map((row) => [row.entry_id, row.content_hash]));
+      },
+      async upsert(rows) {
+        const updatedAt = new Date().toISOString();
+        const { error } = await db.from('knowledge_embeddings').upsert(
+          // pgvector reads a vector from its text form, which is a JSON array.
+          rows.map((row) => ({
+            ...row,
+            embedding: JSON.stringify(row.embedding),
+            updated_at: updatedAt,
+          })),
+          { onConflict: 'model,entry_id' },
+        );
+        if (error) fail('knowledge_embeddings.upsert', error);
+      },
+      async match({ model, embedding, entryIds, limit }) {
+        const { data, error } = await db.rpc('match_knowledge', {
+          p_model: model,
+          p_embedding: JSON.stringify(embedding),
+          p_entry_ids: entryIds,
+          p_limit: limit,
+        });
+        if (error) fail('match_knowledge', error);
+        return (data ?? []) as Array<{ entry_id: string; similarity: number }>;
       },
     },
     jobs: {
@@ -1356,7 +1481,7 @@ export function createSupabaseRepositories(db: SupabaseClient): Repositories {
     },
     campaignPlans: (() => {
       const COLUMNS =
-        'id, organization_id, status, brief, product_id, plan, checks, model, created_by, created_at, edited_at, edited_by, approval_request_id, google_resource_name';
+        'id, organization_id, status, brief, product_id, plan, checks, model, created_by, chat_id, created_at, edited_at, edited_by, approval_request_id, google_resource_name';
       const repo: CampaignPlanRepository = {
         async create(plan) {
           const { data, error } = await db

@@ -27,6 +27,38 @@ export type ReleaseNote = {
 /** Newest first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    id: '2026-12-13-chats-and-folders',
+    date: '2026-12-13',
+    title: 'Separate chats and folders for AdNest AI',
+    for: 'customers',
+    points: [
+      'Start as many chats as you like. Each is named after the first line you write.',
+      'Sort chats into folders, which you can rename or delete. Deleting a folder keeps its chats.',
+      'Archive a chat to tidy it away. You can restore it at any time.',
+      'AdNest AI remembers what you say in all your chats and folders. To keep them apart, tick “Separate memory for each folder” below your chats.',
+    ],
+  },
+  {
+    id: '2026-12-13-chat-memory',
+    date: '2026-12-13',
+    title: 'AdNest AI remembers your conversation by itself',
+    for: 'customers',
+    points: [
+      'There is nothing to save any more: AdNest AI remembers what you talked about, so you can ask follow-up questions.',
+      'To make it forget what was said so far, choose “Forget it all” under the message box.',
+    ],
+  },
+  {
+    id: '2026-12-13-approve-several',
+    date: '2026-12-13',
+    title: 'Approve several changes at once',
+    points: [
+      'Tick the changes you want, then approve them together.',
+      'Each change is sent to Google Ads in turn. Anything you click while one is being applied waits in line.',
+    ],
+    for: 'customers',
+  },
+  {
     id: '2026-12-12-ready-to-approve',
     date: '2026-12-12',
     title: 'Autopilot gets ads and campaigns ready for you',
@@ -67,17 +99,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
       'The Create page is gone. Ask AdNest AI instead, for example “Make a landing page for” and a product’s name.',
       'AdNest AI writes page ideas for that product and shows them in the conversation, with “Preview in a sandbox” to open them as a visitor would or compare them side by side.',
       'New campaigns are planned from AdNest AI too: ask it to create a campaign.',
-    ],
-  },
-  {
-    id: '2026-12-10-ai-saved-chats',
-    date: '2026-12-10',
-    title: 'AdNest AI can remember your conversations',
-    for: 'customers',
-    points: [
-      '“Save context” in AdNest AI saves the conversation so the AI remembers it in later chats, then clears the chat.',
-      '“Clear chat” empties the chat without saving it.',
-      'The AI uses your newest five saved chats. Choose “Forget” under the message box to delete them.',
     ],
   },
   {

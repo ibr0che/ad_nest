@@ -55,7 +55,16 @@ const ACTION_LABELS: Record<AuditAction, string> = {
   'ai.request_sent': 'Request sent to the AI',
   'ai.chat_saved': 'AI chat saved for the AI to remember',
   'ai.chat_cleared': 'AI chat cleared',
-  'ai.saved_chats_deleted': 'Saved AI chats deleted',
+  'ai.saved_chats_deleted': 'AI told to forget earlier chats',
+  'ai.chat_created': 'AI chat started',
+  'ai.chat_moved': 'AI chat moved',
+  'ai.chat_archived': 'AI chat archived',
+  'ai.chat_restored': 'AI chat restored',
+  'ai.folder_created': 'AI chat folder created',
+  'ai.folder_renamed': 'AI chat folder renamed',
+  'ai.folder_deleted': 'AI chat folder deleted',
+  'ai.folder_memory_separated': 'AI memory kept separate for each folder',
+  'ai.folder_memory_shared': 'AI memory shared by all folders',
   // Customers are not shown plans or payments (the owner, 2026-12-10).
   'subscription.updated': 'Features changed by AdNest',
   'billing.checkout_started': 'Older account action',
@@ -146,7 +155,10 @@ function describeEntry(entry: AuditLogEntry, members: Profile[]): string {
   if (entry.action === 'ai.suggestions_requested' || entry.action === 'ai.request_sent') {
     return `${String(entry.metadata.created)} added, ${String(entry.metadata.skipped)} left out`;
   }
-  if (entry.action === 'ai.chat_saved' && typeof entry.metadata.exchanges === 'number') {
+  if (
+    (entry.action === 'ai.chat_saved' || entry.action === 'ai.chat_cleared') &&
+    typeof entry.metadata.exchanges === 'number'
+  ) {
     return `${entry.metadata.exchanges} ${entry.metadata.exchanges === 1 ? 'message' : 'messages'}`;
   }
   if (entry.action === 'ai.saved_chats_deleted' && typeof entry.metadata.deleted === 'number') {

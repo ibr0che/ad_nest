@@ -543,6 +543,50 @@ describe('approving a change to a Google Ads campaign', () => {
     expect(ctx.campaigns.get(campaignId)?.status).toBe('paused');
   });
 
+  describe('sharing one Google sign-in between approvals', () => {
+    const signIns = () =>
+      googleFetch.mock.calls.filter(
+        ([url]) => String(url) === 'https://oauth2.googleapis.com/token',
+      ).length;
+    const approveBudget = async (micros: number) =>
+      decide(
+        await propose({ kind: 'campaign.set_daily_budget', daily_budget_micros: micros }),
+        'approve',
+      );
+
+    it('signs in once for approvals made close together, but afresh for each sync', async () => {
+      const before = signIns();
+      expect((await approveBudget(55_000_000)).status).toBe(200);
+      expect((await approveBudget(60_000_000)).status).toBe(200);
+      // The sync just before already signed in.
+      expect(signIns()).toBe(before);
+      await sync(CUSTOMER_A.id);
+      expect(signIns()).toBe(before + 1);
+    });
+
+    it('signs in again after Google refuses the shared token', async () => {
+      google.mutateStatus = 401;
+      expect((await approveBudget(55_000_000)).status).toBe(409);
+      google.mutateStatus = 200;
+      google.refresh = { status: 400, body: { error: 'invalid_grant' } };
+      const pending = [...ctx.approvals.values()].find((a) => a.status === 'pending')!;
+      const res = await decide(pending.id, 'approve');
+      expect(res.status).toBe(409);
+      expect(res.body.error.message).toMatch(/Connect it again/);
+      expect(mutations()).toHaveLength(0);
+    });
+
+    it('signs in again when the stored sign-in was replaced', async () => {
+      const before = signIns();
+      await ctx.repos.connections.setCredentials(
+        ctx.connections[0]!.id,
+        box.encrypt(JSON.stringify({ refresh_token: 'refresh-2' })),
+      );
+      expect((await approveBudget(55_000_000)).status).toBe(200);
+      expect(signIns()).toBe(before + 1);
+    });
+  });
+
   it('changes the campaign’s budget in Google Ads', async () => {
     const id = await propose({
       kind: 'campaign.set_daily_budget',

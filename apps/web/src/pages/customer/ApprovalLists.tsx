@@ -19,9 +19,11 @@ import {
 import {
   useApprovals,
   useDecideApproval,
+  useDecisionQueue,
   useEntitlements,
   useMemberNames,
   useWaitingApprovals,
+  type QueuedDecision,
 } from '@/hooks/queries';
 import { describeApproval } from '@/lib/approvals';
 import { describeAttempt } from '@/lib/changeAttempts';
@@ -31,24 +33,33 @@ import { cn } from '@/lib/utils';
 /** The longest note the API accepts with a decision. */
 const MAX_NOTE_LENGTH = 500;
 
+const QUEUE_LABELS = {
+  approve: { waiting: 'Queued', sending: 'Approving…', done: 'Approved' },
+  reject: { waiting: 'Queued', sending: 'Rejecting…', done: 'Rejected' },
+};
+
 /** A change waiting for a decision, with the controls to decide it when `onDecide` is given. */
 function PendingRequest({
   number,
   request,
   proposer,
-  deciding,
-  disabled,
+  queued,
+  selected,
   canApply,
   onDecide,
+  onToggle,
   children,
 }: {
   /** Its place in the waiting list, which the owner can name to the AI ("reject 2"). */
   number: number;
   request: ApprovalListItem;
   proposer: string;
-  /** The decision being sent for this request right now, if any. */
-  deciding: 'approve' | 'reject' | null;
-  disabled: boolean;
+  /** Its decision, if one was made here and the list has not refreshed since. */
+  queued: QueuedDecision | undefined;
+  /** Ticked for a bulk approval. */
+  selected: boolean;
+  /** Ticks it for a bulk approval; absent when it cannot be approved here. */
+  onToggle?: () => void;
   /**
    * The organization may apply this kind of change (as the API reports). When it may not,
    * the recommendation still shows, with Reject, and the page shows one plain note.
@@ -72,6 +83,15 @@ function PendingRequest({
   return (
     <li className="space-y-3 rounded-xl border bg-card p-5">
       <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-3">
+        {onToggle ? (
+          <input
+            type="checkbox"
+            checked={selected}
+            onChange={onToggle}
+            aria-label={`Select ${title} (${request.campaign_name})`}
+            className="mt-1 size-4 shrink-0 accent-primary"
+          />
+        ) : null}
         <div className="min-w-0 flex-1 basis-64 space-y-1">
           <p className="font-medium">
             <span
@@ -107,11 +127,11 @@ function PendingRequest({
               <Button
                 size="sm"
                 variant="approve"
-                disabled={disabled}
+                disabled={queued !== undefined}
                 aria-label={`Approve: ${title} (${request.campaign_name})`}
                 onClick={() => decide('approve')}
               >
-                {deciding === 'approve' ? 'Approving…' : 'Approve'}
+                {queued?.decision === 'approve' ? QUEUE_LABELS.approve[queued.state] : 'Approve'}
               </Button>
             ) : (
               <span className="self-center text-xs text-muted-foreground">Recommendation only</span>
@@ -119,11 +139,11 @@ function PendingRequest({
             <Button
               size="sm"
               variant="reject"
-              disabled={disabled}
+              disabled={queued !== undefined}
               aria-label={`Reject: ${title} (${request.campaign_name})`}
               onClick={() => decide('reject')}
             >
-              {deciding === 'reject' ? 'Rejecting…' : 'Reject'}
+              {queued?.decision === 'reject' ? QUEUE_LABELS.reject[queued.state] : 'Reject'}
             </Button>
           </div>
         ) : (
@@ -301,20 +321,27 @@ export function WaitingApprovals({
     !plan.data ||
     (request.required_capabilities ?? []).every((c) => plan.data.capabilities.includes(c));
   const someNeedUpgrade = (pending.data?.data ?? []).some((request) => !canApply(request));
+  const queue = useDecisionQueue();
+  const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set());
+  const selectedIds = (pending.data?.data ?? [])
+    .filter((request) => canApply(request) && selected.has(request.id) && !queue.has(request.id))
+    .map((request) => request.id);
 
-  function decideRequest(
-    request: ApprovalListItem,
-    decision: 'approve' | 'reject',
-    note: string | undefined,
-  ) {
-    decide.mutate(
-      { id: request.id, input: note ? { decision, note } : { decision } },
-      {
-        onSuccess: () =>
-          toast.success(decision === 'approve' ? 'Approved and applied' : 'Rejected'),
-        onError: (error) => toast.error(errorMessage(error)),
-      },
-    );
+  function decideRequest(id: string, decision: 'approve' | 'reject', note?: string) {
+    // The promise, not mutate's callbacks: those only run for the latest of several decisions.
+    decide
+      .mutateAsync({ id, input: note ? { decision, note } : { decision } })
+      .then(() => toast.success(decision === 'approve' ? 'Approved and applied' : 'Rejected'))
+      .catch((error: unknown) => toast.error(errorMessage(error)));
+  }
+
+  function toggleSelected(id: string) {
+    setSelected((s) => {
+      const next = new Set(s);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
   }
 
   return (
@@ -343,6 +370,21 @@ export function WaitingApprovals({
                 some to see the rest.
               </p>
             ) : null}
+            {isOwner && selectedIds.length > 0 ? (
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card p-3">
+                <p className="text-sm text-muted-foreground">{selectedIds.length} ticked</p>
+                <Button
+                  size="sm"
+                  variant="approve"
+                  onClick={() => {
+                    for (const id of selectedIds) decideRequest(id, 'approve');
+                    setSelected(new Set());
+                  }}
+                >
+                  Approve {selectedIds.length} ticked
+                </Button>
+              </div>
+            ) : null}
             <ul className="space-y-3">
               {page.data.map((request, index) => (
                 <PendingRequest
@@ -350,15 +392,18 @@ export function WaitingApprovals({
                   number={index + 1}
                   request={request}
                   proposer={nameOf(request.requested_by)}
-                  disabled={decide.isPending}
+                  queued={queue.get(request.id)}
+                  selected={selected.has(request.id)}
                   canApply={canApply(request)}
-                  deciding={
-                    decide.isPending && decide.variables?.id === request.id
-                      ? decide.variables.input.decision
-                      : null
+                  onToggle={
+                    isOwner && canApply(request) && !queue.has(request.id)
+                      ? () => toggleSelected(request.id)
+                      : undefined
                   }
                   onDecide={
-                    isOwner ? (decision, note) => decideRequest(request, decision, note) : undefined
+                    isOwner
+                      ? (decision, note) => decideRequest(request.id, decision, note)
+                      : undefined
                   }
                 >
                   {extra?.(request)}

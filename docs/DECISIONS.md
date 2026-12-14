@@ -69,6 +69,14 @@ Moved from the working context file on 2026-12-12 (full text). Decisions marked 
   this file): the model does not call tools (code chooses what it sees); knowledge is files in
   the repo, reviewed like code; no prompts are stored (the context record exists but is off;
   saved chats keep only what owners choose to save).
+- **AI context is saved automatically** (2026-12-13, the owner's request): no "Save context"
+  button. "Clear chat" is gone too: start a new chat instead.
+- **Chats and folders** (2026-12-13, the owner's request): chats can be filed in folders and
+  archived, and are named after the first line of the first request. Every chat and folder
+  shares one AI memory unless an owner switches on a memory per folder (the owner, 2026-12-13). Deleting a folder keeps its chats: Claude's default.
+- **Vector search for knowledge** (2026-12-13, the owner's request): embeddings in Supabase
+  (pgvector), for AdNest's knowledge entries only, which stay files in the repo. "Fine tune"
+  was taken as tuning the search, not training a model (see the expert plan above).
 - The profile cache (5 s) is the owner's choice. `CLAUDE.md` is kept out of git.
 - **Layout** (redesign 2026-12-12): a flat header bar (AdNest's name, the bell, the account
   picture; sign out on phones); from `md` up a 13rem sidebar, each page an icon with its name
@@ -126,8 +134,8 @@ Moved from the working context file on 2026-12-12 (full text). Decisions marked 
   Claude's wording; the owner has not confirmed it.
 - **The Facebook menu path** on the Privacy and Data deletion pages ("Settings and privacy →
   Settings → Business integrations / Apps and websites") is from memory, not Meta's docs.
-- **Saved chats and the Privacy page**: saved conversations are stored until "Forget"; whether
-  the Privacy page should say so is not recorded.
+- **Saved chats and the Privacy page**: every AI conversation is kept for the AI automatically
+  until "Forget"; the owner said not to change the Privacy page for it (2026-12-13).
 - The Awareness target (top of the page in 50% of searches) is Claude's default, unconfirmed.
 - Starter's 10 ad-idea batches a period: Claude's default (2026-11-29), unconfirmed.
 - The questions behind the defaults in Decisions ("Defaults taken while the owner's answers

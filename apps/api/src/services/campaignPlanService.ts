@@ -25,6 +25,7 @@ import {
   selectKnowledge,
   type KnowledgeSignal,
 } from '../knowledge';
+import { createKnowledgeSearch } from '../knowledge/search';
 import { allowedFrom, cleanAd } from '../ai/adCopyRules';
 import { AiError, modelFor, type AiClient, type AiTaskType } from '../lib/ai';
 import { badRequest, conflict, notFound } from '../lib/errors';
@@ -45,6 +46,7 @@ import {
 } from '../planning/searchPlan';
 import type { Repositories, StoredCampaignPlan } from '../repositories/types';
 import type { AuthUser } from '../types/auth';
+import { touchChat } from './aiChatService';
 import type { WorkCaller } from '../autopilot/caller';
 import { emptyProfile, missingAnswers, storeFigures } from './businessProfileService';
 import { launchBlockers } from './launchReadiness';
@@ -120,8 +122,10 @@ export function createCampaignPlanService(
     | 'accountSignals'
     | 'businessProfiles'
     | 'aiRuns'
+    | 'aiChat'
     | 'auditLog'
     | 'approvals'
+    | 'knowledgeEmbeddings'
   >,
   {
     ai,
@@ -133,6 +137,8 @@ export function createCampaignPlanService(
     canCreateCampaigns,
   }: CampaignPlanDeps,
 ) {
+  const searchKnowledge = createKnowledgeSearch(repos.knowledgeEmbeddings, { ai, logger });
+
   async function record(run: Parameters<typeof repos.aiRuns.insert>[0]) {
     try {
       await repos.aiRuns.insert({ task_type: AI_TASK, ...run });
@@ -632,6 +638,7 @@ export function createCampaignPlanService(
     async generateFor(caller: WorkCaller, input: GenerateCampaignPlanInput): Promise<CampaignPlan> {
       const { organizationId } = caller;
       if (!ai) throw conflict('The AI is not set up on this server');
+      if (input.chat_id) await touchChat(repos.aiChat, organizationId, input.chat_id);
 
       // ------------------------------------------------------------ facts, from AdNest's copies
       const {
@@ -777,6 +784,7 @@ export function createCampaignPlanService(
         ...selectKnowledge({
           request: `${input.brief} keywords negative ads bidding`,
           signals: signalsForKnowledge,
+          similarity: await searchKnowledge(input.brief),
         }).filter((entry) => !pinned.includes(entry)),
       ].slice(0, MAX_ENTRIES_PER_REQUEST);
 
@@ -956,6 +964,7 @@ export function createCampaignPlanService(
         checks,
         model: result.model,
         created_by: caller.actorId,
+        chat_id: input.chat_id,
       });
       await record({
         ...base,

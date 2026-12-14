@@ -1,4 +1,6 @@
+import { useLocation } from 'react-router';
 import { useCurrentUser } from '@/auth/AuthContext';
+import { AiChatPanel } from '@/components/AiChatList';
 import { ActivityIcon, HomeIcon, MegaphoneIcon } from '@/components/icons';
 import { AppShell, type NavItem } from '@/components/AppShell';
 import { BrandLogo } from '@/components/BrandName';
@@ -28,12 +30,15 @@ const MEMBER_ITEMS = ITEMS.filter((item) => item.to !== ASSISTANT);
 
 export function CustomerLayout() {
   const { user } = useCurrentUser();
+  const { pathname } = useLocation();
+  const isOwner = user.org_role === 'owner';
   // Loads the other pages' data in the background, so moving between them is instant.
   usePrefetchWorkspace();
   return (
     <AppShell
-      items={user.org_role === 'owner' ? ITEMS : MEMBER_ITEMS}
+      items={isOwner ? ITEMS : MEMBER_ITEMS}
       notifications={<NotificationsButton />}
+      panel={isOwner && pathname === ASSISTANT ? <AiChatPanel /> : undefined}
     />
   );
 }

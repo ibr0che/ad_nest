@@ -42,9 +42,15 @@ import {
   type UpdateBusinessProfileInput,
   aiAnswerResponseSchema,
   aiConversationSchema,
-  aiChatSavedResponseSchema,
-  aiChatClearedResponseSchema,
-  aiSavedChatsDeletedResponseSchema,
+  aiChatListSchema,
+  aiChatSchema,
+  aiChatFolderSchema,
+  aiChatSettingsSchema,
+  aiChatsForgottenSchema,
+  type AiChatSettings,
+  type AskAiInput,
+  type CreateAiChatInput,
+  type UpdateAiChatInput,
   aiSuggestionStatusSchema,
   aiSuggestionsResponseSchema,
   approvalListItemSchema,
@@ -218,23 +224,42 @@ export function createApiClient(options: {
       createApproval: (input: CreateApprovalInput) =>
         request('/org/approvals', approvalRequestSchema, { method: 'POST', body: input }),
       getSuggestionStatus: () => request('/org/approvals/suggest', aiSuggestionStatusSchema),
-      suggestApprovals: () =>
-        request('/org/approvals/suggest', aiSuggestionsResponseSchema, { method: 'POST' }),
-      listAiRequests: () => request('/org/approvals/ask', aiConversationSchema),
-      /** Saves the chat for the AI to remember, then clears it for every owner. */
-      saveAiChat: () => request('/org/ai-chat/save', aiChatSavedResponseSchema, { method: 'POST' }),
-      /** Clears the chat for every owner without saving it. */
-      clearAiChat: () =>
-        request('/org/ai-chat/clear', aiChatClearedResponseSchema, { method: 'POST' }),
-      /** Deletes every saved chat: the AI no longer remembers them. */
-      forgetAiChats: () =>
-        request('/org/ai-chat/saved', aiSavedChatsDeletedResponseSchema, { method: 'DELETE' }),
-      /** `waiting`: the ids of the waiting requests in the order the page numbers them. */
-      askAi: (message: string, waiting?: string[]) =>
-        request('/org/approvals/ask', aiAnswerResponseSchema, {
+      suggestApprovals: (chatId: string) =>
+        request('/org/approvals/suggest', aiSuggestionsResponseSchema, {
           method: 'POST',
-          body: waiting ? { message, waiting } : { message },
+          body: { chat_id: chatId },
         }),
+      listAiChats: () => request('/org/ai-chats', aiChatListSchema),
+      createAiChat: (input: CreateAiChatInput) =>
+        request('/org/ai-chats', aiChatSchema, { method: 'POST', body: input }),
+      /** What was said in one chat. */
+      listAiRequests: (chatId: string) =>
+        request(`/org/ai-chats/${encodeURIComponent(chatId)}`, aiConversationSchema),
+      /** Moves a chat to a folder, archives it or brings it back. */
+      updateAiChat: (id: string, input: UpdateAiChatInput) =>
+        request(`/org/ai-chats/${encodeURIComponent(id)}`, aiChatSchema, {
+          method: 'PATCH',
+          body: input,
+        }),
+      createAiChatFolder: (name: string) =>
+        request('/org/ai-chat-folders', aiChatFolderSchema, { method: 'POST', body: { name } }),
+      renameAiChatFolder: (id: string, name: string) =>
+        request(`/org/ai-chat-folders/${encodeURIComponent(id)}`, aiChatFolderSchema, {
+          method: 'PATCH',
+          body: { name },
+        }),
+      /** Deletes a folder; its chats are kept, in no folder. */
+      deleteAiChatFolder: (id: string) =>
+        requestEmpty(`/org/ai-chat-folders/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+      /** Whether each folder has a memory of its own. */
+      saveAiChatSettings: (input: AiChatSettings) =>
+        request('/org/ai-chat/settings', aiChatSettingsSchema, { method: 'PUT', body: input }),
+      /** The AI no longer remembers anything said so far, in any chat. */
+      forgetAiChats: () =>
+        request('/org/ai-chat/saved', aiChatsForgottenSchema, { method: 'DELETE' }),
+      /** `waiting`: the ids of the waiting requests in the order the page numbers them. */
+      askAi: (input: AskAiInput) =>
+        request('/org/approvals/ask', aiAnswerResponseSchema, { method: 'POST', body: input }),
       decideApproval: (id: string, input: DecideApprovalInput) =>
         request(`/org/approvals/${encodeURIComponent(id)}/decision`, approvalRequestSchema, {
           method: 'POST',

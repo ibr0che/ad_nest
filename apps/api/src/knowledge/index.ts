@@ -11,6 +11,14 @@ export const KNOWLEDGE: readonly KnowledgeEntry[] = Object.freeze(
 /** Most entries one request is given; keeps prompts small. */
 export const MAX_ENTRIES_PER_REQUEST = 8;
 
+/**
+ * What a matching phrase and closeness in meaning are worth. An entry really about the question
+ * (similarity above 0.5) beats one that only shares a common word such as "ads"; two matching
+ * phrases still beat any closeness. Signals only order what is left.
+ */
+const TRIGGER_POINTS = 100;
+const SIMILARITY_POINTS = 200;
+
 const normalise = (text: string) =>
   ` ${text
     .toLowerCase()
@@ -25,12 +33,18 @@ function triggerHits(entry: KnowledgeEntry, text: string): number {
 /**
  * The entries one request gets, most relevant first. Deterministic and pure: the same words and
  * signals always give the same entries. Entries matching the owner's words come first (more
- * matching phrases first), then entries matching the account's signals, then `always` ones;
+ * matching phrases first, and those close in meaning when `similarity` from
+ * `knowledge/search.ts` is given), then entries matching the account's signals, then `always` ones;
  * ties keep the order of `entries.ts`. Google facts that a chosen strategy rests on are not
  * pulled in automatically: each entry stands on its own.
  */
 export function selectKnowledge(
-  input: { request?: string | null; signals: ReadonlySet<KnowledgeSignal> },
+  input: {
+    request?: string | null;
+    signals: ReadonlySet<KnowledgeSignal>;
+    /** Closeness in meaning by entry id; entries not in it count as unrelated. */
+    similarity?: ReadonlyMap<string, number>;
+  },
   entries: readonly KnowledgeEntry[] = KNOWLEDGE,
   limit = MAX_ENTRIES_PER_REQUEST,
 ): KnowledgeEntry[] {
@@ -41,7 +55,11 @@ export function selectKnowledge(
       (signal) => signal !== 'always' && input.signals.has(signal),
     );
     const always = entry.signals.includes('always');
-    const score = hits * 100 + (signalled ? 10 : 0) + (always ? 1 : 0);
+    const score =
+      hits * TRIGGER_POINTS +
+      (input.similarity?.get(entry.id) ?? 0) * SIMILARITY_POINTS +
+      (signalled ? 10 : 0) +
+      (always ? 1 : 0);
     return { entry, index, score };
   });
   return scored

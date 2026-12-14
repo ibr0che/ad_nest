@@ -274,6 +274,8 @@ export const INITIAL_DAYS = 90;
 /** Days re-read on every later sync: Google still adds late conversions to these. */
 export const RECENT_DAYS = 14;
 const DAY_MS = 24 * 60 * 60 * 1000;
+/** How long approvals share one access token. Google's last an hour. */
+const TOKEN_REUSE_MS = 5 * 60 * 1000;
 /** yyyy-mm-dd in UTC. */
 const isoDate = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 
@@ -395,12 +397,34 @@ export function createGoogleAdsSyncService(
     return { connection, target: await targetFor(connection) };
   }
 
-  /** A fresh access token for the connection's chosen account. */
+  /** The last access token of each connection, with the stored sign-in it came from. */
+  const recentTokens = new Map<string, { stored: string; accessToken: string; until: number }>();
+
+  /**
+   * For applying approved changes: a run of approvals shares one access token for a few
+   * minutes instead of asking Google for one each time. The stored sign-in is still read
+   * every time, so disconnecting or reconnecting ends the sharing at once.
+   */
+  async function applySessionFor(organizationId: string) {
+    const connection = await connectionFor(organizationId);
+    return { target: await targetFor(connection, true) };
+  }
+
+  /** An access token for the connection's chosen account: fresh, unless `reuse` allows a recent one. */
   async function targetFor(
     connection: Connection & { external_account_id: string },
+    reuse = false,
   ): Promise<GoogleAdsTarget> {
     const stored = await repos.connections.getCredentials(connection.id);
     if (!stored) throw conflict('Google Ads needs to be connected again');
+    const account = {
+      customerId: connection.external_account_id,
+      loginCustomerId: connection.login_account_id,
+    };
+    const recent = recentTokens.get(connection.id);
+    if (reuse && recent?.stored === stored && now() < recent.until) {
+      return { accessToken: recent.accessToken, ...account };
+    }
     const { refresh_token } = JSON.parse(box.decrypt(stored)) as { refresh_token?: string };
     if (!refresh_token) throw conflict('Google Ads needs to be connected again');
 
@@ -430,11 +454,8 @@ export function createGoogleAdsSyncService(
       }
       throw error;
     }
-    return {
-      accessToken,
-      customerId: connection.external_account_id,
-      loginCustomerId: connection.login_account_id,
-    };
+    recentTokens.set(connection.id, { stored, accessToken, until: now() + TOKEN_REUSE_MS });
+    return { accessToken, ...account };
   }
 
   /**
@@ -881,6 +902,8 @@ export function createGoogleAdsSyncService(
     // What `fetch` throws when the request never got an answer. Only that: any other
     // TypeError is a mistake in our code and must not be reported as a network problem.
     const unreachable = error instanceof TypeError && error.message === 'fetch failed';
+    // A refused token is not used again: the next try signs in afresh, and says so if it cannot.
+    if (error instanceof GoogleAdsError && error.status === 401) recentTokens.clear();
     if (!(error instanceof GoogleAdsError) && !unreachable) return error;
 
     if (stage === 'confirming') {
@@ -1291,7 +1314,7 @@ export function createGoogleAdsSyncService(
       });
 
       try {
-        const { target } = await sessionFor(campaign.organization_id);
+        const { target } = await applySessionFor(campaign.organization_id);
         const customer = `customers/${target.customerId}`;
 
         if (request.kind === 'keyword.add_negative') {
@@ -1511,7 +1534,7 @@ export function createGoogleAdsSyncService(
       const keywordCount = plan.ad_groups.reduce((sum, g) => sum + g.keywords.length, 0);
 
       try {
-        const { target } = await sessionFor(organizationId);
+        const { target } = await applySessionFor(organizationId);
         /** The campaign as Google has it: paused Search, the budget, every part counted. */
         const readBack = async (id: string) => {
           const [rows, groups, keywords, ads] = (await Promise.all([
@@ -1604,7 +1627,7 @@ export function createGoogleAdsSyncService(
       let before: Record<string, unknown> | null = null;
 
       try {
-        const { target } = await sessionFor(campaign.organization_id);
+        const { target } = await applySessionFor(campaign.organization_id);
         const [group] = (await client.search(target, adGroupOwnerQuery(ad.ad_group_id))) as Row[];
         if (
           !group ||
@@ -1709,7 +1732,7 @@ export function createGoogleAdsSyncService(
       });
 
       try {
-        const { target } = await sessionFor(campaign.organization_id);
+        const { target } = await applySessionFor(campaign.organization_id);
         const readCampaign = async () => {
           const [row] = (await client.search(target, liveCampaignQuery(campaignId))) as Row[];
           const resourceName = row?.campaign?.resourceName;

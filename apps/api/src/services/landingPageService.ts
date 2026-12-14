@@ -22,6 +22,7 @@ import { requireOrganizationId, requireOrgOwner } from '../lib/orgScope';
 import { formatAmount } from '../metrics/attention';
 import type { NewLandingPage, Repositories, StoredLandingPage } from '../repositories/types';
 import type { AuthUser } from '../types/auth';
+import { touchChat } from './aiChatService';
 import type { PreviewCheckResult, StaticSite } from './sandboxService';
 
 /** Ordinary writing work: the routine model (lib/ai/models.ts). */
@@ -61,7 +62,7 @@ export type LandingPageDeps = {
 
 type Repos = Pick<
   Repositories,
-  'landingPages' | 'products' | 'productVariants' | 'aiRuns' | 'auditLog' | 'connections'
+  'landingPages' | 'products' | 'productVariants' | 'aiRuns' | 'aiChat' | 'auditLog' | 'connections'
 >;
 
 /**
@@ -110,6 +111,7 @@ export function createLandingPageService(
     status: page.status,
     model: page.model,
     created_by: page.created_by,
+    chat_id: page.chat_id,
     created_at: page.created_at,
   });
 
@@ -240,6 +242,7 @@ export function createLandingPageService(
     ): Promise<GenerateLandingPagesResponse> {
       const organizationId = requireOrgOwner(actor);
       if (!ai) throw conflict('The AI is not set up on this server');
+      if (input.chat_id) await touchChat(repos.aiChat, organizationId, input.chat_id);
       const found = await productFacts(organizationId, input.product_id);
       if (!found) throw notFound('Product not found');
       const { details, price, inStock } = found;
@@ -363,6 +366,7 @@ export function createLandingPageService(
           target_url: targetUrl,
           model: result.model,
           created_by: actor.id,
+          chat_id: input.chat_id,
         });
       }
 

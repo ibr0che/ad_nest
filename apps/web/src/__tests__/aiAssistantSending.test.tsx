@@ -7,10 +7,13 @@ import { CurrentUserContext } from '@/auth/AuthContext';
 import { AiAssistant } from '@/components/AiAssistant';
 import { ApiError } from '@/lib/api';
 import type * as ApiModule from '@/lib/api';
+import { AI_CHAT } from './aiChatFixture';
 
 const org = vi.hoisted(() => ({
   getSuggestionStatus: vi.fn(),
   listAiRequests: vi.fn(),
+  listAiChats: vi.fn(),
+  createAiChat: vi.fn(),
   listApprovals: vi.fn(),
   listLandingPages: vi.fn(),
   askAi: vi.fn(),
@@ -71,8 +74,12 @@ function deferred<T>() {
 beforeEach(() => {
   org.getSuggestionStatus
     .mockReset()
-    .mockResolvedValue({ enabled: true, model: 'test-model', local: false, last_review: null });
-  org.listAiRequests.mockReset().mockResolvedValue({ data: [], cleared_at: null, saved_chats: 0 });
+    .mockResolvedValue({ enabled: true, model: 'test-model', local: false });
+  org.listAiRequests.mockReset().mockResolvedValue({ data: [] });
+  org.listAiChats
+    .mockReset()
+    .mockResolvedValue({ folders: [], chats: [], remembers: false, separate_folders: false });
+  org.createAiChat.mockReset().mockResolvedValue(AI_CHAT);
   org.listApprovals.mockReset().mockResolvedValue({ data: [], total: 0 });
   org.listLandingPages.mockReset().mockResolvedValue({ data: [], sandbox_preview: false });
   org.askAi.mockReset();

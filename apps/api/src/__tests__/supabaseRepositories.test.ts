@@ -374,14 +374,16 @@ describe('the events from other tools repository (Supabase)', () => {
 });
 
 describe('the saved AI chats (Supabase)', () => {
-  it('reads the chat after the last clear, both kinds of run, newest first', async () => {
+  it('reads what the AI remembers: both kinds of run, newest first, one chat when named', async () => {
     const { db, calls } = recordingClient();
     await createSupabaseRepositories(db).aiRuns.listChat(
       'org-1',
       ['owner_request', 'suggest_changes'],
       '2026-06-20T12:00:00Z',
       50,
+      ['chat-1'],
     );
+    expect(calls).toContainEqual(['in', 'chat_id', ['chat-1']]);
     expect(calls).toContainEqual(['from', 'ai_runs']);
     expect(calls).toContainEqual(['eq', 'organization_id', 'org-1']);
     expect(calls).toContainEqual(['in', 'purpose', ['owner_request', 'suggest_changes']]);
@@ -389,6 +391,26 @@ describe('the saved AI chats (Supabase)', () => {
     expect(calls).toContainEqual(['gt', 'created_at', '2026-06-20T12:00:00Z']);
     expect(calls).toContainEqual(['order', 'created_at', { ascending: false }]);
     expect(calls).toContainEqual(['limit', 50]);
+  });
+
+  it('reads and changes a chat or a folder only within the organization', async () => {
+    type Repos = ReturnType<typeof createSupabaseRepositories>;
+    for (const work of [
+      ({ aiChat }: Repos) => aiChat.listChats('org-1', 5),
+      ({ aiChat }: Repos) => aiChat.listChats('org-1', 5, 'folder-1'),
+      ({ aiChat }: Repos) => aiChat.separateFolders('org-1'),
+      ({ aiChat }: Repos) => aiChat.findChat('org-1', 'x'),
+      ({ aiChat }: Repos) => aiChat.updateChat('org-1', 'x', { archived_at: null }),
+      ({ aiChat }: Repos) => aiChat.listFolders('org-1'),
+      ({ aiChat }: Repos) => aiChat.findFolder('org-1', 'x'),
+      ({ aiChat }: Repos) => aiChat.renameFolder('org-1', 'x', 'New name'),
+      ({ aiChat }: Repos) => aiChat.deleteFolder('org-1', 'x'),
+      ({ aiRuns }: Repos) => aiRuns.listExchanges('org-1', 'x', ['owner_request'], 5),
+    ]) {
+      const { db, calls } = recordingClient();
+      await work(createSupabaseRepositories(db));
+      expect(calls).toContainEqual(['eq', 'organization_id', 'org-1']);
+    }
   });
 
   it('deletes only the organization’s saved chats, and reads back what is saved', async () => {

@@ -111,7 +111,7 @@ export function OverviewPage() {
       <ConnectionsNote className="mb-4" />
 
       {/* What needs a person, together and first. */}
-      <div className="grid items-start gap-4 lg:grid-cols-[1.6fr_1fr]">
+      <div className="grid gap-4">
         <AttentionCard />
         <Card className="p-5">
           <CardHeader className="px-0 pt-0">
@@ -192,9 +192,7 @@ export function OverviewPage() {
               value={daily.reduce((sum, b) => sum + b.totals.clicks, 0)}
               format={wholeOrDecimal}
               caption="last 30 days"
-              chart={
-                <Sparkline values={daily.map((b) => b.totals.clicks)} color={SERIES_COLORS[1]} />
-              }
+              chart={<Sparkline values={daily.map((b) => b.totals.clicks)} />}
             />
             <Metric
               title="Conversions"
@@ -209,10 +207,7 @@ export function OverviewPage() {
                     <ChartLegend items={originParts(origin)} />
                   </div>
                 ) : (
-                  <Sparkline
-                    values={daily.map((b) => b.totals.conversions)}
-                    color={SERIES_COLORS[2]}
-                  />
+                  <Sparkline values={daily.map((b) => b.totals.conversions)} />
                 )
               }
             />

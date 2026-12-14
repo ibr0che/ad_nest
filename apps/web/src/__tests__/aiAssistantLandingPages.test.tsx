@@ -6,11 +6,14 @@ import type { LandingPageDraft, MeResponse, Product } from '@adnest/shared';
 import { CurrentUserContext } from '@/auth/AuthContext';
 import { AiAssistant } from '@/components/AiAssistant';
 import type * as ApiModule from '@/lib/api';
+import { AI_CHAT } from './aiChatFixture';
 
 const mocks = vi.hoisted(() => ({
   org: {
     getSuggestionStatus: vi.fn(),
     listAiRequests: vi.fn(),
+    listAiChats: vi.fn(),
+    createAiChat: vi.fn(),
     listApprovals: vi.fn(),
     askAi: vi.fn(),
     generateCampaignPlan: vi.fn(),
@@ -107,10 +110,10 @@ function entitlements(capabilities: string[]) {
   };
 }
 
-function renderChat() {
+function renderChat(path = '/') {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
-    <MemoryRouter>
+    <MemoryRouter initialEntries={[path]}>
       <QueryClientProvider client={client}>
         <CurrentUserContext.Provider value={ME}>
           <AiAssistant />
@@ -131,8 +134,12 @@ async function type(text: string) {
 beforeEach(() => {
   org.getSuggestionStatus
     .mockReset()
-    .mockResolvedValue({ enabled: true, model: 'test-model', local: false, last_review: null });
+    .mockResolvedValue({ enabled: true, model: 'test-model', local: false });
   org.listAiRequests.mockReset().mockResolvedValue({ data: [] });
+  org.listAiChats
+    .mockReset()
+    .mockResolvedValue({ folders: [], chats: [], remembers: false, separate_folders: false });
+  org.createAiChat.mockReset().mockResolvedValue(AI_CHAT);
   org.listApprovals.mockReset().mockResolvedValue({ data: [], total: 0 });
   org.askAi.mockReset();
   org.generateCampaignPlan.mockReset();
@@ -156,6 +163,7 @@ describe('landing pages in the AI chat', () => {
     expect(org.generateLandingPages.mock.calls[0]![0]).toEqual({
       product_id: BOARD.id,
       note: 'Make a landing page for The Complete Snowboard, for beginners',
+      chat_id: AI_CHAT.id,
     });
     expect(org.askAi).not.toHaveBeenCalled();
     expect(org.generateCampaignPlan).not.toHaveBeenCalled();
@@ -180,6 +188,7 @@ describe('landing pages in the AI chat', () => {
     expect(org.generateLandingPages.mock.calls[0]![0]).toEqual({
       product_id: WAX.id,
       note: 'Write me a landing page for my best seller',
+      chat_id: AI_CHAT.id,
     });
     expect(await screen.findByText(/I wrote 2 page ideas for/)).toBeInTheDocument();
   });
@@ -209,8 +218,14 @@ describe('landing pages in the AI chat', () => {
   });
 
   it('shows pages written before, once, without a request bubble', async () => {
-    org.listLandingPages.mockResolvedValue({ data: [DRAFT_B, DRAFT_A], sandbox_preview: false });
-    renderChat();
+    const inChat = [DRAFT_B, DRAFT_A].map((page) => ({ ...page, chat_id: AI_CHAT.id }));
+    // Written in another chat: not shown in this one.
+    const elsewhere = draft('dddddddd-0000-4000-8000-000000000003');
+    org.listLandingPages.mockResolvedValue({
+      data: [elsewhere, ...inChat],
+      sandbox_preview: false,
+    });
+    renderChat(`/?chat=${AI_CHAT.id}`);
     expect(await screen.findByText(/Landing page ideas: 2 page ideas for/)).toBeInTheDocument();
     expect(screen.getAllByTitle(/^Preview: /)).toHaveLength(2);
     // No sandbox on this server: no preview button.

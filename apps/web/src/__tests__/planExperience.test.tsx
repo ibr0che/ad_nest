@@ -13,6 +13,7 @@ import { CurrentUserContext } from '@/auth/AuthContext';
 import { AccountLimitNotice } from '@/components/AccountLimitNotice';
 import { AutopilotCard } from '@/components/AutopilotCard';
 import type * as ApiModule from '@/lib/api';
+import { AI_CHAT } from './aiChatFixture';
 import { usageLevel } from '@/lib/plan';
 import { ApprovalHistory, WaitingApprovals } from '@/pages/customer/ApprovalLists';
 
@@ -26,6 +27,8 @@ const mocks = vi.hoisted(() => ({
     listMembers: vi.fn(),
     getSuggestionStatus: vi.fn(),
     listAiRequests: vi.fn(),
+    listAiChats: vi.fn(),
+    createAiChat: vi.fn(),
     listConnections: vi.fn(),
   },
 }));
@@ -170,9 +173,12 @@ beforeEach(() => {
     provider: 'ollama',
     local: true,
     model: 'm',
-    last_review: null,
   });
-  org.listAiRequests.mockResolvedValue({ data: [] });
+  org.listAiRequests.mockReset().mockResolvedValue({ data: [] });
+  org.listAiChats
+    .mockReset()
+    .mockResolvedValue({ folders: [], chats: [], remembers: false, separate_folders: false });
+  org.createAiChat.mockReset().mockResolvedValue(AI_CHAT);
   org.listConnections.mockResolvedValue({ data: [], total: 0, connectable: [], latest_runs: [] });
   org.listApprovals.mockImplementation(async ({ state }: { state?: string }) =>
     state === 'pending' ? { data: [approval()], total: 1 } : { data: [], total: 0 },

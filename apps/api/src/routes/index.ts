@@ -49,6 +49,7 @@ import { currentUser } from '../controllers/currentUser';
 import type { EntitlementService } from '../entitlements/service';
 import type { Repositories } from '../repositories/types';
 import { createAdminService } from '../services/adminService';
+import { createAiChatService } from '../services/aiChatService';
 import { createAiSuggestionService, type AiSuggestionDeps } from '../services/aiSuggestionService';
 import { createApprovalService } from '../services/approvalService';
 import { createAttentionService } from '../services/attentionService';
@@ -231,6 +232,7 @@ export function createV1Router({
       otherEvents: zapier.summaryFor,
       onProposed: (organizationId) => runAutopilot(organizationId),
     }),
+    aiChats: createAiChatService(repos, ai.now),
     googleAdsSync,
     connections: createConnectionService(
       repos,
@@ -530,12 +532,17 @@ export function createV1Router({
     meter('ai_analysis'),
     me.suggestApprovals,
   );
-  router.get('/org/approvals/ask', me.listAiRequests);
   router.post('/org/approvals/ask', can('AI_ADVISOR'), meter('ai_question'), me.askAi);
-  // The chat's own record (owners): saved for the AI to remember and cleared, cleared only,
-  // or every saved chat deleted. No model is called, so nothing is metered.
-  router.post('/org/ai-chat/save', me.saveAiChat);
-  router.post('/org/ai-chat/clear', me.clearAiChat);
+  // The AI page's chats and folders, and what the AI remembers (owners). No model is called, so
+  // nothing is metered.
+  router.get('/org/ai-chats', me.listAiChats);
+  router.post('/org/ai-chats', me.createAiChat);
+  router.get('/org/ai-chats/:id', me.listAiRequests);
+  router.patch('/org/ai-chats/:id', me.updateAiChat);
+  router.post('/org/ai-chat-folders', me.createAiChatFolder);
+  router.patch('/org/ai-chat-folders/:id', me.renameAiChatFolder);
+  router.delete('/org/ai-chat-folders/:id', me.deleteAiChatFolder);
+  router.put('/org/ai-chat/settings', me.saveAiChatSettings);
   router.delete('/org/ai-chat/saved', me.forgetAiChats);
   router.post('/org/approvals/:id/decision', me.decideApproval);
   router.get('/org/connections', me.listConnections);

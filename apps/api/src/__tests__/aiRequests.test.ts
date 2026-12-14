@@ -3,15 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Campaign } from '@adnest/shared';
 import { REQUEST_SYSTEM_PROMPT, type ModelAnswer } from '../ai/suggestionPrompt';
 import { AiError, type AiClient } from '../lib/ai';
-import {
-  ADMIN,
-  CUSTOMER_A,
-  CUSTOMER_B,
-  MEMBER_A,
-  ORG_A,
-  ORG_B,
-  createTestContext,
-} from './helpers';
+import { ADMIN, CUSTOMER_A, MEMBER_A, ORG_A, ORG_B, createTestContext } from './helpers';
 
 type Context = Awaited<ReturnType<typeof createTestContext>>;
 let ctx: Context;
@@ -484,16 +476,20 @@ describe('POST /org/approvals/ask', () => {
   });
 });
 
-describe('GET /org/approvals/ask', () => {
-  it('lists the owner’s own requests, newest first, and not the button’s reviews', async () => {
+describe('GET /org/ai-chats/:id', () => {
+  it('lists what was said in the chat, newest first, without failed requests', async () => {
+    const chat_id = (await post(CUSTOMER_A.id, '/org/ai-chats', { message: 'first' })).body.id;
+    const askIn = (message: string) =>
+      post(CUSTOMER_A.id, '/org/approvals/ask', { message, chat_id });
     answerWith('First answer.');
-    await ask('first question');
+    await askIn('first question');
+    generate.mockRejectedValueOnce(new AiError('unavailable', 'connection refused'));
+    await askIn('a question that fails');
     answerWith('Second answer.');
-    await ask('second question');
-    answer = { summary: 'A review.', proposals: [] };
-    await post(CUSTOMER_A.id, '/org/approvals/suggest');
+    await askIn('second question');
+    await ask('asked in no chat');
 
-    const res = await get(CUSTOMER_A.id, '/org/approvals/ask');
+    const res = await get(CUSTOMER_A.id, `/org/ai-chats/${chat_id}`);
 
     expect(res.status).toBe(200);
     expect(res.body.data).toEqual([
@@ -506,25 +502,5 @@ describe('GET /org/approvals/ask', () => {
       }),
       expect.objectContaining({ request: 'first question', answer: 'First answer.' }),
     ]);
-  });
-
-  it('leaves out failed requests', async () => {
-    generate.mockRejectedValueOnce(new AiError('unavailable', 'connection refused'));
-    await ask('first question');
-
-    expect((await get(CUSTOMER_A.id, '/org/approvals/ask')).body.data).toEqual([]);
-  });
-
-  it('never shows another organization’s requests', async () => {
-    await ask('a private question');
-
-    const res = await get(CUSTOMER_B.id, '/org/approvals/ask');
-    expect(res.status).toBe(200);
-    expect(res.body.data).toEqual([]);
-  });
-
-  it('is for owners only', async () => {
-    expect((await get(MEMBER_A.id, '/org/approvals/ask')).status).toBe(403);
-    expect((await get(ADMIN.id, '/org/approvals/ask')).status).toBe(403);
   });
 });

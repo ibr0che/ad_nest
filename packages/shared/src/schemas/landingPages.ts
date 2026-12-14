@@ -28,6 +28,8 @@ export const landingPageDraftSchema = z.object({
   status: z.enum(['draft', 'discarded']),
   model: z.string(),
   created_by: uuidSchema.nullable(),
+  /** The AI chat it was written in; null or absent when in none. */
+  chat_id: uuidSchema.nullable().optional(),
   created_at: timestampSchema,
 });
 export type LandingPageDraft = z.infer<typeof landingPageDraftSchema>;
@@ -62,6 +64,8 @@ export const generateLandingPagesSchema = z
   .object({
     product_id: uuidSchema,
     note: z.string().trim().max(300).optional(),
+    /** The AI chat it was asked for in. */
+    chat_id: uuidSchema.optional(),
   })
   .strict();
 export type GenerateLandingPagesInput = z.infer<typeof generateLandingPagesSchema>;

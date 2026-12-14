@@ -315,6 +315,8 @@ export const askAiSchema = z
      * since the page loaded. Optional: without it the server's own order is used.
      */
     waiting: z.array(uuidSchema).max(MAX_WAITING_LISTED).optional(),
+    /** The chat it was typed in. */
+    chat_id: uuidSchema.optional(),
   })
   .strict();
 export type AskAiInput = z.infer<typeof askAiSchema>;
@@ -334,11 +336,12 @@ export const aiAnswerResponseSchema = z.object({
 });
 export type AiAnswerResponse = z.infer<typeof aiAnswerResponseSchema>;
 
-/** One typed request and what the AI answered. */
+/** One request and what the AI answered. */
 export const aiExchangeSchema = z.object({
   created_at: timestampSchema,
   model: z.string(),
-  request: z.string(),
+  /** What the owner typed; null for a review of every campaign. */
+  request: z.string().nullable(),
   answer: z.string().nullable(),
   skipped: z.array(aiSkippedSuggestionSchema),
   /** How many changes this request added to the queue. */
@@ -346,54 +349,87 @@ export const aiExchangeSchema = z.object({
 });
 export type AiExchange = z.infer<typeof aiExchangeSchema>;
 
-/**
- * GET /org/approvals/ask. Owners only: the most recent typed requests since the chat was last
- * cleared, newest first.
- */
-export const aiConversationSchema = z.object({
-  data: z.array(aiExchangeSchema),
-  /**
-   * When an owner last saved or cleared the chat; null when never. The chat shows nothing
-   * from before it (landing pages and reviews included).
-   */
-  cleared_at: timestampSchema.nullable().default(null),
-  /** How many saved chats the organization has. The AI reads the newest of them. */
-  saved_chats: z.number().int().min(0).default(0),
-});
+/** GET /org/ai-chats/:id. Owners only: what was said in one chat, newest first. */
+export const aiConversationSchema = z.object({ data: z.array(aiExchangeSchema) });
 export type AiConversation = z.infer<typeof aiConversationSchema>;
 
-/** The most exchanges one saved chat keeps (the database checks it too). */
-export const MAX_SAVED_CHAT_EXCHANGES = 50;
-/** How many of the newest saved chats the AI is given with each request. */
-export const AI_SAVED_CHATS_REMEMBERED = 5;
+/** The most requests and answers of one chat that are shown, or read for the AI. */
+export const MAX_CHAT_EXCHANGES = 100;
+/** How many of the newest saved chats are read for each request (the prompt has its own cap). */
+export const AI_SAVED_CHATS_REMEMBERED = 20;
+export const MAX_CHAT_TITLE_LENGTH = 80;
+export const MAX_CHAT_FOLDER_NAME_LENGTH = 60;
 
-/** POST /org/ai-chat/save. Owners only: the chat was saved for the AI and cleared. */
-export const aiChatSavedResponseSchema = z.object({
-  /** How many requests and answers the saved chat holds. */
-  saved_exchanges: z.number().int(),
-  cleared_at: timestampSchema,
-  saved_chats: z.number().int().min(0),
-});
-export type AiChatSavedResponse = z.infer<typeof aiChatSavedResponseSchema>;
-
-/** POST /org/ai-chat/clear. Owners only: the chat was cleared without saving. */
-export const aiChatClearedResponseSchema = z.object({ cleared_at: timestampSchema });
-export type AiChatClearedResponse = z.infer<typeof aiChatClearedResponseSchema>;
-
-/** DELETE /org/ai-chat/saved. Owners only: every saved chat was deleted. */
-export const aiSavedChatsDeletedResponseSchema = z.object({ deleted: z.number().int().min(0) });
-export type AiSavedChatsDeletedResponse = z.infer<typeof aiSavedChatsDeletedResponseSchema>;
-
-/** What an organization's most recent AI review said. */
-export const aiReviewSchema = z.object({
+/** A chat with AdNest AI, shared by the organization's owners. */
+export const aiChatSchema = z.object({
+  id: uuidSchema,
+  /** Null: in no folder. */
+  folder_id: uuidSchema.nullable(),
+  /** The first line of the first request. */
+  title: z.string(),
+  /** Archived chats are only hidden from the list; the AI still remembers them. */
+  archived_at: timestampSchema.nullable(),
+  last_message_at: timestampSchema,
   created_at: timestampSchema,
-  model: z.string(),
-  summary: z.string().nullable(),
-  skipped: z.array(aiSkippedSuggestionSchema),
-  /** How many suggestions that review added to the queue. */
-  proposals_created: z.number().int(),
 });
-export type AiReview = z.infer<typeof aiReviewSchema>;
+export type AiChat = z.infer<typeof aiChatSchema>;
+
+export const aiChatFolderSchema = z.object({
+  id: uuidSchema,
+  name: z.string(),
+  created_at: timestampSchema,
+});
+export type AiChatFolder = z.infer<typeof aiChatFolderSchema>;
+
+/** GET /org/ai-chats. Owners only. */
+export const aiChatListSchema = z.object({
+  /** By name. */
+  folders: z.array(aiChatFolderSchema),
+  /** Most recently used first, archived ones included. */
+  chats: z.array(aiChatSchema),
+  /** Whether the AI remembers anything that "Forget" would make it forget. */
+  remembers: z.boolean(),
+  /** Whether the AI keeps what it remembers of each folder apart. */
+  separate_folders: z.boolean(),
+});
+export type AiChatList = z.infer<typeof aiChatListSchema>;
+
+/** POST /org/ai-chats. Owners only. `message` is the first request, which names the chat. */
+export const createAiChatSchema = z
+  .object({
+    message: z.string().trim().min(1).max(MAX_AI_REQUEST_LENGTH),
+    folder_id: uuidSchema.nullable().optional(),
+  })
+  .strict();
+export type CreateAiChatInput = z.infer<typeof createAiChatSchema>;
+
+/** PATCH /org/ai-chats/:id. Owners only: moves a chat to a folder, archives or restores it. */
+export const updateAiChatSchema = z
+  .object({ folder_id: uuidSchema.nullable().optional(), archived: z.boolean().optional() })
+  .strict()
+  .refine((input) => input.folder_id !== undefined || input.archived !== undefined, {
+    message: 'Nothing to change',
+  });
+export type UpdateAiChatInput = z.infer<typeof updateAiChatSchema>;
+
+/** POST /org/ai-chat-folders and PATCH /org/ai-chat-folders/:id. Owners only. */
+export const aiChatFolderInputSchema = z
+  .object({ name: z.string().trim().min(1).max(MAX_CHAT_FOLDER_NAME_LENGTH) })
+  .strict();
+export type AiChatFolderInput = z.infer<typeof aiChatFolderInputSchema>;
+
+/** PUT /org/ai-chat/settings. Owners only; the body and the answer. */
+export const aiChatSettingsSchema = z.object({ separate_folders: z.boolean() }).strict();
+export type AiChatSettings = z.infer<typeof aiChatSettingsSchema>;
+
+export const aiChatIdParamsSchema = z.object({ id: uuidSchema });
+
+/** DELETE /org/ai-chat/saved. Owners only: the AI no longer remembers what was said so far. */
+export const aiChatsForgottenSchema = z.object({ forgotten_at: timestampSchema });
+export type AiChatsForgotten = z.infer<typeof aiChatsForgottenSchema>;
+
+/** POST /org/approvals/suggest. The chat the review was asked for in. */
+export const suggestChangesSchema = z.object({ chat_id: uuidSchema.optional() }).strict();
 
 /** GET /org/approvals/suggest. Any member. */
 export const aiSuggestionStatusSchema = z.object({
@@ -404,6 +440,5 @@ export const aiSuggestionStatusSchema = z.object({
   /** True when the model runs on the server's own machine: answers take longer. */
   local: z.boolean(),
   model: z.string().nullable(),
-  last_review: aiReviewSchema.nullable(),
 });
 export type AiSuggestionStatus = z.infer<typeof aiSuggestionStatusSchema>;

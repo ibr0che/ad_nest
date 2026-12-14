@@ -3,6 +3,8 @@ import pino from 'pino';
 import request from 'supertest';
 import type { Express } from 'express';
 import type {
+  AiChat,
+  AiChatFolder,
   AuditLogEntry,
   ApprovalRequest,
   BudgetSettings,
@@ -41,6 +43,7 @@ import {
   type NewAiRun,
   type NewAiContext,
   type AiSavedChat,
+  type KnowledgeEmbedding,
   type Repositories,
   type KeywordDataRepository,
   type StoredAccountStatus,
@@ -174,9 +177,13 @@ export function createFakeRepos() {
   /** Recorded AI contexts, and the organizations an admin opted out. */
   const aiContexts: Array<NewAiContext & { created_at: string }> = [];
   const aiContextOptOuts = new Set<string>();
+  const knowledgeEmbeddings: KnowledgeEmbedding[] = [];
   /** Saved AI chats, oldest first, and when each organization's chat was last cleared. */
   const aiSavedChats: AiSavedChat[] = [];
+  const aiChatFolders: Array<AiChatFolder & { organization_id: string }> = [];
+  const aiChats: Array<AiChat & { organization_id: string }> = [];
   const aiChatCleared = new Map<string, string>();
+  const aiSeparateFolders = new Map<string, boolean>();
   /**
    * Subscriptions by organization. Both test organizations start on Agency, so tests of
    * other features are not limited by a plan; plan tests set or delete rows themselves.
@@ -983,27 +990,26 @@ export function createFakeRepos() {
             (run.created_at ?? '') >= from &&
             (purposes === null || purposes.includes(run.purpose)),
         ).length,
-      listRequests: async (organizationId, purpose, limit, since) =>
+      listExchanges: async (organizationId, chatId, purposes, limit) =>
         [...aiRuns]
           .reverse()
           .filter(
             (candidate) =>
               candidate.organization_id === organizationId &&
-              candidate.purpose === purpose &&
-              candidate.status === 'succeeded' &&
-              candidate.request !== undefined &&
-              (!since || (candidate.created_at ?? '') > since),
+              candidate.chat_id === chatId &&
+              purposes.includes(candidate.purpose) &&
+              candidate.status === 'succeeded',
           )
           .slice(0, limit)
           .map((run) => ({
-            created_at: '2026-06-20T12:00:00.000Z',
+            created_at: run.created_at ?? '',
             model: run.model,
-            request: run.request!,
+            request: run.request ?? null,
             answer: run.summary,
             skipped: run.skipped,
             proposals_created: run.proposals_created,
           })),
-      listChat: async (organizationId, purposes, since, limit) =>
+      listChat: async (organizationId, purposes, since, limit, chatIds) =>
         [...aiRuns]
           .reverse()
           .filter(
@@ -1011,6 +1017,7 @@ export function createFakeRepos() {
               candidate.organization_id === organizationId &&
               purposes.includes(candidate.purpose) &&
               candidate.status === 'succeeded' &&
+              (!chatIds || chatIds.includes(candidate.chat_id ?? null)) &&
               (!since || (candidate.created_at ?? '') > since),
           )
           .slice(0, limit)
@@ -1018,27 +1025,8 @@ export function createFakeRepos() {
             created_at: run.created_at ?? '',
             request: run.request ?? null,
             answer: run.summary,
+            chat_id: run.chat_id ?? null,
           })),
-      findLatestReview: async (organizationId, purpose, since) => {
-        const run = [...aiRuns]
-          .reverse()
-          .find(
-            (candidate) =>
-              candidate.organization_id === organizationId &&
-              candidate.purpose === purpose &&
-              candidate.status === 'succeeded' &&
-              (!since || (candidate.created_at ?? '') > since),
-          );
-        return run
-          ? {
-              created_at: '2026-06-20T12:00:00.000Z',
-              model: run.model,
-              summary: run.summary,
-              skipped: run.skipped,
-              proposals_created: run.proposals_created,
-            }
-          : null;
-      },
     },
     subscriptions: {
       findByOrganization: async (organizationId) => {
@@ -1581,32 +1569,106 @@ export function createFakeRepos() {
       },
     },
     aiChat: {
+      listFolders: async (organizationId) =>
+        aiChatFolders
+          .filter((folder) => folder.organization_id === organizationId)
+          .sort((a, b) => a.name.localeCompare(b.name)),
+      findFolder: async (organizationId, id) =>
+        aiChatFolders.find((f) => f.id === id && f.organization_id === organizationId) ?? null,
+      createFolder: async (folder) => {
+        const created = { ...folder, id: newId(), created_at: new Date(clock.now()).toISOString() };
+        aiChatFolders.push(created);
+        return created;
+      },
+      renameFolder: async (organizationId, id, name) => {
+        const found = aiChatFolders.find(
+          (f) => f.id === id && f.organization_id === organizationId,
+        );
+        return found ? Object.assign(found, { name }) : null;
+      },
+      deleteFolder: async (organizationId, id) => {
+        const index = aiChatFolders.findIndex(
+          (f) => f.id === id && f.organization_id === organizationId,
+        );
+        if (index < 0) return;
+        aiChatFolders.splice(index, 1);
+        for (const chat of aiChats) if (chat.folder_id === id) chat.folder_id = null;
+      },
+      listChats: async (organizationId, limit, folderId) =>
+        aiChats
+          .filter(
+            (chat) =>
+              chat.organization_id === organizationId &&
+              (folderId === undefined || chat.folder_id === folderId),
+          )
+          .sort((a, b) => b.last_message_at.localeCompare(a.last_message_at))
+          .slice(0, limit),
+      findChat: async (organizationId, id) =>
+        aiChats.find((c) => c.id === id && c.organization_id === organizationId) ?? null,
+      createChat: async (chat) => {
+        const at = new Date(clock.now()).toISOString();
+        const created = {
+          ...chat,
+          id: newId(),
+          archived_at: null,
+          last_message_at: at,
+          created_at: at,
+        };
+        aiChats.push(created);
+        return created;
+      },
+      updateChat: async (organizationId, id, change) => {
+        const found = aiChats.find((c) => c.id === id && c.organization_id === organizationId);
+        return found ? Object.assign(found, change) : null;
+      },
       clearedAt: async (organizationId) => aiChatCleared.get(organizationId) ?? null,
       setClearedAt: async (organizationId, clearedAt) => {
         aiChatCleared.set(organizationId, clearedAt);
       },
-      saveChat: async (chat) => {
-        if (chat.exchanges.length < 1 || chat.exchanges.length > 50) {
-          throw new Error('ai_saved_chats.exchanges must hold 1 to 50 exchanges');
-        }
-        aiSavedChats.push({
-          ...chat,
-          id: crypto.randomUUID(),
-          created_at: new Date(clock.now()).toISOString(),
-        });
+      separateFolders: async (organizationId) => aiSeparateFolders.get(organizationId) ?? false,
+      setSeparateFolders: async (organizationId, on) => {
+        aiSeparateFolders.set(organizationId, on);
       },
       listSaved: async (organizationId, limit) =>
         [...aiSavedChats]
           .reverse()
           .filter((chat) => chat.organization_id === organizationId)
           .slice(0, limit),
-      countSaved: async (organizationId) =>
-        aiSavedChats.filter((chat) => chat.organization_id === organizationId).length,
       deleteSaved: async (organizationId) => {
         const kept = aiSavedChats.filter((chat) => chat.organization_id !== organizationId);
         const removed = aiSavedChats.length - kept.length;
         aiSavedChats.splice(0, aiSavedChats.length, ...kept);
         return removed;
+      },
+    },
+    knowledgeEmbeddings: {
+      hashes: async (model) =>
+        new Map(
+          knowledgeEmbeddings
+            .filter((row) => row.model === model)
+            .map((row) => [row.entry_id, row.content_hash]),
+        ),
+      upsert: async (rows) => {
+        for (const row of rows) {
+          const at = knowledgeEmbeddings.findIndex(
+            (stored) => stored.model === row.model && stored.entry_id === row.entry_id,
+          );
+          if (at >= 0) knowledgeEmbeddings[at] = row;
+          else knowledgeEmbeddings.push(row);
+        }
+      },
+      match: async ({ model, embedding, entryIds, limit }) => {
+        const dot = (a: number[], b: number[]) => a.reduce((sum, x, i) => sum + x * b[i]!, 0);
+        return knowledgeEmbeddings
+          .filter((row) => row.model === model && entryIds.includes(row.entry_id))
+          .map((row) => ({
+            entry_id: row.entry_id,
+            similarity:
+              dot(row.embedding, embedding) /
+              Math.sqrt(dot(row.embedding, row.embedding) * dot(embedding, embedding)),
+          }))
+          .sort((a, b) => b.similarity - a.similarity)
+          .slice(0, limit);
       },
     },
     syncRuns: {
@@ -2177,6 +2239,7 @@ export function createFakeRepos() {
     aiContexts,
     aiContextOptOuts,
     aiSavedChats,
+    knowledgeEmbeddings,
     aiChatCleared,
     subscriptions,
     entitlementOverrides,

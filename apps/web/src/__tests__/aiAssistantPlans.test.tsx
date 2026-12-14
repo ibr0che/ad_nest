@@ -6,10 +6,13 @@ import type { CampaignPlan, MeResponse } from '@adnest/shared';
 import { CurrentUserContext } from '@/auth/AuthContext';
 import { AiAssistant } from '@/components/AiAssistant';
 import type * as ApiModule from '@/lib/api';
+import { AI_CHAT } from './aiChatFixture';
 
 const org = vi.hoisted(() => ({
   getSuggestionStatus: vi.fn(),
   listAiRequests: vi.fn(),
+  listAiChats: vi.fn(),
+  createAiChat: vi.fn(),
   listApprovals: vi.fn(),
   askAi: vi.fn(),
   generateCampaignPlan: vi.fn(),
@@ -92,10 +95,10 @@ const PLAN: CampaignPlan = {
   },
 };
 
-function renderChat() {
+function renderChat(path = '/') {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
-    <MemoryRouter>
+    <MemoryRouter initialEntries={[path]}>
       <QueryClientProvider client={client}>
         <CurrentUserContext.Provider value={ME}>
           <AiAssistant />
@@ -113,8 +116,12 @@ function type(text: string) {
 beforeEach(() => {
   org.getSuggestionStatus
     .mockReset()
-    .mockResolvedValue({ enabled: true, model: 'test-model', local: false, last_review: null });
+    .mockResolvedValue({ enabled: true, model: 'test-model', local: false });
   org.listAiRequests.mockReset().mockResolvedValue({ data: [] });
+  org.listAiChats
+    .mockReset()
+    .mockResolvedValue({ folders: [], chats: [], remembers: false, separate_folders: false });
+  org.createAiChat.mockReset().mockResolvedValue(AI_CHAT);
   org.listApprovals.mockReset().mockResolvedValue({ data: [], total: 0 });
   org.askAi.mockReset();
   org.generateCampaignPlan.mockReset().mockResolvedValue(PLAN);
@@ -131,6 +138,7 @@ describe('the AI chat and new campaigns', () => {
     await waitFor(() => expect(org.generateCampaignPlan).toHaveBeenCalledTimes(1));
     expect(org.generateCampaignPlan.mock.calls[0]![0]).toEqual({
       brief: 'Create a campaign for my snowboards',
+      chat_id: AI_CHAT.id,
     });
     expect(org.askAi).not.toHaveBeenCalled();
     expect(await screen.findByText('Snowboards - US')).toBeInTheDocument();
@@ -170,7 +178,14 @@ describe('the AI chat and new campaigns', () => {
     // Built from the owner's own words, not the model's.
     expect(org.generateCampaignPlan.mock.calls[0]![0]).toEqual({
       brief: 'could we get something going on Google for our helmets',
+      chat_id: AI_CHAT.id,
     });
+    expect(await screen.findByText('Snowboards - US')).toBeInTheDocument();
+  });
+
+  it('shows the plan again when the chat it was written in is opened', async () => {
+    org.listCampaignPlans.mockResolvedValue({ data: [{ ...PLAN, chat_id: AI_CHAT.id }] });
+    renderChat(`/?chat=${AI_CHAT.id}`);
     expect(await screen.findByText('Snowboards - US')).toBeInTheDocument();
   });
 

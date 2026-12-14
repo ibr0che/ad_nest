@@ -1,6 +1,6 @@
 import type { StripeCurrencyRevenue, StripeRevenueResponse } from '@adnest/shared';
 import { Stat } from '@/components/BusinessSummaryCard';
-import { SERIES_COLORS, Sparkline } from '@/components/charts';
+import { Sparkline } from '@/components/charts';
 import { DataState, EmptyState } from '@/components/states';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import {
@@ -106,7 +106,7 @@ function CurrencyFigures({ figures }: { figures: StripeCurrencyRevenue }) {
       </dl>
       <div className="space-y-2">
         <h4 className="text-sm font-semibold">Revenue by day</h4>
-        <Sparkline values={figures.days.map((d) => d.gross_minor)} color={SERIES_COLORS[2]} />
+        <Sparkline values={figures.days.map((d) => d.gross_minor)} />
         <details className="text-sm">
           <summary className="cursor-pointer font-medium">Show the figures by date</summary>
           <Table aria-label={`Revenue by day in ${figures.currency}`} className="mt-2">

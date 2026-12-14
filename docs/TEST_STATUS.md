@@ -95,6 +95,65 @@ and has sample campaigns (Brand search, Summer sale, Returning customers, New pr
   "deletes a sandbox whose creation finishes after AdNest gave up" failed once in a full run
   (2026-12-10) and passed alone: a timing test that can flake under load.
 
+## To test next: knowledge search (built 2026-12-13, uncommitted, no tests written or run)
+
+The owner asked to build first and test in a later session. Nothing here has been run beyond
+typecheck and lint. Remove this section once done.
+
+Owner first: apply `20270108000001_knowledge_embeddings.sql`; set `AI_EMBEDDING_MODEL` (with
+OpenRouter `openai/text-embedding-3-small`) in `apps/api/.env`; restart the API and worker.
+
+1. Run the full checks (`pnpm test`, `pnpm build`): existing tests have not been run since.
+2. Write unit tests: `createEmbeddings` (order by `index`, wrong count, HTTP error, key and
+   privacy routing sent); `createAiClientFromEnv` (no embeddings when unset, each provider's
+   address, refusal with Anthropic); `selectKnowledge` with `similarity` (0.6 beats one word
+   match, two word matches beat it, no map = as before); `createKnowledgeSearch` (embeds once,
+   again only for a changed entry, drops matches under `MIN_SIMILARITY`, returns empty and
+   warns on failure, then retries); the Supabase repository calls; an owner's question and a
+   campaign plan still answered when embeddings fail.
+3. pgTAP: signed-in users cannot read `knowledge_embeddings` or run `match_knowledge`.
+4. Live: the start-up log says "Knowledge search is enabled"; one question fills the table with
+   one row per entry; a second adds none; no "Knowledge search failed" warning.
+5. Tune `MIN_SIMILARITY` and `SIMILARITY_POINTS` (starting values, not measured): about 20 real
+   questions worded without the trigger phrases ("people click but nobody buys", "strangers
+   from other states see my ad") plus off-topic ones, each with the entries it should get.
+   Compare the chosen entries with and without the search.
+
+## To test next: automatic chat memory (built 2026-12-13, uncommitted)
+
+Only typecheck and lint were run. `aiChatMemory.test.ts` and `aiAssistantMemory.test.tsx` were
+updated but not run. Needs `20270106000001_ai_saved_chats.sql` applied.
+
+1. `pnpm test` (both files above, and prompt tests that may expect no `<saved_conversations>`).
+2. With a real model: ask about a campaign, then "why?"; start a new chat, then "what about the
+   second one?"; a follow-up that asks for a change ("do that for Summer sale too") still passes
+   every limit and waits for approval; after "Forget it all" nothing said before is remembered.
+
+## To test next: AI chats and folders (built 2026-12-13, uncommitted)
+
+Unit, API and web tests pass. Not tried in a browser against the API, and the new pgTAP checks
+were not run. Needs `20270109000001_ai_chats.sql` applied: until then the AI page, campaign plans
+and landing pages fail (their queries name the new `chat_id` column).
+
+1. After the migration, the old conversation is there as "Earlier conversation".
+2. New folder, two chats in it, rename it, move a chat out, delete it: the chats remain.
+3. Archive a chat, find it under Archived, write in it: it comes back.
+4. A chat that starts with "Create a campaign for…" shows its plan again after a reload.
+
+## To test next: separate memory per folder (built 2026-12-13, uncommitted)
+
+Only typecheck and lint were run; the tests added to `aiChats.test.ts` (API),
+`aiChats.test.tsx` (web) and `supabaseRepositories.test.ts` were not. Needs
+`20270110000001_ai_folder_memory.sql` applied: until then the chat list fails and the AI
+remembers nothing (both read the new column).
+
+1. Say something in folder A, ask about it in folder B and in a chat in no folder: known while
+   the box is unticked, unknown once it is ticked. Within folder A it is always known.
+2. Against the real database: with the box ticked, a chat in no folder is answered without
+   "Could not read the conversation so far for the AI" in the API log (the `or` filter in
+   `aiRuns.listChat` has only run against fakes).
+3. pgTAP: signed-in users cannot change `ai_chat_state.separate_folders`.
+
 ## State of the repository and database (checked 2026-12-10)
 
 - Branch `main`; last commit `bb4611f` ("fixed footer", 2026-12-07; it also deleted `docs/`

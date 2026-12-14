@@ -1,14 +1,20 @@
 import {
   keepPreviousData,
   useMutation,
+  useMutationState,
   useQuery,
   useQueryClient,
+  type MutationState,
   type QueryClient,
 } from '@tanstack/react-query';
 import { useEffect } from 'react';
 import { MAX_WAITING_LISTED } from '@adnest/shared';
 import type {
+  AiChatSettings,
+  AskAiInput,
   Campaign,
+  CreateAiChatInput,
+  UpdateAiChatInput,
   PerformancePeriod,
   Capability,
   UpdateAutopilotInput,
@@ -43,7 +49,8 @@ export const queryKeys = {
   orgCampaignDetails: (id: string) => ['org', 'campaign-details', id] as const,
   orgApprovals: (params: ApprovalListParams) => ['org', 'approvals', params] as const,
   orgAiSuggestions: ['org', 'ai-suggestions'] as const,
-  orgAiConversation: ['org', 'ai-conversation'] as const,
+  orgAiConversation: (chatId: string | null) => ['org', 'ai-conversation', chatId] as const,
+  orgAiChats: ['org', 'ai-chats'] as const,
   orgConnections: ['org', 'connections'] as const,
   orgProducts: (page: PageParams) => ['org', 'products', page] as const,
   orgBusiness: ['org', 'business'] as const,
@@ -420,7 +427,7 @@ export function useCreateApproval() {
   });
 }
 
-/** Whether AI suggestions are available, which model answers, and the last review. */
+/** Whether AI suggestions are available, and which model answers. */
 export function useAiSuggestionStatus() {
   return useQuery({
     queryKey: queryKeys.orgAiSuggestions,
@@ -432,56 +439,91 @@ export function useAiSuggestionStatus() {
 export function useSuggestApprovals() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: () => api.org.suggestApprovals(),
+    mutationFn: (chatId: string) => api.org.suggestApprovals(chatId),
     // The lists refresh behind the review, which is shown as soon as it arrives.
     onSuccess: () => {
-      void refreshOrg(client, ['ai-suggestions']);
+      void refreshOrg(client, ['ai-conversation']);
     },
   });
 }
 
-/** The owner's recent typed requests to the AI and its answers. Owners only. */
-export function useAiConversation(enabled: boolean) {
+/** What was said in one chat; nothing is fetched while there is none. Owners only. */
+export function useAiConversation(chatId: string | null) {
   return useQuery({
-    queryKey: queryKeys.orgAiConversation,
-    queryFn: api.org.listAiRequests,
-    enabled,
+    queryKey: queryKeys.orgAiConversation(chatId),
+    queryFn: () => api.org.listAiRequests(chatId!),
+    enabled: chatId !== null,
   });
 }
 
-/** What saving, clearing or forgetting the chat changes: the chat itself and the activity log. */
-function refreshChat(client: QueryClient) {
+/** The organization's chats and folders, archived chats included. Owners only. */
+export function useAiChats() {
+  return useQuery({ queryKey: queryKeys.orgAiChats, queryFn: api.org.listAiChats });
+}
+
+/** What changing the chats or folders changes: their list and the activity log. */
+function refreshChats(client: QueryClient) {
   return Promise.all([
-    client.invalidateQueries({ queryKey: queryKeys.orgAiConversation }),
-    client.invalidateQueries({ queryKey: queryKeys.orgAiSuggestions }),
+    client.invalidateQueries({ queryKey: queryKeys.orgAiChats }),
     client.invalidateQueries({ queryKey: ['org', 'activity'] }),
   ]);
 }
 
-/** Saves the chat for the AI to remember, then clears it. Owners only. */
-export function useSaveAiChat() {
+/** Starts a chat, named after its first request. The list refreshes behind it. */
+export function useCreateAiChat() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: () => api.org.saveAiChat(),
-    onSuccess: () => refreshChat(client),
+    mutationFn: (input: CreateAiChatInput) => api.org.createAiChat(input),
+    onSuccess: () => {
+      void refreshChats(client);
+    },
   });
 }
 
-/** Clears the chat without saving it. Owners only. */
-export function useClearAiChat() {
+/** Moves a chat to a folder, archives it or brings it back. */
+export function useUpdateAiChat() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: () => api.org.clearAiChat(),
-    onSuccess: () => refreshChat(client),
+    mutationFn: ({ id, input }: { id: string; input: UpdateAiChatInput }) =>
+      api.org.updateAiChat(id, input),
+    onSuccess: () => refreshChats(client),
   });
 }
 
-/** Deletes every saved chat, so the AI no longer remembers them. Owners only. */
+/** Creates a folder, or renames the one with `id`. */
+export function useSaveAiChatFolder() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, name }: { id?: string; name: string }) =>
+      id ? api.org.renameAiChatFolder(id, name) : api.org.createAiChatFolder(name),
+    onSuccess: () => refreshChats(client),
+  });
+}
+
+/** Deletes a folder; its chats are kept. */
+export function useDeleteAiChatFolder() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.org.deleteAiChatFolder(id),
+    onSuccess: () => refreshChats(client),
+  });
+}
+
+/** Gives each folder a memory of its own, or lets all chats share one. Owners only. */
+export function useSaveAiChatSettings() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (input: AiChatSettings) => api.org.saveAiChatSettings(input),
+    onSuccess: () => refreshChats(client),
+  });
+}
+
+/** The AI forgets everything said so far, in every chat. Owners only. */
 export function useForgetAiChats() {
   const client = useQueryClient();
   return useMutation({
     mutationFn: () => api.org.forgetAiChats(),
-    onSuccess: () => refreshChat(client),
+    onSuccess: () => refreshChats(client),
   });
 }
 
@@ -489,8 +531,7 @@ export function useForgetAiChats() {
 export function useAskAi() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: ({ message, waiting }: { message: string; waiting?: string[] }) =>
-      api.org.askAi(message, waiting),
+    mutationFn: (input: AskAiInput) => api.org.askAi(input),
     // A request can reject waiting changes as well as add them, so the lists refresh too,
     // behind the answer: the chat shows the answer as soon as it arrives, without waiting for
     // every list to be fetched again.
@@ -500,14 +541,56 @@ export function useAskAi() {
   });
 }
 
+type DecideApprovalVariables = { id: string; input: DecideApprovalInput };
+const decideApprovalKey = ['decide-approval'] as const;
+
+/**
+ * Decisions share one `scope`, so TanStack sends them first in, first out, one at a time. The
+ * queue lives in the query client: it carries on when the owner opens another page.
+ */
 export function useDecideApproval() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, input }: { id: string; input: DecideApprovalInput }) =>
-      api.org.decideApproval(id, input),
-    // Approving changes a campaign, so campaigns, approvals and activity all refresh.
-    onSuccess: () => refreshOrg(client, ['campaign-details']),
+    mutationKey: decideApprovalKey,
+    scope: { id: 'decide-approval' },
+    mutationFn: ({ id, input }: DecideApprovalVariables) => api.org.decideApproval(id, input),
+    // Approving changes a campaign, so campaigns, approvals and activity all refresh: once,
+    // after the last decision in the queue (this one still counts as running here).
+    onSettled: () =>
+      client.isMutating({ mutationKey: decideApprovalKey }) === 1
+        ? refreshOrg(client, ['campaign-details'])
+        : undefined,
   });
+}
+
+/** Where a decision is: waiting its turn, being sent, or answered but still in the old list. */
+export type QueuedDecision = {
+  decision: DecideApprovalInput['decision'];
+  state: 'waiting' | 'sending' | 'done';
+};
+
+/** The decisions made in this tab, by request id. A failed one is left out: it can be retried. */
+export function useDecisionQueue(): ReadonlyMap<string, QueuedDecision> {
+  const decisions = useMutationState({
+    filters: { mutationKey: decideApprovalKey },
+    select: (mutation) =>
+      mutation.state as MutationState<unknown, Error, DecideApprovalVariables | undefined>,
+  });
+  return new Map(
+    decisions.flatMap(({ status, isPaused, variables }) =>
+      variables && (status === 'pending' || status === 'success')
+        ? [
+            [
+              variables.id,
+              {
+                decision: variables.input.decision,
+                state: status === 'success' ? 'done' : isPaused ? 'waiting' : 'sending',
+              },
+            ] as const,
+          ]
+        : [],
+    ),
+  );
 }
 
 export function useConnections() {

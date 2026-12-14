@@ -11,7 +11,13 @@ import {
   generateAdDraftsSchema,
   approvalIdParamsSchema,
   approvalListQuerySchema,
+  aiChatFolderInputSchema,
+  aiChatIdParamsSchema,
+  aiChatSettingsSchema,
   askAiSchema,
+  createAiChatSchema,
+  suggestChangesSchema,
+  updateAiChatSchema,
   campaignIdParamsSchema,
   createApprovalSchema,
   decideApprovalSchema,
@@ -30,6 +36,7 @@ import { badRequest, conflict } from '../lib/errors';
 import { requireOrganizationId } from '../lib/orgScope';
 import type { EntitlementService } from '../entitlements/service';
 import type { AiSuggestionService } from '../services/aiSuggestionService';
+import type { AiChatService } from '../services/aiChatService';
 import type { AdDraftService } from '../services/adDraftService';
 import type { LandingPageService } from '../services/landingPageService';
 import type { BusinessProfileService } from '../services/businessProfileService';
@@ -76,8 +83,13 @@ type MeController = Record<
   | 'getSuggestionStatus'
   | 'askAi'
   | 'listAiRequests'
-  | 'saveAiChat'
-  | 'clearAiChat'
+  | 'listAiChats'
+  | 'createAiChat'
+  | 'updateAiChat'
+  | 'createAiChatFolder'
+  | 'renameAiChatFolder'
+  | 'deleteAiChatFolder'
+  | 'saveAiChatSettings'
   | 'forgetAiChats'
   | 'listConnections'
   | 'startGoogleAds'
@@ -119,6 +131,7 @@ export function createMeController(services: {
   campaigns: CampaignService;
   approvals: ApprovalService;
   aiSuggestions: AiSuggestionService;
+  aiChats: AiChatService;
   connections: ConnectionService;
   /** Null when this server is not configured to link Google Ads. */
   googleAds: GoogleAdsConnectService | null;
@@ -262,26 +275,52 @@ export function createMeController(services: {
       res.json(await services.approvals.decideApproval(currentUser(req), id, input));
     },
     async suggestApprovals(req, res) {
-      res.json(await services.aiSuggestions.suggest(currentUser(req)));
+      const { chat_id } = suggestChangesSchema.parse(req.body ?? {});
+      res.json(await services.aiSuggestions.suggest(currentUser(req), chat_id));
     },
     async getSuggestionStatus(req, res) {
       res.json(await services.aiSuggestions.status(currentUser(req)));
     },
     async askAi(req, res) {
-      const { message, waiting } = askAiSchema.parse(req.body);
-      res.json(await services.aiSuggestions.ask(currentUser(req), message, waiting));
+      const input = askAiSchema.parse(req.body);
+      res.json(await services.aiSuggestions.ask(currentUser(req), input));
     },
     async listAiRequests(req, res) {
-      res.json(await services.aiSuggestions.conversation(currentUser(req)));
+      const { id } = aiChatIdParamsSchema.parse(req.params);
+      res.json(await services.aiChats.conversation(currentUser(req), id));
     },
-    async saveAiChat(req, res) {
-      res.json(await services.aiSuggestions.saveChat(currentUser(req)));
+    async listAiChats(req, res) {
+      res.json(await services.aiChats.list(currentUser(req)));
     },
-    async clearAiChat(req, res) {
-      res.json(await services.aiSuggestions.clearChat(currentUser(req)));
+    async createAiChat(req, res) {
+      const input = createAiChatSchema.parse(req.body);
+      res.status(201).json(await services.aiChats.create(currentUser(req), input));
+    },
+    async updateAiChat(req, res) {
+      const { id } = aiChatIdParamsSchema.parse(req.params);
+      const input = updateAiChatSchema.parse(req.body);
+      res.json(await services.aiChats.update(currentUser(req), id, input));
+    },
+    async createAiChatFolder(req, res) {
+      const { name } = aiChatFolderInputSchema.parse(req.body);
+      res.status(201).json(await services.aiChats.createFolder(currentUser(req), name));
+    },
+    async renameAiChatFolder(req, res) {
+      const { id } = aiChatIdParamsSchema.parse(req.params);
+      const { name } = aiChatFolderInputSchema.parse(req.body);
+      res.json(await services.aiChats.renameFolder(currentUser(req), id, name));
+    },
+    async deleteAiChatFolder(req, res) {
+      const { id } = aiChatIdParamsSchema.parse(req.params);
+      await services.aiChats.deleteFolder(currentUser(req), id);
+      res.status(204).end();
+    },
+    async saveAiChatSettings(req, res) {
+      const input = aiChatSettingsSchema.parse(req.body);
+      res.json(await services.aiChats.saveSettings(currentUser(req), input));
     },
     async forgetAiChats(req, res) {
-      res.json(await services.aiSuggestions.forgetSavedChats(currentUser(req)));
+      res.json(await services.aiChats.forget(currentUser(req)));
     },
     async listConnections(req, res) {
       res.json(await services.connections.listConnections(currentUser(req)));

@@ -11,7 +11,7 @@ import {
   YAxis,
   type TooltipContentProps,
 } from 'recharts';
-import { SERIES_COLORS } from '@/components/charts';
+import { trendColor } from '@/components/charts';
 import { usePrefersReducedMotion } from '@/hooks/usePrefersReducedMotion';
 
 /**
@@ -179,7 +179,6 @@ export function HistoryGraph({
   rows,
   dataKey,
   name,
-  color = SERIES_COLORS[0],
   format,
   formatAxis,
   label,
@@ -187,13 +186,13 @@ export function HistoryGraph({
   rows: GraphRow[];
   dataKey: string;
   name: string;
-  color?: string;
   format: (value: number) => string;
   formatAxis: (value: number) => string;
   label: string;
 }) {
   const reduced = usePrefersReducedMotion();
   const wash = useId();
+  const color = trendColor(rows.map((row) => Number(row[dataKey])));
   return (
     <div className="h-56 w-full" role="img" aria-label={label}>
       <AreaChart

@@ -57,7 +57,7 @@ placeholders:
   builds the approval email.
 - `lib/ai/`: model providers. `client.ts` (`AiClient`, `AiError`, `modelFor`), `models.ts`
   (`selectModel`, `resolveModels`), `ollama.ts`, `anthropic.ts`, `openaiCompatible.ts`,
-  `openrouter.ts`, `index.ts` (`createAiClientFromEnv`). **Import only from `lib/ai`; nothing
+  `openrouter.ts`, `embeddings.ts`, `index.ts` (`createAiClientFromEnv`). **Import only from `lib/ai`; nothing
   outside imports a provider** (a test enforces it).
 - `lib/sandbox/`: contract (`types.ts`), Daytona (`daytona.ts`, **the only file that imports
   `@daytona/sdk`**), `index.ts` (`createSandboxProviderFromEnv`). Import only from
@@ -71,7 +71,8 @@ placeholders:
   `campaignPlanPrompt.ts`, `adCopyRules.ts` (`textProblem`, `ownerLineCheck`,
   `personalKnowledgeProblem`).
 - `knowledge/`: Google Ads knowledge (`entries.ts`), schema (`types.ts`), selection
-  (`index.ts`: `selectKnowledge`, `overdueFacts`, `knowledgeForPrompt`).
+  (`index.ts`: `selectKnowledge`, `overdueFacts`, `knowledgeForPrompt`), vector search
+  (`search.ts`: `createKnowledgeSearch`; vectors in `knowledge_embeddings`, pgvector).
 - `policy/changePolicy.ts`: the one policy every change passes (also `createdByAdNest`,
   `adNestPlanFor`, `launchProblem`).
 - `planning/` (pure): `searchPlan.ts`, `editPlan.ts`, `landingPage.ts`

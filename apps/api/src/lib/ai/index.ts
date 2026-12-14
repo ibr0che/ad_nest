@@ -1,12 +1,28 @@
 import type { Env } from '../../config/env';
 import { createAnthropicClient } from './anthropic';
 import type { AiClient } from './client';
-import { createOllamaClient } from './ollama';
-import { createOpenAiCompatibleClient } from './openaiCompatible';
-import { createOpenRouterClient } from './openrouter';
+import { createEmbeddings } from './embeddings';
+import { createOllamaClient, DEFAULT_OLLAMA_URL } from './ollama';
+import { createOpenAiCompatibleClient, DEFAULT_OPENAI_URL } from './openaiCompatible';
+import {
+  createOpenRouterClient,
+  OPENROUTER_URL,
+  providerRouting,
+  type OpenRouterRouting,
+} from './openrouter';
 
 export * from './client';
 export * from './models';
+
+/** OpenRouter's routing and privacy settings: the same for answers and for embeddings. */
+const openRouterRouting = (env: Env): OpenRouterRouting => ({
+  order: env.OPENROUTER_PROVIDER_ORDER,
+  only: env.OPENROUTER_PROVIDER_ONLY,
+  sort: env.OPENROUTER_PROVIDER_SORT,
+  allowFallbacks: env.OPENROUTER_ALLOW_FALLBACKS,
+  dataCollection: env.OPENROUTER_DATA_COLLECTION,
+  zdr: env.OPENROUTER_ZDR,
+});
 
 /**
  * Every model provider this server can use. This list is the only place that knows them.
@@ -34,14 +50,7 @@ const PROVIDERS: Array<{ id: Env['AI_PROVIDER'] & string; create(env: Env): AiCl
               complex: env.OPENROUTER_MODEL_COMPLEX,
               reviewer: env.OPENROUTER_MODEL_REVIEWER,
             },
-            routing: {
-              order: env.OPENROUTER_PROVIDER_ORDER,
-              only: env.OPENROUTER_PROVIDER_ONLY,
-              sort: env.OPENROUTER_PROVIDER_SORT,
-              allowFallbacks: env.OPENROUTER_ALLOW_FALLBACKS,
-              dataCollection: env.OPENROUTER_DATA_COLLECTION,
-              zdr: env.OPENROUTER_ZDR,
-            },
+            routing: openRouterRouting(env),
           })
         : null,
   },
@@ -73,6 +82,49 @@ const PROVIDERS: Array<{ id: Env['AI_PROVIDER'] & string; create(env: Env): AiCl
 ];
 
 /**
+ * The client with embeddings from the same provider and key, when AI_EMBEDDING_MODEL is set:
+ * an owner's question then goes to no company it did not already go to.
+ */
+function withEmbeddings(client: AiClient, env: Env): AiClient {
+  const model = env.AI_EMBEDDING_MODEL;
+  if (!model) return client;
+  switch (client.provider) {
+    case 'openrouter': {
+      // `require_parameters` is about the JSON shape of answers; embeddings have none.
+      const { require_parameters: _, ...provider } = providerRouting(openRouterRouting(env));
+      return {
+        ...client,
+        embeddings: createEmbeddings({
+          baseUrl: OPENROUTER_URL,
+          apiKey: env.OPENROUTER_API_KEY,
+          model,
+          extraBody: { provider },
+        }),
+      };
+    }
+    case 'ollama':
+      return {
+        ...client,
+        embeddings: createEmbeddings({
+          baseUrl: `${(env.OLLAMA_BASE_URL ?? DEFAULT_OLLAMA_URL).replace(/\/+$/, '')}/v1`,
+          model,
+        }),
+      };
+    case 'openai_compatible':
+      return {
+        ...client,
+        embeddings: createEmbeddings({
+          baseUrl: env.OPENAI_BASE_URL ?? DEFAULT_OPENAI_URL,
+          apiKey: env.OPENAI_API_KEY,
+          model,
+        }),
+      };
+    default:
+      throw new Error(`AI_EMBEDDING_MODEL is set but "${client.provider}" has no embeddings`);
+  }
+}
+
+/**
  * The model client this server is configured for, or null when none is: AI features are
  * then switched off. Throws when `AI_PROVIDER` names a provider whose settings are missing,
  * so a typo stops the server at start-up instead of silently using another model.
@@ -86,11 +138,11 @@ export function createAiClientFromEnv(env: Env): AiClient | null {
         `AI_PROVIDER is "${env.AI_PROVIDER}" but that provider's settings are not filled in`,
       );
     }
-    return client;
+    return withEmbeddings(client, env);
   }
   for (const provider of PROVIDERS) {
     const client = provider.create(env);
-    if (client) return client;
+    if (client) return withEmbeddings(client, env);
   }
   return null;
 }

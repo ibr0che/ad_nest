@@ -145,6 +145,8 @@ export const campaignPlanSchema = z.object({
   checks: planChecksSchema,
   model: z.string(),
   created_by: uuidSchema.nullable(),
+  /** The AI chat it was written in; null or absent when in none. */
+  chat_id: uuidSchema.nullable().optional(),
   created_at: timestampSchema,
   /** When an owner last changed the plan; null while it is as AdNest wrote it. */
   edited_at: timestampSchema.nullable(),
@@ -189,6 +191,8 @@ export const generateCampaignPlanSchema = z
       .min(5, 'Say in a few words what the campaign is for')
       .max(CAMPAIGN_PLAN_BRIEF_MAX, `Keep it under ${CAMPAIGN_PLAN_BRIEF_MAX} characters`),
     product_id: uuidSchema.nullable().optional(),
+    /** The AI chat it was asked for in. */
+    chat_id: uuidSchema.optional(),
   })
   .strict();
 export type GenerateCampaignPlanInput = z.infer<typeof generateCampaignPlanSchema>;

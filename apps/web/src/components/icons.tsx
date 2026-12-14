@@ -26,6 +26,8 @@ import {
   PiCreditCardDuotone,
   PiCursorClickDuotone,
   PiDeviceMobileDuotone,
+  PiDotsThreeBold,
+  PiFolderDuotone,
   PiHourglassDuotone,
   PiHouseDuotone,
   PiInfoDuotone,
@@ -44,6 +46,8 @@ import {
   PiPaletteDuotone,
   PiPauseCircleDuotone,
   PiPlugsConnectedDuotone,
+  PiPlusBold,
+  PiSidebarSimpleBold,
   PiPowerBold,
   PiPulseDuotone,
   PiRobotDuotone,
@@ -122,6 +126,7 @@ export const CoinsIcon = phosphor(PiCoinsDuotone, 'CoinsIcon', 'sun');
 export const CopyIcon = phosphor(PiCopyDuotone, 'CopyIcon', 'sky');
 export const CreditCardIcon = phosphor(PiCreditCardDuotone, 'CreditCardIcon', 'sun');
 export const ExternalLinkIcon = phosphor(PiArrowSquareOutBold, 'ExternalLinkIcon');
+export const FolderIcon = phosphor(PiFolderDuotone, 'FolderIcon', 'sun');
 export const HomeIcon = phosphor(PiHouseDuotone, 'HomeIcon', 'sky');
 export const InboxIcon = phosphor(PiTrayDuotone, 'InboxIcon', 'sky');
 export const InfoIcon = phosphor(PiInfoDuotone, 'InfoIcon', 'sky');
@@ -147,10 +152,13 @@ export const MessageSquareTextIcon = phosphor(
 export const MonitorIcon = phosphor(PiMonitorDuotone, 'MonitorIcon', 'sky');
 export const MoonIcon = phosphor(PiMoonStarsDuotone, 'MoonIcon', 'grape');
 export const MousePointerClick = phosphor(PiCursorClickDuotone, 'MousePointerClick', 'sky');
+export const MoreIcon = phosphor(PiDotsThreeBold, 'MoreIcon');
 export const OctagonXIcon = phosphor(PiWarningOctagonDuotone, 'OctagonXIcon');
 export const PaletteIcon = phosphor(PiPaletteDuotone, 'PaletteIcon', 'coral');
 export const PauseCircleIcon = phosphor(PiPauseCircleDuotone, 'PauseCircleIcon', 'sun');
 export const PlugIcon = phosphor(PiPlugsConnectedDuotone, 'PlugIcon', 'aqua');
+export const PlusIcon = phosphor(PiPlusBold, 'PlusIcon');
+export const SidebarIcon = phosphor(PiSidebarSimpleBold, 'SidebarIcon');
 export const RefreshCwIcon = phosphor(PiArrowsClockwiseBold, 'RefreshCwIcon');
 export const ScrollTextIcon = phosphor(PiScrollDuotone, 'ScrollTextIcon', 'sky');
 export const SearchCheckIcon = phosphor(PiMagnifyingGlassDuotone, 'SearchCheckIcon', 'aqua');

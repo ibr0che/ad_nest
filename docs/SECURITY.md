@@ -11,7 +11,7 @@ Moved from the working context file on 2026-12-12 (full text). The binding summa
   is reported exactly like a missing one (404).
 - **Owners only:** decide approvals, rename the organization, manage members, connect / sync /
   disconnect (TikTok, Meta and Zapier included; allowing Zapier; listing and choosing Meta ad
-  accounts), ask the AI, save / clear / forget AI chats, save the business profile, write,
+  accounts), ask the AI, use its chats and folders, set its memory per folder, make it forget, save the business profile, write,
   propose or discard ad ideas, write, discard or preview landing pages, write, edit, propose or
   discard plans, save Autopilot and approval-email settings.
 - **Plans are decided in the API only.** Nothing the web sends about a plan, status, allowance

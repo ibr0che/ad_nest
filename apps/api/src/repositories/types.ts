@@ -5,8 +5,9 @@ import type {
   PlanId,
   UsageFeature,
   AdDraft,
+  AiChat,
+  AiChatFolder,
   AiExchange,
-  AiReview,
   AiSkippedSuggestion,
   ApprovalListQuery,
   AutopilotRemoval,
@@ -414,6 +415,8 @@ export type NewAiRun = {
   purpose: string;
   /** What the owner typed, for a typed request. Left out for a review. */
   request?: string;
+  /** The AI chat it was asked in; left out when in none. */
+  chat_id?: string;
   model: string;
   status: 'succeeded' | 'failed';
   input_tokens: number;
@@ -497,7 +500,7 @@ export type AiSavedExchange = {
   answer: string | null;
 };
 
-/** A conversation an owner saved for the AI to remember (`ai_saved_chats`). */
+/** A conversation kept when the page had one chat that could be cleared (`ai_saved_chats`). */
 export type AiSavedChat = {
   id: string;
   organization_id: string;
@@ -507,52 +510,89 @@ export type AiSavedChat = {
   created_at: string;
 };
 
-export type NewAiSavedChat = Pick<AiSavedChat, 'organization_id' | 'saved_by' | 'exchanges'>;
+export type NewAiChat = Pick<AiChat, 'folder_id' | 'title'> & {
+  organization_id: string;
+  created_by: string;
+};
+export type AiChatChange = Partial<Pick<AiChat, 'folder_id' | 'archived_at' | 'last_message_at'>>;
 
-/** Saved chats and when the organization's chat was last cleared. */
+/** The AI page's chats and folders, and what the AI remembers. */
 export interface AiChatRepository {
-  /** When the chat was last saved or cleared; null when never. */
+  /** By name. */
+  listFolders(organizationId: string): Promise<AiChatFolder[]>;
+  findFolder(organizationId: string, id: string): Promise<AiChatFolder | null>;
+  createFolder(folder: {
+    organization_id: string;
+    name: string;
+    created_by: string;
+  }): Promise<AiChatFolder>;
+  /** Null when the organization has no such folder. */
+  renameFolder(organizationId: string, id: string, name: string): Promise<AiChatFolder | null>;
+  /** Its chats are kept, in no folder. */
+  deleteFolder(organizationId: string, id: string): Promise<void>;
+  /**
+   * Most recently used first, archived ones included. Only one folder's when `folderId` is
+   * given; null: only those in no folder.
+   */
+  listChats(organizationId: string, limit: number, folderId?: string | null): Promise<AiChat[]>;
+  findChat(organizationId: string, id: string): Promise<AiChat | null>;
+  createChat(chat: NewAiChat): Promise<AiChat>;
+  /** Null when the organization has no such chat. */
+  updateChat(organizationId: string, id: string, change: AiChatChange): Promise<AiChat | null>;
+  /** The AI remembers only what was said after this; null when never told to forget. */
   clearedAt(organizationId: string): Promise<string | null>;
   setClearedAt(organizationId: string, clearedAt: string, actorId: string): Promise<void>;
-  saveChat(chat: NewAiSavedChat): Promise<void>;
+  /** Whether the AI keeps what it remembers of each folder apart (off by default). */
+  separateFolders(organizationId: string): Promise<boolean>;
+  setSeparateFolders(organizationId: string, on: boolean): Promise<void>;
   /** The newest saved chats first. */
   listSaved(organizationId: string, limit: number): Promise<AiSavedChat[]>;
-  countSaved(organizationId: string): Promise<number>;
   /** Deletes every saved chat of the organization; returns how many. */
   deleteSaved(organizationId: string): Promise<number>;
 }
 
+/** One knowledge entry's embedding (`knowledge_embeddings`). Holds no customer data. */
+export type KnowledgeEmbedding = {
+  entry_id: string;
+  model: string;
+  content_hash: string;
+  embedding: number[];
+};
+
+export interface KnowledgeEmbeddingRepository {
+  /** The hash of the text each entry was embedded from, by entry id. */
+  hashes(model: string): Promise<Map<string, string>>;
+  upsert(rows: KnowledgeEmbedding[]): Promise<void>;
+  /** The entries closest to the vector, nearest first (cosine similarity). */
+  match(query: {
+    model: string;
+    embedding: number[];
+    entryIds: string[];
+    limit: number;
+  }): Promise<Array<{ entry_id: string; similarity: number }>>;
+}
+
 export interface AiRunRepository {
   insert(run: NewAiRun): Promise<void>;
-  /**
-   * The organization's most recent successful run for this purpose, if any; only one created
-   * after `since` when it is given.
-   */
-  findLatestReview(
+  /** One chat's successful runs for these purposes, newest first, as the page shows them. */
+  listExchanges(
     organizationId: string,
-    purpose: string,
-    since?: string | null,
-  ): Promise<AiReview | null>;
-  /**
-   * The organization's successful typed requests for this purpose, newest first; only those
-   * created after `since` when it is given.
-   */
-  listRequests(
-    organizationId: string,
-    purpose: string,
+    chatId: string,
+    purposes: readonly string[],
     limit: number,
-    since?: string | null,
   ): Promise<AiExchange[]>;
   /**
    * The organization's successful runs for these purposes created after `since` (all when
-   * null), newest first, as a saved chat keeps them.
+   * null), newest first, as the AI remembers them. Only these chats' when `chatIds` is given;
+   * a null in it stands for what was said outside any chat.
    */
   listChat(
     organizationId: string,
     purposes: readonly string[],
     since: string | null,
     limit: number,
-  ): Promise<AiSavedExchange[]>;
+    chatIds?: ReadonlyArray<string | null>,
+  ): Promise<Array<AiSavedExchange & { chat_id: string | null }>>;
   /** Every organization's runs since `from`. For the admin's usage page only. */
   listSince(from: string): Promise<AiRunFacts[]>;
   /**
@@ -848,7 +888,14 @@ export interface AccountSignalRepository {
 export type StoredCampaignPlan = CampaignPlan & { organization_id: string };
 export type NewCampaignPlan = Pick<
   StoredCampaignPlan,
-  'organization_id' | 'brief' | 'product_id' | 'plan' | 'checks' | 'model' | 'created_by'
+  | 'organization_id'
+  | 'brief'
+  | 'product_id'
+  | 'plan'
+  | 'checks'
+  | 'model'
+  | 'created_by'
+  | 'chat_id'
 >;
 
 export interface CampaignPlanRepository {
@@ -968,6 +1015,8 @@ export type StoredLandingPage = {
   status: 'draft' | 'discarded';
   model: string;
   created_by: string | null;
+  /** The AI chat it was written in. */
+  chat_id?: string | null;
   created_at: string;
 };
 export type NewLandingPage = Omit<StoredLandingPage, 'id' | 'status' | 'created_at'>;
@@ -1531,6 +1580,7 @@ export type Repositories = {
   aiRuns: AiRunRepository;
   aiContexts: AiContextRepository;
   aiChat: AiChatRepository;
+  knowledgeEmbeddings: KnowledgeEmbeddingRepository;
   jobs: JobRepository;
   syncRuns: SyncRunRepository;
   metricsDaily: MetricsDailyRepository;

@@ -18,6 +18,7 @@ import { ConnectionsNote } from '@/components/ConnectionsNote';
 import { TeamCard } from '@/components/TeamCard';
 import { ApiError } from '@/lib/api';
 import type * as ApiModule from '@/lib/api';
+import { AI_CHAT } from './aiChatFixture';
 import { describeApproval } from '@/lib/approvals';
 import { ApprovalHistory, WaitingApprovals } from '@/pages/customer/ApprovalLists';
 import { AssistantPage } from '@/pages/customer/AssistantPage';
@@ -44,6 +45,8 @@ const mocks = vi.hoisted(() => ({
     suggestApprovals: vi.fn(),
     getSuggestionStatus: vi.fn(),
     listAiRequests: vi.fn(),
+    listAiChats: vi.fn(),
+    createAiChat: vi.fn(),
     askAi: vi.fn(),
     getAutopilot: vi.fn(),
     listConnections: vi.fn(),
@@ -156,7 +159,6 @@ const aiStatus = (overrides: Partial<AiSuggestionStatus> = {}): AiSuggestionStat
   provider: 'ollama',
   local: true,
   model: 'llama3.1:8b',
-  last_review: null,
   ...overrides,
 });
 
@@ -203,7 +205,11 @@ beforeEach(() => {
   org.listCampaignPlans.mockResolvedValue({ data: [] });
   org.listApprovals.mockResolvedValue(page([]));
   org.getSuggestionStatus.mockResolvedValue(aiStatus());
-  org.listAiRequests.mockResolvedValue({ data: [] });
+  org.listAiRequests.mockReset().mockResolvedValue({ data: [] });
+  org.listAiChats
+    .mockReset()
+    .mockResolvedValue({ folders: [], chats: [], remembers: false, separate_folders: false });
+  org.createAiChat.mockReset().mockResolvedValue(AI_CHAT);
   org.listConnections.mockResolvedValue(connectionsPage([]));
 });
 
@@ -886,18 +892,19 @@ describe('ApprovalsPage', () => {
   });
 
   it('says which model is used and shows the saved review after a reload', async () => {
-    org.getSuggestionStatus.mockResolvedValue(
-      aiStatus({
-        last_review: {
+    org.listAiRequests.mockResolvedValue({
+      data: [
+        {
           created_at: '2026-06-20T12:00:00.000Z',
           model: 'llama3.1:8b',
-          summary: 'Spending is on pace for the month.',
+          request: null,
+          answer: 'Spending is on pace for the month.',
           skipped: [{ campaign_name: 'Summer sale', why: 'the change is larger than 20%' }],
           proposals_created: 2,
         },
-      }),
-    );
-    renderAs(owner, <AssistantPage />);
+      ],
+    });
+    renderAs(owner, <AssistantPage />, `/?chat=${AI_CHAT.id}`);
 
     expect(await screen.findByText('Spending is on pace for the month.')).toBeInTheDocument();
     expect(screen.getByText(/2 changes proposed/)).toBeInTheDocument();
@@ -966,7 +973,10 @@ describe('ApprovalsPage', () => {
     expect(
       await screen.findByText('I proposed lowering the Summer sale budget to $108.'),
     ).toBeInTheDocument();
-    expect(org.askAi.mock.calls[0]![0]).toBe('lower the Summer sale budget by 10%');
+    expect(org.askAi.mock.calls[0]![0]).toMatchObject({
+      message: 'lower the Summer sale budget by 10%',
+      chat_id: AI_CHAT.id,
+    });
     expect(screen.getByText('lower the Summer sale budget by 10%')).toBeInTheDocument();
     expect(screen.getByText(/1 change added for approval/)).toBeInTheDocument();
     // The change itself is on a card, with the way to the page where it is decided.
@@ -1048,7 +1058,13 @@ describe('ApprovalsPage', () => {
     ).toHaveAttribute('href', '/app/campaigns?view=waiting');
     fireEvent.click(screen.getByRole('button', { name: 'Send' }));
 
-    await waitFor(() => expect(org.askAi).toHaveBeenCalledWith('reject 2', [one.id, two.id]));
+    await waitFor(() =>
+      expect(org.askAi).toHaveBeenCalledWith({
+        message: 'reject 2',
+        waiting: [one.id, two.id],
+        chat_id: AI_CHAT.id,
+      }),
+    );
     expect(await screen.findByText(/Rejected, as you asked/)).toBeInTheDocument();
   });
 
@@ -1079,7 +1095,7 @@ describe('ApprovalsPage', () => {
           : [],
       ),
     );
-    const assistant = renderAs(owner, <AssistantPage />);
+    const assistant = renderAs(owner, <AssistantPage />, `/?chat=${AI_CHAT.id}`);
 
     expect(
       await screen.findByText('Its cost per conversion is the highest in the account.'),
@@ -1111,7 +1127,7 @@ describe('ApprovalsPage', () => {
       skipped: [],
       rejected: [],
     });
-    renderAs(owner, <AssistantPage />);
+    renderAs(owner, <AssistantPage />, `/?chat=${AI_CHAT.id}`);
 
     fireEvent.change(await screen.findByLabelText('Your request'), {
       target: { value: 'a new question' },
@@ -1132,22 +1148,17 @@ describe('ApprovalsPage', () => {
     expect(org.askAi).not.toHaveBeenCalled();
     fireEvent.keyDown(box, { key: 'Enter' });
 
-    await waitFor(() => expect(org.askAi).toHaveBeenCalledWith('pause Summer sale', undefined));
+    await waitFor(() =>
+      expect(org.askAi).toHaveBeenCalledWith({
+        message: 'pause Summer sale',
+        waiting: undefined,
+        chat_id: AI_CHAT.id,
+      }),
+    );
     expect(await screen.findByText('Done.')).toBeInTheDocument();
   });
 
   it('shows requests and reviews as one conversation, oldest first', async () => {
-    org.getSuggestionStatus.mockResolvedValue(
-      aiStatus({
-        last_review: {
-          created_at: '2026-06-19T12:00:00.000Z',
-          model: 'llama3.1:8b',
-          summary: 'An older review.',
-          skipped: [],
-          proposals_created: 0,
-        },
-      }),
-    );
     org.listAiRequests.mockResolvedValue({
       data: [
         {
@@ -1158,9 +1169,17 @@ describe('ApprovalsPage', () => {
           skipped: [],
           proposals_created: 0,
         },
+        {
+          created_at: '2026-06-19T12:00:00.000Z',
+          model: 'llama3.1:8b',
+          request: null,
+          answer: 'An older review.',
+          skipped: [],
+          proposals_created: 0,
+        },
       ],
     });
-    renderAs(owner, <AssistantPage />);
+    renderAs(owner, <AssistantPage />, `/?chat=${AI_CHAT.id}`);
 
     const log = await screen.findByRole('log');
     expect(await within(log).findByText('Newest answer.')).toBeInTheDocument();
@@ -1893,6 +1912,79 @@ describe('the Campaigns page', () => {
     await waitFor(() =>
       expect(org.decideApproval).toHaveBeenCalledWith(approval().id, { decision: 'approve' }),
     );
+  });
+
+  it('approves ticked changes one at a time, the rest waiting in a queue', async () => {
+    const second = approval({ id: '66666666-6666-4666-8666-666666666666', campaign_name: 'Other' });
+    org.listCampaigns.mockResolvedValue(page([campaign()]));
+    org.listApprovals.mockImplementation(({ state }: { state: string }) =>
+      Promise.resolve(state === 'pending' ? page([approval(), second]) : page([])),
+    );
+    let finishFirst = () => {};
+    org.decideApproval
+      .mockImplementationOnce(
+        () =>
+          new Promise<ApprovalListItem>((resolve) => {
+            finishFirst = () => resolve(approval({ status: 'approved' }));
+          }),
+      )
+      .mockResolvedValue(second);
+    renderAs(owner, <AdsAndProductsPage />, '/app/campaigns?view=waiting');
+
+    const ready = within(await screen.findByRole('region', { name: /^Ready to approve/ }));
+    const [first, other] = ready.getAllByRole('checkbox') as [HTMLElement, HTMLElement];
+    fireEvent.click(first);
+    fireEvent.click(other);
+    fireEvent.click(ready.getByRole('button', { name: 'Approve 2 ticked' }));
+    await waitFor(() => expect(org.decideApproval).toHaveBeenCalledTimes(1));
+    // The second waits until the first has answered.
+    expect(org.decideApproval).toHaveBeenCalledWith(approval().id, { decision: 'approve' });
+    expect(await ready.findByText('Approving…')).toBeInTheDocument();
+    expect(ready.getByText('Queued')).toBeInTheDocument();
+    let finishSecond = () => {};
+    org.decideApproval.mockImplementationOnce(
+      () =>
+        new Promise<ApprovalListItem>((resolve) => {
+          finishSecond = () => resolve(second);
+        }),
+    );
+    org.listApprovals.mockClear();
+    finishFirst();
+    await waitFor(() => expect(org.decideApproval).toHaveBeenCalledTimes(2));
+    expect(org.decideApproval).toHaveBeenLastCalledWith(second.id, { decision: 'approve' });
+    // Answered, still listed, and not to be approved again; the lists wait for the last one.
+    expect(await ready.findByText('Approved')).toBeInTheDocument();
+    expect(org.listApprovals).not.toHaveBeenCalled();
+    finishSecond();
+    await waitFor(() => expect(org.listApprovals).toHaveBeenCalled());
+  });
+
+  it('carries on with the queue after the page is left, and after a failure', async () => {
+    const second = approval({ id: '66666666-6666-4666-8666-666666666666', campaign_name: 'Other' });
+    org.listCampaigns.mockResolvedValue(page([campaign()]));
+    org.listApprovals.mockImplementation(({ state }: { state: string }) =>
+      Promise.resolve(state === 'pending' ? page([approval(), second]) : page([])),
+    );
+    let failFirst = () => {};
+    org.decideApproval
+      .mockImplementationOnce(
+        () =>
+          new Promise<ApprovalListItem>((_resolve, reject) => {
+            failFirst = () => reject(new Error('Refused'));
+          }),
+      )
+      .mockResolvedValue(second);
+    const view = renderAs(owner, <AdsAndProductsPage />, '/app/campaigns?view=waiting');
+
+    const ready = within(await screen.findByRole('region', { name: /^Ready to approve/ }));
+    for (const button of ready.getAllByRole('button', { name: /^Approve:/ })) {
+      fireEvent.click(button);
+    }
+    await waitFor(() => expect(org.decideApproval).toHaveBeenCalledTimes(1));
+    view.unmount();
+    failFirst();
+    await waitFor(() => expect(org.decideApproval).toHaveBeenCalledTimes(2));
+    expect(org.decideApproval).toHaveBeenLastCalledWith(second.id, { decision: 'approve' });
   });
 
   it('shows a member what is waiting without Approve or Reject', async () => {

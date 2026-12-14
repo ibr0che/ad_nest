@@ -265,6 +265,11 @@ Moved from the working context file on 2026-12-12 (full text). Current behaviour
   `required_capabilities` (from `APPROVAL_CAPABILITIES`). History columns include "Decided by",
   "Mode" (Copilot, or Autopilot with its limit and change) and "In Google Ads"; a waiting
   request whose approval failed says why. `reason` and the `ai_review` note are shown.
+- **The approval queue** (`useDecideApproval`, `useDecisionQueue`): an owner can tick several or
+  keep clicking; decisions are sent one at a time, first in, first out (a TanStack mutation
+  `scope`), and the lists refresh once, after the last. It lives in the open tab: it survives
+  changing page, and closing the tab leaves unsent ones waiting. Approvals made close together
+  share one Google access token for 5 minutes (`TOKEN_REUSE_MS`); syncs always get a fresh one.
 - **Approval emails** (`services/approvalEmailService.ts`, `email/approvalSummary.ts`;
   `approval_email_settings`; `GET`/`PUT /org/approval-emails`, owners save, audited
   `approval_emails.updated`; card under Settings → Autopilot, every plan). On only with
@@ -287,16 +292,35 @@ Moved from the working context file on 2026-12-12 (full text). Current behaviour
   resume, bid (manual bidding only), add (exact/phrase, ≤5), add negative (≤5, never blocking an
   own keyword); ≤10 per request. After the AI
   queues changes, Autopilot runs in the background.
-- **Saved chats** (2026-12-10, the owner's request; **uncommitted, migration
-  `20270106000001_ai_saved_chats.sql` not applied**; tables `ai_saved_chats`, `ai_chat_state`;
-  `repos.aiChat`). The chat page is rebuilt from `ai_runs` since the chat was last cleared.
-  Owners: "Save context" (`POST /org/ai-chat/save`) copies the conversation (≤50 exchanges) into
-  a saved chat and clears the chat; "Clear chat" (`POST /org/ai-chat/clear`) clears without
-  saving; "Forget" (`DELETE /org/ai-chat/saved`) deletes every saved chat. Audited
-  `ai.chat_saved`, `ai.chat_cleared`, `ai.saved_chats_deleted`. One chat per organization,
-  shared by its owners. The AI gets the newest `AI_SAVED_CHATS_REMEMBERED` (5) with every
-  request (`savedChatsBlock`); a failed read is logged and the request goes on. Members can read
-  the rows (as with `ai_runs`). Kept until "Forget" or the organization is deleted.
+- **Chats and folders** (2026-12-13, the owner's request; **uncommitted, migration
+  `20270109000001_ai_chats.sql` not applied**; tables `ai_chats`, `ai_chat_folders`;
+  `services/aiChatService.ts`, `components/AiChatList.tsx`). Shared by the organization's owners.
+  From `lg` up the list is a column against the navigation rail (`AiChatPanel`, passed to
+  `AppShell` as `panel`) that collapses to a strip, remembered per device; below it, a button
+  opens the list. Folders fold up.
+  The address says what is open: `/app/assistant?chat=<id>`, `?folder=<id>` for a new chat in a
+  folder, neither for a new chat in none. A chat is created with its first request
+  (`POST /org/ai-chats`) and titled with that request's first line (`chatTitle`, 80 characters).
+  `ai_runs`, `campaign_plans` and `landing_page_drafts` carry `chat_id` (checked by `touchChat`,
+  404 for another organization's), and the page rebuilds a chat from them. Deleting a folder
+  keeps its chats (`on delete set null`). Archiving only hides a chat; writing in it brings it
+  back. Chats cannot be deleted or renamed. Audited `ai.chat_*`, `ai.folder_*`. The migration
+  turns each organization's current conversation into a chat named "Earlier conversation".
+- **The AI's memory is shared by every chat and folder unless an owner ticks "Separate memory
+  for each folder"** (2026-12-13, the owner's request; under the chat list once there is a
+  folder; `PUT /org/ai-chat/settings`, `ai_chat_state.separate_folders`, off by default, one
+  setting per organization; migration `20270110000001_ai_folder_memory.sql`). On: a folder's
+  chat remembers only that folder's chats (the 50 most recently used, archived ones included);
+  chats in no folder, requests made outside a chat and `ai_saved_chats` are one group of their
+  own. A moved chat takes its words along. "Forget it all" still covers everything.
+  `remembered` in `aiSuggestionService.ts` gives the open chat first (`this_chat` in the prompt),
+  then what was said elsewhere, then `ai_saved_chats` (conversations cleared before chats
+  existed; nothing writes there any more), newest 20 exchanges, the last 3 answers whole.
+  "Forget it all" (`DELETE /org/ai-chat/saved`) sets `ai_chat_state.cleared_at`, the moment
+  before which nothing is remembered, and deletes the saved chats; the chats stay readable. A
+  request under 60 characters looks up knowledge and products together with the one before it
+  (`lookupText`). A failed read is logged and the request goes on. Plans and landing pages are
+  not part of the memory. Members can read the rows (as with `ai_runs`).
 - The model gets: the business summary and profile with its unknown answers; each campaign's
   Google status (type, bidding, serving status, `limited_by_budget`) and `removal_allowed`;
   tracking status; recommendations counted per kind with AdNest's concerns (budget
@@ -306,9 +330,9 @@ Moved from the working context file on 2026-12-12 (full text). Current behaviour
   (`google_ads_day_by_day`); keywords and search terms from the stored copy while under 24 h
   old, else live (`keywordContext`); at most 40 products (`MAX_PRODUCTS_SHOWN`), in this order:
   named in the owner's words (title or handle, ≥4 characters), advertised, best sellers,
-  running out, then title; the saved chats. It is told unreadable store orders mean unknown,
+  running out, then title; what was said before. It is told unreadable store orders mean unknown,
   not zero, and that AdNest is connected to Google Ads only for ads (`OTHER_PLATFORM_RULES`).
-  `AI_PROMPT_VERSION` is 7 (in `billing/aiContextRecording.ts`).
+  `AI_PROMPT_VERSION` is 8 (in `billing/aiContextRecording.ts`).
 - **Requests the patterns recognise skip the chat model**:
   - New campaigns: `asksForNewCampaign(message, existingCampaigns)` in shared
     `schemas/campaignPlan.ts` (word patterns; not for other platforms, pause / resume words,
@@ -363,6 +387,13 @@ Moved from the working context file on 2026-12-12 (full text). Current behaviour
   account signals; prompts say to state facts as facts, AdNest's approach as a recommendation,
   "not certain" otherwise. Not added because not verified: recommendations / optimization
   score, bid-strategy learning-period length, Search negative-list limits.
+
+- **Knowledge search** (2026-12-13, `knowledge/search.ts`; off until `AI_EMBEDDING_MODEL` is
+  set): the owner's request or campaign brief is embedded by the same AI provider and compared
+  with the entries' vectors in `knowledge_embeddings`. Closeness (`MIN_SIMILARITY` 0.3) is
+  added to the score for matching words; still up to 8 entries. The API embeds new and changed
+  entries itself before its first search. Any failure falls back to words and signals. Reviews
+  (no typed request) use signals only. No customer text is stored as a vector.
 
 ### AdNest's rules
 

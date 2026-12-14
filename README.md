@@ -177,10 +177,18 @@ All routes are under `/api/v1`. Errors always look like
 | `GET`    | `/org/campaigns/:id/details`                | Signed in | The campaign plus what Google Ads reports right now (see "Campaign details")                                                       |
 | `GET`    | `/org/approvals`                            | Signed in | `?state=pending\|decided&limit=&offset=`                                                                                           |
 | `POST`   | `/org/approvals`                            | Signed in | Proposes a campaign change (see below)                                                                                             |
-| `GET`    | `/org/approvals/suggest`                    | Signed in | Whether AI is set up, which model, and the organization's last review                                                              |
+| `GET`    | `/org/approvals/suggest`                    | Signed in | Whether AI is set up, and which model                                                                                              |
 | `POST`   | `/org/approvals/suggest`                    | Owner     | Asks the AI to review the campaigns. Returns `{ "summary", "created", "skipped" }`                                                 |
-| `GET`    | `/org/approvals/ask`                        | Owner     | The last ten typed requests to the AI and its answers                                                                              |
-| `POST`   | `/org/approvals/ask`                        | Owner     | Body: `{ "message": string }` (up to 500 characters). Returns `{ "answer", "created", "skipped" }`                                 |
+| `GET`    | `/org/ai-chats`                             | Owner     | The AI chats (archived ones too) and folders, and whether the AI remembers anything                                                |
+| `POST`   | `/org/ai-chats`                             | Owner     | Body: `{ "message", "folder_id"? }`. Starts a chat named after the first line of `message`                                         |
+| `GET`    | `/org/ai-chats/:id`                         | Owner     | The requests, answers and reviews of one chat                                                                                      |
+| `PATCH`  | `/org/ai-chats/:id`                         | Owner     | Body: `{ "folder_id"?, "archived"? }`                                                                                              |
+| `POST`   | `/org/ai-chat-folders`                      | Owner     | Body: `{ "name" }`                                                                                                                 |
+| `PATCH`  | `/org/ai-chat-folders/:id`                  | Owner     | Body: `{ "name" }`                                                                                                                 |
+| `DELETE` | `/org/ai-chat-folders/:id`                  | Owner     | Deletes the folder; its chats are kept                                                                                             |
+| `PUT`    | `/org/ai-chat/settings`                     | Owner     | Body: `{ "separate_folders": boolean }`. Whether each folder has its own AI memory                                                 |
+| `DELETE` | `/org/ai-chat/saved`                        | Owner     | The AI forgets everything said so far, in every chat                                                                               |
+| `POST`   | `/org/approvals/ask`                        | Owner     | Body: `{ "message": string, "chat_id"? }` (up to 500 characters). Returns `{ "answer", "created", "skipped" }`                     |
 | `POST`   | `/org/approvals/:id/decision`               | Owner     | Body: `{ "decision": "approve" \| "reject", "note"?: string }`                                                                     |
 | `GET`    | `/org/connections`                          | Signed in | Linked accounts, never their credentials                                                                                           |
 | `POST`   | `/org/connections/google_ads/start`         | Owner     | Returns `{ "url" }`: the Google page to send the browser to                                                                        |
@@ -276,7 +284,7 @@ the run, with a prompt version (`AI_PROMPT_VERSION` in `billing/aiContextRecordi
 AI proposal carries `approval_requests.ai_run_id`. Kept 395 days (the worker's daily
 housekeeping), deleted with the organization; an admin can opt one organization out (Admin >
 Organizations > Plan, "AI context recording", audited). Off by default. The review's summary and its "left out" list are
-kept there too, so the chat shows the last review again after a reload, with when it
+kept there too, so its chat shows the review again after a reload, with when it
 ran and which model answered. The AI sees month-to-date totals only: no daily trend, revenue
 or profit.
 

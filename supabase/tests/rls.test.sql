@@ -1673,6 +1673,57 @@ select throws_ok(
 reset role;
 
 -- ---------------------------------------------------------------------------
+-- AI chats and folders: each organization reads only its own, nobody but the API writes, and
+-- deleting a folder keeps its chats.
+-- ---------------------------------------------------------------------------
+insert into public.ai_chat_folders (id, organization_id, name) values
+  ('f01de000-0000-4000-8000-000000000001', '11111111-1111-4111-8111-111111111111', 'A folder'),
+  ('f01de000-0000-4000-8000-000000000002', '22222222-2222-4222-8222-222222222222', 'B folder');
+insert into public.ai_chats (organization_id, folder_id, title) values
+  ('11111111-1111-4111-8111-111111111111', 'f01de000-0000-4000-8000-000000000001', 'A chat'),
+  ('22222222-2222-4222-8222-222222222222', 'f01de000-0000-4000-8000-000000000002', 'B chat');
+
+set local role authenticated;
+select set_config(
+  'request.jwt.claims',
+  '{"sub": "aaaaaaaa-0000-4000-8000-000000000001", "role": "authenticated"}',
+  true
+);
+
+select results_eq(
+  $$ select name from public.ai_chat_folders $$,
+  $$ values ('A folder') $$,
+  'customer A sees only their own organization''s chat folders'
+);
+select results_eq(
+  $$ select title from public.ai_chats $$,
+  $$ values ('A chat') $$,
+  'customer A sees only their own organization''s chats'
+);
+select throws_ok(
+  $$ insert into public.ai_chats (organization_id, title)
+     values ('11111111-1111-4111-8111-111111111111', 'forged') $$,
+  '42501',
+  null,
+  'customers cannot start AI chats directly'
+);
+select throws_ok(
+  $$ delete from public.ai_chat_folders $$,
+  '42501',
+  null,
+  'customers cannot delete chat folders directly'
+);
+
+reset role;
+
+delete from public.ai_chat_folders where id = 'f01de000-0000-4000-8000-000000000001';
+select results_eq(
+  $$ select folder_id from public.ai_chats where title = 'A chat' $$,
+  $$ values (null::uuid) $$,
+  'deleting a folder keeps its chats, in no folder'
+);
+
+-- ---------------------------------------------------------------------------
 -- Stripe: only the API reads or writes the copied ledger and its totals, currencies stay
 -- apart, and disconnecting deletes the copies. Both organizations hold the same Stripe ids on
 -- purpose.

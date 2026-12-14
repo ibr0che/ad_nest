@@ -73,10 +73,13 @@ export function AppShell({
   items,
   badge,
   notifications,
+  panel,
 }: {
   notifications?: ReactNode;
   items: NavItem[];
   badge?: string;
+  /** A page's own column against the rail, as tall as it; the page brings its own for phones. */
+  panel?: ReactNode;
 }) {
   return (
     <div className="flex h-dvh flex-col overflow-hidden bg-background">
@@ -93,6 +96,7 @@ export function AppShell({
           {/* Under Settings; on phones sign out stays in the header instead. */}
           <SignOutButton showLabel className="hidden md:inline-flex" />
         </aside>
+        {panel}
 
         <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto [scrollbar-gutter:stable]">
           <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 sm:px-8 sm:py-8">

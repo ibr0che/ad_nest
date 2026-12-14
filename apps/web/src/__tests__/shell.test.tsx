@@ -8,11 +8,14 @@ import { AuthContext, CurrentUserContext, type AuthContextValue } from '@/auth/A
 import { ThemeProvider } from '@/components/theme-provider';
 import { CustomerLayout } from '@/layouts/CustomerLayout';
 import type * as ApiModule from '@/lib/api';
+import { AI_CHAT } from './aiChatFixture';
 import { routes } from '@/routes';
 
 const org = vi.hoisted(() => ({
   getSuggestionStatus: vi.fn(),
   listAiRequests: vi.fn(),
+  listAiChats: vi.fn(),
+  createAiChat: vi.fn(),
   listApprovals: vi.fn(),
 }));
 
@@ -95,9 +98,12 @@ beforeEach(() => {
     provider: 'openrouter',
     local: false,
     model: 'openai/gpt-oss-120b',
-    last_review: null,
   });
   org.listAiRequests.mockReset().mockResolvedValue({ data: [] });
+  org.listAiChats
+    .mockReset()
+    .mockResolvedValue({ folders: [], chats: [], remembers: false, separate_folders: false });
+  org.createAiChat.mockReset().mockResolvedValue(AI_CHAT);
   org.listApprovals.mockReset().mockResolvedValue({ data: [], total: 0 });
   signOut.mockClear();
 });
