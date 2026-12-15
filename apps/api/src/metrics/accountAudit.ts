@@ -70,6 +70,8 @@ export type AuditInput = {
   profile: BusinessProfile | null;
   /** Milliseconds now, for the age of the figures. */
   now: number;
+  /** Findings kept; AUDIT_SHOWN when not given. */
+  shown?: number;
 };
 
 const shift = (date: string, days: number) =>
@@ -511,7 +513,7 @@ export function auditAccount(input: AuditInput): AccountAudit {
 
   return {
     has_google_ads: true,
-    findings: findings.slice(0, AUDIT_SHOWN),
+    findings: findings.slice(0, input.shown ?? AUDIT_SHOWN),
     total: findings.length,
     period: { from, to },
     totals: {

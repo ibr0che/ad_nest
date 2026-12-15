@@ -4,6 +4,23 @@ Moved from the working context file on 2026-12-12 (full text). Decisions marked 
 
 ## Decisions the owner has made (do not undo)
 
+- **No customer-facing AI chat** (2026-12-15): AdNest is to become an AI-operated Google Ads
+  manager for owners who know nothing about Google Ads, not a chatbot. The AI works behind
+  purpose-built interfaces (planned: Pulse, Opportunity Radar, Market/Niche Intelligence,
+  Competitive Map, Flight Plans, Money Flow, Decision History, Autopilot Controls) with
+  actions, cards, plans, approvals and evidence; evidence is shown, never chain-of-thought;
+  unknown data stays unknown, never zero. An evolution, not a rewrite; Google Ads first, no
+  Meta/TikTok expansion. Done 2026-12-15: the chat is gone from the web app and the API
+  (`/org/approvals/ask`, `/org/ai-chats*`, `/org/ai-chat-folders*`, `/org/ai-chat/*`,
+  `aiChatService`, chat memory in the review prompt). Its three jobs are buttons on the
+  Campaigns page: "Run AdNest analysis", "Plan campaign", "Landing pages". The chat tables
+  were in production; `20270115000001_remove_ai_chat.sql` drops them, to apply after the API
+  is deployed. A short-lived Pulse page was replaced by those buttons the same day; "Pulse"
+  remains a planned interface name.
+- **Ad text is never edited in place** (2026-12-14): a rewrite is a new ad written by the ad
+  writer and created paused, then swapped in by resuming it and pausing the old one, each an
+  owner's approval. Chosen over Google's in-place update because Google's docs do not say
+  whether an edited ad keeps its statistics or goes back to review.
 - Background worker: a second entry point in `apps/api` with a `jobs` table; no Redis /
   BullMQ; the in-API worker is the owner's choice.
 - **Billing**: Stripe billing was built (2026-11-28/29), then removed (2026-12-03) for Shopify's

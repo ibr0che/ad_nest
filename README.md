@@ -379,6 +379,32 @@ keeps the keyword inside `proposed.keyword`, so the table has no new column; mig
 `20261128000001_keyword_changes.sql` only widens the checks on `kind` and `proposed`.
 Only the AI proposes keyword changes for now: there is no form for a person to.
 
+**Pausing and resuming ads** (`ad.set_status`, 2026-12-14). The API also reads the account's
+responsive search ads and their last 30 days from Google when a suggestion is asked for (two
+read-only queries; nothing stored) and shows the costliest 40 to the model with their Ad
+Strength. The policy takes a pause only for a running ad, a resume only for a paused one,
+never the only running ad in its ad group, and never one already waiting. On approval the ad
+is read from Google (gone from the campaign, or its status changed since: refused; already
+there: recorded, nothing sent), dry-run, sent to `adGroupAds:mutate`, and read back. Approving
+it changes the ad only, never the campaign's status in AdNest.
+
+**Pausing and resuming ad groups** (`ad_group.set_status`, 2026-12-15, migration
+`20270114000001_ad_group_status_changes.sql`). The same live read also asks for each ad
+group's status and last 30 days (two more queries), shown to the model beside the ad groups.
+The policy takes a pause only for a running ad group, a resume only for a paused one, never
+the only running ad group in its campaign (pausing the campaign says that), and never one
+already waiting. On approval the ad group is read, dry-run, sent to `adGroups:mutate`, and
+read back; the campaign's status in AdNest is not touched. Adding ad groups is not built.
+
+**Rewriting an ad** (2026-12-14, the owner's choice over editing in place: Google's docs do not
+say whether an edited ad keeps its statistics or goes back to review). Ad text is never
+changed in place. Asked in the chat, the model names the ad (`rewrite_ad`, one per typed
+request); `adDraftService.rewrite` checks the plan (Creative Studio and Google Ads write),
+meters one creative generation, and runs the ad writer for that ad's group and page with the
+old text as `replacing` (a guide to topic only: its claims are not in the allowed facts). The
+first draft that passes the copy checks is proposed as `ad.create_rsa`, created paused. The
+swap is two more approvals the owner asks for: resume the new ad, pause the old one.
+
 **Campaign details.** "Details" on a row of the Campaigns page opens a side panel. It shows
 what AdNest has stored and, for a campaign synced from Google Ads, what Google reports at that
 moment: its type, bidding strategy, delivery status and dates; the last 30 days in total and

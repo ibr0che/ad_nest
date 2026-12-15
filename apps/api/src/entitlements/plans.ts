@@ -196,6 +196,8 @@ export const APPROVAL_CAPABILITIES: Readonly<Record<ApprovalKind, readonly Capab
   'campaign.remove': ['GOOGLE_ADS_WRITE'],
   'keyword.add_negative': ['GOOGLE_ADS_WRITE', 'SEARCH_TERM_OPTIMIZATION'],
   'ad.create_rsa': ['GOOGLE_ADS_WRITE', 'CREATIVE_STUDIO'],
+  'ad.set_status': ['GOOGLE_ADS_WRITE'],
+  'ad_group.set_status': ['GOOGLE_ADS_WRITE'],
 };
 
 /** Plain names for refusals. */

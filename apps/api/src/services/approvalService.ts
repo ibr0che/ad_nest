@@ -375,10 +375,12 @@ export function createApprovalService(
     // A keyword change touches nothing AdNest stores: the campaign's own record is only
     // patched for a campaign change. (A keyword's `status` is not the campaign's.)
     const isKeywordChange = request.kind.startsWith('keyword.');
-    const isAdChange = request.kind.startsWith('ad.');
+    // Ads and ad groups go to the same pusher (googleAdsSyncService.pushAdCreate).
+    const isAdChange = request.kind.startsWith('ad.') || request.kind.startsWith('ad_group.');
     const isCreate = request.kind === 'campaign.create';
     const patch: CampaignPatch = {};
-    if (!isKeywordChange && !isCreate) {
+    // Only a campaign change patches the campaign: an ad's or keyword's status is its own.
+    if (!isKeywordChange && !isAdChange && !isCreate) {
       if (request.proposed.daily_budget_micros !== undefined) {
         patch.daily_budget_micros = request.proposed.daily_budget_micros;
       }

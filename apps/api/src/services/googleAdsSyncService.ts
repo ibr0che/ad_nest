@@ -9,7 +9,7 @@ import type {
   GoogleCampaignDetails,
   KeywordMatchType,
 } from '@adnest/shared';
-import { keywordId, type KeywordContext } from '../ai/keywords';
+import { keywordId, type AdGroupState, type ExistingAd, type KeywordContext } from '../ai/keywords';
 import { AppError, conflict } from '../lib/errors';
 import {
   GoogleAdsError,
@@ -50,7 +50,9 @@ import {
 import {
   ACCOUNT_BUDGET_QUERY,
   ACCOUNT_STATUS_QUERY,
+  AD_STRENGTH_QUERY,
   CAMPAIGN_STATES_QUERY,
+  IMPRESSION_SHARE_QUERY,
   CONVERSION_ACTIONS_QUERY,
   RECOMMENDATIONS_QUERY,
   parseAccountStatus,
@@ -109,6 +111,53 @@ const liveKeywordQuery = (adGroupId: string, criterionId: string) => `
          ad_group_criterion.effective_cpc_bid_micros, campaign.bidding_strategy_type
   FROM ad_group_criterion
   WHERE ad_group.id = ${adGroupId} AND ad_group_criterion.criterion_id = ${criterionId}`;
+
+/*
+ * Existing responsive search ads, for the AI to judge and for pausing or resuming one.
+ * Fields from Google's v26 ad_group_ad reference (ad.id, status, ad_strength,
+ * ad.responsive_search_ad.headlines; campaign and ad_group attributed), checked 2026-12-14.
+ * Ids are digits, checked before a query is built.
+ */
+const EXISTING_ADS_QUERY = `
+  SELECT ad_group_ad.ad.id, ad_group_ad.status, ad_group_ad.ad_strength,
+         ad_group_ad.ad.responsive_search_ad.headlines,
+         ad_group_ad.ad.responsive_search_ad.descriptions, ad_group_ad.ad.final_urls,
+         ad_group.id, ad_group.name, campaign.id
+  FROM ad_group_ad
+  WHERE ad_group_ad.ad.type = 'RESPONSIVE_SEARCH_AD' AND ad_group_ad.status != 'REMOVED'
+    AND ad_group.status != 'REMOVED' AND campaign.status != 'REMOVED'`;
+
+const EXISTING_AD_METRICS_QUERY = `
+  SELECT ad_group_ad.ad.id, ad_group.id, metrics.impressions, metrics.clicks,
+         metrics.cost_micros, metrics.conversions
+  FROM ad_group_ad
+  WHERE ad_group_ad.ad.type = 'RESPONSIVE_SEARCH_AD' AND ad_group_ad.status != 'REMOVED'
+    AND segments.date DURING LAST_30_DAYS`;
+
+/** Ad groups with their status, then their last 30 days (only those with activity answer). */
+const AD_GROUP_STATES_QUERY = `
+  SELECT ad_group.id, ad_group.name, ad_group.status, campaign.id
+  FROM ad_group
+  WHERE ad_group.status != 'REMOVED' AND campaign.status != 'REMOVED'`;
+
+const AD_GROUP_METRICS_QUERY = `
+  SELECT ad_group.id, metrics.impressions, metrics.clicks, metrics.cost_micros,
+         metrics.conversions
+  FROM ad_group
+  WHERE ad_group.status != 'REMOVED' AND segments.date DURING LAST_30_DAYS`;
+
+const liveAdGroupQuery = (adGroupId: string) => `
+  SELECT ad_group.status, campaign.id
+  FROM ad_group
+  WHERE ad_group.id = ${adGroupId}`;
+
+const liveAdQuery = (adGroupId: string, adId: string) => `
+  SELECT ad_group_ad.status, campaign.id
+  FROM ad_group_ad
+  WHERE ad_group.id = ${adGroupId} AND ad_group_ad.ad.id = ${adId}`;
+
+/** The most existing ads the AI is given; the costliest are kept. */
+const MAX_EXISTING_ADS = 200;
 
 const adGroupKeywordsQuery = (adGroupId: string) => `
   SELECT ad_group_criterion.keyword.text, ad_group_criterion.keyword.match_type,
@@ -669,15 +718,24 @@ export function createGoogleAdsSyncService(
         return [];
       }
     };
-    const [stateRows, actionRows, recommendationRows, customerRows, budgetRows] = await Promise.all(
-      [
-        ask('campaign status', CAMPAIGN_STATES_QUERY),
-        ask('conversion actions', CONVERSION_ACTIONS_QUERY),
-        ask('recommendations', RECOMMENDATIONS_QUERY),
-        askQuietly('account status', ACCOUNT_STATUS_QUERY),
-        askQuietly('account budget', ACCOUNT_BUDGET_QUERY),
-      ],
-    );
+    const [
+      stateRows,
+      actionRows,
+      recommendationRows,
+      customerRows,
+      budgetRows,
+      shareRows,
+      strengthRows,
+    ] = await Promise.all([
+      ask('campaign status', CAMPAIGN_STATES_QUERY),
+      ask('conversion actions', CONVERSION_ACTIONS_QUERY),
+      ask('recommendations', RECOMMENDATIONS_QUERY),
+      askQuietly('account status', ACCOUNT_STATUS_QUERY),
+      askQuietly('account budget', ACCOUNT_BUDGET_QUERY),
+      // Extra detail for the AI: refused, it is stored as unknown, never a failed sync.
+      askQuietly('impression share', IMPRESSION_SHARE_QUERY),
+      askQuietly('ad strength', AD_STRENGTH_QUERY),
+    ]);
     const campaigns = new Map(
       (await repos.campaigns.listExternalIds(organizationId, PROVIDER)).map((c) => [
         c.external_id,
@@ -699,7 +757,7 @@ export function createGoogleAdsSyncService(
       logger.warn({ err: error, organizationId }, 'The Google Ads account status was not saved');
     }
     if (stateRows) {
-      const states = parseCampaignStates(stateRows, campaigns);
+      const states = parseCampaignStates(stateRows, campaigns, shareRows, strengthRows);
       await repos.accountSignals.replaceCampaignStates(organizationId, states, syncedAt);
       rows += states.length;
     } else failed.push(`campaign statuses (${reasons.get('campaign status')})`);
@@ -963,7 +1021,427 @@ export function createGoogleAdsSyncService(
     );
   }
 
+  /**
+   * The account's keywords, ad groups, negative keywords and recent search terms, as
+   * Google reports them now, for the AI to judge and the policy to check against.
+   * Null when the keywords cannot be read: keyword changes are then not proposed at all.
+   */
+  async function keywordsFor(organizationId: string): Promise<KeywordContext | null> {
+    // AdNest's own copy when the last sync is recent; Google directly otherwise.
+    try {
+      const stored = await storedContext(organizationId);
+      if (stored) return stored;
+    } catch (error) {
+      logger.warn({ err: error }, 'Could not read the stored keywords; asking Google');
+    }
+    let target;
+    try {
+      ({ target } = await sessionFor(organizationId));
+    } catch (error) {
+      if (error instanceof AppError && error.status === 409) return null;
+      if (error instanceof GoogleAdsError) {
+        logger.warn({ err: error }, 'Google Ads sign-in could not be refreshed');
+        return null;
+      }
+      throw error;
+    }
+    const ask = async (what: string, query: string): Promise<Row[] | null> => {
+      try {
+        return (await client.search(target, query)) as Row[];
+      } catch (error) {
+        if (!(error instanceof GoogleAdsError)) throw error;
+        logger.warn({ err: error }, `Google Ads refused the ${what} query`);
+        return null;
+      }
+    };
+    const [keywordRows, metricRows, adGroupRows, negativeRows, searchRows] = await Promise.all([
+      ask('keywords', KEYWORDS_QUERY),
+      ask('keyword metrics', KEYWORD_METRICS_QUERY),
+      ask('ad groups', ALL_AD_GROUPS_QUERY),
+      ask('negative keywords', NEGATIVE_KEYWORDS_QUERY),
+      ask('search terms', SEARCH_TERMS_QUERY),
+    ]);
+    // Without the keyword list nothing about keywords can be checked.
+    if (!keywordRows) return null;
+
+    const activity = new Map<string, Activity>();
+    for (const row of metricRows ?? []) {
+      const id = keywordId(
+        String(row.adGroup?.id ?? ''),
+        String(row.adGroupCriterion?.criterionId ?? ''),
+      );
+      activity.set(id, addActivity(activity.get(id) ?? noActivity(), row.metrics));
+    }
+    const digits = (value: unknown): string | null =>
+      (typeof value === 'string' || typeof value === 'number') && /^\d+$/.test(String(value))
+        ? String(value)
+        : null;
+
+    const keywords = keywordRows.slice(0, MAX_KEYWORDS).flatMap((row) => {
+      const adGroupId = digits(row.adGroup?.id);
+      const criterionId = digits(row.adGroupCriterion?.criterionId);
+      const campaignId = digits(row.campaign?.id);
+      const criterion = row.adGroupCriterion as
+        { keyword?: { text?: unknown; matchType?: unknown } } | undefined;
+      const text = criterion?.keyword?.text;
+      const matchType = toMatchType(criterion?.keyword?.matchType);
+      if (!adGroupId || !criterionId || !campaignId || typeof text !== 'string' || !matchType) {
+        return [];
+      }
+      const id = keywordId(adGroupId, criterionId);
+      const bid = toNumber(row.adGroupCriterion?.effectiveCpcBidMicros);
+      return [
+        {
+          id,
+          campaign_external_id: campaignId,
+          ad_group_id: adGroupId,
+          ad_group_name:
+            typeof row.adGroup?.name === 'string' ? row.adGroup.name : 'Unnamed ad group',
+          criterion_id: criterionId,
+          text,
+          match_type: matchType,
+          status:
+            row.adGroupCriterion?.status === 'ENABLED' ? ('enabled' as const) : ('paused' as const),
+          cpc_bid_micros: bid !== null && bid > 0 ? Math.round(bid) : null,
+          manual_bidding: MANUAL_BIDDING.has(String(row.campaign?.biddingStrategyType)),
+          ...(activity.get(id) ?? noActivity()),
+        },
+      ];
+    });
+
+    // Ad groups come from their own list, so an empty one can still be given a keyword;
+    // if that query was refused, the ad groups that have keywords are used.
+    const adGroups = new Map<string, KeywordContext['adGroups'][number]>();
+    for (const row of adGroupRows ?? []) {
+      const id = digits(row.adGroup?.id);
+      const campaignId = digits(row.campaign?.id);
+      if (!id || !campaignId) continue;
+      adGroups.set(id, {
+        id,
+        name: typeof row.adGroup?.name === 'string' ? row.adGroup.name : 'Unnamed ad group',
+        campaign_external_id: campaignId,
+      });
+    }
+    for (const keyword of keywords) {
+      if (!adGroups.has(keyword.ad_group_id)) {
+        adGroups.set(keyword.ad_group_id, {
+          id: keyword.ad_group_id,
+          name: keyword.ad_group_name,
+          campaign_external_id: keyword.campaign_external_id,
+        });
+      }
+    }
+
+    return {
+      keywords,
+      adGroups: [...adGroups.values()],
+      negatives: (negativeRows ?? []).flatMap((row) => {
+        const campaignId = digits(row.campaign?.id);
+        const criterion = row.campaignCriterion as
+          { keyword?: { text?: unknown; matchType?: unknown } } | undefined;
+        const text = criterion?.keyword?.text;
+        const matchType = toMatchType(criterion?.keyword?.matchType);
+        return campaignId && typeof text === 'string' && matchType
+          ? [{ campaign_external_id: campaignId, text, match_type: matchType }]
+          : [];
+      }),
+      searchTerms: (searchRows ?? []).flatMap((row) => {
+        const campaignId = digits(row.campaign?.id);
+        const term = row.searchTermView?.searchTerm;
+        return campaignId && typeof term === 'string'
+          ? [
+              {
+                campaign_external_id: campaignId,
+                term,
+                clicks: round(row.metrics?.clicks),
+                cost_micros: round(row.metrics?.costMicros),
+                conversions: round(row.metrics?.conversions, 2),
+              },
+            ]
+          : [];
+      }),
+    };
+  }
+
+  /**
+   * The account's responsive search ads and ad groups with their status and last 30 days,
+   * read from Google when the AI is asked. Each list is empty when Google cannot be asked:
+   * changes to those are then not proposed.
+   * shortcut: read live on every AI request, not stored by the sync; store them if the
+   * extra four queries per request become slow or hit Google's limits.
+   */
+  async function liveAdData(
+    organizationId: string,
+  ): Promise<{ ads: ExistingAd[]; adGroupStates: AdGroupState[] }> {
+    try {
+      const { target } = await sessionFor(organizationId);
+      const ask = (what: string, query: string) =>
+        client.search(target, query).then(
+          (rows) => rows as Row[],
+          (error: unknown) => {
+            logger.warn({ err: error, organizationId }, `Could not read the ${what}`);
+            return null;
+          },
+        );
+      const [adRows, metricRows, groupRows, groupMetricRows] = await Promise.all([
+        ask('ads', EXISTING_ADS_QUERY),
+        ask('ad figures', EXISTING_AD_METRICS_QUERY),
+        ask('ad groups', AD_GROUP_STATES_QUERY),
+        ask('ad group figures', AD_GROUP_METRICS_QUERY),
+      ]);
+      const digits = (value: unknown) =>
+        (typeof value === 'string' || typeof value === 'number') && /^\d{1,20}$/.test(String(value))
+          ? String(value)
+          : null;
+      const activity = new Map<string, Activity>();
+      for (const row of metricRows ?? []) {
+        const ad = row.adGroupAd as { ad?: { id?: unknown } } | undefined;
+        const id = `${digits(row.adGroup?.id)}~${digits(ad?.ad?.id)}`;
+        activity.set(id, addActivity(activity.get(id) ?? noActivity(), row.metrics));
+      }
+      const ads = (adRows ?? []).flatMap((row): ExistingAd[] => {
+        const groupAd = row.adGroupAd as
+          | {
+              status?: unknown;
+              adStrength?: unknown;
+              ad?: {
+                id?: unknown;
+                finalUrls?: unknown;
+                responsiveSearchAd?: { headlines?: unknown; descriptions?: unknown };
+              };
+            }
+          | undefined;
+        const adGroupId = digits(row.adGroup?.id);
+        const adId = digits(groupAd?.ad?.id);
+        const campaignId = digits(row.campaign?.id);
+        const status = groupAd?.status;
+        if (!adGroupId || !adId || !campaignId || (status !== 'ENABLED' && status !== 'PAUSED')) {
+          return [];
+        }
+        const id = `${adGroupId}~${adId}`;
+        const strength = groupAd?.adStrength;
+        return [
+          {
+            id,
+            campaign_external_id: campaignId,
+            ad_group_id: adGroupId,
+            ad_group_name:
+              typeof row.adGroup?.name === 'string' ? row.adGroup.name : 'Unnamed ad group',
+            ad_id: adId,
+            status: status === 'ENABLED' ? 'enabled' : 'paused',
+            ad_strength:
+              typeof strength === 'string' &&
+              /^(POOR|AVERAGE|GOOD|EXCELLENT|PENDING)$/.test(strength)
+                ? strength
+                : null,
+            headlines: assetTexts(groupAd?.ad?.responsiveSearchAd?.headlines).slice(0, 15),
+            descriptions: assetTexts(groupAd?.ad?.responsiveSearchAd?.descriptions).slice(0, 4),
+            final_url: (() => {
+              const url: unknown = Array.isArray(groupAd?.ad?.finalUrls)
+                ? groupAd.ad.finalUrls[0]
+                : null;
+              return typeof url === 'string' && /^https?:\/\//.test(url) ? url : null;
+            })(),
+            ...(activity.get(id) ?? noActivity()),
+          },
+        ];
+      });
+      const groupActivity = new Map<string, Activity>();
+      for (const row of groupMetricRows ?? []) {
+        const id = digits(row.adGroup?.id) ?? '';
+        groupActivity.set(id, addActivity(groupActivity.get(id) ?? noActivity(), row.metrics));
+      }
+      // Without the figures, a group's activity would read as none: then none are listed.
+      const adGroupStates = groupMetricRows
+        ? (groupRows ?? []).flatMap((row): AdGroupState[] => {
+            const id = digits(row.adGroup?.id);
+            const campaignId = digits(row.campaign?.id);
+            const status = row.adGroup?.status;
+            if (!id || !campaignId || (status !== 'ENABLED' && status !== 'PAUSED')) return [];
+            return [
+              {
+                id,
+                name: typeof row.adGroup?.name === 'string' ? row.adGroup.name : 'Unnamed ad group',
+                campaign_external_id: campaignId,
+                status: status === 'ENABLED' ? 'enabled' : 'paused',
+                ...(groupActivity.get(id) ?? noActivity()),
+              },
+            ];
+          })
+        : [];
+      return {
+        ads: ads.sort((a, b) => b.cost_micros - a.cost_micros).slice(0, MAX_EXISTING_ADS),
+        adGroupStates,
+      };
+    } catch (error) {
+      logger.warn({ err: error, organizationId }, 'Could not read the ads from Google Ads');
+      return { ads: [], adGroupStates: [] };
+    }
+  }
+
+  /**
+   * Pauses or resumes an approved ad group, as `pushAdStatus` does an ad: read first (already
+   * there: recorded; gone from the campaign or changed since: refused), dry run, sent, read back.
+   */
+  async function pushAdGroupStatus(
+    campaign: Campaign,
+    request: ApprovalRequest,
+  ): Promise<PushOutcome> {
+    const group = request.proposed.ad_group;
+    const status = request.proposed.status;
+    const isId = (value: string | undefined): value is string =>
+      value !== undefined && /^\d{1,20}$/.test(value);
+    if (
+      request.kind !== 'ad_group.set_status' ||
+      !group ||
+      !status ||
+      campaign.source !== PROVIDER ||
+      !isId(campaign.external_id) ||
+      !isId(group.ad_group_id)
+    ) {
+      throw conflict('This ad group change cannot be applied to this campaign.');
+    }
+    const context = { campaign: campaign.external_id, kind: request.kind, approval: request.id };
+    let stage: 'checking' | 'applying' | 'confirming' = 'checking';
+    let before: Record<string, unknown> | null = null;
+    let sentOperations: unknown[] | null = null;
+    const done = (alreadyApplied: boolean): PushOutcome => ({
+      already_applied: alreadyApplied,
+      previous_state: before,
+      request: alreadyApplied ? null : sentOperations,
+    });
+
+    try {
+      const { target } = await applySessionFor(campaign.organization_id);
+      const readGroup = async () => {
+        const [row] = (await client.search(target, liveAdGroupQuery(group.ad_group_id))) as Row[];
+        if (String(row?.campaign?.id ?? '') !== campaign.external_id) return null;
+        const live = row?.adGroup?.status;
+        return live === 'ENABLED' ? 'enabled' : live === 'PAUSED' ? 'paused' : null;
+      };
+      const live = await readGroup();
+      if (!live) {
+        throw conflict(
+          'This ad group no longer exists in this campaign in Google Ads. Nothing was changed. Reject this request.',
+        );
+      }
+      before = { status: live };
+      if (live === status) return done(true);
+      const then = request.previous.ad_group_status;
+      if (then !== undefined && live !== then) {
+        throw changedSince('ad group', then, live, context);
+      }
+      await applyChecked(
+        target,
+        'adGroups',
+        [
+          {
+            update: {
+              resourceName: `customers/${target.customerId}/adGroups/${group.ad_group_id}`,
+              status: status.toUpperCase(),
+            },
+            updateMask: 'status',
+          },
+        ],
+        (sent) => {
+          stage = 'applying';
+          sentOperations = sent;
+        },
+      );
+      stage = 'confirming';
+      if ((await readGroup()) !== status) throw notConfirmed(context);
+      return done(false);
+    } catch (error) {
+      throw pushFailure(error, stage, context);
+    }
+  }
+
+  /**
+   * Pauses or resumes an approved existing ad. The ad is read first: already in the proposed
+   * status, recorded and nothing sent; no longer in this campaign, or its status changed since
+   * the proposal, refused. Then a dry run, the real call, and a read-back.
+   */
+  async function pushAdStatus(campaign: Campaign, request: ApprovalRequest): Promise<PushOutcome> {
+    const existing = request.proposed.existing_ad;
+    const status = request.proposed.status;
+    const isId = (value: string | undefined): value is string =>
+      value !== undefined && /^\d{1,20}$/.test(value);
+    if (
+      request.kind !== 'ad.set_status' ||
+      !existing ||
+      !status ||
+      campaign.source !== PROVIDER ||
+      !isId(campaign.external_id) ||
+      !isId(existing.ad_group_id) ||
+      !isId(existing.ad_id)
+    ) {
+      throw conflict('This ad change cannot be applied to this campaign.');
+    }
+    const context = { campaign: campaign.external_id, kind: request.kind, approval: request.id };
+    let stage: 'checking' | 'applying' | 'confirming' = 'checking';
+    let before: Record<string, unknown> | null = null;
+    let sentOperations: unknown[] | null = null;
+    const done = (alreadyApplied: boolean): PushOutcome => ({
+      already_applied: alreadyApplied,
+      previous_state: before,
+      request: alreadyApplied ? null : sentOperations,
+    });
+
+    try {
+      const { target } = await applySessionFor(campaign.organization_id);
+      const readAd = async () => {
+        const [row] = (await client.search(
+          target,
+          liveAdQuery(existing.ad_group_id, existing.ad_id),
+        )) as Row[];
+        const live = row?.adGroupAd?.status;
+        if (String(row?.campaign?.id ?? '') !== campaign.external_id) return null;
+        return live === 'ENABLED' ? 'enabled' : live === 'PAUSED' ? 'paused' : null;
+      };
+      const live = await readAd();
+      if (!live) {
+        throw conflict(
+          'This ad no longer exists in this campaign in Google Ads. Nothing was changed. Reject this request.',
+        );
+      }
+      before = { status: live };
+      if (live === status) return done(true);
+      const then = request.previous.ad_status;
+      if (then !== undefined && live !== then) {
+        throw changedSince('ad', then, live, context);
+      }
+      const resourceName = `customers/${target.customerId}/adGroupAds/${existing.ad_group_id}~${existing.ad_id}`;
+      await applyChecked(
+        target,
+        'adGroupAds',
+        [{ update: { resourceName, status: status.toUpperCase() }, updateMask: 'status' }],
+        (sent) => {
+          stage = 'applying';
+          sentOperations = sent;
+        },
+      );
+      stage = 'confirming';
+      if ((await readAd()) !== status) throw notConfirmed(context);
+      return done(false);
+    } catch (error) {
+      throw pushFailure(error, stage, context);
+    }
+  }
+
   return {
+    /**
+     * The account's keywords, ad groups, negative keywords and recent search terms, plus its
+     * responsive search ads, for the AI to judge and the policy to check against. Null when
+     * the keywords cannot be read: keyword and ad changes are then not proposed at all.
+     */
+    async keywordContext(organizationId: string): Promise<KeywordContext | null> {
+      const [context, live] = await Promise.all([
+        keywordsFor(organizationId),
+        liveAdData(organizationId),
+      ]);
+      return context && { ...context, ...live };
+    },
+
     /** Copies the account's campaigns into AdNest. Owners only; nothing is written to Google. */
     async syncCampaigns(actor: AuthUser): Promise<{ count: number }> {
       const organizationId = requireOrgOwner(actor);
@@ -1126,150 +1604,6 @@ export function createGoogleAdsSyncService(
           fetched_at: new Date(now()).toISOString(),
         },
         unavailable: null,
-      };
-    },
-
-    /**
-     * The account's keywords, ad groups, negative keywords and recent search terms, as
-     * Google reports them now, for the AI to judge and the policy to check against.
-     * Null when the keywords cannot be read: keyword changes are then not proposed at all.
-     */
-    async keywordContext(organizationId: string): Promise<KeywordContext | null> {
-      // AdNest's own copy when the last sync is recent; Google directly otherwise.
-      try {
-        const stored = await storedContext(organizationId);
-        if (stored) return stored;
-      } catch (error) {
-        logger.warn({ err: error }, 'Could not read the stored keywords; asking Google');
-      }
-      let target;
-      try {
-        ({ target } = await sessionFor(organizationId));
-      } catch (error) {
-        if (error instanceof AppError && error.status === 409) return null;
-        if (error instanceof GoogleAdsError) {
-          logger.warn({ err: error }, 'Google Ads sign-in could not be refreshed');
-          return null;
-        }
-        throw error;
-      }
-      const ask = async (what: string, query: string): Promise<Row[] | null> => {
-        try {
-          return (await client.search(target, query)) as Row[];
-        } catch (error) {
-          if (!(error instanceof GoogleAdsError)) throw error;
-          logger.warn({ err: error }, `Google Ads refused the ${what} query`);
-          return null;
-        }
-      };
-      const [keywordRows, metricRows, adGroupRows, negativeRows, searchRows] = await Promise.all([
-        ask('keywords', KEYWORDS_QUERY),
-        ask('keyword metrics', KEYWORD_METRICS_QUERY),
-        ask('ad groups', ALL_AD_GROUPS_QUERY),
-        ask('negative keywords', NEGATIVE_KEYWORDS_QUERY),
-        ask('search terms', SEARCH_TERMS_QUERY),
-      ]);
-      // Without the keyword list nothing about keywords can be checked.
-      if (!keywordRows) return null;
-
-      const activity = new Map<string, Activity>();
-      for (const row of metricRows ?? []) {
-        const id = keywordId(
-          String(row.adGroup?.id ?? ''),
-          String(row.adGroupCriterion?.criterionId ?? ''),
-        );
-        activity.set(id, addActivity(activity.get(id) ?? noActivity(), row.metrics));
-      }
-      const digits = (value: unknown): string | null =>
-        (typeof value === 'string' || typeof value === 'number') && /^\d+$/.test(String(value))
-          ? String(value)
-          : null;
-
-      const keywords = keywordRows.slice(0, MAX_KEYWORDS).flatMap((row) => {
-        const adGroupId = digits(row.adGroup?.id);
-        const criterionId = digits(row.adGroupCriterion?.criterionId);
-        const campaignId = digits(row.campaign?.id);
-        const criterion = row.adGroupCriterion as
-          { keyword?: { text?: unknown; matchType?: unknown } } | undefined;
-        const text = criterion?.keyword?.text;
-        const matchType = toMatchType(criterion?.keyword?.matchType);
-        if (!adGroupId || !criterionId || !campaignId || typeof text !== 'string' || !matchType) {
-          return [];
-        }
-        const id = keywordId(adGroupId, criterionId);
-        const bid = toNumber(row.adGroupCriterion?.effectiveCpcBidMicros);
-        return [
-          {
-            id,
-            campaign_external_id: campaignId,
-            ad_group_id: adGroupId,
-            ad_group_name:
-              typeof row.adGroup?.name === 'string' ? row.adGroup.name : 'Unnamed ad group',
-            criterion_id: criterionId,
-            text,
-            match_type: matchType,
-            status:
-              row.adGroupCriterion?.status === 'ENABLED'
-                ? ('enabled' as const)
-                : ('paused' as const),
-            cpc_bid_micros: bid !== null && bid > 0 ? Math.round(bid) : null,
-            manual_bidding: MANUAL_BIDDING.has(String(row.campaign?.biddingStrategyType)),
-            ...(activity.get(id) ?? noActivity()),
-          },
-        ];
-      });
-
-      // Ad groups come from their own list, so an empty one can still be given a keyword;
-      // if that query was refused, the ad groups that have keywords are used.
-      const adGroups = new Map<string, KeywordContext['adGroups'][number]>();
-      for (const row of adGroupRows ?? []) {
-        const id = digits(row.adGroup?.id);
-        const campaignId = digits(row.campaign?.id);
-        if (!id || !campaignId) continue;
-        adGroups.set(id, {
-          id,
-          name: typeof row.adGroup?.name === 'string' ? row.adGroup.name : 'Unnamed ad group',
-          campaign_external_id: campaignId,
-        });
-      }
-      for (const keyword of keywords) {
-        if (!adGroups.has(keyword.ad_group_id)) {
-          adGroups.set(keyword.ad_group_id, {
-            id: keyword.ad_group_id,
-            name: keyword.ad_group_name,
-            campaign_external_id: keyword.campaign_external_id,
-          });
-        }
-      }
-
-      return {
-        keywords,
-        adGroups: [...adGroups.values()],
-        negatives: (negativeRows ?? []).flatMap((row) => {
-          const campaignId = digits(row.campaign?.id);
-          const criterion = row.campaignCriterion as
-            { keyword?: { text?: unknown; matchType?: unknown } } | undefined;
-          const text = criterion?.keyword?.text;
-          const matchType = toMatchType(criterion?.keyword?.matchType);
-          return campaignId && typeof text === 'string' && matchType
-            ? [{ campaign_external_id: campaignId, text, match_type: matchType }]
-            : [];
-        }),
-        searchTerms: (searchRows ?? []).flatMap((row) => {
-          const campaignId = digits(row.campaign?.id);
-          const term = row.searchTermView?.searchTerm;
-          return campaignId && typeof term === 'string'
-            ? [
-                {
-                  campaign_external_id: campaignId,
-                  term,
-                  clicks: round(row.metrics?.clicks),
-                  cost_micros: round(row.metrics?.costMicros),
-                  conversions: round(row.metrics?.conversions, 2),
-                },
-              ]
-            : [];
-        }),
       };
     },
 
@@ -1610,7 +1944,13 @@ export function createGoogleAdsSyncService(
       }
     },
 
+    /**
+     * The approval service's one entry for ad and ad group changes: creating an ad, or pausing
+     * or resuming an ad or an ad group.
+     */
     async pushAdCreate(campaign: Campaign, request: ApprovalRequest): Promise<PushOutcome> {
+      if (request.kind === 'ad.set_status') return pushAdStatus(campaign, request);
+      if (request.kind === 'ad_group.set_status') return pushAdGroupStatus(campaign, request);
       const ad = request.proposed.ad;
       if (
         request.kind !== 'ad.create_rsa' ||

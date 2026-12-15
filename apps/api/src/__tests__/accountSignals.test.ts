@@ -45,8 +45,51 @@ describe('reading Google’s answers', () => {
         bidding_strategy_type: 'MAXIMIZE_CONVERSIONS',
         primary_status: 'LIMITED',
         primary_status_reasons: ['BUDGET_CONSTRAINED'],
+        optimization_score: null,
+        search_impression_share: null,
+        search_budget_lost_impression_share: null,
+        search_rank_lost_impression_share: null,
+        ad_strengths: [],
       },
     ]);
+  });
+
+  it('adds optimization score, impression share and Ad Strength when Google sent them', () => {
+    const [state] = parseCampaignStates(
+      [{ campaign: { id: '11', optimizationScore: 0.734 } }],
+      ids,
+      [
+        {
+          campaign: { id: '11' },
+          metrics: {
+            searchImpressionShare: 0.0999,
+            searchBudgetLostImpressionShare: 0.9001,
+            searchRankLostImpressionShare: 1.5,
+          },
+        },
+      ],
+      [
+        { campaign: { id: '11' }, adGroupAd: { adStrength: 'POOR' } },
+        { campaign: { id: '11' }, adGroupAd: { adStrength: 'GOOD' } },
+        { campaign: { id: '11' }, adGroupAd: { adStrength: 'NO_ADS' } },
+        { campaign: { id: '99' }, adGroupAd: { adStrength: 'EXCELLENT' } },
+      ],
+    );
+    expect(state).toMatchObject({
+      optimization_score: 0.734,
+      search_impression_share: 0.0999,
+      search_budget_lost_impression_share: 0.9001,
+      // Outside 0-1: not trusted.
+      search_rank_lost_impression_share: null,
+      ad_strengths: ['POOR', 'GOOD'],
+    });
+    expect(campaignState(state)).toMatchObject({
+      optimization_score_pct: 73.4,
+      search_impression_share_last_30_days_pct: 'under 10',
+      search_impression_share_lost_to_budget_pct: 'over 90',
+      search_impression_share_lost_to_rank_pct: null,
+      responsive_search_ads_by_ad_strength: { Poor: 1, Good: 1 },
+    });
   });
 
   it('reads conversion actions and the date part of Google’s dates', () => {
@@ -169,6 +212,11 @@ describe('campaignState', () => {
         bidding_strategy_type: 'MAXIMIZE_CONVERSION_VALUE',
         primary_status: 'LIMITED',
         primary_status_reasons: ['BUDGET_CONSTRAINED'],
+        optimization_score: null,
+        search_impression_share: null,
+        search_budget_lost_impression_share: null,
+        search_rank_lost_impression_share: null,
+        ad_strengths: [],
       }),
     ).toMatchObject({
       campaign_type: 'Performance max',
@@ -277,6 +325,11 @@ describe('what the AI is shown', () => {
           bidding_strategy_type: 'MANUAL_CPC',
           primary_status: 'LIMITED',
           primary_status_reasons: ['BUDGET_CONSTRAINED'],
+          optimization_score: null,
+          search_impression_share: null,
+          search_budget_lost_impression_share: null,
+          search_rank_lost_impression_share: null,
+          ad_strengths: [],
         },
       ],
       conversionActions: [action()],

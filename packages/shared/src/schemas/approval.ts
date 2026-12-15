@@ -20,6 +20,8 @@ export const APPROVAL_KINDS = [
   'keyword.add',
   'keyword.add_negative',
   'ad.create_rsa',
+  'ad.set_status',
+  'ad_group.set_status',
 ] as const;
 export const approvalKindSchema = z.enum(APPROVAL_KINDS);
 export type ApprovalKind = z.infer<typeof approvalKindSchema>;
@@ -85,6 +87,15 @@ export const approvalKeywordSchema = z.object({
   match_type: keywordMatchTypeSchema,
 });
 export type ApprovalKeyword = z.infer<typeof approvalKeywordSchema>;
+
+/** The existing ad an 'ad.set_status' request pauses or resumes, with a headline to name it. */
+export const approvalExistingAdSchema = z.object({
+  ad_group_id: z.string(),
+  ad_group_name: z.string().nullable(),
+  ad_id: z.string(),
+  headline: z.string().nullable(),
+});
+export type ApprovalExistingAd = z.infer<typeof approvalExistingAdSchema>;
 
 /**
  * The responsive search ad an 'ad.create_rsa' request creates: a copy of the ad draft, so
@@ -173,6 +184,10 @@ export const approvalRequestSchema = z.object({
     keyword: approvalKeywordSchema.optional(),
     /** An ad to create (kind 'ad.create_rsa'), paused. */
     ad: approvalAdSchema.optional(),
+    /** The ad to pause or resume (kind 'ad.set_status', with `status`). */
+    existing_ad: approvalExistingAdSchema.optional(),
+    /** The ad group to pause or resume (kind 'ad_group.set_status', with `status`). */
+    ad_group: z.object({ ad_group_id: z.string(), ad_group_name: z.string() }).optional(),
     /** A Search campaign to create (kind 'campaign.create'), paused. */
     campaign: approvalCampaignCreateSchema.optional(),
     /**
@@ -188,6 +203,10 @@ export const approvalRequestSchema = z.object({
     currency: currencyCodeSchema,
     /** For a change to an existing keyword: the keyword's own values at the time. */
     keyword_status: proposableStatusSchema.optional(),
+    /** For pausing or resuming an ad: the ad's own status at the time. */
+    ad_status: proposableStatusSchema.optional(),
+    /** For pausing or resuming an ad group: the ad group's own status at the time. */
+    ad_group_status: proposableStatusSchema.optional(),
     cpc_bid_micros: z.number().int().nullable().optional(),
   }),
   /** The proposer's note. For an AI suggestion: the request the owner typed, if any. */
@@ -301,135 +320,8 @@ export const aiSuggestionsResponseSchema = z.object({
 });
 export type AiSuggestionsResponse = z.infer<typeof aiSuggestionsResponseSchema>;
 
-export const MAX_AI_REQUEST_LENGTH = 500;
 /** The most waiting requests one page shows, and so the most that can be named by number. */
 export const MAX_WAITING_LISTED = 100;
-
-/** POST /org/approvals/ask. Owners only: a request or question typed for the AI. */
-export const askAiSchema = z
-  .object({
-    message: z.string().trim().min(1).max(MAX_AI_REQUEST_LENGTH),
-    /**
-     * The waiting requests as the owner's page lists them, first to last. "Number 3" in the
-     * message then means the third one the owner is looking at, even if the list has changed
-     * since the page loaded. Optional: without it the server's own order is used.
-     */
-    waiting: z.array(uuidSchema).max(MAX_WAITING_LISTED).optional(),
-    /** The chat it was typed in. */
-    chat_id: uuidSchema.optional(),
-  })
-  .strict();
-export type AskAiInput = z.infer<typeof askAiSchema>;
-
-/** The AI's reply to a typed request. Changes it proposed wait in the approval queue. */
-export const aiAnswerResponseSchema = z.object({
-  answer: z.string(),
-  created: z.array(approvalRequestSchema),
-  skipped: z.array(aiSkippedSuggestionSchema),
-  /** Waiting requests rejected because the owner asked for it in this message. */
-  rejected: z.array(approvalRequestSchema).default([]),
-  /**
-   * 'campaign_plan': the owner asked for a new campaign, ad group or ads in words the web did
-   * not recognise; the web then builds a campaign plan from the same words.
-   */
-  handoff: z.enum(['campaign_plan']).nullable().default(null),
-});
-export type AiAnswerResponse = z.infer<typeof aiAnswerResponseSchema>;
-
-/** One request and what the AI answered. */
-export const aiExchangeSchema = z.object({
-  created_at: timestampSchema,
-  model: z.string(),
-  /** What the owner typed; null for a review of every campaign. */
-  request: z.string().nullable(),
-  answer: z.string().nullable(),
-  skipped: z.array(aiSkippedSuggestionSchema),
-  /** How many changes this request added to the queue. */
-  proposals_created: z.number().int(),
-});
-export type AiExchange = z.infer<typeof aiExchangeSchema>;
-
-/** GET /org/ai-chats/:id. Owners only: what was said in one chat, newest first. */
-export const aiConversationSchema = z.object({ data: z.array(aiExchangeSchema) });
-export type AiConversation = z.infer<typeof aiConversationSchema>;
-
-/** The most requests and answers of one chat that are shown, or read for the AI. */
-export const MAX_CHAT_EXCHANGES = 100;
-/** How many of the newest saved chats are read for each request (the prompt has its own cap). */
-export const AI_SAVED_CHATS_REMEMBERED = 20;
-export const MAX_CHAT_TITLE_LENGTH = 80;
-export const MAX_CHAT_FOLDER_NAME_LENGTH = 60;
-
-/** A chat with AdNest AI, shared by the organization's owners. */
-export const aiChatSchema = z.object({
-  id: uuidSchema,
-  /** Null: in no folder. */
-  folder_id: uuidSchema.nullable(),
-  /** The first line of the first request. */
-  title: z.string(),
-  /** Archived chats are only hidden from the list; the AI still remembers them. */
-  archived_at: timestampSchema.nullable(),
-  last_message_at: timestampSchema,
-  created_at: timestampSchema,
-});
-export type AiChat = z.infer<typeof aiChatSchema>;
-
-export const aiChatFolderSchema = z.object({
-  id: uuidSchema,
-  name: z.string(),
-  created_at: timestampSchema,
-});
-export type AiChatFolder = z.infer<typeof aiChatFolderSchema>;
-
-/** GET /org/ai-chats. Owners only. */
-export const aiChatListSchema = z.object({
-  /** By name. */
-  folders: z.array(aiChatFolderSchema),
-  /** Most recently used first, archived ones included. */
-  chats: z.array(aiChatSchema),
-  /** Whether the AI remembers anything that "Forget" would make it forget. */
-  remembers: z.boolean(),
-  /** Whether the AI keeps what it remembers of each folder apart. */
-  separate_folders: z.boolean(),
-});
-export type AiChatList = z.infer<typeof aiChatListSchema>;
-
-/** POST /org/ai-chats. Owners only. `message` is the first request, which names the chat. */
-export const createAiChatSchema = z
-  .object({
-    message: z.string().trim().min(1).max(MAX_AI_REQUEST_LENGTH),
-    folder_id: uuidSchema.nullable().optional(),
-  })
-  .strict();
-export type CreateAiChatInput = z.infer<typeof createAiChatSchema>;
-
-/** PATCH /org/ai-chats/:id. Owners only: moves a chat to a folder, archives or restores it. */
-export const updateAiChatSchema = z
-  .object({ folder_id: uuidSchema.nullable().optional(), archived: z.boolean().optional() })
-  .strict()
-  .refine((input) => input.folder_id !== undefined || input.archived !== undefined, {
-    message: 'Nothing to change',
-  });
-export type UpdateAiChatInput = z.infer<typeof updateAiChatSchema>;
-
-/** POST /org/ai-chat-folders and PATCH /org/ai-chat-folders/:id. Owners only. */
-export const aiChatFolderInputSchema = z
-  .object({ name: z.string().trim().min(1).max(MAX_CHAT_FOLDER_NAME_LENGTH) })
-  .strict();
-export type AiChatFolderInput = z.infer<typeof aiChatFolderInputSchema>;
-
-/** PUT /org/ai-chat/settings. Owners only; the body and the answer. */
-export const aiChatSettingsSchema = z.object({ separate_folders: z.boolean() }).strict();
-export type AiChatSettings = z.infer<typeof aiChatSettingsSchema>;
-
-export const aiChatIdParamsSchema = z.object({ id: uuidSchema });
-
-/** DELETE /org/ai-chat/saved. Owners only: the AI no longer remembers what was said so far. */
-export const aiChatsForgottenSchema = z.object({ forgotten_at: timestampSchema });
-export type AiChatsForgotten = z.infer<typeof aiChatsForgottenSchema>;
-
-/** POST /org/approvals/suggest. The chat the review was asked for in. */
-export const suggestChangesSchema = z.object({ chat_id: uuidSchema.optional() }).strict();
 
 /** GET /org/approvals/suggest. Any member. */
 export const aiSuggestionStatusSchema = z.object({

@@ -1,4 +1,6 @@
 import { Navigate, useLocation } from 'react-router';
+import { useCurrentUser } from '@/auth/AuthContext';
+import { CampaignActions } from '@/components/CampaignActions';
 import { PageHeader } from '@/components/PageHeader';
 import { CampaignsPanel } from './CampaignsPage';
 
@@ -6,13 +8,17 @@ import { CampaignsPanel } from './CampaignsPage';
  * The Campaigns page, in two tabs: the campaigns already in Google Ads, and what is awaiting
  * approval (`?view=waiting`: what is ready to approve, with Approve and Reject, and what needs
  * attention first). The month's totals are on the Overview, and
- * the products list is no longer shown (the API still keeps the products). There is no Create
- * page any more: landing pages and new campaigns are made from AdNest AI (the chat).
+ * the products list is no longer shown (the API still keeps the products). Owners get the AI's
+ * actions in the header: an analysis, planning a campaign, and landing pages.
  */
 export function AdsAndProductsPage() {
+  const { user } = useCurrentUser();
   return (
     <>
-      <PageHeader title="Campaigns" />
+      <PageHeader
+        title="Campaigns"
+        actions={user.org_role === 'owner' ? <CampaignActions /> : undefined}
+      />
       <CampaignsPanel />
     </>
   );

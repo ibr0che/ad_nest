@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import request from 'supertest';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Campaign } from '@adnest/shared';
-import type { ModelAnswer } from '../ai/suggestionPrompt';
+import type { ModelSuggestions } from '../ai/suggestionPrompt';
 import type { AiClient } from '../lib/ai';
 import { createGoogleAdsClient } from '../lib/googleAds';
 import { createSecretBox } from '../lib/secretBox';
@@ -42,6 +42,10 @@ let google: {
   /** What the pretend account holds; real changes are kept here. */
   keywords: LiveKeyword[];
   negatives: Array<{ text: string; matchType: string }>;
+  /** Responsive search ads in ad group 501. */
+  ads: Array<{ adId: string; status: string; headline: string; costMicros: string }>;
+  /** Ad groups in campaign 11. */
+  adGroups: Array<{ id: string; name: string; status: string }>;
 };
 
 type Operation = {
@@ -61,7 +65,13 @@ const applyToGoogle = (resource: string, operations: Operation[]) => {
         bid: '1000000',
       });
     }
-    if (update) {
+    if (update && resource === 'adGroups') {
+      google.adGroups.find((g) => update.resourceName.endsWith(`/adGroups/${g.id}`))!.status =
+        update.status!;
+    } else if (update && resource === 'adGroupAds') {
+      const ad = google.ads.find((a) => update.resourceName.endsWith(`/adGroupAds/501~${a.adId}`))!;
+      ad.status = update.status!;
+    } else if (update) {
       const found = google.keywords.find((k) =>
         update.resourceName.endsWith(`/adGroupCriteria/${k.adGroupId}~${k.criterionId}`),
       )!;
@@ -142,32 +152,68 @@ const googleFetch = vi.fn<typeof fetch>(async (input, init) => {
             },
           },
         ]
-      : query.includes('FROM ad_group')
-        ? [{ adGroup: { id: '501', name: 'Running shoes' }, campaign: { id: '11' } }]
-        : query.includes('FROM campaign_criterion')
-          ? google.negatives.map((keyword) => ({
-              campaign: { id: '11' },
-              campaignCriterion: { keyword },
-            }))
-          : query.includes('FROM search_term_view')
-            ? [
-                {
-                  searchTermView: { searchTerm: 'shoe repair near me', status: 'NONE' },
-                  campaign: { id: '11' },
-                  adGroup: { id: '501' },
-                  segments: { date: '2026-11-23' },
-                  metrics: { clicks: '40', costMicros: '52000000', conversions: 0 },
+      : query.includes('FROM ad_group_ad')
+        ? google.ads
+            .filter((a) => !query.includes('ad_group_ad.ad.id =') || query.includes(`= ${a.adId}`))
+            .map((a) => ({
+              adGroupAd: {
+                status: a.status,
+                adStrength: 'GOOD',
+                ad: {
+                  id: a.adId,
+                  finalUrls: ['https://shoes.example/running'],
+                  responsiveSearchAd: {
+                    headlines: [{ text: a.headline }],
+                    descriptions: [{ text: 'Light shoes for long runs.' }],
+                  },
                 },
-              ]
-            : query.includes('campaign_budget.amount_micros')
+              },
+              adGroup: { id: '501', name: 'Running shoes' },
+              campaign: { id: '11' },
+              metrics: {
+                impressions: '900',
+                clicks: '30',
+                costMicros: a.costMicros,
+                conversions: 0,
+              },
+            }))
+        : query.includes('FROM ad_group')
+          ? google.adGroups
+              .filter((g) => !query.includes('WHERE ad_group.id =') || query.includes(`= ${g.id}`))
+              .map((g) => ({
+                adGroup: g,
+                campaign: { id: '11' },
+                metrics: {
+                  impressions: '500',
+                  clicks: '25',
+                  costMicros: '40000000',
+                  conversions: 0,
+                },
+              }))
+          : query.includes('FROM campaign_criterion')
+            ? google.negatives.map((keyword) => ({
+                campaign: { id: '11' },
+                campaignCriterion: { keyword },
+              }))
+            : query.includes('FROM search_term_view')
               ? [
                   {
-                    campaign: { id: '11', name: 'Shoes – Search', status: 'ENABLED' },
-                    campaignBudget: { amountMicros: '50000000' },
-                    customer: { currencyCode: 'USD' },
+                    searchTermView: { searchTerm: 'shoe repair near me', status: 'NONE' },
+                    campaign: { id: '11' },
+                    adGroup: { id: '501' },
+                    segments: { date: '2026-11-23' },
+                    metrics: { clicks: '40', costMicros: '52000000', conversions: 0 },
                   },
                 ]
-              : [];
+              : query.includes('campaign_budget.amount_micros')
+                ? [
+                    {
+                      campaign: { id: '11', name: 'Shoes – Search', status: 'ENABLED' },
+                      campaignBudget: { amountMicros: '50000000' },
+                      customer: { currencyCode: 'USD' },
+                    },
+                  ]
+                : [];
   return json(200, [{ results: rows }]);
 });
 
@@ -181,9 +227,9 @@ const ai = {
   generate,
 } as unknown as AiClient;
 
-type Proposal = ModelAnswer['proposals'][number];
+type Proposal = ModelSuggestions['proposals'][number];
 const answerWith = (...proposals: Proposal[]) => {
-  answer = { answer: 'Done, pending your approval.', proposals };
+  answer = { summary: 'Done, pending your approval.', proposals };
 };
 const proposal = (overrides: Partial<Proposal>): Proposal => ({
   campaign_id: synced.id,
@@ -204,8 +250,7 @@ const post = async (userId: string, path: string, body: object = {}) =>
     .post(`/api/v1${path}`)
     .set(await as(userId))
     .send(body);
-const ask = (message = 'tidy up my keywords') =>
-  post(CUSTOMER_A.id, '/org/approvals/ask', { message });
+const analyse = () => post(CUSTOMER_A.id, '/org/approvals/suggest');
 const decide = (id: string, decision: 'approve' | 'reject', userId = CUSTOMER_A.id) =>
   post(userId, `/org/approvals/${id}/decision`, { decision });
 /** The JSON the model was shown on the most recent call. */
@@ -234,6 +279,12 @@ beforeEach(async () => {
     biddingStrategy: 'MANUAL_CPC',
     keywords: [keyword('1', 'running shoes', 'ENABLED'), keyword('2', 'trail shoes', 'PAUSED')],
     negatives: [{ text: 'free', matchType: 'PHRASE' }],
+    adGroups: [{ id: '501', name: 'Running shoes', status: 'ENABLED' }],
+    ads: [
+      { adId: '701', status: 'ENABLED', headline: 'Fast Running Shoes', costMicros: '90000000' },
+      { adId: '702', status: 'ENABLED', headline: 'Shoes for Every Run', costMicros: '20000000' },
+      { adId: '703', status: 'PAUSED', headline: 'Old Spring Sale', costMicros: '0' },
+    ],
   };
   generate.mockReset();
   generate.mockImplementation(async () => ({
@@ -309,7 +360,7 @@ describe('the stored copy of keywords and search terms', () => {
   it('is what the AI reads, without asking Google again', async () => {
     // Google would now answer differently: the AI must still be shown the stored copy.
     google.keywords = [];
-    await ask();
+    await analyse();
     const data = shown();
     expect(data.keywords.map((k: { text: string }) => k.text)).toEqual([
       'running shoes',
@@ -326,7 +377,7 @@ describe('the stored copy of keywords and search terms', () => {
 
 describe('what the AI is shown about keywords', () => {
   it('gets the keywords, ad groups, negatives and search terms, with our ids only', async () => {
-    await ask();
+    await analyse();
     const data = shown();
 
     expect(data.keywords).toEqual([
@@ -353,6 +404,11 @@ describe('what the AI is shown about keywords', () => {
         name: 'Running shoes',
         campaign_id: synced.id,
         campaign: 'Shoes – Search',
+        status: 'enabled',
+        spend_last_30_days: 40,
+        clicks_last_30_days: 25,
+        conversions_last_30_days: 0,
+        only_running_ad_group_in_campaign: true,
       },
     ]);
     expect(data.negative_keywords).toEqual([
@@ -369,7 +425,7 @@ describe('what the AI is shown about keywords', () => {
 
   it('says a bid cannot be changed where the campaign bids automatically', async () => {
     google.biddingStrategy = 'TARGET_SPEND';
-    await ask();
+    await analyse();
 
     expect(shown().keywords[0]).toMatchObject({
       bid_can_be_changed: false,
@@ -383,7 +439,7 @@ describe('what the AI is shown about keywords', () => {
   it('leaves keywords out, and refuses keyword changes, when Google will not list them', async () => {
     google.refuse = ['FROM ad_group_criterion'];
     answerWith(proposal({ keyword_id: '501~1' }));
-    const res = await ask();
+    const res = await analyse();
 
     expect(shown().keywords).toBeUndefined();
     expect(res.body.created).toEqual([]);
@@ -395,7 +451,7 @@ describe('what the AI is shown about keywords', () => {
   it('still works when only the optional parts are refused', async () => {
     google.refuse = ['FROM keyword_view', 'FROM search_term_view', 'FROM campaign_criterion'];
     answerWith(proposal({ keyword_id: '501~1' }));
-    const res = await ask();
+    const res = await analyse();
 
     expect(res.body.created).toHaveLength(1);
     expect(shown().search_terms_last_30_days).toEqual([]);
@@ -404,7 +460,7 @@ describe('what the AI is shown about keywords', () => {
   it('asks Google nothing about keywords for an organization with only sample campaigns', async () => {
     await post(ADMIN.id, `/admin/organizations/${CUSTOMER_B.organization_id}/sample-campaigns`);
     queries = [];
-    await post(CUSTOMER_B.id, '/org/approvals/ask', { message: 'how are things?' });
+    await post(CUSTOMER_B.id, '/org/approvals/suggest');
 
     expect(queries).toEqual([]);
     expect(shown().keywords).toBeUndefined();
@@ -431,7 +487,7 @@ describe('what the AI is shown about recent days', () => {
       '2026-11-24T06:00:00.000Z',
     );
     queries = [];
-    await ask('how is my campaign doing this week?');
+    await analyse();
 
     const [campaign] = shown().campaigns;
     expect(campaign.last_7_days).toMatchObject({
@@ -469,7 +525,7 @@ describe('what the AI is shown about recent days', () => {
   });
 
   it('says there is no day-by-day history before any figures are stored', async () => {
-    await ask('how is my campaign doing this week?');
+    await analyse();
     expect(shown().campaigns[0].last_7_days).toBeNull();
   });
 });
@@ -552,7 +608,7 @@ describe('what the AI is shown about the store', () => {
       '2026-11-24T06:00:00.000Z',
     );
 
-    await ask('what should I change today?');
+    await analyse();
 
     const business = shown().business_last_30_days;
     expect(business).toMatchObject({
@@ -578,7 +634,7 @@ describe('what the AI is shown about the store', () => {
   });
 
   it('is told there is no store when none is connected', async () => {
-    await ask('what should I change today?');
+    await analyse();
     expect(shown().business_last_30_days).toBeNull();
   });
 
@@ -590,10 +646,168 @@ describe('what the AI is shown about the store', () => {
       provider: 'shopify',
       external_account_id: 'shop.myshopify.com',
     });
-    const res = await ask('what should I change today?');
+    const res = await analyse();
 
     expect(res.status).toBe(200);
     expect(shown().business_last_30_days).toBeNull();
+  });
+});
+
+describe('pausing and resuming ad groups', () => {
+  beforeEach(() => {
+    google.adGroups.push({ id: '502', name: 'Trail shoes', status: 'ENABLED' });
+  });
+
+  it('shows the AI each ad group’s status and pauses one only after approval, read back', async () => {
+    answerWith(proposal({ action: 'pause_ad_group', ad_group_id: '502' }));
+    const res = await analyse();
+
+    expect(shown().ad_groups).toContainEqual(
+      expect.objectContaining({
+        ad_group_id: '502',
+        status: 'enabled',
+        spend_last_30_days: 40,
+        only_running_ad_group_in_campaign: false,
+      }),
+    );
+    expect(res.body.skipped).toEqual([]);
+    const created = res.body.created[0];
+    expect(created).toMatchObject({
+      kind: 'ad_group.set_status',
+      proposed: {
+        status: 'paused',
+        ad_group: { ad_group_id: '502', ad_group_name: 'Trail shoes' },
+      },
+      previous: { status: 'enabled', ad_group_status: 'enabled' },
+    });
+    expect(mutations).toEqual([]);
+
+    expect((await decide(created.id, 'approve')).status).toBe(200);
+    const operations = [
+      {
+        update: { resourceName: `customers/${CLIENT}/adGroups/502`, status: 'PAUSED' },
+        updateMask: 'status',
+      },
+    ];
+    expect(dryRuns).toEqual([{ resource: 'adGroups', operations }]);
+    expect(mutations).toEqual([{ resource: 'adGroups', operations }]);
+    expect(google.adGroups[1]!.status).toBe('PAUSED');
+    // The ad group is paused, not the campaign.
+    expect(ctx.campaigns.get(synced.id)!.status).toBe('enabled');
+  });
+
+  it('never pauses the only running ad group, one it does not have, or one already paused', async () => {
+    google.adGroups[1]!.status = 'PAUSED';
+    answerWith(
+      proposal({ action: 'pause_ad_group', ad_group_id: '501' }),
+      proposal({ action: 'pause_ad_group', ad_group_id: '999' }),
+      proposal({ action: 'pause_ad_group', ad_group_id: '502' }),
+    );
+    const res = await analyse();
+    expect(res.body.created).toEqual([]);
+    expect(res.body.skipped.map((s: { why: string }) => s.why)).toEqual([
+      'it is the only running ad group in its campaign: pausing the campaign says that more plainly',
+      'it names an ad group this organization does not have',
+      'the ad group is not running, so it cannot be paused',
+    ]);
+  });
+
+  it('sends nothing when the ad group was changed in Google Ads after the proposal', async () => {
+    google.adGroups[1]!.status = 'PAUSED';
+    answerWith(proposal({ action: 'resume_ad_group', ad_group_id: '502' }));
+    const { body } = await analyse();
+    google.adGroups[1]!.status = 'ENABLED';
+
+    // Already in the asked-for state: recorded, nothing sent.
+    expect((await decide(body.created[0].id, 'approve')).status).toBe(200);
+    expect(mutations).toEqual([]);
+    expect(ctx.changeActions.at(-1)).toMatchObject({ already_applied: true });
+  });
+});
+
+describe('pausing and resuming ads', () => {
+  it('shows the AI the ads and pauses one only after approval, checked and read back', async () => {
+    answerWith(proposal({ action: 'pause_ad', ad_id: '501~701' }));
+    const res = await analyse();
+
+    expect(shown().ads).toContainEqual(
+      expect.objectContaining({
+        ad_id: '501~701',
+        status: 'enabled',
+        ad_strength: 'Good',
+        headlines: ['Fast Running Shoes'],
+        spend_last_30_days: 90,
+        only_running_ad_in_ad_group: false,
+      }),
+    );
+    expect(res.body.skipped).toEqual([]);
+    const created = res.body.created[0];
+    expect(created).toMatchObject({
+      kind: 'ad.set_status',
+      campaign_id: synced.id,
+      proposed: {
+        status: 'paused',
+        existing_ad: { ad_group_id: '501', ad_id: '701', headline: 'Fast Running Shoes' },
+      },
+      previous: { status: 'enabled', ad_status: 'enabled' },
+    });
+    expect(mutations).toEqual([]);
+
+    expect((await decide(created.id, 'approve')).status).toBe(200);
+    const operations = [
+      {
+        update: { resourceName: `customers/${CLIENT}/adGroupAds/501~701`, status: 'PAUSED' },
+        updateMask: 'status',
+      },
+    ];
+    expect(dryRuns).toEqual([{ resource: 'adGroupAds', operations }]);
+    expect(mutations).toEqual([{ resource: 'adGroupAds', operations }]);
+    expect(google.ads[0]!.status).toBe('PAUSED');
+    // The ad is paused, not the campaign.
+    expect(ctx.campaigns.get(synced.id)!.status).toBe('enabled');
+    expect(ctx.changeActions.at(-1)).toMatchObject({
+      kind: 'ad.set_status',
+      status: 'succeeded',
+      verified: true,
+    });
+  });
+
+  it('resumes a paused ad', async () => {
+    answerWith(proposal({ action: 'resume_ad', ad_id: '501~703' }));
+    const { body } = await analyse();
+    expect((await decide(body.created[0].id, 'approve')).status).toBe(200);
+    expect(google.ads[2]!.status).toBe('ENABLED');
+  });
+
+  it('never pauses the only running ad in an ad group, an ad it does not have, or one already paused', async () => {
+    google.ads[1]!.status = 'PAUSED';
+    answerWith(
+      proposal({ action: 'pause_ad', ad_id: '501~701' }),
+      proposal({ action: 'pause_ad', ad_id: '501~999' }),
+      proposal({ action: 'pause_ad', ad_id: '501~703' }),
+    );
+    const res = await analyse();
+
+    expect(res.body.created).toEqual([]);
+    expect(res.body.skipped.map((s: { why: string }) => s.why)).toEqual([
+      'it is the only running ad in its ad group, so pausing it would stop the ad group showing',
+      'it names an ad this organization does not have',
+      'the ad is not running, so it cannot be paused',
+    ]);
+  });
+
+  it('sends nothing when the ad was changed in Google Ads after the proposal', async () => {
+    answerWith(proposal({ action: 'resume_ad', ad_id: '501~703' }));
+    const { body } = await analyse();
+    google.ads[2]!.status = 'REMOVED';
+
+    const res = await decide(body.created[0].id, 'approve');
+
+    expect(res.status).toBe(409);
+    expect(res.body.error.message).toMatch(/This ad no longer exists in this campaign/);
+    expect(dryRuns).toEqual([]);
+    expect(mutations).toEqual([]);
+    expect(ctx.approvals.get(body.created[0].id)!.status).toBe('pending');
   });
 });
 
@@ -615,7 +829,7 @@ describe('keyword changes from proposal to Google', () => {
         match_type: 'phrase',
       }),
     );
-    const res = await ask('  tidy up my keywords  ');
+    const res = await analyse();
 
     expect(res.status).toBe(200);
     expect(res.body.skipped).toEqual([]);
@@ -631,7 +845,7 @@ describe('keyword changes from proposal to Google', () => {
       campaign_name: 'Shoes – Search',
       source: 'ai',
       status: 'pending',
-      note: 'tidy up my keywords',
+      note: null,
       proposed: { status: 'paused', keyword: { criterion_id: '1', text: 'running shoes' } },
       // The campaign as it was, plus the keyword's own values.
       previous: {
@@ -737,7 +951,7 @@ describe('keyword changes from proposal to Google', () => {
     ],
   ] as const)('approving %s sends exactly that to Google', async (_name, build, sent) => {
     answerWith(build());
-    const { body } = await ask();
+    const { body } = await analyse();
     const before = structuredClone(ctx.campaigns.get(synced.id));
 
     const res = await decide(body.created[0].id, 'approve');
@@ -766,7 +980,7 @@ describe('keyword changes from proposal to Google', () => {
 
   it('sends nothing when the owner rejects', async () => {
     answerWith(proposal({ keyword_id: '501~1' }));
-    const { body } = await ask();
+    const { body } = await analyse();
     const res = await decide(body.created[0].id, 'reject');
 
     expect(res.body.status).toBe('rejected');
@@ -775,7 +989,7 @@ describe('keyword changes from proposal to Google', () => {
 
   it('keeps the request waiting when Google refuses', async () => {
     answerWith(proposal({ keyword_id: '501~1' }));
-    const { body } = await ask();
+    const { body } = await analyse();
     google.mutateStatus = 400;
 
     const res = await decide(body.created[0].id, 'approve');
@@ -789,7 +1003,7 @@ describe('keyword changes from proposal to Google', () => {
 
   it('sends nothing when the keyword was changed in Google Ads after the proposal', async () => {
     answerWith(proposal({ action: 'set_keyword_bid', keyword_id: '501~1', cpc_bid: 0.85 }));
-    const { body } = await ask();
+    const { body } = await analyse();
     google.keywords[0]!.bid = '1500000';
 
     const res = await decide(body.created[0].id, 'approve');
@@ -805,7 +1019,7 @@ describe('keyword changes from proposal to Google', () => {
 
   it('refuses a bid change once the campaign no longer bids manually', async () => {
     answerWith(proposal({ action: 'set_keyword_bid', keyword_id: '501~1', cpc_bid: 0.85 }));
-    const { body } = await ask();
+    const { body } = await analyse();
     google.biddingStrategy = 'TARGET_SPEND';
 
     const res = await decide(body.created[0].id, 'approve');
@@ -817,7 +1031,7 @@ describe('keyword changes from proposal to Google', () => {
 
   it('refuses when the keyword has gone from Google Ads', async () => {
     answerWith(proposal({ keyword_id: '501~1' }));
-    const { body } = await ask();
+    const { body } = await analyse();
     google.keywords = google.keywords.filter((k) => k.criterionId !== '1');
 
     const res = await decide(body.created[0].id, 'approve');
@@ -841,7 +1055,7 @@ describe('keyword changes from proposal to Google', () => {
         match_type: 'phrase',
       }),
     );
-    const { body } = await ask();
+    const { body } = await analyse();
     // Both already exist in Google Ads, e.g. after an earlier approval whose answer was lost.
     google.keywords.push({
       adGroupId: '501',
@@ -868,7 +1082,7 @@ describe('keyword changes from proposal to Google', () => {
 
   it('lets only an owner of the same organization approve', async () => {
     answerWith(proposal({ keyword_id: '501~1' }));
-    const { body } = await ask();
+    const { body } = await analyse();
     const id = body.created[0].id as string;
 
     expect((await decide(id, 'approve', MEMBER_A.id)).status).toBe(403);
@@ -879,7 +1093,7 @@ describe('keyword changes from proposal to Google', () => {
 
   it('never builds a resource name from an id that is not digits', async () => {
     answerWith(proposal({ keyword_id: '501~1' }));
-    const { body } = await ask();
+    const { body } = await analyse();
     const id = body.created[0].id as string;
     const stored = ctx.approvals.get(id)!;
     ctx.approvals.set(id, {
@@ -897,7 +1111,7 @@ describe('keyword changes from proposal to Google', () => {
     expect(ctx.approvals.get(id)!.status).toBe('pending');
   });
 
-  it('keeps the answer and the other proposals when one cannot be saved', async () => {
+  it('keeps the summary and the other proposals when one cannot be saved', async () => {
     // As when the database has not been given the keyword kinds yet.
     const create = ctx.repos.approvals.create;
     vi.spyOn(ctx.repos.approvals, 'create').mockImplementation(async (input) => {
@@ -926,12 +1140,10 @@ describe('keyword changes from proposal to Google', () => {
       proposal({ keyword_id: '501~1' }),
       proposal({ action: 'set_daily_budget', daily_budget: 55 }),
     );
-    const res = await ask();
+    const res = await analyse();
 
     expect(res.status).toBe(200);
-    expect(res.body.answer).toBe(
-      'Nothing has changed yet. Waiting for your approval:\n- Change the daily budget of Shoes – Search from $50.00 to $55.00\nOne other change was refused.',
-    );
+    expect(res.body.summary).toBe('Done, pending your approval.');
     expect(res.body.created.map((item: { kind: string }) => item.kind)).toEqual([
       'campaign.set_daily_budget',
     ]);
@@ -951,7 +1163,7 @@ describe('keyword changes from proposal to Google', () => {
       }),
       proposal({ action: 'add_negative_keyword', keyword_text: 'shoes', match_type: 'phrase' }),
     );
-    const res = await ask('raise the bid to $5, add a broad keyword and block "shoes"');
+    const res = await analyse();
 
     expect(res.body.created).toEqual([]);
     expect(res.body.skipped.map((skip: { why: string }) => skip.why)).toEqual([

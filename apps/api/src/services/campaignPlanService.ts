@@ -46,7 +46,6 @@ import {
 } from '../planning/searchPlan';
 import type { Repositories, StoredCampaignPlan } from '../repositories/types';
 import type { AuthUser } from '../types/auth';
-import { touchChat } from './aiChatService';
 import type { WorkCaller } from '../autopilot/caller';
 import { emptyProfile, missingAnswers, storeFigures } from './businessProfileService';
 import { launchBlockers } from './launchReadiness';
@@ -122,7 +121,6 @@ export function createCampaignPlanService(
     | 'accountSignals'
     | 'businessProfiles'
     | 'aiRuns'
-    | 'aiChat'
     | 'auditLog'
     | 'approvals'
     | 'knowledgeEmbeddings'
@@ -638,7 +636,6 @@ export function createCampaignPlanService(
     async generateFor(caller: WorkCaller, input: GenerateCampaignPlanInput): Promise<CampaignPlan> {
       const { organizationId } = caller;
       if (!ai) throw conflict('The AI is not set up on this server');
-      if (input.chat_id) await touchChat(repos.aiChat, organizationId, input.chat_id);
 
       // ------------------------------------------------------------ facts, from AdNest's copies
       const {
@@ -964,7 +961,6 @@ export function createCampaignPlanService(
         checks,
         model: result.model,
         created_by: caller.actorId,
-        chat_id: input.chat_id,
       });
       await record({
         ...base,

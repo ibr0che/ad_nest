@@ -6,8 +6,8 @@ Moved from the working context file on 2026-12-12 (full text). Current behaviour
 
 ### Navigation and pages
 
-- Customer rail (`layouts/CustomerLayout.tsx`): Overview, AdNest AI (owners; its icon is
-  AdNest's logo), Campaigns, Activity, and the Settings gear. Admin: Organizations, Users,
+- Customer rail (`layouts/CustomerLayout.tsx`): Overview, Campaigns (the old `/app/assistant`
+  and `/app/pulse` addresses redirect there), Activity, and the Settings gear. Admin: Organizations, Users,
   Audits, AI usage, Billing.
 - **Campaigns** (`/app/campaigns`, page file still `AdsAndProductsPage.tsx`; 2026-12-03 and
   tabs 2026-12-04, the owner's requests): no tiles; two tabs with counts
@@ -15,7 +15,7 @@ Moved from the working context file on 2026-12-12 (full text). Current behaviour
   "Running" and "Paused", each paged on its own; removed campaigns are not listed; every
   campaign is read (`useCampaignsBeyond` past the first 100). "Awaiting approval"
   (`?view=waiting`): the first two groups below, or "Nothing is awaiting approval". Links meant
-  for approvals or plans (bell, attention and audit cards, Overview, AI chat's `PLANS_PATH`, the
+  for approvals or plans (bell, attention and audit cards, Overview, the AI actions' `WAITING_PATH`, the
   old `/app/approvals` address) open `?view=waiting`. Each row short and in plain words:
   - "Ready to approve": waiting requests (`WaitingApprovals` in
     `pages/customer/ApprovalLists.tsx`: numbered, description, reason, evidence, Approve /
@@ -89,6 +89,12 @@ Moved from the working context file on 2026-12-12 (full text). Current behaviour
   `google_account_status`. The last four are read separately; one Google refuses is kept as it
   was and named, with Google's reason, in the sync history; the account queries never fail a
   sync. Reach and phone calls are not read.
+  2026-12-14: optimization score (account and campaign), 30-day Search impression share with
+  the share lost to budget and to rank, and the Ad Strength of each enabled responsive search
+  ad, into `google_account_status` / `google_campaign_states`. Impression share and Ad Strength
+  are their own queries and never fail a sync (stored as unknown). The AI sees them as
+  percentages per campaign (Google's "under 10%" and "over 90%" stand-ins said in words) and
+  Ad Strength as counts; nothing else uses them yet.
 - After every Google sync (button or worker): AdNest's rules, the ad-spend threshold check,
   Autopilot, then Autopilot's writer. Rules, Autopilot and the writer also run after a Shopify
   sync.
@@ -202,7 +208,7 @@ Moved from the working context file on 2026-12-12 (full text). Current behaviour
   regulated businesses.
   **Read my website** (2026-12-14, the owner's request; **uncommitted, migration
   `20270111000001_business_profile_website_text.sql` not applied**): `POST
-  /org/business-profile/website`, owners, audited `business_profile.website_read`. One fetch of
+/org/business-profile/website`, owners, audited `business_profile.website_read`. One fetch of
   the saved address (`lib/webpage.ts`: public IPs only, re-checked on each of ≤3 redirects, ports
   80/443, 10 s, 1 MB, HTML only), reduced to plain text (≤3,000 characters) in `website_text` /
   `website_read_at`; cleared when the address changes. Sent to the AI as `website_text` (data
@@ -217,7 +223,30 @@ Moved from the working context file on 2026-12-12 (full text). Current behaviour
 
 ### Overview
 
-- **Attention card** (`GET /org/attention`, `AttentionCard`): "N things need your attention",
+The Overview is the cockpit (2026-12-15): business figures (spend, campaigns, sales or leads;
+no clicks), the business summary, **AdNest Pulse**, Opportunity Radar, Waiting on you, Active
+Flight Plans (campaign plans not discarded), Campaign health, spend, Recent AdNest activity.
+The campaign performance graphs and the account audit card are on the Campaigns page.
+
+- **Pulse** (`GET /org/pulse`, `services/pulseService.ts`, `metrics/pulse.ts`,
+  `components/PulseCards.tsx`): six answers built by code from the performance (by week),
+  Attention, audit and approvals services; nothing is written by a model. Compares the last
+  complete week with the one before (±10% is "steady"; no fair base: "unknown"). Recommending
+  is the audit's problems; tracking is read from the audit's tracking findings; recent
+  activity is approved changes. Never stored.
+- **Opportunity Radar** (`GET /org/opportunities`, `services/opportunityService.ts`,
+  `metrics/opportunities.ts`, `components/OpportunityRadar.tsx`): the Opportunity Engine puts
+  the full audit (not cut to 8), the Attention items it maps, Google's recommendations (as
+  `reviewRecommendations` judges them; a budget one on a scaling campaign becomes its evidence)
+  and searches naming a profile competitor that converted into one shape (type, impact,
+  confidence, urgency, evidence, next action, whether it needs approval). Ranked by code:
+  urgency, impact, confidence, money. Old or thin figures lower every confidence but
+  tracking's. Pending approvals for the same campaign and a matching change kind are its
+  action state. Detection only: nothing is proposed or changed. `landing_page_issue` has no
+  source yet. The AI does not rank or explain them. The card is a scope: quarter = kind, ring
+  = urgency, size = impact, hollow = low confidence, outer ring = change waiting; a blip opens
+  a sheet with the full opportunity.
+- **Attention** (`GET /org/attention`, shown inside the Pulse): "N things need your attention",
   most important first, each with a Review link: connection needs reconnecting (any provider,
   Meta included), then the funds items, last sync failed, sold out, changes waiting, running
   low, no conversions in 30 days (once for the account), a campaign with ≥20 clicks and no
@@ -262,6 +291,32 @@ Moved from the working context file on 2026-12-12 (full text). Current behaviour
   `2026-12-10-ai-saved-chats` (committed in `4f4f96a`). Ids must sort as text, newest first (a
   test checks). There is no note for Meta.
 
+- **Market intelligence** (`services/marketResearchService.ts`, `lib/ai/webResearch.ts`,
+  `components/MarketIntelligenceCard.tsx`, table `market_research_snapshots`): an owner presses
+  Refresh (`POST /org/market-research/refresh`, `AI_ADVISOR`, metered as `ai_analysis`); the API
+  stores a `running` row, answers 202 and runs the research in the API process (not the worker:
+  the worker only runs per-connection syncs). The complex model searches and reads public pages
+  through OpenRouter's server tools, given the Account Brain's business facts, keyword themes and
+  search terms (text only). Code keeps a finding only when its sources are pages the tools
+  returned, sets each source's type (Google, the customer's website, public web) and the checked
+  time, and drops competitors' private figures and inferences with money or percentages. The
+  account's own top search terms (clicks, cost per click) are stored beside the findings. `GET
+  /org/market-research` (any member, `GOOGLE_ADS_ANALYSIS`) reads the newest snapshot; a
+  `running` row older than 15 minutes reads as failed. Only OpenRouter offers it. Keyword
+  Planner figures are not used yet (Explorer access).
+- **Competitive Map** (2026-12-15, uncommitted; `GET /org/competitive-map`,
+  `GOOGLE_ADS_ANALYSIS`, any member; `metrics/competitiveMap.ts`,
+  `services/competitiveMapService.ts`, `components/CompetitiveMap.tsx` on the Overview). One
+  `CompetitiveOpportunity` per enabled keyword (top 80 by cost) and per search that is not a
+  keyword with clicks (top 40), last 30 complete days, from the audit's input and the newest
+  finished Niche Intelligence snapshot. X = the campaign's Search share lost to rank (Google,
+  campaign level; weighted by impressions across campaigns), Y = cost ÷ clicks, size =
+  impressions. Each figure is `reported` / `derived` / `estimated`, or null with the reason.
+  Relevance from conversions, confirmed/likely product links, profile competitors, Niche
+  Intelligence text matches. Recommendations by code only; none proposed. Not used: Keyword
+  Planner (Explorer access), Auction Insights (the v26 field reference says "not publicly
+  available", read 2026-12-15), location (not synced). Filters: campaign, product.
+
 ### Approvals
 
 - Any member proposes a budget change, pause/resume or campaign deletion; owners propose
@@ -292,14 +347,30 @@ Moved from the working context file on 2026-12-12 (full text). Current behaviour
 
 ### AI
 
-- **AI chat** (`components/AiAssistant.tsx` on `/app/assistant`, `AssistantPage.tsx`, named
+- **AI actions on the Campaigns page** (`components/CampaignActions.tsx`, in the page header,
+  owners only; 2026-12-15, replacing the chat). Each button opens a sheet: "Run AdNest
+  analysis" (`POST /org/approvals/suggest`, no body; shows the review summary, the changes
+  added or applied by Autopilot, and what was left out), "Plan campaign" (a brief →
+  `/org/campaign-plans/generate`; the plan then waits under "Awaiting approval", edited and
+  proposed as before), "Landing pages" (product + optional note → `/org/landing-pages/generate`;
+  saved ideas newest first; `components/LandingPageIdeas.tsx`). The AI chat and its API were
+  removed the same day; the bullets below that describe it are history.
+- **AI chat** (removed 2026-12-15, UI and API; was (`components/AiAssistant.tsx` on `/app/assistant`, `AssistantPage.tsx`, named
   AdNest AI; owners; members get no nav item and a note). "Get AI suggestions" reviews every
   campaign; a typed request goes through the same checks. AI changes: daily budget (±20%, only
   with ≥30 clicks in 14 days), pause, resume, remove (see Deleting campaigns); keyword pause,
   resume, bid (manual bidding only), add (exact/phrase, ≤5), add negative (≤5, never blocking an
-  own keyword); ≤10 per request. After the AI
+  own keyword); ad pause and resume (`ad.set_status`, 2026-12-14, migration
+  `20270113000001_ad_status_changes.sql`: responsive search ads read live from Google per
+  request, never the only running ad in an ad group; read, dry-run, sent, read back); rewrite
+  an ad (`rewrite_ad`, typed requests only, one at a time: the ad writer writes a new version
+  for its group and page, the first that passes is proposed paused as `ad.create_rsa`; the old
+  ad is never edited in place, the owner's choice 2026-12-14); ad group pause and resume
+  (`ad_group.set_status`, 2026-12-15, migration `20270114000001_ad_group_status_changes.sql`;
+  status and 30-day figures read live; never the only running ad group in a campaign);
+  ≤10 per request. After the AI
   queues changes, Autopilot runs in the background.
-- **Chats and folders** (2026-12-13, the owner's request; **uncommitted, migration
+- **Chats and folders** (removed 2026-12-15; 2026-12-13, the owner's request; **uncommitted, migration
   `20270109000001_ai_chats.sql` not applied**; tables `ai_chats`, `ai_chat_folders`;
   `services/aiChatService.ts`, `components/AiChatList.tsx`). Shared by the organization's owners.
   From `lg` up the list is a column against the navigation rail (`AiChatPanel`, passed to
@@ -313,7 +384,7 @@ Moved from the working context file on 2026-12-12 (full text). Current behaviour
   keeps its chats (`on delete set null`). Archiving only hides a chat; writing in it brings it
   back. Chats cannot be deleted or renamed. Audited `ai.chat_*`, `ai.folder_*`. The migration
   turns each organization's current conversation into a chat named "Earlier conversation".
-- **The AI's memory is shared by every chat and folder unless an owner ticks "Separate memory
+- (Removed 2026-12-15.) **The AI's memory is shared by every chat and folder unless an owner ticks "Separate memory
   for each folder"** (2026-12-13, the owner's request; under the chat list once there is a
   folder; `PUT /org/ai-chat/settings`, `ai_chat_state.separate_folders`, off by default, one
   setting per organization; migration `20270110000001_ai_folder_memory.sql`). On: a folder's
@@ -401,6 +472,15 @@ Moved from the working context file on 2026-12-12 (full text). Current behaviour
   pages gave no steps: adding keywords, creating a negative list, creating an experiment, lost
   impression share.
 
+- **Google Ads Help lookup** (2026-12-15, the owner's choice of OpenRouter web search;
+  `lib/ai/helpSearch.ts`, `knowledge/help.ts`): when the provider is OpenRouter and the owner's
+  words read as a question (`isQuestion`), a separate routine-model call gets only those words
+  and searches `support.google.com` (Exa, up to 3 results); code keeps only
+  `support.google.com/google-ads` pages and drops an answer that cites none. The answer and its
+  pages go to the chat model in `<google_ads_help>` (data only, `<` escaped), which states it as
+  Google's, gives the steps and ends with the page. Runs beside knowledge search; any failure
+  means no lookup. Adds about 4–8 s and ~$0.01 a question; not in `ai_runs`. The question also
+  reaches Exa, outside OpenRouter's zero-retention routing: **the Privacy page must say so**.
 - **Knowledge search** (2026-12-13, `knowledge/search.ts`; off until `AI_EMBEDDING_MODEL` is
   set): the owner's request or campaign brief is embedded by the same AI provider and compared
   with the entries' vectors in `knowledge_embeddings`. Closeness (`MIN_SIMILARITY` 0.3) is

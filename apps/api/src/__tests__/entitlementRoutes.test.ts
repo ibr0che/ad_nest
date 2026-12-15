@@ -99,7 +99,7 @@ describe('GET /org/entitlements', () => {
     ctx.usageEvents.push({
       id: crypto.randomUUID(),
       organization_id: ORG_B.id,
-      feature: 'ai_question',
+      feature: 'ai_analysis',
       units: 1,
       status: 'counted',
       expires_at: null,
@@ -143,7 +143,7 @@ describe('features a plan controls', () => {
     expect((await get(CUSTOMER_A.id, '/org/audit')).status).toBe(200);
     expect((await get(CUSTOMER_A.id, '/org/attention')).status).toBe(200);
     expect((await get(CUSTOMER_A.id, '/org/business')).status).toBe(200);
-    const ask = await post(CUSTOMER_A.id, '/org/approvals/ask', { message: 'hello' });
+    const ask = await post(CUSTOMER_A.id, '/org/approvals/suggest');
     expect(ask.body.error?.code).not.toBe('not_entitled');
   });
 
@@ -270,14 +270,14 @@ describe('numeric limits', () => {
       expires_at: null,
       created_at: new Date().toISOString(),
     });
-    const res = await post(CUSTOMER_A.id, '/org/approvals/ask', { message: 'hello' });
+    const res = await post(CUSTOMER_A.id, '/org/approvals/suggest');
     expect(res.status).toBe(403);
     expect(res.body.error.code).toBe('limit_reached');
     expect(res.body.error.message).toBe(
       'Your organization can use 1 AI requests this period, and 1 is used.',
     );
     // Another organization's allowance is its own.
-    const b = await post(CUSTOMER_B.id, '/org/approvals/ask', { message: 'hello' });
+    const b = await post(CUSTOMER_B.id, '/org/approvals/suggest');
     expect(b.body.error?.code).not.toBe('limit_reached');
   });
 
@@ -413,7 +413,7 @@ describe('admin plans and overrides', () => {
       capability: 'AI_ADVISOR',
       reason: 'Abuse review',
     });
-    const res = await post(CUSTOMER_A.id, '/org/approvals/ask', { message: 'hello' });
+    const res = await post(CUSTOMER_A.id, '/org/approvals/suggest');
     expect(res.body.error.code).toBe('not_entitled');
   });
 });

@@ -13,7 +13,6 @@ import { CustomerLayout } from '@/layouts/CustomerLayout';
 import { CenteredCard, PublicLayout } from '@/layouts/PublicLayout';
 import { ActivityPage } from '@/pages/customer/ActivityPage';
 import { AdsAndProductsPage, OldApprovalsRedirect } from '@/pages/customer/AdsAndProductsPage';
-import { AssistantPage } from '@/pages/customer/AssistantPage';
 import { OverviewPage } from '@/pages/customer/OverviewPage';
 import { NotFoundPage } from '@/pages/NotFoundPage';
 import { AuthCallbackPage } from '@/pages/public/AuthCallbackPage';
@@ -124,8 +123,10 @@ export const routes: RouteObject[] = [
               { path: 'products', element: <Navigate to="/app/campaigns" replace /> },
               // Connections is a Settings section now; old links still arrive.
               { path: 'connections', element: <OldConnectionsRedirect /> },
-              // The AI chat; what it proposes waits on the Campaigns page.
-              { path: 'assistant', element: <AssistantPage /> },
+              // The AI chat (and the short-lived Pulse page) are gone: the AI's actions are on
+              // the Campaigns page. Old links arrive there.
+              { path: 'assistant', element: <Navigate to="/app/campaigns" replace /> },
+              { path: 'pulse', element: <Navigate to="/app/campaigns" replace /> },
               // Approvals are decided on the Campaigns page now; old links still arrive.
               { path: 'approvals', element: <OldApprovalsRedirect /> },
               { path: 'activity', element: <ActivityPage /> },

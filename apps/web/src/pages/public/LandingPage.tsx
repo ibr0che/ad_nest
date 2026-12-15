@@ -40,7 +40,7 @@ const STEPS = [
   {
     icon: MessageSquareTextIcon,
     title: 'Get suggestions',
-    text: 'Ask the assistant in plain words, or have it review every campaign. It explains what it sees and suggests specific changes.',
+    text: 'AdNest reviews every campaign, shows the figures behind what it sees, and suggests specific changes.',
   },
   {
     icon: CircleCheckIcon,

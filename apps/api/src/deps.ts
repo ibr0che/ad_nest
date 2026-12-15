@@ -179,6 +179,9 @@ export function createAiFromEnv(env: Env, logger: Logger) {
           : 'off (no AI_EMBEDDING_MODEL); knowledge is chosen by words only'
       }`,
     );
+    logger.info(
+      `Google Ads Help lookup is ${aiClient.helpSearch ? 'on (OpenRouter web search)' : 'off (OpenRouter only)'}`,
+    );
   }
   return aiClient ? { ai: aiClient } : undefined;
 }

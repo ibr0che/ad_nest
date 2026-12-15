@@ -21,7 +21,7 @@ const NEARLY_SOLD_OUT_DAYS = 7;
 const MAX_SHOWN = 10;
 
 /** Google's recommendation types that suggest a larger campaign budget. */
-const BUDGET_RAISE_TYPES = new Set([
+export const BUDGET_RAISE_TYPES = new Set([
   'CAMPAIGN_BUDGET',
   'FORECASTING_CAMPAIGN_BUDGET',
   'MARGINAL_ROI_CAMPAIGN_BUDGET',
@@ -76,6 +76,19 @@ export function conversionTracking(actions: StoredConversionAction[], today: str
   };
 }
 
+/**
+ * A 0-1 score or share as a percentage. Google sends a share under 10% as 0.0999 and a lost
+ * share over 90% as 0.9001: those are said in words, not passed off as exact.
+ */
+export const percent = (value: number | null): number | string | null =>
+  value === null
+    ? null
+    : value === 0.0999
+      ? 'under 10'
+      : value === 0.9001
+        ? 'over 90'
+        : Math.round(value * 1000) / 10;
+
 export function campaignState(state: StoredCampaignState | undefined) {
   if (!state) return null;
   return {
@@ -84,6 +97,19 @@ export function campaignState(state: StoredCampaignState | undefined) {
     google_serving_status: label(state.primary_status),
     google_status_reasons: state.primary_status_reasons.map((reason) => label(reason)),
     limited_by_budget: state.primary_status_reasons.includes('BUDGET_CONSTRAINED'),
+    optimization_score_pct: percent(state.optimization_score),
+    search_impression_share_last_30_days_pct: percent(state.search_impression_share),
+    search_impression_share_lost_to_budget_pct: percent(state.search_budget_lost_impression_share),
+    search_impression_share_lost_to_rank_pct: percent(state.search_rank_lost_impression_share),
+    // Counts per rating, e.g. { Poor: 1, Good: 2 }; null when no enabled ad was rated.
+    responsive_search_ads_by_ad_strength:
+      state.ad_strengths.length === 0
+        ? null
+        : state.ad_strengths.reduce<Record<string, number>>((counts, strength) => {
+            const name = label(strength)!;
+            counts[name] = (counts[name] ?? 0) + 1;
+            return counts;
+          }, {}),
   };
 }
 

@@ -401,6 +401,14 @@ export function checkApproval(request: ApprovalRequest): string | null {
     if (proposed.cpc_bid_micros === undefined) return 'it has no new bid';
     return bidChangeProblem(previous.cpc_bid_micros ?? null, proposed.cpc_bid_micros);
   }
+  if (request.kind === 'ad_group.set_status') {
+    return proposed.ad_group && proposed.status
+      ? null
+      : 'it does not say which ad group, or to what';
+  }
+  if (request.kind === 'ad.set_status') {
+    return proposed.existing_ad && proposed.status ? null : 'it does not say which ad, or to what';
+  }
   if (request.kind === 'campaign.set_status' && proposed.status === undefined) {
     return 'it has no new status';
   }

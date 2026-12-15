@@ -1,9 +1,10 @@
 import type { UsageFeature } from '@adnest/shared';
 import type { AiRunRepository } from '../repositories/types';
 import { AD_DRAFTS_PURPOSE } from '../services/adDraftService';
-import { OWNER_REQUEST_PURPOSE, REVIEW_PURPOSE } from '../services/aiChatService';
+import { OWNER_REQUEST_PURPOSE, REVIEW_PURPOSE } from '../services/aiSuggestionService';
 import { CAMPAIGN_PLAN_PURPOSE } from '../services/campaignPlanService';
 import { LANDING_PAGES_PURPOSE } from '../services/landingPageService';
+import { MARKET_RESEARCH_PURPOSE } from '../services/marketResearchService';
 
 /** A model's price in US dollars per million tokens, from AI_PRICES. */
 export type AiPrice = { input: number; output: number };
@@ -16,6 +17,7 @@ export const PURPOSE_FEATURES: Readonly<Record<string, UsageFeature>> = {
   [AD_DRAFTS_PURPOSE]: 'creative_generation',
   [LANDING_PAGES_PURPOSE]: 'landing_page_generation',
   [CAMPAIGN_PLAN_PURPOSE]: 'campaign_plan_generation',
+  [MARKET_RESEARCH_PURPOSE]: 'ai_analysis',
 };
 
 /**

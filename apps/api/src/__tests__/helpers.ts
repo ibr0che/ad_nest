@@ -3,8 +3,6 @@ import pino from 'pino';
 import request from 'supertest';
 import type { Express } from 'express';
 import type {
-  AiChat,
-  AiChatFolder,
   AuditLogEntry,
   ApprovalRequest,
   BudgetSettings,
@@ -40,9 +38,9 @@ import {
   type LandingPageRow,
   type StoredAdDraft,
   type StoredLandingPage,
+  type StoredMarketResearch,
   type NewAiRun,
   type NewAiContext,
-  type AiSavedChat,
   type KnowledgeEmbedding,
   type Repositories,
   type KeywordDataRepository,
@@ -179,11 +177,6 @@ export function createFakeRepos() {
   const aiContextOptOuts = new Set<string>();
   const knowledgeEmbeddings: KnowledgeEmbedding[] = [];
   /** Saved AI chats, oldest first, and when each organization's chat was last cleared. */
-  const aiSavedChats: AiSavedChat[] = [];
-  const aiChatFolders: Array<AiChatFolder & { organization_id: string }> = [];
-  const aiChats: Array<AiChat & { organization_id: string }> = [];
-  const aiChatCleared = new Map<string, string>();
-  const aiSeparateFolders = new Map<string, boolean>();
   /**
    * Subscriptions by organization. Both test organizations start on Agency, so tests of
    * other features are not limited by a plan; plan tests set or delete rows themselves.
@@ -296,6 +289,7 @@ export function createFakeRepos() {
   };
   const productMappings: Array<ProductLink & { organization_id: string }> = [];
   const landingPageDrafts: Array<StoredLandingPage & { discarded_at: string | null }> = [];
+  const marketResearch: StoredMarketResearch[] = [];
   /** Ad drafts as the database keeps them, with when each was discarded. */
   const adDrafts: Array<StoredAdDraft & { discarded_at: string | null }> = [];
   /** As the database: links, figures and pages go with their campaign or product. */
@@ -990,43 +984,6 @@ export function createFakeRepos() {
             (run.created_at ?? '') >= from &&
             (purposes === null || purposes.includes(run.purpose)),
         ).length,
-      listExchanges: async (organizationId, chatId, purposes, limit) =>
-        [...aiRuns]
-          .reverse()
-          .filter(
-            (candidate) =>
-              candidate.organization_id === organizationId &&
-              candidate.chat_id === chatId &&
-              purposes.includes(candidate.purpose) &&
-              candidate.status === 'succeeded',
-          )
-          .slice(0, limit)
-          .map((run) => ({
-            created_at: run.created_at ?? '',
-            model: run.model,
-            request: run.request ?? null,
-            answer: run.summary,
-            skipped: run.skipped,
-            proposals_created: run.proposals_created,
-          })),
-      listChat: async (organizationId, purposes, since, limit, chatIds) =>
-        [...aiRuns]
-          .reverse()
-          .filter(
-            (candidate) =>
-              candidate.organization_id === organizationId &&
-              purposes.includes(candidate.purpose) &&
-              candidate.status === 'succeeded' &&
-              (!chatIds || chatIds.includes(candidate.chat_id ?? null)) &&
-              (!since || (candidate.created_at ?? '') > since),
-          )
-          .slice(0, limit)
-          .map((run) => ({
-            created_at: run.created_at ?? '',
-            request: run.request ?? null,
-            answer: run.summary,
-            chat_id: run.chat_id ?? null,
-          })),
     },
     subscriptions: {
       findByOrganization: async (organizationId) => {
@@ -1568,79 +1525,6 @@ export function createFakeRepos() {
         return removed;
       },
     },
-    aiChat: {
-      listFolders: async (organizationId) =>
-        aiChatFolders
-          .filter((folder) => folder.organization_id === organizationId)
-          .sort((a, b) => a.name.localeCompare(b.name)),
-      findFolder: async (organizationId, id) =>
-        aiChatFolders.find((f) => f.id === id && f.organization_id === organizationId) ?? null,
-      createFolder: async (folder) => {
-        const created = { ...folder, id: newId(), created_at: new Date(clock.now()).toISOString() };
-        aiChatFolders.push(created);
-        return created;
-      },
-      renameFolder: async (organizationId, id, name) => {
-        const found = aiChatFolders.find(
-          (f) => f.id === id && f.organization_id === organizationId,
-        );
-        return found ? Object.assign(found, { name }) : null;
-      },
-      deleteFolder: async (organizationId, id) => {
-        const index = aiChatFolders.findIndex(
-          (f) => f.id === id && f.organization_id === organizationId,
-        );
-        if (index < 0) return;
-        aiChatFolders.splice(index, 1);
-        for (const chat of aiChats) if (chat.folder_id === id) chat.folder_id = null;
-      },
-      listChats: async (organizationId, limit, folderId) =>
-        aiChats
-          .filter(
-            (chat) =>
-              chat.organization_id === organizationId &&
-              (folderId === undefined || chat.folder_id === folderId),
-          )
-          .sort((a, b) => b.last_message_at.localeCompare(a.last_message_at))
-          .slice(0, limit),
-      findChat: async (organizationId, id) =>
-        aiChats.find((c) => c.id === id && c.organization_id === organizationId) ?? null,
-      createChat: async (chat) => {
-        const at = new Date(clock.now()).toISOString();
-        const created = {
-          ...chat,
-          id: newId(),
-          archived_at: null,
-          last_message_at: at,
-          created_at: at,
-        };
-        aiChats.push(created);
-        return created;
-      },
-      updateChat: async (organizationId, id, change) => {
-        const found = aiChats.find((c) => c.id === id && c.organization_id === organizationId);
-        return found ? Object.assign(found, change) : null;
-      },
-      clearedAt: async (organizationId) => aiChatCleared.get(organizationId) ?? null,
-      setClearedAt: async (organizationId, clearedAt) => {
-        aiChatCleared.set(organizationId, clearedAt);
-      },
-      separateFolders: async (organizationId) => aiSeparateFolders.get(organizationId) ?? false,
-      setSeparateFolders: async (organizationId, on) => {
-        aiSeparateFolders.set(organizationId, on);
-      },
-      listSaved: async (organizationId, limit) =>
-        [...aiSavedChats]
-          .reverse()
-          .filter((chat) => chat.organization_id === organizationId)
-          .slice(0, limit),
-      deleteSaved: async (organizationId) => {
-        const kept = aiSavedChats.filter((chat) => chat.organization_id !== organizationId);
-        const removed = aiSavedChats.length - kept.length;
-        aiSavedChats.splice(0, aiSavedChats.length, ...kept);
-        return removed;
-      },
-    },
     knowledgeEmbeddings: {
       hashes: async (model) =>
         new Map(
@@ -1875,6 +1759,8 @@ export function createFakeRepos() {
               .map((row) => row.synced_at)
               .sort()
               .at(-1) ?? null,
+          accountOptimizationScore:
+            signalStore.accountStatus.get(organizationId)?.optimization_score ?? null,
         };
       },
     },
@@ -2021,6 +1907,34 @@ export function createFakeRepos() {
         Object.assign(found, { status: 'discarded', discarded_at: discardedAt });
         const { discarded_at: _at, ...page } = found;
         return page;
+      },
+    },
+    marketResearch: {
+      start: async (row) => {
+        const stored: StoredMarketResearch = {
+          ...row,
+          id: newId(),
+          status: 'running',
+          finished_at: null,
+          error: null,
+          findings: [],
+          account_terms: [],
+          account_currency: null,
+          dropped: 0,
+          model: null,
+        };
+        marketResearch.push(stored);
+        return { ...stored };
+      },
+      finish: async (id, result) => {
+        const found = marketResearch.find((r) => r.id === id && r.status === 'running');
+        if (found) Object.assign(found, result);
+      },
+      latest: async (organizationId) => {
+        const found = marketResearch
+          .filter((r) => r.organization_id === organizationId)
+          .sort((a, b) => b.started_at.localeCompare(a.started_at))[0];
+        return found ? { ...found } : null;
       },
     },
     adDrafts: {
@@ -2250,9 +2164,7 @@ export function createFakeRepos() {
     aiRuns,
     aiContexts,
     aiContextOptOuts,
-    aiSavedChats,
     knowledgeEmbeddings,
-    aiChatCleared,
     subscriptions,
     entitlementOverrides,
     usageEvents,
@@ -2289,6 +2201,7 @@ export function createFakeRepos() {
     productMappings,
     adDrafts,
     landingPageDrafts,
+    marketResearch,
     banCalls,
     deletedUsers,
     inviteCalls,

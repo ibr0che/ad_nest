@@ -2,9 +2,7 @@ import {
   ArrowRightIcon,
   CircleCheckIcon,
   CoinsIcon,
-  ListChecks,
   MegaphoneIcon,
-  MousePointerClick,
   Plug,
 } from '@/components/icons';
 import {
@@ -16,17 +14,20 @@ import {
 } from '@/components/charts';
 import { Link } from 'react-router';
 import { useCurrentUser } from '@/auth/AuthContext';
-import { AccountAuditCard } from '@/components/AccountAuditCard';
-import { AttentionCard } from '@/components/AttentionCard';
 import { BusinessSummaryCard } from '@/components/BusinessSummaryCard';
-import {
-  CampaignPerformanceCard,
-  conversionsByOrigin,
-  originParts,
-} from '@/components/CampaignPerformanceCard';
+import { conversionsByOrigin, originParts } from '@/components/CampaignPerformanceCard';
 import { ConnectionsNote } from '@/components/ConnectionsNote';
 import { GrowBar } from '@/components/GrowBar';
+import { CompetitiveMapCard } from '@/components/CompetitiveMap';
+import { MarketIntelligenceCard } from '@/components/MarketIntelligenceCard';
 import { Metric } from '@/components/Metric';
+import { OpportunityRadarCard } from '@/components/OpportunityRadar';
+import {
+  CampaignHealthCard,
+  FlightPlansCard,
+  PulseCard,
+  RecentActivityCard,
+} from '@/components/PulseCards';
 import { SpendHistoryCard } from '@/components/SpendHistoryCard';
 import { StripeRevenueCard } from '@/components/StripeRevenueCard';
 import { ErrorState, LoadingState } from '@/components/states';
@@ -110,52 +111,9 @@ export function OverviewPage() {
       {/* Shown only while nothing is connected: Connections lives in Settings. */}
       <ConnectionsNote className="mb-4" />
 
-      {/* What needs a person, together and first. */}
-      <div className="grid gap-4">
-        <AttentionCard />
-        <Card className="p-5">
-          <CardHeader className="px-0 pt-0">
-            <CardTitle className="flex items-center gap-2">
-              Waiting on you
-              {waiting > 0 ? <Badge variant="secondary">{waiting}</Badge> : null}
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="px-0">
-            {approvals.data.data.length === 0 ? (
-              <p className="flex items-center gap-2 text-sm text-muted-foreground">
-                <CircleCheckIcon className="size-5" />
-                All caught up.
-              </p>
-            ) : (
-              <ul className="divide-y">
-                {approvals.data.data.map((request) => (
-                  <li key={request.id} className="py-2.5 first:pt-0 last:pb-0">
-                    <p className="text-sm font-medium">
-                      {describeApproval(request)}
-                      {request.source !== 'person' ? (
-                        <Badge variant="secondary" className="ml-2 align-middle">
-                          {request.source === 'ai' ? 'AI' : 'Rule'}
-                        </Badge>
-                      ) : null}
-                    </p>
-                    <p className="truncate text-xs text-muted-foreground">
-                      {request.campaign_name}
-                    </p>
-                  </li>
-                ))}
-              </ul>
-            )}
-            <Button asChild variant="outline" size="sm" className="mt-4">
-              <Link to="/app/campaigns?view=waiting">
-                {waiting > approvals.data.data.length ? `See all ${waiting}` : 'Open approvals'}
-                <ArrowRightIcon className="size-3.5" aria-hidden />
-              </Link>
-            </Button>
-          </CardContent>
-        </Card>
-      </div>
-
-      <div className="mt-4 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      {/* Business performance first: money in plain words. Clicks, CTR and the audit's
+          evidence are on the Campaigns page. */}
+      <div className="grid gap-4 sm:grid-cols-3">
         <Metric
           title="Spend this month"
           icon={<CoinsIcon />}
@@ -184,18 +142,10 @@ export function OverviewPage() {
           }
         />
         {daily ? (
-          // With Google Ads figures by day: the last 30 days' clicks and conversions.
+          // With Google Ads figures by day: the last 30 days' sales or leads (Google's conversions).
           <>
             <Metric
-              title="Clicks"
-              icon={<MousePointerClick />}
-              value={daily.reduce((sum, b) => sum + b.totals.clicks, 0)}
-              format={wholeOrDecimal}
-              caption="last 30 days"
-              chart={<Sparkline values={daily.map((b) => b.totals.clicks)} />}
-            />
-            <Metric
-              title="Conversions"
+              title="Sales or leads"
               icon={<CircleCheckIcon />}
               value={daily.reduce((sum, b) => sum + b.totals.conversions, 0)}
               format={wholeOrDecimal}
@@ -214,12 +164,6 @@ export function OverviewPage() {
           </>
         ) : (
           <>
-            <Metric
-              title="Needs approval"
-              icon={<ListChecks />}
-              value={waiting}
-              caption="waiting for an owner"
-            />
             <Metric
               title="Connected systems"
               icon={<Plug />}
@@ -244,15 +188,66 @@ export function OverviewPage() {
         )}
       </div>
 
-      <SpendHistoryCard />
-
-      <CampaignPerformanceCard />
-
       <BusinessSummaryCard />
 
       {connections.data.data.some((c) => c.provider === 'stripe') ? <StripeRevenueCard /> : null}
 
-      <AccountAuditCard />
+      <div className="mt-4 grid gap-4">
+        <PulseCard />
+        <div className="grid gap-4 lg:grid-cols-2">
+          <OpportunityRadarCard />
+          <Card className="p-5">
+            <CardHeader className="px-0 pt-0">
+              <CardTitle className="flex items-center gap-2">
+                Waiting on you
+                {waiting > 0 ? <Badge variant="secondary">{waiting}</Badge> : null}
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="px-0">
+              {approvals.data.data.length === 0 ? (
+                <p className="flex items-center gap-2 text-sm text-muted-foreground">
+                  <CircleCheckIcon className="size-5" />
+                  All caught up.
+                </p>
+              ) : (
+                <ul className="divide-y">
+                  {approvals.data.data.map((request) => (
+                    <li key={request.id} className="py-2.5 first:pt-0 last:pb-0">
+                      <p className="text-sm font-medium">
+                        {describeApproval(request)}
+                        {request.source !== 'person' ? (
+                          <Badge variant="secondary" className="ml-2 align-middle">
+                            {request.source === 'ai' ? 'AI' : 'Rule'}
+                          </Badge>
+                        ) : null}
+                      </p>
+                      <p className="truncate text-xs text-muted-foreground">
+                        {request.campaign_name}
+                      </p>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <Button asChild variant="outline" size="sm" className="mt-4">
+                <Link to="/app/campaigns?view=waiting">
+                  {waiting > approvals.data.data.length ? `See all ${waiting}` : 'Open approvals'}
+                  <ArrowRightIcon className="size-3.5" aria-hidden />
+                </Link>
+              </Button>
+            </CardContent>
+          </Card>
+        </div>
+        <div className="grid gap-4 lg:grid-cols-2">
+          <FlightPlansCard />
+          <CampaignHealthCard />
+        </div>
+      </div>
+
+      <MarketIntelligenceCard />
+
+      <CompetitiveMapCard />
+
+      <SpendHistoryCard />
 
       <Card className="mt-4 p-5">
         <CardHeader className="px-0 pt-0">
@@ -284,6 +279,10 @@ export function OverviewPage() {
           )}
         </CardContent>
       </Card>
+
+      <div className="mt-4">
+        <RecentActivityCard />
+      </div>
     </>
   );
 }

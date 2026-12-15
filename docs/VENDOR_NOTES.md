@@ -36,6 +36,10 @@ Moved from the working context file on 2026-12-12 (full text). Re-check vendor d
   declined payment: ads "might stop running" (Help 1723046). `campaign.serving_status`
   SUSPENDED is undefined in the docs (not used). **Unverified:** whether the `account_budget`
   query errors or returns nothing on other accounts; its date-time format.
+- **Auction Insights** (v26 field reference, read 2026-12-15): every
+  `metrics.auction_insight_search_*` field says "This metric is not publicly available"
+  (selectable with ad_group, campaign, customer, keyword_view). The guide page
+  `/docs/reporting/auction-insights` returns 404. Not used.
 - **Google refuses `recommendation.campaign_budget_recommendation.*` in a query**
   ("Unrecognized fields", 2026-11-28) though the reference lists them: budget recommendation
   amounts are not available.
@@ -213,3 +217,23 @@ untracked files (`apps/api/src/services/stripeService.ts`, `supabase/migrations/
 - Strict structured output rejects JSON Schema `default` (the client strips it). OpenRouter
   can report an error inside an HTTP 200 reply.
 - Models write Google's keyword notation (`[exact]`, `"phrase"`) unless told not to.
+- **OpenRouter web search** (checked 2026-12-15): the `openrouter:web_search` server tool
+  (`tools: [{ type, parameters: { engine, max_results, allowed_domains } }]`) is documented on
+  the Responses API (`POST /responses`, `instructions` + `input`); the `web` plugin and `:online`
+  are deprecated. The model decides whether to search (it cannot be forced). Exa: $0.007 a
+  search, up to 10 results; `allowed_domains` works. Results come back as `url_citation`
+  annotations on `output_text` (flat `url`/`title` in live replies). The search engine sees the
+  query; OpenRouter's zero-retention routing covers only the model. Google's Custom Search JSON
+  API is closed to new customers and ends 2027-01-01; Google Help's own search is disallowed in
+  its robots.txt.
+- **OpenRouter web fetch** (checked 2026-12-15, used by market research): `openrouter:web_fetch`
+  (`engine`, `max_uses`, `max_content_tokens`, `allowed_domains`, `blocked_domains`); engine
+  `openrouter` is OpenRouter's own fetch and free. Server tools are **beta**; `max_tool_calls`
+  (default and max 30) caps searches plus fetches. The docs do not say whether server tools
+  combine with structured output, so research asks for JSON in its instructions. Search and fetch
+  calls appear as output items before the `message`; their exact shape is not documented (AdNest
+  collects every `url` inside them). **Not yet seen with a live call.**
+- **Keyword Planner** (`KeywordPlanIdeaService.GenerateKeywordIdeas`, checked 2026-12-15) is
+  restricted under Explorer access (`DEVELOPER_TOKEN_NOT_APPROVED`); Basic access allows it.
+  1 request per second per customer; int64 figures come as JSON strings. Not built: the project
+  has Explorer access.

@@ -11,13 +11,6 @@ import {
   generateAdDraftsSchema,
   approvalIdParamsSchema,
   approvalListQuerySchema,
-  aiChatFolderInputSchema,
-  aiChatIdParamsSchema,
-  aiChatSettingsSchema,
-  askAiSchema,
-  createAiChatSchema,
-  suggestChangesSchema,
-  updateAiChatSchema,
   campaignIdParamsSchema,
   createApprovalSchema,
   decideApprovalSchema,
@@ -36,12 +29,13 @@ import { badRequest, conflict } from '../lib/errors';
 import { requireOrganizationId } from '../lib/orgScope';
 import type { EntitlementService } from '../entitlements/service';
 import type { AiSuggestionService } from '../services/aiSuggestionService';
-import type { AiChatService } from '../services/aiChatService';
 import type { AdDraftService } from '../services/adDraftService';
 import type { LandingPageService } from '../services/landingPageService';
 import type { BusinessProfileService } from '../services/businessProfileService';
 import type { AuditService } from '../services/auditService';
 import type { PerformanceService } from '../services/performanceService';
+import type { PulseService } from '../services/pulseService';
+import type { OpportunityService } from '../services/opportunityService';
 import type { CampaignPlanService } from '../services/campaignPlanService';
 import type { ApprovalService } from '../services/approvalService';
 import type { AttentionService } from '../services/attentionService';
@@ -82,16 +76,6 @@ type MeController = Record<
   | 'decideApproval'
   | 'suggestApprovals'
   | 'getSuggestionStatus'
-  | 'askAi'
-  | 'listAiRequests'
-  | 'listAiChats'
-  | 'createAiChat'
-  | 'updateAiChat'
-  | 'createAiChatFolder'
-  | 'renameAiChatFolder'
-  | 'deleteAiChatFolder'
-  | 'saveAiChatSettings'
-  | 'forgetAiChats'
   | 'listConnections'
   | 'startGoogleAds'
   | 'selectGoogleAdsAccount'
@@ -105,6 +89,8 @@ type MeController = Record<
   | 'getAttention'
   | 'getAudit'
   | 'getPerformance'
+  | 'getPulse'
+  | 'getOpportunities'
   | 'listAdDrafts'
   | 'generateAdDrafts'
   | 'discardAdDraft'
@@ -132,7 +118,6 @@ export function createMeController(services: {
   campaigns: CampaignService;
   approvals: ApprovalService;
   aiSuggestions: AiSuggestionService;
-  aiChats: AiChatService;
   connections: ConnectionService;
   /** Null when this server is not configured to link Google Ads. */
   googleAds: GoogleAdsConnectService | null;
@@ -144,6 +129,8 @@ export function createMeController(services: {
   attention: AttentionService;
   audit: AuditService;
   performance: PerformanceService;
+  pulse: PulseService;
+  opportunities: OpportunityService;
   adDrafts: AdDraftService;
   landingPages: LandingPageService;
   campaignPlans: CampaignPlanService;
@@ -279,52 +266,10 @@ export function createMeController(services: {
       res.json(await services.approvals.decideApproval(currentUser(req), id, input));
     },
     async suggestApprovals(req, res) {
-      const { chat_id } = suggestChangesSchema.parse(req.body ?? {});
-      res.json(await services.aiSuggestions.suggest(currentUser(req), chat_id));
+      res.json(await services.aiSuggestions.suggest(currentUser(req)));
     },
     async getSuggestionStatus(req, res) {
       res.json(await services.aiSuggestions.status(currentUser(req)));
-    },
-    async askAi(req, res) {
-      const input = askAiSchema.parse(req.body);
-      res.json(await services.aiSuggestions.ask(currentUser(req), input));
-    },
-    async listAiRequests(req, res) {
-      const { id } = aiChatIdParamsSchema.parse(req.params);
-      res.json(await services.aiChats.conversation(currentUser(req), id));
-    },
-    async listAiChats(req, res) {
-      res.json(await services.aiChats.list(currentUser(req)));
-    },
-    async createAiChat(req, res) {
-      const input = createAiChatSchema.parse(req.body);
-      res.status(201).json(await services.aiChats.create(currentUser(req), input));
-    },
-    async updateAiChat(req, res) {
-      const { id } = aiChatIdParamsSchema.parse(req.params);
-      const input = updateAiChatSchema.parse(req.body);
-      res.json(await services.aiChats.update(currentUser(req), id, input));
-    },
-    async createAiChatFolder(req, res) {
-      const { name } = aiChatFolderInputSchema.parse(req.body);
-      res.status(201).json(await services.aiChats.createFolder(currentUser(req), name));
-    },
-    async renameAiChatFolder(req, res) {
-      const { id } = aiChatIdParamsSchema.parse(req.params);
-      const { name } = aiChatFolderInputSchema.parse(req.body);
-      res.json(await services.aiChats.renameFolder(currentUser(req), id, name));
-    },
-    async deleteAiChatFolder(req, res) {
-      const { id } = aiChatIdParamsSchema.parse(req.params);
-      await services.aiChats.deleteFolder(currentUser(req), id);
-      res.status(204).end();
-    },
-    async saveAiChatSettings(req, res) {
-      const input = aiChatSettingsSchema.parse(req.body);
-      res.json(await services.aiChats.saveSettings(currentUser(req), input));
-    },
-    async forgetAiChats(req, res) {
-      res.json(await services.aiChats.forget(currentUser(req)));
     },
     async listConnections(req, res) {
       res.json(await services.connections.listConnections(currentUser(req)));
@@ -370,6 +315,12 @@ export function createMeController(services: {
     async getPerformance(req, res) {
       const { period } = performanceQuerySchema.parse(req.query);
       res.json(await services.performance.performance(currentUser(req), period));
+    },
+    async getPulse(req, res) {
+      res.json(await services.pulse.pulse(currentUser(req)));
+    },
+    async getOpportunities(req, res) {
+      res.json(await services.opportunities.opportunities(currentUser(req)));
     },
     async getAttention(req, res) {
       res.json(await services.attention.attention(currentUser(req)));

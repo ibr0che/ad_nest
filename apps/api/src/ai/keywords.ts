@@ -44,11 +44,47 @@ export type SearchTerm = {
   conversions: number;
 };
 
+/** An existing responsive search ad. `id` is how the model names it: ad group id ~ ad id. */
+export type ExistingAd = {
+  id: string;
+  campaign_external_id: string;
+  ad_group_id: string;
+  ad_group_name: string;
+  ad_id: string;
+  status: 'enabled' | 'paused';
+  /** Google's Ad Strength (POOR, AVERAGE, GOOD, EXCELLENT, PENDING); null when not rated. */
+  ad_strength: string | null;
+  headlines: string[];
+  descriptions: string[];
+  /** The page the ad leads to; null when Google gave none. */
+  final_url: string | null;
+  /** The last 30 days. */
+  impressions: number;
+  clicks: number;
+  cost_micros: number;
+  conversions: number;
+};
+
+/** An ad group's status and last 30 days, read live from Google when the AI is asked. */
+export type AdGroupState = {
+  id: string;
+  name: string;
+  campaign_external_id: string;
+  status: 'enabled' | 'paused';
+  impressions: number;
+  clicks: number;
+  cost_micros: number;
+  conversions: number;
+};
+
 export type KeywordContext = {
   keywords: AdKeyword[];
   adGroups: AdGroupRef[];
   negatives: NegativeKeyword[];
   searchTerms: SearchTerm[];
+  /** Read from Google when the AI is asked; absent or empty when it could not be read. */
+  ads?: ExistingAd[];
+  adGroupStates?: AdGroupState[];
 };
 
 export const keywordId = (adGroupId: string, criterionId: string) => `${adGroupId}~${criterionId}`;

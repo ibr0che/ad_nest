@@ -27,14 +27,106 @@ export type ReleaseNote = {
 /** Newest first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    id: '2026-12-15-zzz-competitive-map',
+    date: '2026-12-15',
+    title: 'Competitive Map',
+    for: 'customers',
+    points: [
+      'Your Overview now maps each keyword and search by how often competitors outrank you and what you pay per click.',
+      'Filter by campaign or product, and select any point to see its evidence and what AdNest recommends.',
+      'Every figure says whether Google reported it, AdNest worked it out, or it is an estimate. Figures nobody has stay unknown.',
+    ],
+  },
+  {
+    id: '2026-12-15-zz-market-intelligence',
+    date: '2026-12-15',
+    title: 'Market intelligence for your niche',
+    for: 'customers',
+    points: [
+      'Owners can ask AdNest to research how businesses like theirs compete in Google Search: what people search for, how competitors present themselves, seasons and Google Ads policies.',
+      'Every point links the pages it came from and says whether it is a fact from a page or an inference.',
+      'AdNest never guesses competitors’ spend or results.',
+      'The research is saved on your Overview; it searches the web again only when you press Refresh.',
+    ],
+  },
+  {
+    id: '2026-12-15-radar',
+    date: '2026-12-15',
+    title: 'Opportunity Radar on your Overview',
+    for: 'customers',
+    points: [
+      'The radar shows wasted spend, room to grow, tracking problems, budget limits and more in one place.',
+      'Blips nearer the centre need you sooner; bigger ones matter more.',
+      'Open one to see its numbers, why AdNest found it, what to do next and whether a change is already waiting for approval.',
+      'Looking at the radar changes nothing in your account.',
+    ],
+  },
+  {
+    id: '2026-12-15-pulse',
+    date: '2026-12-15',
+    title: 'Your Overview is now your ads cockpit',
+    for: 'customers',
+    points: [
+      'AdNest Pulse answers, in plain words: how your ads did last week, what changed, what worked, what needs attention, what AdNest recommends and what waits for your approval.',
+      'New cards for Opportunity Radar, your campaign plans in flight, campaign health and what AdNest recently changed.',
+      'Clicks and the detailed account audit moved to the Campaigns page.',
+    ],
+  },
+  {
+    id: '2026-12-15-ai-actions',
+    date: '2026-12-15',
+    title: 'The AI chat is now three buttons on Campaigns',
+    for: 'customers',
+    points: [
+      'The AdNest AI chat is gone. Its work now starts from buttons at the top of the Campaigns page.',
+      'Run AdNest analysis: AdNest reviews every campaign and proposes changes for your approval.',
+      'Plan campaign: say in a sentence what it is for. The plan waits under Awaiting approval, and nothing reaches Google Ads until you approve.',
+      'Landing pages: choose a product and preview the page ideas AdNest writes.',
+    ],
+  },
+  {
+    id: '2026-12-15-ad-groups',
+    date: '2026-12-15',
+    title: 'AdNest AI can pause and resume ad groups',
+    for: 'customers',
+    points: [
+      'Ask AdNest AI to pause an ad group that is wasting money, or to switch a paused one back on.',
+      'It sees each ad group’s spend, clicks and conversions over the last 30 days.',
+      'It never pauses the only running ad group in a campaign, and nothing changes until you approve.',
+    ],
+  },
+  {
+    id: '2026-12-14-zz-pause-ads',
+    date: '2026-12-14',
+    title: 'AdNest AI can pause and resume your ads',
+    for: 'customers',
+    points: [
+      'Ask AdNest AI to pause an ad that is wasting money, or to switch a paused one back on.',
+      'It looks at each ad’s spend, clicks, conversions and Ad Strength over the last 30 days.',
+      'It never pauses the only running ad in an ad group, and nothing changes until you approve.',
+      'Ask it to rewrite an ad: it writes a new version, checked by AdNest, and sends it for approval as a new paused ad. Your current ad keeps running until you choose to swap them.',
+    ],
+  },
+  {
+    id: '2026-12-14-your-google-scores',
+    date: '2026-12-14',
+    title: 'AdNest AI can check your Google scores',
+    for: 'customers',
+    points: [
+      'Ask about your optimization score, impression share or Ad Strength, and AdNest AI answers from your own account.',
+      'It sees how much impression share each Search campaign loses to budget and to ad rank over the last 30 days.',
+      'The figures update with each Google Ads sync.',
+    ],
+  },
+  {
     id: '2026-12-14-step-by-step-help',
     date: '2026-12-14',
     title: 'AdNest AI knows more about Google Ads',
     for: 'customers',
     points: [
       'Ask how to do something yourself in Google Ads, such as adding sitelinks or an ad schedule, and AdNest AI walks you through the clicks.',
-      'Each answer links to Google’s own help page, which has the latest steps.',
-      'It can now explain assets, ad statuses, Ad Strength, audiences, consent mode and more.',
+      'For questions about Google Ads, AdNest AI looks up Google’s own help pages as you ask, so the steps are current.',
+      'Each answer gives the address of the Google help page it came from.',
     ],
   },
   {

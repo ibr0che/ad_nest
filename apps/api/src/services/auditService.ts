@@ -1,6 +1,6 @@
 import type { AccountAudit, BusinessSummary, Campaign } from '@adnest/shared';
 import { requireOrganizationId } from '../lib/orgScope';
-import { AUDIT_DAYS, auditAccount } from '../metrics/accountAudit';
+import { AUDIT_DAYS, auditAccount, type AuditInput } from '../metrics/accountAudit';
 import type { Repositories } from '../repositories/types';
 import type { AuthUser } from '../types/auth';
 
@@ -36,13 +36,13 @@ export function createAuditService(
     }
   }
 
-  /** The audit of one organization. Exported for the AI, which works for the same one. */
-  async function auditFor(organizationId: string): Promise<AccountAudit> {
+  /** What the audit reads, for the Opportunity Engine, which works from the same copies. */
+  async function inputFor(organizationId: string): Promise<AuditInput> {
     const nowMs = now();
     const today = isoDate(nowMs);
     const campaigns = await googleCampaigns(organizationId);
     if (campaigns.length === 0) {
-      return auditAccount({
+      return {
         today,
         campaigns,
         daily: [],
@@ -56,7 +56,7 @@ export function createAuditService(
         business: null,
         profile: null,
         now: nowMs,
-      });
+      };
     }
     const since = isoDate(nowMs - (AUDIT_DAYS + 1) * DAY_MS);
     const [daily, snapshot, keywordDays, searchTermDays, signals, summary, profile] =
@@ -70,7 +70,7 @@ export function createAuditService(
         business(organizationId).catch(() => null),
         repos.businessProfiles.findByOrganization(organizationId),
       ]);
-    return auditAccount({
+    return {
       today,
       campaigns,
       daily,
@@ -84,11 +84,17 @@ export function createAuditService(
       business: summary,
       profile,
       now: nowMs,
-    });
+    };
+  }
+
+  /** The audit of one organization. Exported for the AI, which works for the same one. */
+  async function auditFor(organizationId: string): Promise<AccountAudit> {
+    return auditAccount(await inputFor(organizationId));
   }
 
   return {
     auditFor,
+    inputFor,
     audit(user: AuthUser): Promise<AccountAudit> {
       return auditFor(requireOrganizationId(user));
     },

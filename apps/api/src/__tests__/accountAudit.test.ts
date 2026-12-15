@@ -174,6 +174,11 @@ describe('auditAccount', () => {
         bidding_strategy_type: null,
         primary_status: 'LIMITED',
         primary_status_reasons: ['BUDGET_CONSTRAINED'],
+        optimization_score: null,
+        search_impression_share: null,
+        search_budget_lost_impression_share: null,
+        search_rank_lost_impression_share: null,
+        ad_strengths: [],
       },
     ];
     const campaigns = [campaign('a'), campaign('b')];

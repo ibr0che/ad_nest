@@ -53,6 +53,14 @@ export const generateAdDraftsSchema = z
     product_id: uuidSchema.optional(),
     /** Anything the owner wants the AI to keep in mind. */
     note: z.string().trim().max(300).optional(),
+    /**
+     * An existing ad ("ad group id~ad id") to write a new version of: its ad group and page
+     * are used, and its text guides the topic. The old ad is not changed.
+     */
+    rewrite_ad_id: z
+      .string()
+      .regex(/^\d{1,20}~\d{1,20}$/)
+      .optional(),
   })
   .strict();
 export type GenerateAdDraftsInput = z.infer<typeof generateAdDraftsSchema>;

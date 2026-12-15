@@ -5,10 +5,8 @@ import type {
   PlanId,
   UsageFeature,
   AdDraft,
-  AiChat,
-  AiChatFolder,
-  AiExchange,
   AiSkippedSuggestion,
+  MarketResearch,
   ApprovalListQuery,
   AutopilotRemoval,
   AutopilotWriting,
@@ -409,17 +407,13 @@ export interface BudgetRepository {
 }
 
 /**
- * One call to the AI model: counts, token usage, and what the page shows again later (the
- * owner's typed request and the AI's summary or answer). Never the account data sent.
+ * One call to the AI model: counts, token usage, and the AI's summary for showing again
+ * later. Never the account data sent.
  */
 export type NewAiRun = {
   organization_id: string;
   requested_by: string | null;
   purpose: string;
-  /** What the owner typed, for a typed request. Left out for a review. */
-  request?: string;
-  /** The AI chat it was asked in; left out when in none. */
-  chat_id?: string;
   model: string;
   status: 'succeeded' | 'failed';
   input_tokens: number;
@@ -495,65 +489,6 @@ export type AiCostFacts = {
   duration_ms: number | null;
 };
 
-/** One request and answer as a saved chat keeps it. */
-export type AiSavedExchange = {
-  created_at: string;
-  /** What the owner typed; null for a review of every campaign. */
-  request: string | null;
-  answer: string | null;
-};
-
-/** A conversation kept when the page had one chat that could be cleared (`ai_saved_chats`). */
-export type AiSavedChat = {
-  id: string;
-  organization_id: string;
-  saved_by: string | null;
-  /** Oldest first. */
-  exchanges: AiSavedExchange[];
-  created_at: string;
-};
-
-export type NewAiChat = Pick<AiChat, 'folder_id' | 'title'> & {
-  organization_id: string;
-  created_by: string;
-};
-export type AiChatChange = Partial<Pick<AiChat, 'folder_id' | 'archived_at' | 'last_message_at'>>;
-
-/** The AI page's chats and folders, and what the AI remembers. */
-export interface AiChatRepository {
-  /** By name. */
-  listFolders(organizationId: string): Promise<AiChatFolder[]>;
-  findFolder(organizationId: string, id: string): Promise<AiChatFolder | null>;
-  createFolder(folder: {
-    organization_id: string;
-    name: string;
-    created_by: string;
-  }): Promise<AiChatFolder>;
-  /** Null when the organization has no such folder. */
-  renameFolder(organizationId: string, id: string, name: string): Promise<AiChatFolder | null>;
-  /** Its chats are kept, in no folder. */
-  deleteFolder(organizationId: string, id: string): Promise<void>;
-  /**
-   * Most recently used first, archived ones included. Only one folder's when `folderId` is
-   * given; null: only those in no folder.
-   */
-  listChats(organizationId: string, limit: number, folderId?: string | null): Promise<AiChat[]>;
-  findChat(organizationId: string, id: string): Promise<AiChat | null>;
-  createChat(chat: NewAiChat): Promise<AiChat>;
-  /** Null when the organization has no such chat. */
-  updateChat(organizationId: string, id: string, change: AiChatChange): Promise<AiChat | null>;
-  /** The AI remembers only what was said after this; null when never told to forget. */
-  clearedAt(organizationId: string): Promise<string | null>;
-  setClearedAt(organizationId: string, clearedAt: string, actorId: string): Promise<void>;
-  /** Whether the AI keeps what it remembers of each folder apart (off by default). */
-  separateFolders(organizationId: string): Promise<boolean>;
-  setSeparateFolders(organizationId: string, on: boolean): Promise<void>;
-  /** The newest saved chats first. */
-  listSaved(organizationId: string, limit: number): Promise<AiSavedChat[]>;
-  /** Deletes every saved chat of the organization; returns how many. */
-  deleteSaved(organizationId: string): Promise<number>;
-}
-
 /** One knowledge entry's embedding (`knowledge_embeddings`). Holds no customer data. */
 export type KnowledgeEmbedding = {
   entry_id: string;
@@ -577,25 +512,6 @@ export interface KnowledgeEmbeddingRepository {
 
 export interface AiRunRepository {
   insert(run: NewAiRun): Promise<void>;
-  /** One chat's successful runs for these purposes, newest first, as the page shows them. */
-  listExchanges(
-    organizationId: string,
-    chatId: string,
-    purposes: readonly string[],
-    limit: number,
-  ): Promise<AiExchange[]>;
-  /**
-   * The organization's successful runs for these purposes created after `since` (all when
-   * null), newest first, as the AI remembers them. Only these chats' when `chatIds` is given;
-   * a null in it stands for what was said outside any chat.
-   */
-  listChat(
-    organizationId: string,
-    purposes: readonly string[],
-    since: string | null,
-    limit: number,
-    chatIds?: ReadonlyArray<string | null>,
-  ): Promise<Array<AiSavedExchange & { chat_id: string | null }>>;
   /** Every organization's runs since `from`. For the admin's usage page only. */
   listSince(from: string): Promise<AiRunFacts[]>;
   /**
@@ -812,6 +728,14 @@ export type StoredCampaignState = {
   bidding_strategy_type: string | null;
   primary_status: string | null;
   primary_status_reasons: string[];
+  /** Google's optimization score, 0-1; null when Google does not score the campaign. */
+  optimization_score: number | null;
+  /** Search impression share over the last 30 days, 0-1; null: not a Search campaign or no data. */
+  search_impression_share: number | null;
+  search_budget_lost_impression_share: number | null;
+  search_rank_lost_impression_share: number | null;
+  /** Google's Ad Strength of each enabled responsive search ad (POOR, GOOD…). */
+  ad_strengths: string[];
 };
 
 /** A conversion action: something the account counts as a result. */
@@ -847,6 +771,8 @@ export type StoredAccountStatus = {
   budget_limit_micros: number | null;
   /** What Google has served against that budget; null with no limit. */
   budget_served_micros: number | null;
+  /** Google's optimization score for the account, 0-1; null: unscored or not read. */
+  optimization_score: number | null;
   synced_at: string;
 };
 
@@ -884,6 +810,8 @@ export interface AccountSignalRepository {
     conversionActions: StoredConversionAction[];
     recommendations: StoredRecommendation[];
     conversionActionsSyncedAt: string | null;
+    /** The account's optimization score, 0-1 (null: unscored or never read). */
+    accountOptimizationScore: number | null;
   }>;
 }
 
@@ -891,14 +819,7 @@ export interface AccountSignalRepository {
 export type StoredCampaignPlan = CampaignPlan & { organization_id: string };
 export type NewCampaignPlan = Pick<
   StoredCampaignPlan,
-  | 'organization_id'
-  | 'brief'
-  | 'product_id'
-  | 'plan'
-  | 'checks'
-  | 'model'
-  | 'created_by'
-  | 'chat_id'
+  'organization_id' | 'brief' | 'product_id' | 'plan' | 'checks' | 'model' | 'created_by'
 >;
 
 export interface CampaignPlanRepository {
@@ -1018,11 +939,37 @@ export type StoredLandingPage = {
   status: 'draft' | 'discarded';
   model: string;
   created_by: string | null;
-  /** The AI chat it was written in. */
-  chat_id?: string | null;
   created_at: string;
 };
 export type NewLandingPage = Omit<StoredLandingPage, 'id' | 'status' | 'created_at'>;
+
+/** A research snapshot as stored. */
+export type StoredMarketResearch = MarketResearch & { organization_id: string };
+/** What a finished research run writes. */
+export type FinishedMarketResearch = Pick<
+  MarketResearch,
+  | 'status'
+  | 'finished_at'
+  | 'error'
+  | 'findings'
+  | 'account_terms'
+  | 'account_currency'
+  | 'dropped'
+  | 'model'
+>;
+
+export interface MarketResearchRepository {
+  /** A new 'running' snapshot. */
+  start(row: {
+    organization_id: string;
+    requested_by: string;
+    started_at: string;
+  }): Promise<StoredMarketResearch>;
+  /** Writes the result, only while the snapshot is still running. */
+  finish(id: string, result: FinishedMarketResearch): Promise<void>;
+  /** The organization's newest snapshot, whatever its status. */
+  latest(organizationId: string): Promise<StoredMarketResearch | null>;
+}
 
 export interface LandingPageRepository {
   createMany(pages: NewLandingPage[]): Promise<StoredLandingPage[]>;
@@ -1582,7 +1529,6 @@ export type Repositories = {
   products: ProductRepository;
   aiRuns: AiRunRepository;
   aiContexts: AiContextRepository;
-  aiChat: AiChatRepository;
   knowledgeEmbeddings: KnowledgeEmbeddingRepository;
   jobs: JobRepository;
   syncRuns: SyncRunRepository;
@@ -1598,6 +1544,7 @@ export type Repositories = {
   productMappings: ProductMappingRepository;
   adDrafts: AdDraftRepository;
   landingPages: LandingPageRepository;
+  marketResearch: MarketResearchRepository;
   subscriptions: SubscriptionRepository;
   usage: UsageRepository;
   subscriptionChanges: SubscriptionChangeRepository;

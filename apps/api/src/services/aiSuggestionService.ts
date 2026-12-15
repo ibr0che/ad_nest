@@ -3,49 +3,35 @@ import type { Logger } from 'pino';
 import type { z } from 'zod';
 import type {
   AccountAudit,
-  AiAnswerResponse,
-  AiChat,
   AiSkippedSuggestion,
   AiSuggestionStatus,
   AiSuggestionsResponse,
   ApprovalAiReview,
   ApprovalRequest,
-  AskAiInput,
   BusinessSummary,
   ExternalEventSummary,
   PerformanceBucket,
 } from '@adnest/shared';
-import { AI_SAVED_CHATS_REMEMBERED, MAX_CHAT_EXCHANGES, mentionsCreatingAds } from '@adnest/shared';
 import type { KeywordContext } from '../ai/keywords';
-import { createKnowledgeSearch } from '../knowledge/search';
 import { groupPerformance } from '../metrics/performance';
 import { comparePeriods, comparisonStart, type PeriodComparison } from '../metrics/periods';
-import {
-  asksToReject,
-  outcomeText,
-  rejectionText,
-  type LeftOut,
-  type NumberedRequest,
-} from '../ai/outcome';
 import { proposalRisk, reviewWithModel, type ReviewItem } from '../ai/proposalReview';
-import { reviewProposals, type AcceptedProposal } from '../ai/suggestionPolicy';
+import {
+  reviewProposals,
+  type AcceptedProposal,
+  type SkippedProposal,
+} from '../ai/suggestionPolicy';
 import { suggestionTask } from '../ai/taskRouting';
 import { selectProductsForAi } from '../ai/productSelection';
 import { conversionTracking } from '../metrics/accountSignals';
-import { OWNER_REQUEST_PURPOSE, REVIEW_PURPOSE, touchChat } from './aiChatService';
 import { launchBlockers } from './launchReadiness';
 import { removalStandings } from './campaignRemoval';
 import {
-  REQUEST_SYSTEM_PROMPT,
   SUGGESTION_SYSTEM_PROMPT,
-  buildOwnerRequest,
   buildSuggestionRequest,
-  lookupText,
-  modelAnswerSchema,
   modelSuggestionsSchema,
   type ModelProposal,
   type PromptContext,
-  type RememberedChat,
 } from '../ai/suggestionPrompt';
 import { AiError, modelFor, type AiClient, type AiFailure } from '../lib/ai';
 import { conflict, rateLimited } from '../lib/errors';
@@ -64,11 +50,6 @@ export type AiSuggestionDeps = {
    * Absent on a server without Google Ads: keyword changes are then never proposed.
    */
   keywords?: (organizationId: string) => Promise<KeywordContext | null>;
-  /**
-   * Rejects one waiting request as the owner who asked, through the same path as the Reject
-   * button (owners only, recorded in the activity log). Absent: the chat cannot reject.
-   */
-  rejectApproval?: (actor: AuthUser, approvalId: string) => Promise<ApprovalRequest>;
   /**
    * The organization's store sales, costs, stock and ad spend over 30 days, from AdNest's
    * synced copies. Absent, or failing: the model is shown campaigns and products only.
@@ -92,11 +73,14 @@ export type AiSuggestionDeps = {
 const PAGE = { limit: 100, offset: 0 };
 /** A second model's look at high-risk suggestions (ai/proposalReview.ts); not metered. */
 export const PROPOSAL_REVIEW_PURPOSE = 'proposal_review';
-const REVIEW = REVIEW_PURPOSE;
-const OWNER_REQUEST = OWNER_REQUEST_PURPOSE;
+/** The `ai_runs` purpose of a review of every campaign. */
+export const REVIEW_PURPOSE = 'suggest_changes';
+/**
+ * The purpose of the removed chat's typed requests: no longer made, kept so the runs already
+ * recorded are still counted (billing/aiMetering.ts).
+ */
+export const OWNER_REQUEST_PURPOSE = 'owner_request';
 const MAX_SUMMARY_LENGTH = 2000;
-/** How many of a folder's chats are read when folders are kept apart, most recently used first. */
-const MAX_CHATS_REMEMBERED = 50;
 
 const FAILURE_MESSAGES: Record<AiFailure, string> = {
   not_authorized: 'The AI service rejected this server’s key. Nothing was changed.',
@@ -143,10 +127,6 @@ function failureMessage(failure: AiFailure, detail: string): string {
   return FAILURE_MESSAGES[failure];
 }
 
-/** The reply when the model answered a typed request with no words and no proposals. */
-const NO_ANSWER =
-  'The AI gave no answer to that, and nothing was changed. Try saying it another way, naming the campaign, for example “resume Summer sale”.';
-
 /** Where a model's answer departs from the shape asked for, as one line. */
 function shapeProblem(error: z.ZodError): string {
   const [issue] = error.issues;
@@ -154,63 +134,10 @@ function shapeProblem(error: z.ZodError): string {
   return `the answer was not in the expected shape${issue ? ` (${where ? `${where}: ` : ''}${issue.message})` : ''}`;
 }
 
-/** What the chat says when it hands a request to the campaign planner; written by code. */
-const HANDOFF_ANSWER =
-  'AdNest can build that as a new campaign, with its ad groups, keywords and ads. Building the plan now.';
-
-/** Said instead of the model's "building it" when code did not hand the request over. */
-const HOW_TO_ASK_FOR_A_CAMPAIGN =
-  'AdNest can build a new Google Ads campaign for you, with its ad groups, keywords and ads. Type "Create a campaign for …" with what it should advertise, and it is built and sent for your approval.';
-
 /** A model's answer once our own schema has accepted it. */
-type Answer = {
-  text: string;
-  proposals: ModelProposal[];
-  leftOut?: LeftOut[];
-  /** Numbers of waiting requests the model says the owner asked to reject. */
-  reject?: number[];
-  /** The model says the owner asked for a new campaign, ad group or ads. */
-  asksForNewCampaign?: boolean;
-};
+type Answer = { text: string; proposals: ModelProposal[] };
 
-type Outcome = {
-  text: string;
-  created: ApprovalRequest[];
-  skipped: AiSkippedSuggestion[];
-  rejected: ApprovalRequest[];
-  /** Set when the request should go to the campaign planner instead (see `run`). */
-  handoff: 'campaign_plan' | null;
-};
-
-/**
- * The waiting requests with the numbers the owner sees. Their page sends the ids in the
- * order it lists them, and a request keeps that position as its number even when others
- * have been decided since. Requests the page did not list come after, and ids that are
- * not waiting (or not this organization's) are ignored: only `pending` is ever numbered.
- */
-function numberWaiting(
-  pending: ApprovalRequest[],
-  listed: string[] | undefined,
-): NumberedRequest[] {
-  if (!listed || listed.length === 0) {
-    return pending.map((request, index) => ({ number: index + 1, request }));
-  }
-  const byId = new Map(pending.map((request) => [request.id, request]));
-  const numbered: NumberedRequest[] = [];
-  const seen = new Set<string>();
-  listed.forEach((id, index) => {
-    const request = byId.get(id);
-    if (request && !seen.has(id)) {
-      seen.add(id);
-      numbered.push({ number: index + 1, request });
-    }
-  });
-  let next = listed.length;
-  for (const request of pending) {
-    if (!seen.has(request.id)) numbered.push({ number: (next += 1), request });
-  }
-  return numbered;
-}
+type Outcome = { text: string; created: ApprovalRequest[]; skipped: AiSkippedSuggestion[] };
 
 export function createAiSuggestionService(
   repos: Pick<
@@ -220,28 +147,23 @@ export function createAiSuggestionService(
     | 'approvals'
     | 'auditLog'
     | 'aiRuns'
-    | 'aiChat'
     | 'metricsDaily'
     | 'businessProfiles'
     | 'accountSignals'
     | 'campaignPlans'
     | 'autopilotRemoval'
-    | 'knowledgeEmbeddings'
   >,
   {
     ai,
     logger,
     now = () => new Date(),
     keywords: loadKeywords,
-    rejectApproval,
     business: loadBusiness,
     audit: loadAudit,
     otherEvents: loadOtherEvents,
     onProposed,
   }: AiSuggestionDeps,
 ) {
-  const searchKnowledge = createKnowledgeSearch(repos.knowledgeEmbeddings, { ai, logger });
-
   /** A failed record must never hide the real outcome from the caller. */
   async function record(run: NewAiRun): Promise<void> {
     try {
@@ -252,22 +174,13 @@ export function createAiSuggestionService(
   }
 
   /**
-   * One call to the model for the caller's organization: a full review when `request` is
-   * null, otherwise an answer to what the owner typed. Owners only. It is kept in the chat
-   * `chatId`, when one is named. Either way the model
-   * only proposes; what passes `reviewProposals` joins the approval queue and nothing is
-   * applied.
+   * One review of every campaign of the caller's organization. Owners only. The model only
+   * proposes; what passes `reviewProposals` joins the approval queue and nothing is applied.
    */
-  async function run(
-    actor: AuthUser,
-    request: string | null,
-    chatId?: string,
-    listed?: string[],
-  ): Promise<Outcome> {
+  async function run(actor: AuthUser): Promise<Outcome> {
     // The organization comes from the caller's profile. The model never names one.
     const organizationId = requireOrgOwner(actor);
     if (!ai) throw conflict('AI suggestions are not set up on this server');
-    const chat = chatId ? await touchChat(repos.aiChat, organizationId, chatId) : null;
 
     const [campaignPage, allProducts, pendingPage, decidedPage] = await Promise.all([
       repos.campaigns.listByOrganization(organizationId, PAGE),
@@ -286,120 +199,113 @@ export function createAiSuggestionService(
       throw conflict('Too many changes are already waiting. Decide some of them first.');
     }
 
-    // Keywords come straight from Google, so a keyword change is judged on what is true
-    // now. Sample campaigns have none.
-    const keywords =
-      loadKeywords && campaigns.some((campaign) => campaign.source === 'google_ads')
-        ? await loadKeywords(organizationId)
-        : null;
-
-    // The last seven complete days against the seven before, from the figures the
-    // background sync stored: read from AdNest, never from Google, so this is quick.
-    // Without them (none synced yet) the model gets month totals only.
     const today = now();
     const isoToday = today.toISOString().slice(0, 10);
+    const hasGoogle = campaigns.some((campaign) => campaign.source === 'google_ads');
+
+    // Each load below is optional: one that fails is logged and the AI answers without it.
+    const optional = async <T>(load: () => Promise<T>, fallback: T, failure: string) => {
+      try {
+        return await load();
+      } catch (error) {
+        logger.warn({ err: error }, failure);
+        return fallback;
+      }
+    };
+
+    // The loads are independent, so they run at once rather than one after another.
+    const [keywords, daily, business, savedProfile, signals, audit, otherEvents, removal] =
+      await Promise.all([
+        // Keywords come straight from Google, so a keyword change is judged on what is true
+        // now. Sample campaigns have none. Not optional: a failure stops the request.
+        loadKeywords && hasGoogle ? loadKeywords(organizationId) : null,
+        // The last seven complete days against the seven before, from the figures the
+        // background sync stored: read from AdNest, never from Google, so this is quick.
+        hasGoogle
+          ? optional(
+              () => repos.metricsDaily.listSince(organizationId, comparisonStart(isoToday)),
+              null,
+              'Could not read the daily figures for the AI',
+            )
+          : null,
+        // The business side: computed by code from AdNest's copies, never by the model.
+        loadBusiness
+          ? optional<BusinessSummary | null>(
+              () => loadBusiness(organizationId),
+              null,
+              'Could not work out the business figures for the AI',
+            )
+          : null,
+        // What the owner told AdNest about the business; `undefined` when it could not be read.
+        optional(
+          async () =>
+            (await repos.businessProfiles.findByOrganization(organizationId)) ??
+            emptyProfile(organizationId),
+          undefined,
+          'Could not read the business profile for the AI',
+        ),
+        // What Google says about the account beyond figures, from the last sync's copy.
+        hasGoogle
+          ? optional<PromptContext['signals']>(
+              () => repos.accountSignals.list(organizationId),
+              null,
+              'Could not read the Google Ads account checks for the AI',
+            )
+          : null,
+        // AdNest's own audit of the account: the same findings the Overview shows.
+        loadAudit && hasGoogle
+          ? optional<AccountAudit | null>(
+              () => loadAudit(organizationId),
+              null,
+              'Could not work out the account audit for the AI',
+            )
+          : null,
+        // Leads, sales and the like that other tools sent in through Zapier: counts only.
+        loadOtherEvents
+          ? optional<ExternalEventSummary | null>(
+              () => loadOtherEvents(organizationId),
+              null,
+              'Could not read the events from other tools for the AI',
+            )
+          : null,
+        // Which campaigns may be picked for deletion: AdNest's own rule and the owner's
+        // setting, worked out by code. If it cannot be worked out, none may.
+        optional(
+          async () =>
+            (await removalStandings(repos, organizationId, campaigns, today.getTime())).standings,
+          undefined,
+          'Could not judge which campaigns waste money for the AI',
+        ),
+      ]);
+
+    // Without daily figures (none synced yet) the model gets month totals only.
     let periods: PeriodComparison | null = null;
     // The same days one by one (account totals), so the AI can say how a single day went.
     let days: PerformanceBucket[] = [];
-    if (campaigns.some((campaign) => campaign.source === 'google_ads')) {
-      try {
-        const daily = await repos.metricsDaily.listSince(organizationId, comparisonStart(isoToday));
-        periods = daily.length > 0 ? comparePeriods(daily, isoToday) : null;
-        const googleIds = new Set(
-          campaigns.filter((c) => c.source === 'google_ads').map((c) => c.id),
-        );
-        days = groupPerformance(
-          daily.filter((row) => googleIds.has(row.campaign_id) && row.date <= isoToday),
-          isoToday,
-          'day',
-        ).buckets;
-      } catch (error) {
-        logger.warn({ err: error }, 'Could not read the daily figures for the AI');
-      }
+    if (daily) {
+      periods = daily.length > 0 ? comparePeriods(daily, isoToday) : null;
+      const googleIds = new Set(
+        campaigns.filter((c) => c.source === 'google_ads').map((c) => c.id),
+      );
+      days = groupPerformance(
+        daily.filter((row) => googleIds.has(row.campaign_id) && row.date <= isoToday),
+        isoToday,
+        'day',
+      ).buckets;
     }
 
-    // The business side: computed by code from AdNest's copies, never by the model.
-    let business: BusinessSummary | null = null;
-    if (loadBusiness) {
-      try {
-        business = await loadBusiness(organizationId);
-      } catch (error) {
-        logger.warn({ err: error }, 'Could not work out the business figures for the AI');
-      }
-    }
-
-    // What the owner told AdNest about the business, and what is still unknown.
-    let profile: PromptContext['profile'] = null;
-    try {
-      const saved =
-        (await repos.businessProfiles.findByOrganization(organizationId)) ??
-        emptyProfile(organizationId);
-      profile = { profile: saved, missing: missingAnswers(saved, storeFigures(business)) };
-    } catch (error) {
-      logger.warn({ err: error }, 'Could not read the business profile for the AI');
-    }
-
-    // What Google says about the account beyond figures, from the last sync's copy.
-    let signals: PromptContext['signals'] = null;
-    if (campaigns.some((campaign) => campaign.source === 'google_ads')) {
-      try {
-        signals = await repos.accountSignals.list(organizationId);
-      } catch (error) {
-        logger.warn({ err: error }, 'Could not read the Google Ads account checks for the AI');
-      }
-    }
-
-    // AdNest's own audit of the account: the same findings the Overview shows.
-    let audit: AccountAudit | null = null;
-    if (loadAudit && campaigns.some((campaign) => campaign.source === 'google_ads')) {
-      try {
-        audit = await loadAudit(organizationId);
-      } catch (error) {
-        logger.warn({ err: error }, 'Could not work out the account audit for the AI');
-      }
-    }
-
-    // Leads, sales and the like that other tools sent in through Zapier: counts only.
-    let otherEvents: ExternalEventSummary | null = null;
-    if (loadOtherEvents) {
-      try {
-        otherEvents = await loadOtherEvents(organizationId);
-      } catch (error) {
-        logger.warn({ err: error }, 'Could not read the events from other tools for the AI');
-      }
-    }
-
-    // Which campaigns may be picked for deletion: AdNest's own rule and the owner's setting,
-    // worked out by code. If it cannot be worked out, none may.
-    let removal: Awaited<ReturnType<typeof removalStandings>>['standings'] | undefined;
-    try {
-      removal = (await removalStandings(repos, organizationId, campaigns, today.getTime()))
-        .standings;
-    } catch (error) {
-      logger.warn({ err: error }, 'Could not judge which campaigns waste money for the AI');
-    }
-
-    // What was said so far, so the AI understands a follow-up question. Without it the AI
-    // still answers.
-    let savedChats: RememberedChat[] = [];
-    try {
-      savedChats = await remembered(organizationId, chat);
-    } catch (error) {
-      logger.warn({ err: error }, 'Could not read the conversation so far for the AI');
-    }
-    const lookup = request === null ? null : lookupText(request, savedChats);
-
-    // Only a typed request can name waiting changes by number; a review never rejects.
-    const waiting = request === null ? undefined : numberWaiting(pendingPage.data, listed);
+    // What is still unknown about the business needs the store figures, so it comes after.
+    const profile: PromptContext['profile'] = savedProfile
+      ? { profile: savedProfile, missing: missingAnswers(savedProfile, storeFigures(business)) }
+      : null;
 
     const context = {
       campaigns,
       keywords,
-      waiting,
       // The leftover daily cap and monthly budget are not used (owner's decision, 2026-11-28).
       budget: null,
       // The ones the request names, advertised ones, best sellers, ones running out, then by title.
-      products: selectProductsForAi({ products: allProducts, request: lookup, business }),
+      products: selectProductsForAi({ products: allProducts, request: null, business }),
       productTotal: allProducts.length,
       pending: pendingPage.data,
       decided: decidedPage.data,
@@ -411,41 +317,17 @@ export function createAiSuggestionService(
       signals,
       audit,
       otherEvents,
-      savedChats,
-      knowledgeSimilarity: lookup === null ? undefined : await searchKnowledge(lookup),
       today,
     };
-    /** `read` trusts the answer only once our own schema accepts it; otherwise it says why not. */
-    const mode =
-      request === null
-        ? {
-            system: SUGGESTION_SYSTEM_PROMPT,
-            user: buildSuggestionRequest(context),
-            schema: modelSuggestionsSchema,
-            read(output: unknown): Answer | string {
-              const parsed = modelSuggestionsSchema.safeParse(output);
-              return parsed.success
-                ? { text: parsed.data.summary, proposals: parsed.data.proposals }
-                : shapeProblem(parsed.error);
-            },
-          }
-        : {
-            system: REQUEST_SYSTEM_PROMPT,
-            user: buildOwnerRequest(context, request),
-            schema: modelAnswerSchema,
-            read(output: unknown): Answer | string {
-              const parsed = modelAnswerSchema.safeParse(output);
-              return parsed.success
-                ? {
-                    text: parsed.data.answer,
-                    proposals: parsed.data.proposals,
-                    leftOut: parsed.data.left_out,
-                    reject: parsed.data.reject,
-                    asksForNewCampaign: parsed.data.asks_for_new_campaign,
-                  }
-                : shapeProblem(parsed.error);
-            },
-          };
+    const system = SUGGESTION_SYSTEM_PROMPT;
+    const user = buildSuggestionRequest(context);
+    /** Trusts the answer only once our own schema accepts it; otherwise says why not. */
+    const read = (output: unknown): Answer | string => {
+      const parsed = modelSuggestionsSchema.safeParse(output);
+      return parsed.success
+        ? { text: parsed.data.summary, proposals: parsed.data.proposals }
+        : shapeProblem(parsed.error);
+    };
 
     // Chosen now, so the proposals this call makes can name the run that made them.
     const runId = randomUUID();
@@ -453,10 +335,7 @@ export function createAiSuggestionService(
       id: runId,
       organization_id: organizationId,
       requested_by: actor.id,
-      purpose: request === null ? REVIEW : OWNER_REQUEST,
-      // The owner's own words, kept so the page can show the conversation again.
-      ...(request === null ? {} : { request }),
-      ...(chatId ? { chat_id: chatId } : {}),
+      purpose: REVIEW_PURPOSE,
     };
     const nothing = { proposals_created: 0, proposals_skipped: 0, summary: null, skipped: [] };
     let result;
@@ -465,15 +344,15 @@ export function createAiSuggestionService(
     const timed = () => ({ duration_ms: Date.now() - started });
     // Most requests run on the routine model; strategy questions and large accounts on the
     // complex one. Decided by code (ai/taskRouting.ts), never by a model.
-    const task = suggestionTask(request, campaigns.length);
+    const task = suggestionTask(null, campaigns.length);
     // What the model was given, kept with the run when context recording is on.
-    const prompt = (output: unknown) => ({ system: mode.system, user: mode.user, output });
+    const prompt = (output: unknown) => ({ system, user, output });
     try {
       result = await ai.generate<unknown>({
         task,
-        system: mode.system,
-        user: mode.user,
-        schema: mode.schema,
+        system,
+        user,
+        schema: modelSuggestionsSchema,
       });
     } catch (error) {
       if (!(error instanceof AiError)) throw error;
@@ -496,7 +375,7 @@ export function createAiSuggestionService(
 
     // Taken now: what follows (rejections, saving proposals) is AdNest's time, not the model's.
     const modelTime = timed();
-    const answer = mode.read(result.output);
+    const answer = read(result.output);
     if (typeof answer === 'string') {
       logger.warn(`AI suggestions failed: ${answer}`);
       await record({
@@ -513,43 +392,6 @@ export function createAiSuggestionService(
       throw conflict(failureMessage('invalid_output', answer));
     }
 
-    // Rejections first, so "reject number 2 and propose 5% instead" is judged against a
-    // queue that no longer holds number 2. The model only names numbers: whether to act,
-    // and on what, is decided here.
-    const rejected: NumberedRequest[] = [];
-    const notRejected: string[] = [];
-    const wanted = [...new Set((answer.reject ?? []).filter(Number.isInteger))];
-    if (request !== null && waiting && wanted.length > 0) {
-      if (!asksToReject(request)) {
-        // The model wanted to reject, but the owner's own words did not ask for it.
-        // Said in our words, so the model's own sentence cannot claim a rejection.
-        logger.warn('AI named waiting changes to reject although the request did not ask to');
-        notRejected.push(
-          'nothing was rejected, because your message did not ask for that. To reject, say so, for example “reject 2”',
-        );
-      } else if (!rejectApproval) {
-        notRejected.push('waiting changes cannot be rejected from the chat on this server');
-      } else {
-        for (const number of wanted) {
-          const found = waiting.find((item) => item.number === number);
-          if (!found) {
-            notRejected.push(`number ${number} is not in the waiting list`);
-            continue;
-          }
-          try {
-            await rejectApproval(actor, found.request.id);
-            rejected.push(found);
-          } catch (error) {
-            // Decided by someone else in the meantime, most likely.
-            logger.warn({ err: error }, 'Could not reject a waiting change from the chat');
-            notRejected.push(`number ${number} could not be rejected; it may already be decided`);
-          }
-        }
-      }
-    }
-    const rejectedIds = new Set(rejected.map((item) => item.request.id));
-    const stillPending = pendingPage.data.filter((item) => !rejectedIds.has(item.id));
-
     // Campaigns AdNest created that may not be switched on yet. If this cannot be read, the
     // approval refuses such a resume anyway.
     let launchBlocked = new Map<string, string>();
@@ -560,16 +402,24 @@ export function createAiSuggestionService(
     }
 
     const recentClicks = recentClicksFrom(periods);
-    // A typed request passes exactly the same checks as a review: asking does not widen them.
-    const { accepted, skipped } = reviewProposals(answer.proposals, {
-      launchBlocked,
-      campaigns,
-      pending: stillPending,
-      keywords,
-      now: today.getTime(),
-      recentClicks,
-      removal,
-    });
+    // Ads are rewritten only through the ad writer, never from a review's own lines.
+    const rewriteSkipped: SkippedProposal[] = answer.proposals
+      .filter((proposal) => proposal.action === 'rewrite_ad')
+      .map(() => ({ campaign_name: null, why: 'ads are not rewritten from a review' }));
+    const reviewed = reviewProposals(
+      answer.proposals.filter((proposal) => proposal.action !== 'rewrite_ad'),
+      {
+        launchBlocked,
+        campaigns,
+        pending: pendingPage.data,
+        keywords,
+        now: today.getTime(),
+        recentClicks,
+        removal,
+      },
+    );
+    const accepted = reviewed.accepted;
+    const skipped = [...rewriteSkipped, ...reviewed.skipped];
 
     // High-risk suggestions (by AdNest's rules) get one second look, all in one call. Low and
     // medium ones cost no extra call. The review only labels: every suggestion still waits
@@ -631,8 +481,7 @@ export function createAiSuggestionService(
               currency: proposal.campaign.currency,
               ...proposal.previousKeyword,
             },
-            // What the owner typed, when this came from a typed request.
-            note: request,
+            note: null,
             source: 'ai',
             reason: proposal.reason,
             evidence: proposal.evidence,
@@ -660,41 +509,7 @@ export function createAiSuggestionService(
       }
     }
 
-    // An owner who asked for changes is told what really happened, in words written here:
-    // a model that was asked to change something tends to answer "done" even when the change
-    // was refused or only waits for approval. Its own sentence is kept for a question, and
-    // for a review, where it describes the account.
-    // The same goes for rejections: what was rejected is listed from what really was.
-    const decisions = rejectionText(rejected, notRejected);
-    const proposals =
-      request !== null && answer.proposals.length > 0
-        ? outcomeText(created, skipped.length, answer.leftOut)
-        : '';
-    // A request for a new campaign, ad group or ads that the web's word patterns missed: the
-    // web hands it to the campaign planner. Two keys: the model says the owner asked for one,
-    // and the owner's own words are about advertising something. Never beside a change.
-    const handoff =
-      request !== null &&
-      answer.asksForNewCampaign === true &&
-      created.length === 0 &&
-      rejected.length === 0 &&
-      mentionsCreatingAds(request)
-        ? ('campaign_plan' as const)
-        : null;
-    // The model said it is building a campaign, but the owner's words did not pass the check:
-    // nothing is being built, so its sentence must not say so. The owner is told how to ask.
-    const notHandedOff =
-      request !== null && answer.asksForNewCampaign === true && handoff === null && !decisions;
-    const text = (
-      handoff
-        ? HANDOFF_ANSWER
-        : notHandedOff && created.length === 0
-          ? HOW_TO_ASK_FOR_A_CAMPAIGN
-          : decisions || proposals
-            ? [decisions, proposals].filter(Boolean).join('\n')
-            : // A typed request always gets a reply, even when the model sent no words at all.
-              answer.text.trim() || (request === null ? '' : NO_ANSWER)
-    ).slice(0, MAX_SUMMARY_LENGTH);
+    const text = answer.text.trim().slice(0, MAX_SUMMARY_LENGTH);
     await record({
       ...base,
       task_type: task,
@@ -704,7 +519,7 @@ export function createAiSuggestionService(
       ...result.usage,
       proposals_created: created.length,
       proposals_skipped: skipped.length,
-      // Kept so the page can show the last review, or the conversation, again later.
+      // Kept so the last review can be shown again later.
       summary: text,
       skipped,
       error: null,
@@ -713,7 +528,7 @@ export function createAiSuggestionService(
     await repos.auditLog.insert({
       organization_id: organizationId,
       actor_id: actor.id,
-      action: request === null ? 'ai.suggestions_requested' : 'ai.request_sent',
+      action: 'ai.suggestions_requested',
       target_type: 'organization',
       target_id: organizationId,
       metadata: {
@@ -728,59 +543,10 @@ export function createAiSuggestionService(
           : {}),
         created: created.length,
         skipped: skipped.length,
-        ...(rejected.length > 0 ? { rejected: rejected.length } : {}),
       },
     });
 
-    return { text, created, skipped, rejected: rejected.map((item) => item.request), handoff };
-  }
-
-  /**
-   * What the AI remembers, the chat the owner is in first: that chat, what was said in the
-   * others, then the conversations saved when the page still had one chat. Each is oldest
-   * first, with only its latest review of every campaign. Nothing from before the owner last
-   * told the AI to forget. With folders kept apart, "the others" are only those in the same
-   * folder; what was said in no folder, or in no chat, is together a group of its own.
-   */
-  async function remembered(
-    organizationId: string,
-    chat: AiChat | null,
-  ): Promise<RememberedChat[]> {
-    const [since, separate] = await Promise.all([
-      repos.aiChat.clearedAt(organizationId),
-      repos.aiChat.separateFolders(organizationId),
-    ]);
-    const folderId = chat?.folder_id ?? null;
-    let group: Array<string | null> | undefined;
-    if (separate) {
-      const chats = await repos.aiChat.listChats(organizationId, MAX_CHATS_REMEMBERED, folderId);
-      group = chats.map((item) => item.id);
-      if (folderId === null) group.push(null);
-    }
-    const said = async (inChats?: Array<string | null>) => {
-      const [requests, reviews] = await Promise.all([
-        repos.aiRuns.listChat(organizationId, [OWNER_REQUEST], since, MAX_CHAT_EXCHANGES, inChats),
-        repos.aiRuns.listChat(organizationId, [REVIEW], since, 1, inChats),
-      ]);
-      return [...requests, ...reviews].sort(
-        (a, b) => Date.parse(a.created_at) - Date.parse(b.created_at),
-      );
-    };
-    const [current, everywhere, saved] = await Promise.all([
-      chat ? said([chat.id]) : [],
-      said(group),
-      separate && folderId !== null
-        ? []
-        : repos.aiChat.listSaved(organizationId, AI_SAVED_CHATS_REMEMBERED),
-    ]);
-    const others = everywhere.filter((exchange) => !chat || exchange.chat_id !== chat.id);
-    const last = current.at(-1);
-    const lastElsewhere = others.at(-1);
-    return [
-      ...(last ? [{ created_at: last.created_at, exchanges: current, current: true }] : []),
-      ...(lastElsewhere ? [{ created_at: lastElsewhere.created_at, exchanges: others }] : []),
-      ...saved,
-    ];
+    return { text, created, skipped };
   }
 
   return {
@@ -798,21 +564,10 @@ export function createAiSuggestionService(
       };
     },
 
-    /** The "Get AI suggestions" button: the AI reviews every campaign. Owners only. */
-    async suggest(actor: AuthUser, chatId?: string): Promise<AiSuggestionsResponse> {
-      const { text, created, skipped } = await run(actor, null, chatId);
+    /** "Run AdNest analysis": the AI reviews every campaign. Owners only. */
+    async suggest(actor: AuthUser): Promise<AiSuggestionsResponse> {
+      const { text, created, skipped } = await run(actor);
       return { summary: text, created, skipped };
-    },
-
-    /** "Ask the AI": the owner typed a request or a question. Owners only. */
-    async ask(actor: AuthUser, input: AskAiInput): Promise<AiAnswerResponse> {
-      const { text, created, skipped, rejected, handoff } = await run(
-        actor,
-        input.message,
-        input.chat_id,
-        input.waiting,
-      );
-      return { answer: text, created, skipped, rejected, handoff };
     },
   };
 }

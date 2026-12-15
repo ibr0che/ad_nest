@@ -95,6 +95,16 @@ and has sample campaigns (Brand search, Summer sale, Returning customers, New pr
   "deletes a sandbox whose creation finishes after AdNest gave up" failed once in a full run
   (2026-12-10) and passed alone: a timing test that can flake under load.
 
+## AI chat removed (2026-12-15)
+
+The AI chat is gone from the web app and the API; the "To test next" sections below about
+chats, folders, chat memory and per-folder memory are obsolete. Knowledge search remains for
+campaign plans; the Google Ads Help lookup (`knowledge/help.ts`, `lib/ai/helpSearch.ts`) has
+no caller now. Apply `20270115000001_remove_ai_chat.sql` only after the new API is deployed.
+To test: as an owner on Campaigns, "Run AdNest analysis", "Plan campaign" (the plan appears
+under Awaiting approval) and "Landing pages" (choose a product, preview); as a member, no
+buttons; `/app/assistant` and `/app/pulse` open Campaigns.
+
 ## To test next: knowledge search (built 2026-12-13, uncommitted, no tests written or run)
 
 The owner asked to build first and test in a later session. Nothing here has been run beyond

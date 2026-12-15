@@ -10,11 +10,7 @@ import {
 import { useEffect } from 'react';
 import { MAX_WAITING_LISTED } from '@adnest/shared';
 import type {
-  AiChatSettings,
-  AskAiInput,
   Campaign,
-  CreateAiChatInput,
-  UpdateAiChatInput,
   PerformancePeriod,
   Capability,
   UpdateAutopilotInput,
@@ -49,14 +45,16 @@ export const queryKeys = {
   orgCampaignDetails: (id: string) => ['org', 'campaign-details', id] as const,
   orgApprovals: (params: ApprovalListParams) => ['org', 'approvals', params] as const,
   orgAiSuggestions: ['org', 'ai-suggestions'] as const,
-  orgAiConversation: (chatId: string | null) => ['org', 'ai-conversation', chatId] as const,
-  orgAiChats: ['org', 'ai-chats'] as const,
   orgConnections: ['org', 'connections'] as const,
   orgProducts: (page: PageParams) => ['org', 'products', page] as const,
   orgBusiness: ['org', 'business'] as const,
   orgBusinessProfile: ['org', 'business-profile'] as const,
   orgStripeRevenue: ['org', 'stripe-revenue'] as const,
   orgAttention: ['org', 'attention'] as const,
+  orgPulse: ['org', 'pulse'] as const,
+  orgOpportunities: ['org', 'opportunities'] as const,
+  orgCompetitiveMap: ['org', 'competitive-map'] as const,
+  orgMarketResearch: ['org', 'market-research'] as const,
   orgAudit: ['org', 'audit'] as const,
   orgPerformance: (period: PerformancePeriod) => ['org', 'performance', period] as const,
   orgEntitlements: ['org', 'entitlements'] as const,
@@ -80,10 +78,10 @@ export const queryKeys = {
 };
 
 /** Queries under ['org'] that are costly or unrelated to most changes. */
-const ORG_ON_REQUEST = ['ai-suggestions', 'ai-conversation', 'campaign-details'] as const;
+const ORG_ON_REQUEST = ['ai-suggestions', 'campaign-details'] as const;
 
 /**
- * Refetches the organization's lists after a change. The AI chat and an open campaign's
+ * Refetches the organization's lists after a change. The AI's status and an open campaign's
  * live Google Ads figures are left alone unless the change names them in `also`.
  */
 function refreshOrg(
@@ -106,8 +104,7 @@ const PREFETCH_FRESH_MS = 30_000;
  * Fetches, in the background, what each workspace page opens with, so that clicking from
  * page to page shows the page at once instead of a loading state while the API answers.
  * Each entry must ask for exactly what its page asks for first (same key, same numbers),
- * otherwise the page fetches again and nothing is gained. The AI chat is left out on
- * purpose: it is only loaded on the Assistant page.
+ * otherwise the page fetches again and nothing is gained.
  */
 export function usePrefetchWorkspace() {
   const client = useQueryClient();
@@ -411,9 +408,8 @@ export function useApprovals(params: ApprovalListParams) {
 }
 
 /**
- * The changes waiting for a decision, newest first. The Campaigns page numbers them in this
- * order and the AI chat sends the same order with a request, so "number 3" means the same
- * change to both. One query, shared by the two.
+ * The changes waiting for a decision, newest first. One query, shared by the pages that list
+ * them.
  */
 export function useWaitingApprovals() {
   return useApprovals({ state: 'pending', limit: MAX_WAITING_LISTED, offset: 0 });
@@ -439,104 +435,10 @@ export function useAiSuggestionStatus() {
 export function useSuggestApprovals() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (chatId: string) => api.org.suggestApprovals(chatId),
+    mutationFn: () => api.org.suggestApprovals(),
     // The lists refresh behind the review, which is shown as soon as it arrives.
     onSuccess: () => {
-      void refreshOrg(client, ['ai-conversation']);
-    },
-  });
-}
-
-/** What was said in one chat; nothing is fetched while there is none. Owners only. */
-export function useAiConversation(chatId: string | null) {
-  return useQuery({
-    queryKey: queryKeys.orgAiConversation(chatId),
-    queryFn: () => api.org.listAiRequests(chatId!),
-    enabled: chatId !== null,
-  });
-}
-
-/** The organization's chats and folders, archived chats included. Owners only. */
-export function useAiChats() {
-  return useQuery({ queryKey: queryKeys.orgAiChats, queryFn: api.org.listAiChats });
-}
-
-/** What changing the chats or folders changes: their list and the activity log. */
-function refreshChats(client: QueryClient) {
-  return Promise.all([
-    client.invalidateQueries({ queryKey: queryKeys.orgAiChats }),
-    client.invalidateQueries({ queryKey: ['org', 'activity'] }),
-  ]);
-}
-
-/** Starts a chat, named after its first request. The list refreshes behind it. */
-export function useCreateAiChat() {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: (input: CreateAiChatInput) => api.org.createAiChat(input),
-    onSuccess: () => {
-      void refreshChats(client);
-    },
-  });
-}
-
-/** Moves a chat to a folder, archives it or brings it back. */
-export function useUpdateAiChat() {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: ({ id, input }: { id: string; input: UpdateAiChatInput }) =>
-      api.org.updateAiChat(id, input),
-    onSuccess: () => refreshChats(client),
-  });
-}
-
-/** Creates a folder, or renames the one with `id`. */
-export function useSaveAiChatFolder() {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: ({ id, name }: { id?: string; name: string }) =>
-      id ? api.org.renameAiChatFolder(id, name) : api.org.createAiChatFolder(name),
-    onSuccess: () => refreshChats(client),
-  });
-}
-
-/** Deletes a folder; its chats are kept. */
-export function useDeleteAiChatFolder() {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: (id: string) => api.org.deleteAiChatFolder(id),
-    onSuccess: () => refreshChats(client),
-  });
-}
-
-/** Gives each folder a memory of its own, or lets all chats share one. Owners only. */
-export function useSaveAiChatSettings() {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: (input: AiChatSettings) => api.org.saveAiChatSettings(input),
-    onSuccess: () => refreshChats(client),
-  });
-}
-
-/** The AI forgets everything said so far, in every chat. Owners only. */
-export function useForgetAiChats() {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: () => api.org.forgetAiChats(),
-    onSuccess: () => refreshChats(client),
-  });
-}
-
-/** Sends a typed request to the AI; changes it proposes join the waiting requests. */
-export function useAskAi() {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: (input: AskAiInput) => api.org.askAi(input),
-    // A request can reject waiting changes as well as add them, so the lists refresh too,
-    // behind the answer: the chat shows the answer as soon as it arrives, without waiting for
-    // every list to be fetched again.
-    onSuccess: () => {
-      void refreshOrg(client, ['ai-conversation']);
+      void refreshOrg(client);
     },
   });
 }
@@ -1031,6 +933,52 @@ export function useDiscardLandingPage() {
 /** What needs attention, worked out by the API from AdNest's copies. */
 export function useAttention() {
   return useQuery({ queryKey: queryKeys.orgAttention, queryFn: () => api.org.getAttention() });
+}
+
+/** The Overview's six answers, worked out by the API from AdNest's copies. */
+export function usePulse() {
+  return useQuery({ queryKey: queryKeys.orgPulse, queryFn: () => api.org.getPulse() });
+}
+
+/** The Opportunity Radar, worked out by the API from AdNest's copies. Read only. */
+export function useOpportunities() {
+  return useQuery({
+    queryKey: queryKeys.orgOpportunities,
+    queryFn: () => api.org.getOpportunities(),
+  });
+}
+
+/** The Competitive Map, worked out by the API from AdNest's copies and Niche Intelligence. */
+export function useCompetitiveMap() {
+  return useQuery({
+    queryKey: queryKeys.orgCompetitiveMap,
+    queryFn: () => api.org.getCompetitiveMap(),
+  });
+}
+
+/** How often a running market research is checked on: it takes a few minutes. */
+const RESEARCH_POLL_MS = 15_000;
+
+/** The stored market research; asked again while it is running. */
+export function useMarketResearch() {
+  return useQuery({
+    queryKey: queryKeys.orgMarketResearch,
+    queryFn: () => api.org.getMarketResearch(),
+    refetchInterval: (query) =>
+      query.state.data?.research?.status === 'running' ? RESEARCH_POLL_MS : false,
+  });
+}
+
+/** Starts new research. Owners only; the answer is the running snapshot. */
+export function useRefreshMarketResearch() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: () => api.org.refreshMarketResearch(),
+    onSuccess: (research) => {
+      client.setQueryData(queryKeys.orgMarketResearch, { research });
+      void refreshOrg(client);
+    },
+  });
 }
 
 export function useProducts(page: PageParams) {

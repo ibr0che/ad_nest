@@ -25,7 +25,7 @@ export type RemovalStanding = {
 
 /**
  * For each campaign: whether AdNest AI or Autopilot may pick it for deletion, judged by code
- * from the stored daily figures, conversion tracking and the owner's setting. The chat, the
+ * from the stored daily figures, conversion tracking and the owner's setting. The AI analysis, the
  * Autopilot runner and the policy all use this, so the rule is the same everywhere. An
  * owner's own Delete button does not go through it.
  */

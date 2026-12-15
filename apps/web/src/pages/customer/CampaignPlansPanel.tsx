@@ -14,7 +14,7 @@ import { PlanEditor } from './PlanEditor';
 
 /*
  * A planned campaign's row, details and launch controls, shown on the Campaigns page. New
- * campaigns are planned from the AI chat, which calls the campaign planner.
+ * campaigns are planned from the page's "Plan campaign" action, which calls the campaign planner.
  */
 
 const BIDDING_LABELS: Record<PlanBiddingStrategy, string> = {

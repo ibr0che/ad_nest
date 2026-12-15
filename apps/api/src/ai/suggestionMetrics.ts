@@ -4,7 +4,14 @@ import type {
   BudgetSettings,
   Campaign,
 } from '@adnest/shared';
-import { normalizeKeywordText, type AdKeyword, type SearchTerm } from './keywords';
+import {
+  normalizeKeywordText,
+  type AdGroupState,
+  type AdKeyword,
+  type ExistingAd,
+  type SearchTerm,
+} from './keywords';
+import { label } from '../metrics/accountSignals';
 
 /**
  * The arithmetic behind a review, done in code so the model never has to calculate:
@@ -125,6 +132,37 @@ export function accountFigures(
  * own month for an existing keyword, or the matching search over the last 30 days for a new
  * or negative one.
  */
+/** What is shown with a suggestion to pause or resume an ad: Google's own 30-day figures. */
+export function buildAdEvidence(ad: ExistingAd, currency: string): ApprovalEvidenceItem[] {
+  return [
+    { label: 'Ad', value: ad.headlines[0] ?? ad.ad_id },
+    { label: 'Ad group', value: ad.ad_group_name },
+    ...(ad.ad_strength ? [{ label: 'Ad Strength', value: label(ad.ad_strength)! }] : []),
+    { label: 'Spend, last 30 days', value: formatAmount(ad.cost_micros, currency) },
+    { label: 'Clicks, last 30 days', value: ad.clicks.toLocaleString('en-US') },
+    {
+      label: 'Conversions, last 30 days',
+      value: (Math.round(ad.conversions * 100) / 100).toLocaleString('en-US'),
+    },
+  ].map((item) => ({ ...item, value: item.value.slice(0, 120) }));
+}
+
+/** What is shown with a suggestion to pause or resume an ad group: Google's 30-day figures. */
+export function buildAdGroupEvidence(
+  group: AdGroupState,
+  currency: string,
+): ApprovalEvidenceItem[] {
+  return [
+    { label: 'Ad group', value: group.name.slice(0, 120) },
+    { label: 'Spend, last 30 days', value: formatAmount(group.cost_micros, currency) },
+    { label: 'Clicks, last 30 days', value: group.clicks.toLocaleString('en-US') },
+    {
+      label: 'Conversions, last 30 days',
+      value: (Math.round(group.conversions * 100) / 100).toLocaleString('en-US'),
+    },
+  ];
+}
+
 export function buildKeywordEvidence(input: {
   kind: ApprovalRequest['kind'];
   proposed: ApprovalRequest['proposed'];

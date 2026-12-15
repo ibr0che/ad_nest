@@ -50,6 +50,7 @@ const ACTION_LABELS: Record<AuditAction, string> = {
   'landing_page.discarded': 'Landing page discarded',
   'business_profile.updated': 'Business profile updated',
   'business_profile.website_read': 'Website read for the AI',
+  'market_research.refreshed': 'Market research refreshed',
   'campaign_plan.generated': 'Campaign plan written',
   'campaign_plan.discarded': 'Campaign plan discarded',
   'campaign_plan.edited': 'Campaign plan edited',

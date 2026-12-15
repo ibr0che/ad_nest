@@ -13,8 +13,7 @@ const SECTIONS: ContentSection[] = [
           spend, clicks, conversions and products in one place.
         </li>
         <li>
-          Lets you ask an AI assistant questions about your campaigns in plain words, or ask it to
-          review all of them.
+          Has its AI review all of your campaigns, plan new ones and write landing page ideas.
         </li>
         <li>
           Turns the assistant’s suggestions into proposed changes: a new daily budget or keyword

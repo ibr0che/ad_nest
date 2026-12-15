@@ -313,7 +313,7 @@ describe('ad drafts through the API', () => {
       status: 409,
       message: NO_AD_GROUP,
     });
-    expect(NO_AD_GROUP).toMatch(/Ask AdNest AI to create a new campaign/);
+    expect(NO_AD_GROUP).toMatch(/Plan campaign/);
     expect(generate).not.toHaveBeenCalled();
   });
 

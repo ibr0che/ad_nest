@@ -22,9 +22,29 @@ import type {
 
 export const CAMPAIGN_STATES_QUERY = `
   SELECT campaign.id, campaign.advertising_channel_type, campaign.bidding_strategy_type,
-         campaign.primary_status, campaign.primary_status_reasons
+         campaign.primary_status, campaign.primary_status_reasons, campaign.optimization_score
   FROM campaign
   WHERE campaign.status != 'REMOVED'`;
+
+/*
+ * Checked against Google's v26 reference on 2026-12-14: campaign.optimization_score and
+ * customer.optimization_score (0-1, null when unscored); metrics.search_impression_share
+ * (0.1-1, under 10% sent as 0.0999), search_budget_lost_impression_share and
+ * search_rank_lost_impression_share (0-0.9, over 90% sent as 0.9001), all on campaign with
+ * segments.date; ad_group_ad.ad_strength (AdStrength: PENDING, NO_ADS, POOR, AVERAGE, GOOD,
+ * EXCELLENT). Campaigns with no impressions in the 30 days send no impression share row.
+ */
+export const IMPRESSION_SHARE_QUERY = `
+  SELECT campaign.id, metrics.search_impression_share,
+         metrics.search_budget_lost_impression_share, metrics.search_rank_lost_impression_share
+  FROM campaign
+  WHERE campaign.status != 'REMOVED' AND segments.date DURING LAST_30_DAYS`;
+
+export const AD_STRENGTH_QUERY = `
+  SELECT campaign.id, ad_group_ad.ad_strength
+  FROM ad_group_ad
+  WHERE ad_group_ad.status = 'ENABLED' AND ad_group.status = 'ENABLED'
+    AND campaign.status != 'REMOVED' AND ad_group_ad.ad.type = 'RESPONSIVE_SEARCH_AD'`;
 
 export const CONVERSION_ACTIONS_QUERY = `
   SELECT conversion_action.id, conversion_action.name, conversion_action.status,
@@ -60,7 +80,7 @@ export const RECOMMENDATIONS_QUERY = `
  *   payments: those accounts are covered by the figures instead (metrics/funds.ts).
  */
 export const ACCOUNT_STATUS_QUERY = `
-  SELECT customer.id, customer.status
+  SELECT customer.id, customer.status, customer.optimization_score
   FROM customer
   LIMIT 1`;
 
@@ -96,6 +116,11 @@ const toNumber = (value: unknown): number | null => {
   const number = typeof value === 'string' || typeof value === 'number' ? Number(value) : NaN;
   return Number.isFinite(number) ? number : null;
 };
+/** A 0-1 share or score as Google sends it; anything outside that range is unknown. */
+const fraction = (value: unknown): number | null => {
+  const number = typeof value === 'number' ? value : null;
+  return number !== null && number >= 0 && number <= 1 ? number : null;
+};
 /**
  * The yyyy-mm-dd a date starts with. Google sends a placeholder near 1970 for something that
  * never happened (seen 2026-11-28: a tag that never fired), so dates before 2000 are unknown.
@@ -113,10 +138,30 @@ const campaignIdOf = (resource: unknown): string | null =>
 /** Google's campaign id → AdNest's campaign id. */
 export type CampaignIds = ReadonlyMap<string, string>;
 
-export function parseCampaignStates(rows: Row[], campaigns: CampaignIds): StoredCampaignState[] {
+/**
+ * Each campaign's state, with its impression share and its ads' Ad Strength when those
+ * queries were answered (`shareRows`, `strengthRows`; empty when Google refused them).
+ */
+export function parseCampaignStates(
+  rows: Row[],
+  campaigns: CampaignIds,
+  shareRows: Row[] = [],
+  strengthRows: Row[] = [],
+): StoredCampaignState[] {
+  const shares = new Map(shareRows.map((row) => [digits(row.campaign?.id), row.metrics]));
+  const strengths = new Map<string, string[]>();
+  for (const row of strengthRows) {
+    const id = digits(row.campaign?.id);
+    const strength = enumName(row.adGroupAd?.adStrength);
+    if (id && strength && strength !== 'NO_ADS') {
+      strengths.set(id, [...(strengths.get(id) ?? []), strength]);
+    }
+  }
   return rows.flatMap((row) => {
-    const campaignId = campaigns.get(digits(row.campaign?.id) ?? '');
+    const externalId = digits(row.campaign?.id);
+    const campaignId = campaigns.get(externalId ?? '');
     if (!campaignId) return [];
+    const share = shares.get(externalId);
     const reasons = Array.isArray(row.campaign?.primaryStatusReasons)
       ? row.campaign.primaryStatusReasons.flatMap((reason) => enumName(reason) ?? [])
       : [];
@@ -127,6 +172,11 @@ export function parseCampaignStates(rows: Row[], campaigns: CampaignIds): Stored
         bidding_strategy_type: enumName(row.campaign?.biddingStrategyType),
         primary_status: enumName(row.campaign?.primaryStatus),
         primary_status_reasons: [...new Set(reasons)].slice(0, 50),
+        optimization_score: fraction(row.campaign?.optimizationScore),
+        search_impression_share: fraction(share?.searchImpressionShare),
+        search_budget_lost_impression_share: fraction(share?.searchBudgetLostImpressionShare),
+        search_rank_lost_impression_share: fraction(share?.searchRankLostImpressionShare),
+        ad_strengths: (strengths.get(externalId!) ?? []).slice(0, 500),
       },
     ];
   });
@@ -166,6 +216,7 @@ export function parseAccountStatus(
   const known = running !== undefined && running.limit !== null && running.served !== null;
   return {
     account_status: enumName(customerRows[0]?.customer?.status),
+    optimization_score: fraction(customerRows[0]?.customer?.optimizationScore),
     budget_limit_micros: known ? running.limit : null,
     budget_served_micros: known ? running.served : null,
   };

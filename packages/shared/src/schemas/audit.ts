@@ -45,6 +45,7 @@ export const AUDIT_ACTIONS = [
   'landing_page.discarded',
   'business_profile.updated',
   'business_profile.website_read',
+  'market_research.refreshed',
   'campaign_plan.generated',
   'campaign_plan.discarded',
   'campaign_plan.edited',

@@ -12,7 +12,9 @@ import {
   type CreateApprovalInput,
 } from '@adnest/shared';
 import { useCurrentUser } from '@/auth/AuthContext';
+import { AccountAuditCard } from '@/components/AccountAuditCard';
 import { CampaignDetailsSheet } from '@/components/CampaignDetailsSheet';
+import { CampaignPerformanceCard } from '@/components/CampaignPerformanceCard';
 import { DeleteCampaignButton } from '@/components/DeleteCampaignButton';
 import { FormError, FormField } from '@/components/FormField';
 import { PAGE_SIZE, Pagination } from '@/components/Pagination';
@@ -451,6 +453,9 @@ export function CampaignsPanel() {
               );
             }}
           </DataState>
+          {/* The detailed figures (clicks, cost per result) and the audit's evidence. */}
+          <CampaignPerformanceCard />
+          <AccountAuditCard />
         </TabsContent>
         <TabsContent value="waiting" className="space-y-8 text-base">
           {showRequests || ready.length > 0 ? (

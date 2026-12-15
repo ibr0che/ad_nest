@@ -10,9 +10,7 @@ import {
 } from '../knowledge';
 import { knowledgeEntrySchema, type KnowledgeSignal } from '../knowledge/types';
 import {
-  REQUEST_SYSTEM_PROMPT,
   SUGGESTION_SYSTEM_PROMPT,
-  buildOwnerRequest,
   buildSuggestionRequest,
   knowledgeSignals,
   type PromptContext,
@@ -152,12 +150,10 @@ describe('overdueFacts', () => {
 });
 
 describe('knowledge in the AI prompts', () => {
-  it('both system prompts tell the model to keep facts and recommendations apart', () => {
-    for (const prompt of [SUGGESTION_SYSTEM_PROMPT, REQUEST_SYSTEM_PROMPT]) {
-      expect(prompt).toContain('google_documentation');
-      expect(prompt).toContain('adnest_approach');
-      expect(prompt).toContain('not certain');
-    }
+  it('the review prompt tells the model to keep facts and recommendations apart', () => {
+    expect(SUGGESTION_SYSTEM_PROMPT).toContain('google_documentation');
+    expect(SUGGESTION_SYSTEM_PROMPT).toContain('adnest_approach');
+    expect(SUGGESTION_SYSTEM_PROMPT).toContain('not certain');
   });
 
   it('works out signals from the account data', () => {
@@ -173,23 +169,13 @@ describe('knowledge in the AI prompts', () => {
       review.indexOf('<google_ads_knowledge>'),
     );
     expect(review).toContain('strategy.conversions.tracking_first');
-
-    const asked = buildOwnerRequest(context(), 'Should I use target ROAS?');
-    const block = asked.slice(
-      asked.indexOf('<google_ads_knowledge>'),
-      asked.indexOf('<owner_request>'),
-    );
-    expect(block).toContain('fact.bidding.target_roas');
   });
 
   it('keeps the knowledge block small', () => {
-    const asked = buildOwnerRequest(
-      context(),
-      'budget bidding keywords negative roas stock shopping pmax ads location tracking',
-    );
-    const block = asked.slice(
-      asked.indexOf('<google_ads_knowledge>'),
-      asked.indexOf('<owner_request>'),
+    const review = buildSuggestionRequest(context());
+    const block = review.slice(
+      review.indexOf('<google_ads_knowledge>'),
+      review.indexOf('</google_ads_knowledge>'),
     );
     expect(block.length).toBeLessThan(7_000);
   });

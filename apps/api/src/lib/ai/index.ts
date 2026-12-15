@@ -1,7 +1,9 @@
 import type { Env } from '../../config/env';
 import { createAnthropicClient } from './anthropic';
-import type { AiClient } from './client';
+import { modelFor, type AiClient } from './client';
 import { createEmbeddings } from './embeddings';
+import { createHelpSearch } from './helpSearch';
+import { createWebResearch } from './webResearch';
 import { createOllamaClient, DEFAULT_OLLAMA_URL } from './ollama';
 import { createOpenAiCompatibleClient, DEFAULT_OPENAI_URL } from './openaiCompatible';
 import {
@@ -138,11 +140,39 @@ export function createAiClientFromEnv(env: Env): AiClient | null {
         `AI_PROVIDER is "${env.AI_PROVIDER}" but that provider's settings are not filled in`,
       );
     }
-    return withEmbeddings(client, env);
+    return withHelpSearch(withEmbeddings(client, env), env);
   }
   for (const provider of PROVIDERS) {
     const client = provider.create(env);
-    if (client) return withEmbeddings(client, env);
+    if (client) return withHelpSearch(withEmbeddings(client, env), env);
   }
   return null;
+}
+
+/**
+ * Google Ads Help lookups and niche research through OpenRouter's web search, with the same
+ * routing and privacy settings. The help search sends only the owner's question; research sends
+ * the business's public-facing facts (services, places, competitors' names, search themes).
+ * Search queries also reach the search engine (Exa), which OpenRouter's privacy routing does
+ * not cover.
+ */
+function withHelpSearch(client: AiClient, env: Env): AiClient {
+  if (client.provider !== 'openrouter' || !env.OPENROUTER_API_KEY) return client;
+  const extraBody = { provider: providerRouting(openRouterRouting(env)) };
+  return {
+    ...client,
+    helpSearch: createHelpSearch({
+      baseUrl: OPENROUTER_URL,
+      apiKey: env.OPENROUTER_API_KEY,
+      model: modelFor(client),
+      extraBody,
+    }),
+    // Niche research on the complex model: it plans searches and weighs what it read.
+    webResearch: createWebResearch({
+      baseUrl: OPENROUTER_URL,
+      apiKey: env.OPENROUTER_API_KEY,
+      model: modelFor(client, 'COMPLEX_ANALYSIS'),
+      extraBody,
+    }),
+  };
 }

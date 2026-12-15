@@ -1,36 +1,26 @@
 import { useState } from 'react';
 import { Link } from 'react-router';
-import type { LandingPageDraft, Product } from '@adnest/shared';
-import { Answer, Asked } from '@/components/ChatParts';
+import { LANDING_PAGE_NOTE_MAX, type LandingPageDraft, type Product } from '@adnest/shared';
 import { LandingPageCard } from '@/components/LandingPageCard';
-import { NotAvailableNote } from '@/components/NotAvailableNote';
 import { Button } from '@/components/ui/button';
 import { useProducts } from '@/hooks/queries';
 import { formatDateTime } from '@/lib/format';
 import { CONNECTIONS_PATH } from '@/pages/settings/sections';
 
-const SELECT =
-  'h-9 w-full rounded-lg border border-input bg-card px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
+const FIELD =
+  'w-full rounded-lg border border-input bg-card px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
 
 /** Drafts written within this long of each other, for one product, came from one request. */
 const SAME_REQUEST_MS = 2 * 60 * 1000;
 
 export type LandingRefusal = { concept: string | null; why: string };
 
-/**
- * A request for landing pages in the AI chat, answered by AdNest's landing-page writer rather
- * than the chat model, or pages written earlier (from the saved list, `request` null).
- */
+/** Landing page ideas for one product: being written, written, or failed. */
 export type LandingEntry = {
-  kind: 'landing';
   key: string;
   created_at: string;
-  /** What the owner typed; null for pages written before this visit. */
-  request: string | null;
-  state: 'choose' | 'writing' | 'written' | 'failed' | 'unavailable';
+  state: 'writing' | 'written' | 'failed';
   product_title?: string;
-  /** The products the words named, when they named more than one. */
-  choices?: Product[];
   drafts: LandingPageDraft[];
   refused: LandingRefusal[];
   model?: string;
@@ -38,8 +28,8 @@ export type LandingEntry = {
 };
 
 /**
- * The saved landing pages not already shown in this visit's conversation, grouped as they were
- * written: one entry per product and request.
+ * The saved landing pages not already shown, grouped as they were written: one entry per
+ * product and request, newest first.
  */
 export function savedLandingEntries(
   drafts: LandingPageDraft[],
@@ -59,10 +49,8 @@ export function savedLandingEntries(
       last.drafts.push(draft);
     } else {
       entries.push({
-        kind: 'landing',
         key: `saved-${draft.id}`,
         created_at: draft.created_at,
-        request: null,
         state: 'written',
         product_title: draft.product_title,
         drafts: [draft],
@@ -71,72 +59,33 @@ export function savedLandingEntries(
       });
     }
   }
-  return entries;
+  return entries.reverse();
 }
 
-/** One landing-page request in the conversation, at whatever stage it is. */
-export function LandingExchange({
-  entry,
-  canPreview,
-  writing,
-  onWrite,
-}: {
-  entry: LandingEntry;
-  /** Whether "Preview in a sandbox" is available on this server. */
-  canPreview: boolean;
-  /** True while any landing page is being written: one request at a time. */
-  writing: boolean;
-  onWrite: (product: Product) => void;
-}) {
+/** One set of landing page ideas, at whatever stage it is. */
+export function LandingIdeas({ entry, canPreview }: { entry: LandingEntry; canPreview: boolean }) {
   return (
-    <li className="space-y-4">
-      {entry.request ? <Asked>{entry.request}</Asked> : null}
-      <Answer meta={`${formatDateTime(entry.created_at)}${entry.model ? ` · ${entry.model}` : ''}`}>
-        <LandingAnswer entry={entry} canPreview={canPreview} writing={writing} onWrite={onWrite} />
-      </Answer>
-    </li>
-  );
-}
-
-function LandingAnswer({
-  entry,
-  canPreview,
-  writing,
-  onWrite,
-}: {
-  entry: LandingEntry;
-  canPreview: boolean;
-  writing: boolean;
-  onWrite: (product: Product) => void;
-}) {
-  switch (entry.state) {
-    case 'unavailable':
-      return (
-        <NotAvailableNote>
-          AdNest writes landing page ideas for a product from its own description, each checked
-          against the same copy rules as your ads, and previews them in a temporary sandbox.
-        </NotAvailableNote>
-      );
-    case 'choose':
-      return <ChooseProduct choices={entry.choices} writing={writing} onWrite={onWrite} />;
-    case 'writing':
-      return (
+    <li className="space-y-3">
+      <p className="text-xs text-muted-foreground">
+        {formatDateTime(entry.created_at)}
+        {entry.model ? ` · ${entry.model}` : ''}
+      </p>
+      {entry.state === 'writing' ? (
         <p>
           Writing landing page ideas for <strong>{entry.product_title}</strong>…
         </p>
-      );
-    case 'failed':
-      return (
+      ) : entry.state === 'failed' ? (
         <div className="space-y-1 rounded-xl border border-destructive/40 bg-destructive/10 p-4">
           <p className="font-medium text-destructive">
             The landing pages for {entry.product_title ?? 'this product'} could not be written.
           </p>
           <p className="whitespace-pre-line">{entry.error}</p>
         </div>
-      );
-    case 'written':
-      return <WrittenPages entry={entry} canPreview={canPreview} />;
-  }
+      ) : (
+        <WrittenPages entry={entry} canPreview={canPreview} />
+      )}
+    </li>
+  );
 }
 
 function WrittenPages({ entry, canPreview }: { entry: LandingEntry; canPreview: boolean }) {
@@ -145,16 +94,15 @@ function WrittenPages({ entry, canPreview }: { entry: LandingEntry; canPreview: 
     <>
       {count === 0 ? (
         <p>
-          No page for <strong>{entry.product_title}</strong> passed AdNest’s checks this time. Ask
-          again to try once more.
+          No page for <strong>{entry.product_title}</strong> passed AdNest’s checks this time. Try
+          again to write another set.
         </p>
       ) : (
         <p>
-          {entry.request ? 'I wrote ' : 'Landing page ideas: '}
           {count} {count === 1 ? 'page idea' : 'page ideas'} for{' '}
           <strong>{entry.product_title}</strong>.{' '}
           {canPreview
-            ? 'Preview them in a temporary sandbox to open them as a visitor would, or compare them side by side.'
+            ? 'Preview them in a temporary sandbox to open them as a visitor would.'
             : 'Each is a preview only.'}{' '}
           Nothing is published to your store.
         </p>
@@ -186,51 +134,43 @@ function WrittenPages({ entry, canPreview }: { entry: LandingEntry; canPreview: 
   );
 }
 
-/**
- * Asks which product the pages are for, when the owner's words named none of the store's
- * products, or several.
- */
-function ChooseProduct({
-  choices,
+/** Chooses the product the pages are for, with an optional note for the writer. */
+export function ChooseProduct({
   writing,
   onWrite,
 }: {
-  choices?: Product[];
   writing: boolean;
-  onWrite: (product: Product) => void;
+  onWrite: (product: Product, note: string) => void;
 }) {
   const products = useProducts({ limit: 100, offset: 0 });
-  const list = choices ?? products.data?.data ?? [];
+  const list = products.data?.data ?? [];
   const [productId, setProductId] = useState('');
-  if (!choices && products.isPending) return <p>Reading your products…</p>;
+  const [note, setNote] = useState('');
+  if (products.isPending) return <p className="text-sm">Reading your products…</p>;
   if (list.length === 0) {
     return (
-      <p>
+      <p className="text-sm">
         Landing pages are written for a product in your store.{' '}
         <Link to={CONNECTIONS_PATH} className="font-medium underline">
           Connect and sync Shopify
         </Link>{' '}
-        first, then ask again.
+        first.
       </p>
     );
   }
   const chosen = list.find((product) => product.id === productId);
   return (
     <form
-      className="space-y-3 rounded-xl border bg-card p-4"
+      className="space-y-3"
       onSubmit={(event) => {
         event.preventDefault();
-        if (chosen) onWrite(chosen);
+        if (chosen) onWrite(chosen, note.trim());
       }}
     >
-      <label className="block space-y-1">
-        <span className="font-medium">
-          {choices
-            ? 'Your message names more than one product. Which one is the landing page for?'
-            : 'Which product is the landing page for?'}
-        </span>
+      <label className="block space-y-1 text-sm">
+        <span className="font-medium">Product</span>
         <select
-          className={SELECT}
+          className={`${FIELD} h-9`}
           value={productId}
           onChange={(event) => setProductId(event.target.value)}
         >
@@ -242,9 +182,18 @@ function ChooseProduct({
           ))}
         </select>
       </label>
+      <label className="block space-y-1 text-sm">
+        <span className="font-medium">Anything to stress (optional)</span>
+        <input
+          className={`${FIELD} h-9`}
+          value={note}
+          maxLength={LANDING_PAGE_NOTE_MAX}
+          onChange={(event) => setNote(event.target.value)}
+        />
+      </label>
       <div className="flex flex-wrap items-center gap-3">
         <Button type="submit" size="sm" disabled={!chosen || writing}>
-          Write page ideas
+          {writing ? 'Writing…' : 'Write page ideas'}
         </Button>
         <p className="text-xs text-muted-foreground">
           Previews only: nothing is published to your store.

@@ -1,13 +1,8 @@
 import request from 'supertest';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type {
-  AiAnswerResponse,
-  ApprovalRequest,
-  AutopilotSettings,
-  Campaign,
-  PlanId,
-} from '@adnest/shared';
-import type { ModelAnswer } from '../ai/suggestionPrompt';
+import type { ApprovalRequest, AutopilotSettings, Campaign, PlanId } from '@adnest/shared';
+import type { AiSuggestionsResponse } from '@adnest/shared';
+import type { ModelSuggestions } from '../ai/suggestionPrompt';
 import { autopilotDecision, DEFAULT_SETTINGS } from '../autopilot/policy';
 import { createAutopilotService } from '../autopilot/service';
 import type { AiClient } from '../lib/ai';
@@ -192,8 +187,8 @@ describe('autopilotDecision', () => {
 // ---------------------------------------------------------------- the API
 const generate = vi.fn<AiClient['generate']>();
 const ai = { provider: 'ollama', local: true, model: 'm', generate } as unknown as AiClient;
-let answer: ModelAnswer;
-let reply: AiAnswerResponse;
+let answer: ModelSuggestions;
+let reply: AiSuggestionsResponse;
 
 const as = async (userId: string) => ({ Authorization: await ctx.bearer(userId) });
 const getAutopilot = async (userId = CUSTOMER_A.id) =>
@@ -236,7 +231,7 @@ const byName = (organizationId: string, name: string) =>
 async function aiProposes(dailyBudget: number) {
   const summer = byName(ORG_A.id, 'Summer sale');
   answer = {
-    answer: 'Proposed.',
+    summary: 'Proposed.',
     proposals: [
       {
         campaign_id: summer.id,
@@ -245,11 +240,10 @@ async function aiProposes(dailyBudget: number) {
         reason: 'CPA rose.',
       },
     ],
-  } as ModelAnswer;
+  } as ModelSuggestions;
   const res = await request(ctx.app)
-    .post('/api/v1/org/approvals/ask')
-    .set(await as(CUSTOMER_A.id))
-    .send({ message: 'Should I change the Summer sale budget?' });
+    .post('/api/v1/org/approvals/suggest')
+    .set(await as(CUSTOMER_A.id));
   expect(res.status).toBe(200);
   reply = res.body;
   return summer;
@@ -325,7 +319,10 @@ describe('GET/PUT /org/autopilot', () => {
     });
     expect(before.body.automatic_actions.join(' ')).toMatch(/never approves them itself/);
     expect(before.body.always_need_approval).toEqual(
-      expect.arrayContaining(['Creating or launching campaigns', 'New ads']),
+      expect.arrayContaining([
+        'Creating or launching campaigns',
+        'New ads, and pausing or resuming ads or ad groups',
+      ]),
     );
 
     const writing = {
@@ -367,11 +364,7 @@ describe('Autopilot applying changes', () => {
     await putAutopilot(settings());
     const summer = await aiProposes(108); // −10%
     // The reply already knows: it never says the change waits when Autopilot applied it.
-    const said =
-      'Applied by Autopilot, within your limits:\n- Change the daily budget of Summer sale from $120.00 to $108.00';
-    expect(reply.answer).toBe(said);
     expect(reply.created).toMatchObject([{ status: 'approved', decided_mode: 'autopilot' }]);
-    expect(ctx.aiRuns.at(-1)).toMatchObject({ summary: said });
     const decided = requests()[0]!;
     expect(decided).toMatchObject({
       decided_mode: 'autopilot',
@@ -389,7 +382,7 @@ describe('Autopilot applying changes', () => {
     await putAutopilot(settings({ max_decrease_pct: 5 }));
     await aiProposes(108);
     expect(requests()[0]?.status).toBe('pending');
-    expect(reply.answer).toMatch(/^Nothing has changed yet\. Waiting for your approval:/);
+    expect(reply.created).toMatchObject([{ status: 'pending' }]);
   });
 
   it('does nothing on Growth, even with settings saved before a downgrade', async () => {

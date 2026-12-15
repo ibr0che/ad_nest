@@ -58,6 +58,25 @@ export type AiEmbeddings = {
   embed(texts: string[]): Promise<number[][]>;
 };
 
+/** What Google Ads Help says about a question, and the help pages it came from. */
+export type HelpAnswer = { text: string; sources: Array<{ url: string; title: string }> };
+
+/** Looks an owner's question up in Google Ads Help. Throws AiError; null when it has no answer. */
+export type AiHelpSearch = { search(question: string): Promise<HelpAnswer | null> };
+
+/**
+ * Public web research: the model searches and reads pages, then answers in `schema`.
+ * `seenUrls` are the pages the provider reports the search returned or the model fetched or
+ * cited, so code can drop any source the model named without reading it. Throws AiError.
+ */
+export type AiWebResearch = {
+  research<T>(input: {
+    instructions: string;
+    input: string;
+    schema: z.ZodType<T>;
+  }): Promise<AiResult<T> & { seenUrls: string[] }>;
+};
+
 export type AiClient = {
   /** The provider's id from the list in `lib/ai/index.ts`, e.g. `ollama`. For display and logs. */
   provider: string;
@@ -74,6 +93,10 @@ export type AiClient = {
   models?: AiModels;
   /** Present when AI_EMBEDDING_MODEL is set. */
   embeddings?: AiEmbeddings;
+  /** Present for OpenRouter, whose web search can read Google Ads Help. */
+  helpSearch?: AiHelpSearch;
+  /** Present for OpenRouter, whose web search and fetch tools can read public pages. */
+  webResearch?: AiWebResearch;
   /**
    * One request, one answer shaped like `schema`. Throws AiError otherwise. `task` picks the
    * model role (default ROUTINE_ANALYSIS); a provider without roles ignores it.
@@ -89,6 +112,18 @@ export type AiClient = {
 /** The model a client will use for a task, for records of calls that failed. */
 export function modelFor(client: AiClient, task: AiTaskType = 'ROUTINE_ANALYSIS'): string {
   return client.models ? selectModel(client.models, task) : client.model;
+}
+
+/** An address in one form for comparing: http(s) only, no fragment, no trailing slash. */
+export function normalizeUrl(raw: string): string | null {
+  try {
+    const url = new URL(raw);
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') return null;
+    url.hash = '';
+    return url.toString().replace(/\/$/, '');
+  } catch {
+    return null;
+  }
 }
 
 /** Whether a server address points at this machine. */

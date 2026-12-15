@@ -307,7 +307,7 @@ describe('reviewWithModel', () => {
   });
 });
 
-describe('the AI chat with model roles', () => {
+describe('the AI analysis with model roles', () => {
   type Context = Awaited<ReturnType<typeof createTestContext>>;
   let ctx: Context;
   let brand: Campaign;
@@ -322,11 +322,10 @@ describe('the AI chat with model roles', () => {
     generate,
   } as AiClient;
 
-  const ask = async (message: string) =>
+  const analyse = async () =>
     request(ctx.app)
-      .post('/api/v1/org/approvals/ask')
-      .set({ Authorization: await ctx.bearer(CUSTOMER_A.id) })
-      .send({ message });
+      .post('/api/v1/org/approvals/suggest')
+      .set({ Authorization: await ctx.bearer(CUSTOMER_A.id) });
 
   beforeEach(async () => {
     reviewerFails = false;
@@ -350,14 +349,14 @@ describe('the AI chat with model roles', () => {
     )!;
   });
 
-  it('answers a low-risk request with one call to the routine model', async () => {
+  it('runs a low-risk analysis with one call to the routine model', async () => {
     answer = {
-      answer: 'Trimmed.',
+      summary: 'Trimmed.',
       proposals: [
         { campaign_id: brand.id, action: 'set_daily_budget', daily_budget: 48, reason: 'Trim.' },
       ],
     };
-    const res = await ask('trim Brand search a little');
+    const res = await analyse();
     expect(res.status).toBe(200);
     expect(generate).toHaveBeenCalledTimes(1);
     expect(generate.mock.calls[0]![0].task).toBe('ROUTINE_ANALYSIS');
@@ -374,20 +373,13 @@ describe('the AI chat with model roles', () => {
     ]);
   });
 
-  it('sends a strategy question to the complex model', async () => {
-    answer = { answer: 'Here is a plan.', proposals: [] };
-    await ask('Should I change my bidding strategy?');
-    expect(generate.mock.calls[0]![0].task).toBe('COMPLEX_ANALYSIS');
-    expect(ctx.aiRuns[0]).toMatchObject({ model: 'vendor/strong', task_type: 'COMPLEX_ANALYSIS' });
-  });
-
   it('when the reviewer fails, queues the high-risk change for a person and changes nothing', async () => {
     reviewerFails = true;
     answer = {
-      answer: 'Paused.',
+      summary: 'Paused.',
       proposals: [{ campaign_id: brand.id, action: 'pause', daily_budget: null, reason: 'Asked.' }],
     };
-    const res = await ask('pause Brand search');
+    const res = await analyse();
     expect(res.status).toBe(200);
     expect(generate).toHaveBeenCalledTimes(2);
     const queued = [...ctx.approvals.values()][0]!;
@@ -399,7 +391,7 @@ describe('the AI chat with model roles', () => {
     expect(ctx.campaigns.get(brand.id)!.status).toBe('enabled');
     expect(ctx.aiRuns.map((run) => [run.purpose, run.model, run.status, run.task_type])).toEqual([
       ['proposal_review', 'vendor/checker', 'failed', 'HIGH_RISK_REVIEW'],
-      ['owner_request', 'vendor/cheap', 'succeeded', 'ROUTINE_ANALYSIS'],
+      ['suggest_changes', 'vendor/cheap', 'succeeded', 'ROUTINE_ANALYSIS'],
     ]);
   });
 });

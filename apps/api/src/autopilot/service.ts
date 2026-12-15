@@ -162,6 +162,9 @@ export function createAutopilotService(
   }
 
   return {
+    /** For other services; the organization must come from the caller's profile. */
+    statusFor: status,
+
     async status(user: AuthUser): Promise<AutopilotStatus> {
       return status(requireOrganizationId(user));
     },

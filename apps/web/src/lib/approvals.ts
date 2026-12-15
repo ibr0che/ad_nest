@@ -13,6 +13,15 @@ export function describeApproval(request: ApprovalRequest): string {
       proposed.ad.ad_group_name ? ` in ad group ${proposed.ad.ad_group_name}` : ''
     }`;
   }
+  if (proposed.ad_group) {
+    return `${proposed.status === 'paused' ? 'Pause' : 'Resume'} ad group ${proposed.ad_group.ad_group_name}`;
+  }
+  if (proposed.existing_ad) {
+    const ad = proposed.existing_ad;
+    return `${proposed.status === 'paused' ? 'Pause' : 'Resume'} the ad “${ad.headline ?? ad.ad_id}”${
+      ad.ad_group_name ? ` in ad group ${ad.ad_group_name}` : ''
+    }`;
+  }
   if (proposed.keyword) {
     const keyword = `“${proposed.keyword.text}”`;
     const match = `${proposed.keyword.match_type} match`;

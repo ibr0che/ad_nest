@@ -24,6 +24,7 @@ const account = (extra: Partial<NonNullable<FundsInput['account']>> = {}) => ({
   account_status: 'ENABLED',
   budget_limit_micros: null,
   budget_served_micros: null,
+  optimization_score: null,
   synced_at: SYNCED,
   ...extra,
 });
@@ -193,11 +194,16 @@ describe('reading the account status from Google', () => {
 
   it('reads the status and the running budget', () => {
     expect(
-      parseAccountStatus([{ customer: { id: '1', status: 'SUSPENDED' } }], [budget()], TODAY),
+      parseAccountStatus(
+        [{ customer: { id: '1', status: 'SUSPENDED', optimizationScore: 0.81 } }],
+        [budget()],
+        TODAY,
+      ),
     ).toEqual({
       account_status: 'SUSPENDED',
       budget_limit_micros: 500_000_000,
       budget_served_micros: 120_000_000,
+      optimization_score: 0.81,
     });
   });
 
@@ -219,6 +225,7 @@ describe('reading the account status from Google', () => {
       account_status: null,
       budget_limit_micros: 480_000_000,
       budget_served_micros: 20_000_000,
+      optimization_score: null,
     });
   });
 
@@ -227,6 +234,7 @@ describe('reading the account status from Google', () => {
       account_status: 'ENABLED',
       budget_limit_micros: null,
       budget_served_micros: null,
+      optimization_score: null,
     };
     const customer = [{ customer: { status: 'ENABLED' } }];
     expect(parseAccountStatus(customer, [], TODAY)).toEqual(none);
@@ -253,6 +261,7 @@ describe('GET /org/attention with a stopped account', () => {
       account_status: 'SUSPENDED',
       budget_limit_micros: null,
       budget_served_micros: null,
+      optimization_score: null,
       synced_at: new Date().toISOString(),
     });
     const res = await request(ctx.app)

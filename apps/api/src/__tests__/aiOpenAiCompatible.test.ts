@@ -135,6 +135,7 @@ describe('createOpenAiCompatibleClient', () => {
       'keyword_text',
       'match_type',
       'cpc_bid',
+      'ad_id',
       'reason',
     ]);
     // Strict mode does not accept the `default` keyword.

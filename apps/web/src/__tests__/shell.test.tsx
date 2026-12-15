@@ -8,14 +8,10 @@ import { AuthContext, CurrentUserContext, type AuthContextValue } from '@/auth/A
 import { ThemeProvider } from '@/components/theme-provider';
 import { CustomerLayout } from '@/layouts/CustomerLayout';
 import type * as ApiModule from '@/lib/api';
-import { AI_CHAT } from './aiChatFixture';
 import { routes } from '@/routes';
 
 const org = vi.hoisted(() => ({
   getSuggestionStatus: vi.fn(),
-  listAiRequests: vi.fn(),
-  listAiChats: vi.fn(),
-  createAiChat: vi.fn(),
   listApprovals: vi.fn(),
 }));
 
@@ -99,11 +95,6 @@ beforeEach(() => {
     local: false,
     model: 'openai/gpt-oss-120b',
   });
-  org.listAiRequests.mockReset().mockResolvedValue({ data: [] });
-  org.listAiChats
-    .mockReset()
-    .mockResolvedValue({ folders: [], chats: [], remembers: false, separate_folders: false });
-  org.createAiChat.mockReset().mockResolvedValue(AI_CHAT);
   org.listApprovals.mockReset().mockResolvedValue({ data: [], total: 0 });
   signOut.mockClear();
 });
@@ -118,7 +109,6 @@ describe('the customer shell', () => {
     const links = within(nav).getAllByRole('link');
     expect(links.map((link) => link.textContent)).toEqual([
       'Overview',
-      'AdNest AI',
       'Campaigns',
       'Activity',
       'Settings',
@@ -261,28 +251,25 @@ describe('the customer shell', () => {
     const paths = JSON.stringify(routes);
     expect(paths).not.toContain('"budget"');
     expect(paths).toContain('"approvals"');
+    // The AI chat's old address only redirects now.
     expect(paths).toContain('"assistant"');
   });
 
-  it('links owners to the AdNest AI page, and leaves it out for members', () => {
+  it('has no AI chat page in the navigation, for owners or members', () => {
     setWide(true);
     const { unmount } = renderShell(owner);
-    expect(
-      within(screen.getByRole('navigation', { name: 'Main' })).getByRole('link', {
-        name: 'AdNest AI',
-      }),
-    ).toHaveAttribute('href', '/app/assistant');
+    const ownerNav = screen.getByRole('navigation', { name: 'Main' });
+    expect(within(ownerNav).queryByRole('link', { name: /AdNest AI|Pulse/ })).toBeNull();
     unmount();
 
     renderShell({ ...owner, user: { ...owner.user, org_role: 'member' } });
     const nav = screen.getByRole('navigation', { name: 'Main' });
-    expect(within(nav).queryByRole('link', { name: 'AdNest AI' })).not.toBeInTheDocument();
     // Approvals are decided on the Campaigns page: there is no page of their own.
     expect(within(nav).queryByRole('link', { name: 'Approvals' })).toBeNull();
     expect(within(nav).getByRole('link', { name: 'Campaigns' })).toBeInTheDocument();
   });
 
-  it('carries no AI chat: that lives on the Assistant page', async () => {
+  it('carries no AI chat on any page', async () => {
     setWide(true);
     renderShell(owner);
 
@@ -290,7 +277,6 @@ describe('the customer shell', () => {
     expect(screen.queryByRole('heading', { name: 'AdNest AI' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Ask AdNest AI' })).not.toBeInTheDocument();
     expect(org.getSuggestionStatus).not.toHaveBeenCalled();
-    expect(org.listAiRequests).not.toHaveBeenCalled();
   });
 
   it('on phones, hides the rail and lists the pages in a menu at the end of the header', async () => {
@@ -309,7 +295,6 @@ describe('the customer shell', () => {
     const items = within(menu).getAllByRole('menuitem');
     expect(items.map((item) => item.textContent)).toEqual([
       'Overview',
-      'AdNest AI',
       'Campaigns',
       'Activity',
       'Settings',

@@ -31,7 +31,7 @@ export const ALWAYS_NEED_APPROVAL = [
   'Deleting a campaign that does not meet AdNest’s rule for wasted money, or that a person asked to delete',
   'Creating or launching campaigns',
   'Keyword changes, negatives and bids',
-  'New ads',
+  'New ads, and pausing or resuming ads or ad groups',
   'Bidding strategy, conversion tracking and targeting',
   'Shared budgets (AdNest never changes them)',
 ] as const;

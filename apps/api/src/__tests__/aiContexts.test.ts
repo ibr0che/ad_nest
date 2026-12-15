@@ -7,7 +7,7 @@ import {
   AI_PROMPT_VERSION,
   recordingAiRuns,
 } from '../billing/aiContextRecording';
-import { REQUEST_SYSTEM_PROMPT } from '../ai/suggestionPrompt';
+import { SUGGESTION_SYSTEM_PROMPT } from '../ai/suggestionPrompt';
 import { AiError, type AiClient } from '../lib/ai';
 import { createWorker } from '../worker/runner';
 import { ADMIN, CUSTOMER_A, ORG_A, ORG_B, createFakeRepos, createTestContext } from './helpers';
@@ -25,7 +25,8 @@ const call = async (method: 'get' | 'post' | 'put', userId: string, path: string
     [method](`/api/v1${path}`)
     .set({ Authorization: await ctx.bearer(userId) })
     .send(body);
-const ask = (message: string) => call('post', CUSTOMER_A.id, '/org/approvals/ask', { message });
+// The AI analysis: the only owner-started call to the suggestion model.
+const analyse = () => call('post', CUSTOMER_A.id, '/org/approvals/suggest');
 
 async function setup(aiContextRecording?: boolean) {
   generate.mockReset();
@@ -43,7 +44,7 @@ async function setup(aiContextRecording?: boolean) {
     (c) => c.organization_id === ORG_A.id && c.name === 'Summer sale',
   )!;
   ctx.auditEntries.length = 0;
-  answer = { answer: 'All looks fine.', proposals: [] };
+  answer = { summary: 'All looks fine.', proposals: [] };
 }
 
 describe('AI context recording', () => {
@@ -51,36 +52,35 @@ describe('AI context recording', () => {
 
   it('saves nothing when the server does not record contexts (the default)', async () => {
     await setup();
-    expect((await ask('how is my account doing?')).status).toBe(200);
+    expect((await analyse()).status).toBe(200);
 
     expect(ctx.aiRuns).toHaveLength(1);
     expect(ctx.aiContexts).toEqual([]);
   });
 
   it('saves the prompt and the raw answer under the run, and never in ai_runs', async () => {
-    expect((await ask('how is my account doing?')).status).toBe(200);
+    expect((await analyse()).status).toBe(200);
 
     expect(ctx.aiContexts).toHaveLength(1);
     const [context] = ctx.aiContexts;
     const sent = generate.mock.calls[0]![0];
     expect(context).toMatchObject({
       organization_id: ORG_A.id,
-      purpose: 'owner_request',
+      purpose: 'suggest_changes',
       prompt_version: AI_PROMPT_VERSION,
-      system_prompt: REQUEST_SYSTEM_PROMPT,
+      system_prompt: SUGGESTION_SYSTEM_PROMPT,
       user_message: sent.user,
-      output: { answer: 'All looks fine.', proposals: [] },
+      output: { summary: 'All looks fine.', proposals: [] },
     });
     expect(context!.user_message).toContain('<account_data>');
-    expect(context!.user_message).toContain('how is my account doing?');
     const run = ctx.aiRuns.find((r) => r.id === context!.ai_run_id);
-    expect(run).toMatchObject({ purpose: 'owner_request', status: 'succeeded' });
+    expect(run).toMatchObject({ purpose: 'suggest_changes', status: 'succeeded' });
     expect(run).not.toHaveProperty('context');
   });
 
   it('links each AI proposal to the run that made it, and records the second check too', async () => {
     answer = {
-      answer: 'Pausing it.',
+      summary: 'Pausing it.',
       proposals: [
         {
           campaign_id: summer.id,
@@ -90,12 +90,12 @@ describe('AI context recording', () => {
         },
       ],
     };
-    const res = await ask('pause Summer sale');
+    const res = await analyse();
     expect(res.status).toBe(200);
     expect(res.body.created).toHaveLength(1);
 
     const proposal = ctx.approvals.get(res.body.created[0].id) as { ai_run_id?: string };
-    const main = ctx.aiContexts.find((c) => c.purpose === 'owner_request')!;
+    const main = ctx.aiContexts.find((c) => c.purpose === 'suggest_changes')!;
     expect(proposal.ai_run_id).toBe(main.ai_run_id);
     // A high-risk change gets the reviewer's call, recorded the same way.
     const review = ctx.aiContexts.find((c) => c.purpose === 'proposal_review');
@@ -105,17 +105,17 @@ describe('AI context recording', () => {
 
   it('records what was sent when the provider gives no answer', async () => {
     generate.mockRejectedValueOnce(new AiError('unavailable', 'down'));
-    expect((await ask('how is my account doing?')).status).toBe(409);
+    expect((await analyse()).status).toBe(409);
 
     expect(ctx.aiContexts).toEqual([
-      expect.objectContaining({ purpose: 'owner_request', output: null }),
+      expect.objectContaining({ purpose: 'suggest_changes', output: null }),
     ]);
     expect(ctx.aiRuns[0]).toMatchObject({ status: 'failed', error: 'unavailable' });
   });
 
   it('saves nothing for an organization an admin opted out', async () => {
     ctx.aiContextOptOuts.add(ORG_A.id);
-    expect((await ask('how is my account doing?')).status).toBe(200);
+    expect((await analyse()).status).toBe(200);
 
     expect(ctx.aiRuns).toHaveLength(1);
     expect(ctx.aiContexts).toEqual([]);
@@ -123,10 +123,10 @@ describe('AI context recording', () => {
 
   it('never fails the AI call when the context cannot be saved', async () => {
     vi.spyOn(ctx.repos.aiContexts, 'insert').mockRejectedValueOnce(new Error('db down'));
-    const res = await ask('how is my account doing?');
+    const res = await analyse();
 
     expect(res.status).toBe(200);
-    expect(res.body.answer).toBe('All looks fine.');
+    expect(res.body.summary).toBe('All looks fine.');
     expect(ctx.aiRuns).toHaveLength(1);
   });
 });
@@ -135,7 +135,7 @@ describe('the recording wrapper (unit)', () => {
   const run = {
     organization_id: ORG_A.id,
     requested_by: null,
-    purpose: 'owner_request',
+    purpose: 'suggest_changes',
     model: 'm',
     status: 'succeeded' as const,
     input_tokens: 1,
@@ -229,9 +229,9 @@ describe('the worker’s housekeeping', () => {
     const DAY = 24 * 60 * 60 * 1000;
     const now = Date.parse('2027-12-01T00:00:00Z');
     ctx.clock.now = () => now - (AI_CONTEXT_RETENTION_DAYS + 1) * DAY;
-    await ask('an old question');
+    await analyse();
     ctx.clock.now = () => now - 10 * DAY;
-    await ask('a recent question');
+    await analyse();
     expect(ctx.aiContexts).toHaveLength(2);
 
     await createWorker({
@@ -242,6 +242,6 @@ describe('the worker’s housekeeping', () => {
     }).housekeeping();
 
     expect(ctx.aiContexts).toHaveLength(1);
-    expect(ctx.aiContexts[0]!.user_message).toContain('a recent question');
+    expect(ctx.aiContexts[0]!.user_message).toContain('<account_data>');
   });
 });

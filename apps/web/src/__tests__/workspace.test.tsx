@@ -18,10 +18,8 @@ import { ConnectionsNote } from '@/components/ConnectionsNote';
 import { TeamCard } from '@/components/TeamCard';
 import { ApiError } from '@/lib/api';
 import type * as ApiModule from '@/lib/api';
-import { AI_CHAT } from './aiChatFixture';
 import { describeApproval } from '@/lib/approvals';
 import { ApprovalHistory, WaitingApprovals } from '@/pages/customer/ApprovalLists';
-import { AssistantPage } from '@/pages/customer/AssistantPage';
 import { ActivityPage } from '@/pages/customer/ActivityPage';
 import { AdsAndProductsPage, OldApprovalsRedirect } from '@/pages/customer/AdsAndProductsPage';
 import { CampaignsPanel } from '@/pages/customer/CampaignsPage';
@@ -44,10 +42,7 @@ const mocks = vi.hoisted(() => ({
     decideApproval: vi.fn(),
     suggestApprovals: vi.fn(),
     getSuggestionStatus: vi.fn(),
-    listAiRequests: vi.fn(),
-    listAiChats: vi.fn(),
-    createAiChat: vi.fn(),
-    askAi: vi.fn(),
+    generateCampaignPlan: vi.fn(),
     getAutopilot: vi.fn(),
     listConnections: vi.fn(),
     finishConnection: vi.fn(),
@@ -205,11 +200,7 @@ beforeEach(() => {
   org.listCampaignPlans.mockResolvedValue({ data: [] });
   org.listApprovals.mockResolvedValue(page([]));
   org.getSuggestionStatus.mockResolvedValue(aiStatus());
-  org.listAiRequests.mockReset().mockResolvedValue({ data: [] });
-  org.listAiChats
-    .mockReset()
-    .mockResolvedValue({ folders: [], chats: [], remembers: false, separate_folders: false });
-  org.createAiChat.mockReset().mockResolvedValue(AI_CHAT);
+  org.listLandingPages.mockResolvedValue({ data: [], sandbox_preview: false });
   org.listConnections.mockResolvedValue(connectionsPage([]));
 });
 
@@ -819,7 +810,7 @@ describe('ApprovalsPage', () => {
     );
   });
 
-  it('refreshes the lists after a decision without asking for the AI chat', async () => {
+  it('refreshes the lists after a decision without asking for the AI status', async () => {
     withRequests();
     org.decideApproval.mockResolvedValue(approval({ status: 'approved' }));
     renderAs(owner, <ApprovalsPage />);
@@ -828,9 +819,8 @@ describe('ApprovalsPage', () => {
 
     // The waiting list and the history are fetched again...
     await waitFor(() => expect(org.listApprovals.mock.calls.length).toBeGreaterThan(2));
-    // ...the chat's status and conversation are not: the chat is on its own page.
+    // ...the AI's status is not: that is on the Campaigns page.
     expect(org.getSuggestionStatus).not.toHaveBeenCalled();
-    expect(org.listAiRequests).not.toHaveBeenCalled();
   });
 
   it('gives a member no way to decide', async () => {
@@ -871,407 +861,94 @@ describe('ApprovalsPage', () => {
     expect(screen.getByText('$612.40')).toBeInTheDocument();
   });
 
-  it('lets an owner ask for AI suggestions and shows what the review said', async () => {
-    org.suggestApprovals.mockResolvedValue({
-      summary: 'Brand search is the strongest campaign.',
-      created: [approval({ source: 'ai', requested_by: null })],
-      skipped: [{ campaign_name: 'Summer sale', why: 'the change is larger than 20%' }],
-    });
-    renderAs(owner, <AssistantPage />);
-
-    fireEvent.click(await screen.findByRole('button', { name: 'Review all campaigns' }));
-
-    expect(await screen.findByText('Brand search is the strongest campaign.')).toBeInTheDocument();
-    expect(
-      screen.getByText('Left out: Summer sale, the change is larger than 20%'),
-    ).toBeInTheDocument();
-    expect(screen.getByText(/Nothing changes until you approve/)).toBeInTheDocument();
-    expect(org.suggestApprovals).toHaveBeenCalledTimes(1);
-    // The waiting list is fetched again so the new suggestions appear.
-    await waitFor(() => expect(org.listApprovals.mock.calls.length).toBeGreaterThan(1));
-  });
-
-  it('says which model is used and shows the saved review after a reload', async () => {
-    org.listAiRequests.mockResolvedValue({
-      data: [
-        {
-          created_at: '2026-06-20T12:00:00.000Z',
-          model: 'llama3.1:8b',
-          request: null,
-          answer: 'Spending is on pace for the month.',
-          skipped: [{ campaign_name: 'Summer sale', why: 'the change is larger than 20%' }],
-          proposals_created: 2,
-        },
-      ],
-    });
-    renderAs(owner, <AssistantPage />, `/?chat=${AI_CHAT.id}`);
-
-    expect(await screen.findByText('Spending is on pace for the month.')).toBeInTheDocument();
-    expect(screen.getByText(/2 changes proposed/)).toBeInTheDocument();
-    expect(
-      screen.getByText('Left out: Summer sale, the change is larger than 20%'),
-    ).toBeInTheDocument();
-    expect(screen.getByText(/Uses llama3.1:8b, running locally/)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Review all campaigns' })).toBeEnabled();
-  });
-
-  it('disables the button and says why when the server has no AI model', async () => {
-    org.getSuggestionStatus.mockResolvedValue(
-      aiStatus({ enabled: false, provider: null, local: false, model: null }),
-    );
-    renderAs(owner, <AssistantPage />);
-
-    expect(
-      await screen.findByText('AI suggestions are not set up on this server.'),
-    ).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Review all campaigns' })).toBeDisabled();
-  });
-
-  it('keeps the button usable when the status cannot be loaded', async () => {
-    org.getSuggestionStatus.mockRejectedValue(new ApiError(500, 'internal', 'Boom'));
-    renderAs(owner, <AssistantPage />);
-
-    expect(await screen.findByRole('button', { name: 'Review all campaigns' })).toBeEnabled();
-  });
-
-  it('counts the seconds while the model is working', async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    try {
-      org.suggestApprovals.mockReturnValue(new Promise(() => {}));
-      renderAs(owner, <AssistantPage />);
-      fireEvent.click(await screen.findByRole('button', { name: 'Review all campaigns' }));
-
-      expect(
-        await screen.findByRole('button', { name: 'Reviewing your campaigns… 0s' }),
-      ).toBeDisabled();
-      expect(screen.getByText(/A local model can take a minute or two/)).toBeInTheDocument();
-      await vi.advanceTimersByTimeAsync(3000);
-      expect(
-        await screen.findByRole('button', { name: 'Reviewing your campaigns… 3s' }),
-      ).toBeInTheDocument();
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it('lets an owner type a request and shows the answer', async () => {
-    org.askAi.mockResolvedValue({
-      answer: 'I proposed lowering the Summer sale budget to $108.',
-      created: [approval({ source: 'ai', requested_by: null })],
-      skipped: [{ campaign_name: 'Brand search', why: 'the change is larger than 20%' }],
-      rejected: [],
-    });
-    renderAs(owner, <AssistantPage />);
-
-    const send = await screen.findByRole('button', { name: 'Send' });
-    expect(send).toBeDisabled();
-    fireEvent.change(screen.getByLabelText('Your request'), {
-      target: { value: '  lower the Summer sale budget by 10%  ' },
-    });
-    fireEvent.click(send);
-
-    expect(
-      await screen.findByText('I proposed lowering the Summer sale budget to $108.'),
-    ).toBeInTheDocument();
-    expect(org.askAi.mock.calls[0]![0]).toMatchObject({
-      message: 'lower the Summer sale budget by 10%',
-      chat_id: AI_CHAT.id,
-    });
-    expect(screen.getByText('lower the Summer sale budget by 10%')).toBeInTheDocument();
-    expect(screen.getByText(/1 change added for approval/)).toBeInTheDocument();
-    // The change itself is on a card, with the way to the page where it is decided.
-    expect(screen.getByRole('link', { name: 'Review in Campaigns' })).toHaveAttribute(
-      'href',
-      '/app/campaigns?view=waiting',
-    );
-    expect(
-      screen.getByText('Left out: Brand search, the change is larger than 20%'),
-    ).toBeInTheDocument();
-    expect(screen.getByLabelText('Your request')).toHaveValue('');
-    // The waiting list is fetched again so the new change appears.
-    await waitFor(() => expect(org.listApprovals.mock.calls.length).toBeGreaterThan(1));
-  });
-
-  it('says when Autopilot applied the change instead of calling it waiting', async () => {
-    org.getAutopilot.mockResolvedValue({ active: true });
-    org.askAi.mockResolvedValue({
-      answer: 'Applied by Autopilot, within your limits:\n- Change the daily budget',
-      created: [
-        approval({
-          source: 'ai',
-          requested_by: null,
-          status: 'approved',
-          decided_mode: 'autopilot',
-        }),
-      ],
-      skipped: [],
-      rejected: [],
-    });
-    renderAs(owner, <AssistantPage />);
-
-    fireEvent.change(await screen.findByLabelText('Your request'), {
-      target: { value: 'lower the Summer sale budget by 10%' },
-    });
-    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
-
-    expect(await screen.findByText('1 change applied by Autopilot')).toBeInTheDocument();
-    expect(screen.queryByText(/added for approval/)).not.toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'See in Activity' })).toHaveAttribute(
-      'href',
-      '/app/activity?view=approvals',
-    );
-    expect(screen.queryByText(/Nothing changes until you approve/)).not.toBeInTheDocument();
-  });
-
-  it('numbers the waiting changes and sends that order with a request to the AI', async () => {
-    const one = approval({ id: '66666666-6666-4666-8666-666666666661', campaign_name: 'One' });
-    const two = approval({ id: '66666666-6666-4666-8666-666666666662', campaign_name: 'Two' });
-    org.listApprovals.mockImplementation(async (params: { state?: string }) =>
-      params.state === 'pending' ? page([one, two]) : page([]),
-    );
-    org.askAi.mockResolvedValue({
-      answer: 'Rejected, as you asked:\n- 2. Change the daily budget of Two',
-      created: [],
-      skipped: [],
-      rejected: [{ ...two, status: 'rejected' }],
-    });
-    const approvals = renderAs(owner, <ApprovalsPage />);
-
-    // Each waiting change shows the number the owner can name.
-    expect(await screen.findByLabelText('Number 1')).toHaveTextContent('1');
-    expect(screen.getByLabelText('Number 2')).toHaveTextContent('2');
-    approvals.unmount();
-
-    // The chat is on its own page, and sends the same order.
-    renderAs(owner, <AssistantPage />);
-    expect(screen.getByRole('link', { name: 'Campaigns page' })).toHaveAttribute(
-      'href',
-      '/app/campaigns?view=waiting',
-    );
-    fireEvent.change(await screen.findByLabelText('Your request'), {
-      target: { value: 'reject 2' },
-    });
-    await waitFor(() => expect(org.listApprovals.mock.calls.length).toBeGreaterThan(2));
-    // Beside Review, a button to the page where they wait, saying how many.
-    expect(
-      await screen.findByRole('link', { name: 'Approve changes (2 waiting)' }),
-    ).toHaveAttribute('href', '/app/campaigns?view=waiting');
-    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
-
-    await waitFor(() =>
-      expect(org.askAi).toHaveBeenCalledWith({
-        message: 'reject 2',
-        waiting: [one.id, two.id],
-        chat_id: AI_CHAT.id,
-      }),
-    );
-    expect(await screen.findByText(/Rejected, as you asked/)).toBeInTheDocument();
-  });
-
-  it('shows saved requests after a reload, and the request beside its suggestion', async () => {
-    org.listAiRequests.mockResolvedValue({
-      data: [
-        {
-          created_at: '2026-06-20T12:00:00.000Z',
-          model: 'llama3.1:8b',
-          request: 'why is Summer sale expensive?',
-          answer: 'Its cost per conversion is the highest in the account.',
-          skipped: [],
-          proposals_created: 0,
-        },
-      ],
-    });
-    org.listApprovals.mockImplementation(async ({ state }: { state?: string }) =>
-      page(
-        state === 'pending'
-          ? [
-              approval({
-                source: 'ai',
-                requested_by: null,
-                note: 'pause Summer sale',
-                reason: 'You asked for this.',
-              }),
-            ]
-          : [],
-      ),
-    );
-    const assistant = renderAs(owner, <AssistantPage />, `/?chat=${AI_CHAT.id}`);
-
-    expect(
-      await screen.findByText('Its cost per conversion is the highest in the account.'),
-    ).toBeInTheDocument();
-    expect(screen.getByText(/No changes proposed/)).toBeInTheDocument();
-    assistant.unmount();
-
-    renderAs(owner, <ApprovalsPage />);
-    expect(await screen.findByText(/You asked: “pause Summer sale”/)).toBeInTheDocument();
-  });
-
-  it('still shows a new answer when it could not be saved beside older ones', async () => {
-    // The saved list never gains the new exchange, as when recording the run fails.
-    org.listAiRequests.mockResolvedValue({
-      data: [
-        {
-          created_at: '2026-06-19T12:00:00.000Z',
-          model: 'llama3.1:8b',
-          request: 'an older question',
-          answer: 'An older answer.',
-          skipped: [],
-          proposals_created: 0,
-        },
-      ],
-    });
-    org.askAi.mockResolvedValue({
-      answer: 'The new answer.',
-      created: [],
-      skipped: [],
-      rejected: [],
-    });
-    renderAs(owner, <AssistantPage />, `/?chat=${AI_CHAT.id}`);
-
-    fireEvent.change(await screen.findByLabelText('Your request'), {
-      target: { value: 'a new question' },
-    });
-    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
-
-    expect(await screen.findByText('The new answer.')).toBeInTheDocument();
-    expect(screen.getByText('An older answer.')).toBeInTheDocument();
-  });
-
-  it('sends on Enter, and starts a new line on Shift+Enter', async () => {
-    org.askAi.mockResolvedValue({ answer: 'Done.', created: [], skipped: [], rejected: [] });
-    renderAs(owner, <AssistantPage />);
-
-    const box = await screen.findByLabelText('Your request');
-    fireEvent.change(box, { target: { value: 'pause Summer sale' } });
-    fireEvent.keyDown(box, { key: 'Enter', shiftKey: true });
-    expect(org.askAi).not.toHaveBeenCalled();
-    fireEvent.keyDown(box, { key: 'Enter' });
-
-    await waitFor(() =>
-      expect(org.askAi).toHaveBeenCalledWith({
-        message: 'pause Summer sale',
-        waiting: undefined,
-        chat_id: AI_CHAT.id,
-      }),
-    );
-    expect(await screen.findByText('Done.')).toBeInTheDocument();
-  });
-
-  it('shows requests and reviews as one conversation, oldest first', async () => {
-    org.listAiRequests.mockResolvedValue({
-      data: [
-        {
-          created_at: '2026-06-20T12:00:00.000Z',
-          model: 'llama3.1:8b',
-          request: 'newest question',
-          answer: 'Newest answer.',
-          skipped: [],
-          proposals_created: 0,
-        },
-        {
-          created_at: '2026-06-19T12:00:00.000Z',
-          model: 'llama3.1:8b',
-          request: null,
-          answer: 'An older review.',
-          skipped: [],
-          proposals_created: 0,
-        },
-      ],
-    });
-    renderAs(owner, <AssistantPage />, `/?chat=${AI_CHAT.id}`);
-
-    const log = await screen.findByRole('log');
-    expect(await within(log).findByText('Newest answer.')).toBeInTheDocument();
-    const bubbles = within(log).getAllByRole('listitem');
-    expect(bubbles[0]).toHaveTextContent('Review all my campaigns');
-    expect(bubbles[0]).toHaveTextContent('An older review.');
-    expect(bubbles[1]).toHaveTextContent('newest question');
-    expect(bubbles[1]).toHaveTextContent('Newest answer.');
-  });
-
-  it('hides the Ask box from members and never loads the conversation for them', async () => {
-    renderAs(member, <AssistantPage />);
-
-    expect(
-      await screen.findByText('Only an owner of your organization can ask AdNest AI.'),
-    ).toBeInTheDocument();
-    expect(screen.queryByLabelText('Your request')).not.toBeInTheDocument();
-    expect(org.listAiRequests).not.toHaveBeenCalled();
-    expect(org.getSuggestionStatus).not.toHaveBeenCalled();
-  });
-
-  it('carries no AI chat on the Approvals page: that has its own page', async () => {
+  it('carries no AI on the Approvals page: its actions are on the Campaigns page', async () => {
     renderAs(owner, <ApprovalsPage />);
 
     expect(await screen.findByText('Nothing to approve')).toBeInTheDocument();
     expect(screen.queryByText('AdNest AI')).not.toBeInTheDocument();
     expect(screen.queryByLabelText('Your request')).not.toBeInTheDocument();
-    expect(org.listAiRequests).not.toHaveBeenCalled();
     expect(org.getSuggestionStatus).not.toHaveBeenCalled();
-  });
-
-  it('keeps the typed request when the AI cannot answer', async () => {
-    org.askAi.mockRejectedValue(new ApiError(409, 'conflict', 'The AI could not be reached.'));
-    renderAs(owner, <AssistantPage />);
-
-    fireEvent.change(await screen.findByLabelText('Your request'), {
-      target: { value: 'pause Summer sale' },
-    });
-    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
-
-    await waitFor(() => expect(org.askAi).toHaveBeenCalledTimes(1));
-    expect(screen.getByLabelText('Your request')).toHaveValue('pause Summer sale');
-    expect(await screen.findByRole('button', { name: 'Send' })).toBeEnabled();
-  });
-
-  it('shows why in the conversation when a request to unpause gets no answer', async () => {
-    org.askAi.mockRejectedValueOnce(
-      new ApiError(409, 'conflict', 'The AI could not be reached. What went wrong: Ollama is off'),
-    );
-    renderAs(owner, <AssistantPage />);
-
-    fireEvent.change(await screen.findByLabelText('Your request'), {
-      target: { value: 'unpause Summer sale' },
-    });
-    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
-
-    const log = await screen.findByRole('log');
-    expect(within(log).getByText('unpause Summer sale')).toBeInTheDocument();
-    expect(within(log).getByText('The AI could not answer this.')).toBeInTheDocument();
-    expect(
-      within(log).getByText('The AI could not be reached. What went wrong: Ollama is off'),
-    ).toBeInTheDocument();
-
-    // Asking again replaces the failure with the answer.
-    org.askAi.mockResolvedValue({ answer: 'Proposed.', created: [], skipped: [], rejected: [] });
-    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
-    expect(await screen.findByText('Proposed.')).toBeInTheDocument();
-    expect(screen.queryByText('The AI could not answer this.')).not.toBeInTheDocument();
-  });
-
-  it('shows the reason when AI suggestions cannot be fetched', async () => {
-    org.suggestApprovals.mockRejectedValue(
-      new ApiError(409, 'conflict', 'AI suggestions are not set up on this server'),
-    );
-    renderAs(owner, <AssistantPage />);
-
-    fireEvent.click(await screen.findByRole('button', { name: 'Review all campaigns' }));
-
-    // In the conversation, where it stays, not only as a passing notice.
-    const log = await screen.findByRole('log');
-    expect(within(log).getByText('Review all my campaigns')).toBeInTheDocument();
-    expect(
-      within(log).getByText('AI suggestions are not set up on this server'),
-    ).toBeInTheDocument();
-    expect(within(log).queryByText(/still in the box/)).not.toBeInTheDocument();
-    expect(await screen.findByRole('button', { name: 'Review all campaigns' })).not.toBeDisabled();
   });
 
   it('shows an error state when requests cannot be loaded', async () => {
     org.listApprovals.mockRejectedValue(new ApiError(403, 'forbidden', 'No access'));
     renderAs(owner, <ApprovalsPage />);
     expect(await screen.findAllByText('No access')).toHaveLength(2);
+  });
+});
+
+describe('Campaigns page AI actions', () => {
+  it('runs an AdNest analysis and shows what it proposed and left out', async () => {
+    org.suggestApprovals.mockResolvedValue({
+      summary: 'Brand search is the strongest campaign.',
+      created: [approval({ source: 'ai', requested_by: null })],
+      skipped: [{ campaign_name: 'Summer sale', why: 'the change is larger than 20%' }],
+    });
+    renderAs(owner, <AdsAndProductsPage />);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Run AdNest analysis' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Run the analysis' }));
+
+    expect(await screen.findByText('Brand search is the strongest campaign.')).toBeInTheDocument();
+    expect(
+      screen.getByText('Left out: Summer sale, the change is larger than 20%'),
+    ).toBeInTheDocument();
+    expect(screen.getAllByText('1 change added for approval').length).toBeGreaterThan(0);
+    expect(org.suggestApprovals).toHaveBeenCalledWith();
+  });
+
+  it('shows why when the analysis cannot run, and lets the owner try again', async () => {
+    org.suggestApprovals.mockRejectedValue(
+      new ApiError(409, 'conflict', 'AI suggestions are not set up on this server'),
+    );
+    renderAs(owner, <AdsAndProductsPage />);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Run AdNest analysis' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Run the analysis' }));
+
+    expect(
+      await screen.findByText('AI suggestions are not set up on this server', { selector: 'p' }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Run the analysis' })).toBeEnabled();
+  });
+
+  it('plans a campaign from a short brief, with no chat', async () => {
+    org.generateCampaignPlan.mockReturnValue(new Promise(() => {}));
+    renderAs(owner, <AdsAndProductsPage />);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Plan campaign' }));
+    fireEvent.change(await screen.findByLabelText('What is the campaign for?'), {
+      target: { value: 'Leather boots in Austin' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Build the plan' }));
+
+    expect(await screen.findByRole('button', { name: 'Planning…' })).toBeDisabled();
+    expect(org.generateCampaignPlan).toHaveBeenCalledWith({ brief: 'Leather boots in Austin' });
+  });
+
+  it('writes landing page ideas for a chosen product', async () => {
+    const mug = '99999999-9999-4999-8999-000000000001';
+    // Only the id and title are read by the product selector.
+    org.listProducts.mockResolvedValue(page([{ id: mug, title: 'Blue mug' } as never]));
+    org.generateLandingPages.mockResolvedValue({ drafts: [], refused: [] });
+    renderAs(owner, <AdsAndProductsPage />);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Landing pages' }));
+    fireEvent.change(await screen.findByLabelText('Product'), { target: { value: mug } });
+    fireEvent.click(screen.getByRole('button', { name: 'Write page ideas' }));
+
+    expect(await screen.findByText(/passed AdNest’s checks this time/)).toBeInTheDocument();
+    expect(org.generateLandingPages).toHaveBeenCalledWith({ product_id: mug, note: undefined });
+  });
+
+  it('gives members no AI actions and loads nothing of the AI for them', async () => {
+    renderAs(member, <AdsAndProductsPage />);
+
+    expect(await screen.findByRole('heading', { name: 'Campaigns' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Run AdNest analysis' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Plan campaign' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Landing pages' })).not.toBeInTheDocument();
+    expect(org.getSuggestionStatus).not.toHaveBeenCalled();
   });
 });
 
@@ -2143,9 +1820,8 @@ describe('loading the other pages ahead of the click', () => {
     expect(org.listApprovals).toHaveBeenCalledWith({ state: 'pending', limit: 5, offset: 0 });
     expect(org.listApprovals).toHaveBeenCalledWith({ state: 'pending', limit: 100, offset: 0 });
     expect(org.listApprovals).toHaveBeenCalledWith({ state: 'decided', limit: 25, offset: 0 });
-    // The AI chat is only ever loaded on the Assistant page.
+    // The AI's status is only loaded on the Campaigns page.
     expect(org.getSuggestionStatus).not.toHaveBeenCalled();
-    expect(org.listAiRequests).not.toHaveBeenCalled();
   });
 
   it('asks for exactly what the page asks for, so the page does not fetch a second time', async () => {

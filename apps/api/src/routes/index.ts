@@ -49,16 +49,20 @@ import { currentUser } from '../controllers/currentUser';
 import type { EntitlementService } from '../entitlements/service';
 import type { Repositories } from '../repositories/types';
 import { createAdminService } from '../services/adminService';
-import { createAiChatService } from '../services/aiChatService';
 import { createAiSuggestionService, type AiSuggestionDeps } from '../services/aiSuggestionService';
 import { createApprovalService } from '../services/approvalService';
 import { createAttentionService } from '../services/attentionService';
 import { createAdDraftService } from '../services/adDraftService';
 import { createLandingPageService } from '../services/landingPageService';
+import { createAccountBrainService } from '../services/accountBrainService';
+import { createMarketResearchService } from '../services/marketResearchService';
+import { createCompetitiveMapService } from '../services/competitiveMapService';
 import { createBudgetService } from '../services/budgetService';
 import { createBusinessProfileService } from '../services/businessProfileService';
 import { createAuditService } from '../services/auditService';
+import { createOpportunityService } from '../services/opportunityService';
 import { createPerformanceService } from '../services/performanceService';
+import { createPulseService } from '../services/pulseService';
 import { createCampaignPlanService } from '../services/campaignPlanService';
 import { createBusinessService } from '../services/businessService';
 import { createCampaignService } from '../services/campaignService';
@@ -194,8 +198,17 @@ export function createV1Router({
     logger,
     now,
   });
+  const attention = createAttentionService(repos, { business: business.summaryFor });
+  const performance = createPerformanceService(repos);
   const businessProfiles = createBusinessProfileService(repos, {
     summaryFor: business.summaryFor,
+  });
+  const adDrafts = createAdDraftService(aiRepos, {
+    ai: ai.ai,
+    keywords: googleAdsSync?.keywordContext,
+    business: business.summaryFor,
+    logger,
+    entitlements,
   });
   const approvals = createApprovalService(
     repos,
@@ -209,6 +222,19 @@ export function createV1Router({
     },
   );
   runAutopilot = autopilot.createRunner(approvals, logger);
+  const accountBrain = createAccountBrainService(repos, {
+    logger,
+    business: business.summaryFor,
+    otherEvents: zapier.summaryFor,
+    autopilot: (organizationId) => autopilot.statusFor(organizationId),
+  });
+  const competitiveMap = createCompetitiveMapService(repos, { audit });
+  const marketResearch = createMarketResearchService(aiRepos, {
+    ai: ai.ai,
+    brain: accountBrain.brainFor,
+    keywords: googleAdsSync?.keywordContext,
+    logger,
+  });
   const me = createMeController({
     me: createMeService(repos),
     organizations: createOrganizationService(repos),
@@ -220,10 +246,6 @@ export function createV1Router({
     aiSuggestions: createAiSuggestionService(aiRepos, {
       ...ai,
       keywords: googleAdsSync?.keywordContext,
-      // The chat rejects through the same service as the Reject button: owners only, and
-      // recorded in the activity log. It has no way to approve.
-      rejectApproval: (actor, approvalId) =>
-        approvals.decideApproval(actor, approvalId, { decision: 'reject' }),
       // Sales, costs, stock and ad spend, worked out by code for the owner's organization.
       business: business.summaryFor,
       // AdNest's own audit, the same the Overview shows.
@@ -232,7 +254,6 @@ export function createV1Router({
       otherEvents: zapier.summaryFor,
       onProposed: (organizationId) => runAutopilot(organizationId),
     }),
-    aiChats: createAiChatService(repos, ai.now),
     googleAdsSync,
     connections: createConnectionService(
       repos,
@@ -248,11 +269,11 @@ export function createV1Router({
     shopify: shopifyService,
     products: createProductService(repos),
     business,
-    attention: createAttentionService(repos, {
-      business: business.summaryFor,
-    }),
+    attention,
     audit,
-    performance: createPerformanceService(repos),
+    performance,
+    pulse: createPulseService(repos, { performance, attention, audit }),
+    opportunities: createOpportunityService(repos, { attention, audit }),
     campaignPlans: createCampaignPlanService(aiRepos, {
       ai: ai.ai,
       business: business.summaryFor,
@@ -278,12 +299,7 @@ export function createV1Router({
       business: business.summaryFor,
       logger,
     }),
-    adDrafts: createAdDraftService(aiRepos, {
-      ai: ai.ai,
-      keywords: googleAdsSync?.keywordContext,
-      business: business.summaryFor,
-      logger,
-    }),
+    adDrafts,
     googleAds: googleAdsConnect,
     entitlements,
   });
@@ -533,18 +549,6 @@ export function createV1Router({
     meter('ai_analysis'),
     me.suggestApprovals,
   );
-  router.post('/org/approvals/ask', can('AI_ADVISOR'), meter('ai_question'), me.askAi);
-  // The AI page's chats and folders, and what the AI remembers (owners). No model is called, so
-  // nothing is metered.
-  router.get('/org/ai-chats', me.listAiChats);
-  router.post('/org/ai-chats', me.createAiChat);
-  router.get('/org/ai-chats/:id', me.listAiRequests);
-  router.patch('/org/ai-chats/:id', me.updateAiChat);
-  router.post('/org/ai-chat-folders', me.createAiChatFolder);
-  router.patch('/org/ai-chat-folders/:id', me.renameAiChatFolder);
-  router.delete('/org/ai-chat-folders/:id', me.deleteAiChatFolder);
-  router.put('/org/ai-chat/settings', me.saveAiChatSettings);
-  router.delete('/org/ai-chat/saved', me.forgetAiChats);
   router.post('/org/approvals/:id/decision', me.decideApproval);
   router.get('/org/connections', me.listConnections);
   // Finishes a Google Ads, Shopify, TikTok, Meta or Stripe connection with the ticket the public
@@ -679,7 +683,25 @@ export function createV1Router({
   router.get('/org/business', can('SHOPIFY_INTELLIGENCE'), me.getBusiness);
   router.get('/org/attention', can('RECOMMENDATIONS'), me.getAttention);
   router.get('/org/audit', can('GOOGLE_ADS_ANALYSIS'), me.getAudit);
+  router.get('/org/opportunities', can('GOOGLE_ADS_ANALYSIS'), me.getOpportunities);
   router.get('/org/performance', can('GOOGLE_ADS_ANALYSIS'), me.getPerformance);
+  router.get('/org/pulse', can('GOOGLE_ADS_ANALYSIS'), me.getPulse);
+  // Niche Intelligence: the stored snapshot, and an owner's refresh (web research, metered).
+  router.get('/org/market-research', can('GOOGLE_ADS_ANALYSIS'), async (req, res) => {
+    res.json(await marketResearch.latest(currentUser(req)));
+  });
+  // Competitive Map: read only, from the synced copies and the newest Niche Intelligence.
+  router.get('/org/competitive-map', can('GOOGLE_ADS_ANALYSIS'), async (req, res) => {
+    res.json(await competitiveMap.competitiveMap(currentUser(req)));
+  });
+  router.post(
+    '/org/market-research/refresh',
+    can('AI_ADVISOR'),
+    meter('ai_analysis'),
+    async (req, res) => {
+      res.status(202).json(await marketResearch.refresh(currentUser(req)));
+    },
+  );
   router.get('/org/ad-drafts', me.listAdDrafts);
   router.post(
     '/org/ad-drafts/generate',

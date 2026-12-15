@@ -40,8 +40,8 @@ const post = async (userId: string, path: string, body: unknown = {}) =>
     .post(`/api/v1${path}`)
     .set({ Authorization: await bearer(userId) })
     .send(body as object);
-const ask = (userId = CUSTOMER_A.id, message: unknown = 'how are my campaigns doing?') =>
-  post(userId, '/org/approvals/ask', { message });
+// The AI analysis, the metered call an owner starts.
+const ask = (userId = CUSTOMER_A.id) => post(userId, '/org/approvals/suggest');
 
 let overrideSeq = 0;
 function setLimit(organizationId: string, key: LimitKey, value: number | null) {
@@ -85,7 +85,7 @@ const settledAll = () =>
 beforeEach(async () => {
   generate.mockReset();
   generate.mockImplementation(async () => ({
-    output: { answer: 'All good.', proposals: [] } as never,
+    output: { summary: 'All good.', proposals: [] } as never,
     model: 'test-model-1',
     usage: { input_tokens: 1000, output_tokens: 200 },
   }));
@@ -102,10 +102,10 @@ describe('AI usage metering', () => {
     expect(res.status).toBe(200);
     await settledAll();
     expect(counted(ORG_A.id)).toBe(1);
-    expect(ctx.usageEvents[0]).toMatchObject({ feature: 'ai_question', status: 'counted' });
+    expect(ctx.usageEvents[0]).toMatchObject({ feature: 'ai_analysis', status: 'counted' });
     expect(ctx.aiRuns.at(-1)).toMatchObject({
       provider: 'openrouter',
-      feature: 'ai_question',
+      feature: 'ai_analysis',
       status: 'succeeded',
       failure: null,
       // 1,000 × $0.10 + 200 × $0.50 per million tokens = $0.0002 = 200 micros.
@@ -113,7 +113,7 @@ describe('AI usage metering', () => {
     });
     const plan = await get(CUSTOMER_A.id, '/org/entitlements');
     expect(plan.body.usage.maxAIUsage).toBe(1);
-    expect(plan.body.usage_by_feature.ai_question).toBe(1);
+    expect(plan.body.usage_by_feature.ai_analysis).toBe(1);
     // The estimated cost is never in what customers are shown.
     expect(JSON.stringify(plan.body)).not.toContain('cost');
   });
@@ -152,7 +152,7 @@ describe('AI usage metering', () => {
     generate.mockImplementation(async () => {
       await new Promise((resolve) => setTimeout(resolve, 40));
       return {
-        output: { answer: 'ok', proposals: [] } as never,
+        output: { summary: 'ok', proposals: [] } as never,
         model: 'test-model-1',
         usage: { input_tokens: 1, output_tokens: 1 },
       };
@@ -160,10 +160,7 @@ describe('AI usage metering', () => {
     const tokens = await bearer(CUSTOMER_A.id);
     const results = await Promise.all(
       Array.from({ length: 8 }, () =>
-        request(ctx.app)
-          .post('/api/v1/org/approvals/ask')
-          .set({ Authorization: tokens })
-          .send({ message: 'hello' }),
+        request(ctx.app).post('/api/v1/org/approvals/suggest').set({ Authorization: tokens }),
       ),
     );
     const statuses = results.map((r) => r.status).sort();
@@ -186,8 +183,9 @@ describe('AI usage metering', () => {
   });
 
   it('does not charge a request refused before the AI runs', async () => {
-    const res = await ask(CUSTOMER_A.id, '');
-    expect(res.status).toBe(400);
+    // A member may not start the analysis: refused before any model is called.
+    const res = await ask(MEMBER_A.id);
+    expect(res.status).toBe(403);
     await settledAll();
     expect(counted(ORG_A.id)).toBe(0);
     expect(generate).not.toHaveBeenCalled();
@@ -407,7 +405,7 @@ describe('admin billing overview', () => {
     expect(res.status).toBe(200);
     expect(res.body.subscriptions).toContainEqual({ plan: 'agency', status: 'active', count: 2 });
     expect(res.body.usage_by_feature).toContainEqual({
-      feature: 'ai_question',
+      feature: 'ai_analysis',
       counted: 1,
       released: 0,
     });

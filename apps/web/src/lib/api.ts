@@ -27,6 +27,11 @@ import {
   type OAuthAuthorizeRequest,
   type OAuthDecisionInput,
   attentionSchema,
+  pulseSchema,
+  opportunitiesSchema,
+  competitiveMapSchema,
+  latestMarketResearchSchema,
+  marketResearchSchema,
   entitlementsSchema,
   adminEntitlementsSchema,
   aiContextRecordingSchema,
@@ -40,17 +45,6 @@ import {
   businessSummarySchema,
   businessProfileResponseSchema,
   type UpdateBusinessProfileInput,
-  aiAnswerResponseSchema,
-  aiConversationSchema,
-  aiChatListSchema,
-  aiChatSchema,
-  aiChatFolderSchema,
-  aiChatSettingsSchema,
-  aiChatsForgottenSchema,
-  type AiChatSettings,
-  type AskAiInput,
-  type CreateAiChatInput,
-  type UpdateAiChatInput,
   aiSuggestionStatusSchema,
   aiSuggestionsResponseSchema,
   approvalListItemSchema,
@@ -224,42 +218,8 @@ export function createApiClient(options: {
       createApproval: (input: CreateApprovalInput) =>
         request('/org/approvals', approvalRequestSchema, { method: 'POST', body: input }),
       getSuggestionStatus: () => request('/org/approvals/suggest', aiSuggestionStatusSchema),
-      suggestApprovals: (chatId: string) =>
-        request('/org/approvals/suggest', aiSuggestionsResponseSchema, {
-          method: 'POST',
-          body: { chat_id: chatId },
-        }),
-      listAiChats: () => request('/org/ai-chats', aiChatListSchema),
-      createAiChat: (input: CreateAiChatInput) =>
-        request('/org/ai-chats', aiChatSchema, { method: 'POST', body: input }),
-      /** What was said in one chat. */
-      listAiRequests: (chatId: string) =>
-        request(`/org/ai-chats/${encodeURIComponent(chatId)}`, aiConversationSchema),
-      /** Moves a chat to a folder, archives it or brings it back. */
-      updateAiChat: (id: string, input: UpdateAiChatInput) =>
-        request(`/org/ai-chats/${encodeURIComponent(id)}`, aiChatSchema, {
-          method: 'PATCH',
-          body: input,
-        }),
-      createAiChatFolder: (name: string) =>
-        request('/org/ai-chat-folders', aiChatFolderSchema, { method: 'POST', body: { name } }),
-      renameAiChatFolder: (id: string, name: string) =>
-        request(`/org/ai-chat-folders/${encodeURIComponent(id)}`, aiChatFolderSchema, {
-          method: 'PATCH',
-          body: { name },
-        }),
-      /** Deletes a folder; its chats are kept, in no folder. */
-      deleteAiChatFolder: (id: string) =>
-        requestEmpty(`/org/ai-chat-folders/${encodeURIComponent(id)}`, { method: 'DELETE' }),
-      /** Whether each folder has a memory of its own. */
-      saveAiChatSettings: (input: AiChatSettings) =>
-        request('/org/ai-chat/settings', aiChatSettingsSchema, { method: 'PUT', body: input }),
-      /** The AI no longer remembers anything said so far, in any chat. */
-      forgetAiChats: () =>
-        request('/org/ai-chat/saved', aiChatsForgottenSchema, { method: 'DELETE' }),
-      /** `waiting`: the ids of the waiting requests in the order the page numbers them. */
-      askAi: (input: AskAiInput) =>
-        request('/org/approvals/ask', aiAnswerResponseSchema, { method: 'POST', body: input }),
+      suggestApprovals: () =>
+        request('/org/approvals/suggest', aiSuggestionsResponseSchema, { method: 'POST' }),
       decideApproval: (id: string, input: DecideApprovalInput) =>
         request(`/org/approvals/${encodeURIComponent(id)}/decision`, approvalRequestSchema, {
           method: 'POST',
@@ -326,6 +286,12 @@ export function createApiClient(options: {
           method: 'POST',
         }),
       getAttention: () => request('/org/attention', attentionSchema),
+      getPulse: () => request('/org/pulse', pulseSchema),
+      getOpportunities: () => request('/org/opportunities', opportunitiesSchema),
+      getCompetitiveMap: () => request('/org/competitive-map', competitiveMapSchema),
+      getMarketResearch: () => request('/org/market-research', latestMarketResearchSchema),
+      refreshMarketResearch: () =>
+        request('/org/market-research/refresh', marketResearchSchema, { method: 'POST' }),
       getAudit: () => request('/org/audit', accountAuditSchema),
       getPerformance: (period: PerformancePeriod) =>
         request('/org/performance', campaignPerformanceSchema, { query: { period } }),

@@ -15,7 +15,12 @@ import {
   type KeywordContext,
 } from './keywords';
 import { CHANGE_LIMITS, checkProposal, type CampaignChange } from '../policy/changePolicy';
-import { buildEvidence, buildKeywordEvidence } from './suggestionMetrics';
+import {
+  buildAdEvidence,
+  buildAdGroupEvidence,
+  buildEvidence,
+  buildKeywordEvidence,
+} from './suggestionMetrics';
 import { wasteEvidence, type WasteVerdict } from '../rules/wastefulCampaigns';
 import type { ModelProposal } from './suggestionPrompt';
 
@@ -42,8 +47,13 @@ export type AcceptedProposal = {
   campaign: Campaign;
   kind: ApprovalRequest['kind'];
   proposed: ApprovalRequest['proposed'];
-  /** The keyword's own values before the change, for a keyword proposal. */
-  previousKeyword?: { keyword_status?: 'enabled' | 'paused'; cpc_bid_micros?: number | null };
+  /** The keyword's or ad's own values before the change, for a keyword or ad proposal. */
+  previousKeyword?: {
+    keyword_status?: 'enabled' | 'paused';
+    cpc_bid_micros?: number | null;
+    ad_status?: 'enabled' | 'paused';
+    ad_group_status?: 'enabled' | 'paused';
+  };
   reason: string;
   evidence: ApprovalEvidenceItem[];
 };
@@ -129,6 +139,21 @@ export function reviewProposals(
     ),
   );
   const keywordsById = new Map((context.keywords?.keywords ?? []).map((k) => [k.id, k]));
+  const ads = context.keywords?.ads ?? [];
+  const adsById = new Map(ads.map((ad) => [ad.id, ad]));
+  const groupStates = context.keywords?.adGroupStates ?? [];
+  const takenGroups = new Set(
+    context.pending.flatMap((request) =>
+      request.proposed.ad_group ? [request.proposed.ad_group.ad_group_id] : [],
+    ),
+  );
+  const takenAds = new Set(
+    context.pending.flatMap((request) =>
+      request.proposed.existing_ad
+        ? [`${request.proposed.existing_ad.ad_group_id}~${request.proposed.existing_ad.ad_id}`]
+        : [],
+    ),
+  );
   let newKeywords = 0;
   let newNegatives = 0;
 
@@ -322,12 +347,136 @@ export function reviewProposals(
   }
 
   for (const proposal of proposals) {
+    const reason = proposal.reason.trim();
+
+    if (proposal.action === 'rewrite_ad') {
+      // Written by the ad writer, not here (services/aiSuggestionService.ts).
+      skipped.push({ campaign_name: null, why: 'ads are rewritten by the ad writer' });
+      continue;
+    }
+
+    if (proposal.action === 'pause_ad_group' || proposal.action === 'resume_ad_group') {
+      // The campaign comes from the ad group itself, never from the model's word.
+      const group = groupStates.find((item) => item.id === proposal.ad_group_id);
+      const campaign = group ? byExternalId.get(group.campaign_external_id) : undefined;
+      const skip = (why: string) =>
+        skipped.push({
+          campaign_name: campaign?.name ?? byId.get(proposal.campaign_id)?.name ?? null,
+          why,
+        });
+      const pausing = proposal.action === 'pause_ad_group';
+      if (!group || !campaign) {
+        skip(
+          groupStates.length === 0
+            ? 'the ad groups could not be read from Google Ads'
+            : 'it names an ad group this organization does not have',
+        );
+      } else if (pausing && group.status !== 'enabled') {
+        skip('the ad group is not running, so it cannot be paused');
+      } else if (!pausing && group.status !== 'paused') {
+        skip('the ad group is not paused, so it cannot be resumed');
+      } else if (
+        pausing &&
+        !groupStates.some(
+          (other) =>
+            other.id !== group.id &&
+            other.campaign_external_id === group.campaign_external_id &&
+            other.status === 'enabled',
+        )
+      ) {
+        skip(
+          'it is the only running ad group in its campaign: pausing the campaign says that more plainly',
+        );
+      } else if (accepted.length >= limits.maxProposals) {
+        skip(`only ${limits.maxProposals} suggestions are taken at a time`);
+      } else if (reason.length === 0 || reason.length > MAX_APPROVAL_REASON_LENGTH) {
+        skip('the explanation was missing or too long');
+      } else if (takenGroups.has(group.id)) {
+        skip('this ad group change is already waiting for a decision');
+      } else {
+        takenGroups.add(group.id);
+        accepted.push({
+          campaign,
+          kind: 'ad_group.set_status',
+          proposed: {
+            status: pausing ? 'paused' : 'enabled',
+            ad_group: { ad_group_id: group.id, ad_group_name: group.name },
+          },
+          previousKeyword: { ad_group_status: group.status },
+          reason,
+          // Figures from Google's own report, never from the model.
+          evidence: buildAdGroupEvidence(group, campaign.currency).slice(
+            0,
+            limits.maxEvidenceItems,
+          ),
+        });
+      }
+      continue;
+    }
+
+    if (proposal.action === 'pause_ad' || proposal.action === 'resume_ad') {
+      // The campaign comes from the ad itself, never from the model's word.
+      const ad = proposal.ad_id ? adsById.get(proposal.ad_id) : undefined;
+      const campaign = ad ? byExternalId.get(ad.campaign_external_id) : undefined;
+      const skip = (why: string) =>
+        skipped.push({
+          campaign_name: campaign?.name ?? byId.get(proposal.campaign_id)?.name ?? null,
+          why,
+        });
+      const pausing = proposal.action === 'pause_ad';
+      if (!ad || !campaign) {
+        skip(
+          ads.length === 0
+            ? 'the ads could not be read from Google Ads'
+            : 'it names an ad this organization does not have',
+        );
+      } else if (pausing && ad.status !== 'enabled') {
+        skip('the ad is not running, so it cannot be paused');
+      } else if (!pausing && ad.status !== 'paused') {
+        skip('the ad is not paused, so it cannot be resumed');
+      } else if (
+        pausing &&
+        !ads.some(
+          (o) => o.id !== ad.id && o.ad_group_id === ad.ad_group_id && o.status === 'enabled',
+        )
+      ) {
+        skip(
+          'it is the only running ad in its ad group, so pausing it would stop the ad group showing',
+        );
+      } else if (accepted.length >= limits.maxProposals) {
+        skip(`only ${limits.maxProposals} suggestions are taken at a time`);
+      } else if (reason.length === 0 || reason.length > MAX_APPROVAL_REASON_LENGTH) {
+        skip('the explanation was missing or too long');
+      } else if (takenAds.has(ad.id)) {
+        skip('this ad change is already waiting for a decision');
+      } else {
+        takenAds.add(ad.id);
+        accepted.push({
+          campaign,
+          kind: 'ad.set_status',
+          proposed: {
+            status: pausing ? 'paused' : 'enabled',
+            existing_ad: {
+              ad_group_id: ad.ad_group_id,
+              ad_group_name: ad.ad_group_name,
+              ad_id: ad.ad_id,
+              headline: ad.headlines[0] ?? null,
+            },
+          },
+          previousKeyword: { ad_status: ad.status },
+          reason: reason,
+          // Figures from Google's own report, never from the model.
+          evidence: buildAdEvidence(ad, campaign.currency).slice(0, limits.maxEvidenceItems),
+        });
+      }
+      continue;
+    }
+
     const isKeywordAction =
       proposal.action !== 'set_daily_budget' &&
       proposal.action !== 'pause' &&
       proposal.action !== 'resume' &&
       proposal.action !== 'remove';
-    const reason = proposal.reason.trim();
 
     if (isKeywordAction) {
       const outcome = reviewKeywordProposal(proposal);

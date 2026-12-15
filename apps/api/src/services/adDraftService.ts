@@ -14,6 +14,7 @@ import {
   modelAdDraftsSchema,
 } from '../ai/adConceptPrompt';
 import type { KeywordContext } from '../ai/keywords';
+import type { EntitlementService } from '../entitlements/service';
 import { AiError, modelFor, type AiClient, type AiTaskType } from '../lib/ai';
 import { conflict, notFound } from '../lib/errors';
 import { requireOrganizationId, requireOrgOwner } from '../lib/orgScope';
@@ -37,7 +38,7 @@ const RECENT_CONCEPTS = 6;
 
 /** Said when ad ideas are asked for a campaign that has no ad group to put an ad in. */
 export const NO_AD_GROUP =
-  'This campaign has no ad group yet, so a new ad has nowhere to go. Ask AdNest AI to create a new campaign instead: it writes the ad groups, keywords and ads.';
+  'This campaign has no ad group yet, so a new ad has nowhere to go. Use “Plan campaign” on the Campaigns page instead: it writes the ad groups, keywords and ads.';
 
 export type AdDraftDeps = {
   ai: AiClient | null;
@@ -47,6 +48,8 @@ export type AdDraftDeps = {
   business?: (organizationId: string) => Promise<BusinessSummary>;
   logger: Pick<Logger, 'warn' | 'error'>;
   now?: () => number;
+  /** Plan checks and metering for `rewrite`, which no route guards. Absent: it refuses. */
+  entitlements?: Pick<EntitlementService, 'requireCapabilities' | 'reserve'>;
 };
 
 const withName = ({ organization_id: _org, ...draft }: StoredAdDraft): AdDraft => ({
@@ -73,7 +76,7 @@ export function createAdDraftService(
     | 'auditLog'
     | 'approvals'
   >,
-  { ai, keywords: loadKeywords, business, logger, now = Date.now }: AdDraftDeps,
+  { ai, keywords: loadKeywords, business, logger, now = Date.now, entitlements }: AdDraftDeps,
 ) {
   async function record(run: Parameters<typeof repos.aiRuns.insert>[0]) {
     try {
@@ -205,6 +208,35 @@ export function createAdDraftService(
       return withName(discarded);
     },
 
+    /**
+     * Owners only. Writes new versions of an existing ad and proposes the first that passes
+     * AdNest's checks: created paused, like every new ad. The old ad keeps running until the
+     * owner approves pausing it. Checked and metered as the ad ideas route is.
+     */
+    async rewrite(
+      actor: AuthUser,
+      input: GenerateAdDraftsInput & { rewrite_ad_id: string },
+    ): Promise<AdDraft> {
+      if (!entitlements) throw conflict('Ads cannot be rewritten on this server');
+      await entitlements.requireCapabilities(actor, ['CREATIVE_STUDIO', 'GOOGLE_ADS_WRITE']);
+      const reservation = await entitlements.reserve(actor, 'creative_generation');
+      let written: GenerateAdDraftsResponse;
+      try {
+        written = await service.generate(actor, input);
+      } catch (error) {
+        reservation.settle('released');
+        throw error;
+      }
+      reservation.settle(written.drafts.length > 0 ? 'counted' : 'released');
+      const first = written.drafts[0];
+      if (!first) {
+        throw conflict(
+          `None of the new versions passed AdNest's checks (${written.refused[0]?.why ?? 'no ad was written'}).`,
+        );
+      }
+      return service.propose(actor, first.id);
+    },
+
     /** Owners only. Writes up to three drafts, each on a different concept. */
     async generate(
       actor: AuthUser,
@@ -260,7 +292,19 @@ export function createAdDraftService(
         (group) => group.campaign_external_id === campaign.external_id,
       );
       let adGroup: { id: string; name: string } | null = null;
-      if (input.ad_group_id) {
+      // Rewriting an ad: its own ad group and page, and its text to guide the topic.
+      const replacing = input.rewrite_ad_id
+        ? (context?.ads ?? []).find(
+            (ad) =>
+              ad.id === input.rewrite_ad_id && ad.campaign_external_id === campaign.external_id,
+          )
+        : undefined;
+      if (input.rewrite_ad_id && !replacing) {
+        throw notFound('Ad not found in this campaign');
+      }
+      if (replacing) {
+        adGroup = { id: replacing.ad_group_id, name: replacing.ad_group_name };
+      } else if (input.ad_group_id) {
         adGroup = adGroups.find((group) => group.id === input.ad_group_id) ?? null;
         if (!adGroup) throw notFound('Ad group not found in this campaign');
       } else if (adGroups.length === 1) {
@@ -290,7 +334,9 @@ export function createAdDraftService(
         .filter((page) => page.campaign_id === campaign.id)
         .map((page) => page.url);
       let finalUrl: string | null;
-      if (product?.handle) {
+      if (replacing?.final_url) {
+        finalUrl = replacing.final_url;
+      } else if (product?.handle) {
         const handle = product.handle.toLowerCase();
         finalUrl =
           pages.find((url) => productHandleFromUrl(url) === handle) ??
@@ -360,6 +406,9 @@ export function createAdDraftService(
           ? { title: product.title, price, in_stock: inStock, best_seller: bestSeller }
           : null,
         note,
+        replacing: replacing
+          ? { headlines: replacing.headlines, descriptions: replacing.descriptions }
+          : null,
       });
       // What the model was given, kept with the run when context recording is on.
       const prompt = (output: unknown) => ({ system: AD_DRAFT_SYSTEM_PROMPT, user, output });

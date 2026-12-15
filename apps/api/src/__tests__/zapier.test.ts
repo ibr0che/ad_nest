@@ -2459,6 +2459,11 @@ describe('GET /zapier/triggers/:type', () => {
       bidding_strategy_type: 'TARGET_SPEND',
       primary_status: 'NOT_ELIGIBLE',
       primary_status_reasons: [],
+      optimization_score: null,
+      search_impression_share: null,
+      search_budget_lost_impression_share: null,
+      search_rank_lost_impression_share: null,
+      ad_strengths: [],
     });
     await ctx.repos.accountSignals.replaceCampaignStates(
       ORG_A.id,
