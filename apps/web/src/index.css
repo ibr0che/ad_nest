@@ -2,7 +2,6 @@
 @import 'tw-animate-css';
 @import 'shadcn/tailwind.css';
 @import '@fontsource-variable/inter-tight';
-@import '@fontsource-variable/instrument-sans';
 @import '@fontsource-variable/host-grotesk';
 @import '@fontsource-variable/chivo-mono';
 
@@ -10,14 +9,14 @@
 
 /* Not `inline`: the chart axes read `var(--font-figure)` from JavaScript. */
 @theme {
-  /* Four typefaces, one job each, after Render's dashboard (2026-12-12): Inter Tight stands in
-     for its Roobert, Instrument Sans for PP Neue Montreal and Chivo Mono for PP Neue Montreal
-     Mono, which are all commercial. All four have a plain zero, no slash or dot. */
-  --font-sans: 'Instrument Sans Variable', ui-sans-serif, system-ui, sans-serif;
+  /* Plainer, more business-like type (2026-12-14): Host Grotesk for text and figures, Inter
+     Tight for headings, and the same sans for badges and table headers. Chivo Mono is kept
+     only for real identifiers and codes (`font-mono`). All have a plain zero. */
+  --font-sans: 'Host Grotesk Variable', ui-sans-serif, system-ui, sans-serif;
   --font-heading: 'Inter Tight Variable', var(--font-sans);
   --font-figure: 'Host Grotesk Variable', var(--font-sans);
-  --font-label: 'Chivo Mono Variable', ui-monospace, monospace;
-  --font-mono: var(--font-label);
+  --font-label: var(--font-sans);
+  --font-mono: 'Chivo Mono Variable', ui-monospace, monospace;
 
   /* Small text a step larger than Tailwind's, so nothing is a strain to read. */
   --text-xs: 0.8125rem;
@@ -347,9 +346,8 @@ svg.icon.warning-icon {
   .tabular-nums {
     @apply font-figure;
   }
-  /* Labels: a monospaced face runs wide, so it is set a little tighter. */
   .font-label {
-    letter-spacing: -0.02em;
+    letter-spacing: 0.01em;
   }
   /* The browser's own dropdown lists (<select>): their options take the field's see-through
      background, which Chrome on Windows draws as white, under dark mode's light text. Give
@@ -408,7 +406,7 @@ svg.icon.warning-icon {
     font-family: var(--font-label);
     font-size: var(--text-xs);
     font-weight: 500;
-    letter-spacing: -0.02em;
+    letter-spacing: 0.01em;
     color: var(--muted-foreground);
   }
   /* Controls that are blocks (a select's button) line up on the right like the text. */

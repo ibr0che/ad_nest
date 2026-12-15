@@ -73,6 +73,7 @@ type MeController = Record<
   | 'updateBudget'
   | 'getBusinessProfile'
   | 'updateBusinessProfile'
+  | 'readBusinessWebsite'
   | 'listCampaigns'
   | 'getCampaign'
   | 'getCampaignDetails'
@@ -227,6 +228,9 @@ export function createMeController(services: {
     async updateBusinessProfile(req, res) {
       const input = updateBusinessProfileSchema.parse(req.body);
       res.json(await services.businessProfiles.updateProfile(currentUser(req), input));
+    },
+    async readBusinessWebsite(req, res) {
+      res.json(await services.businessProfiles.readWebsite(currentUser(req)));
     },
     async listCampaigns(req, res) {
       const page = paginationQuerySchema.parse(req.query);

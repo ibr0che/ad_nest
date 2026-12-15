@@ -100,12 +100,12 @@ Moved from the working context file on 2026-12-12 (full text). Decisions marked 
 - **Shapes** (2026-12-12): 8px corners on controls, 6px on what sits inside one, 12px on cards
   and tables; only profile pictures, dots and bars are fully round (`--radius-*` in
   `index.css`). No pills.
-- **Fonts** (2026-12-12, "more diverse", after Render's dashboard): Render uses Roobert and
-  PP Neue Montreal (with a Mono), both commercial, so open typefaces stand in: Inter Tight for
-  headings (`font-heading`), Instrument Sans for reading (`font-sans`), Host Grotesk for
-  figures (`font-figure`, applied by `tabular-nums`), Chivo Mono for badges, table headings and
-  the Beta tag (`font-label`). No slashed or dotted zeros (the owner rejected odd shapes).
-  `text-xs` is 13px and `text-sm` 15px.
+- **Fonts** (2026-12-12, after Render's dashboard; made plainer 2026-12-14, "less comical, more
+  professional"): Inter Tight for headings (`font-heading`), Host Grotesk for reading
+  (`font-sans`), figures (`font-figure`, applied by `tabular-nums`), badges, table headings and
+  the Beta tag (`font-label`). Chivo Mono only for real codes and IDs (`font-mono`). Instrument
+  Sans is no longer imported. Fira Sans was tried and not kept. No slashed or dotted zeros (the
+  owner rejected odd shapes). `text-xs` is 13px and `text-sm` 15px.
 - **Buttons and badges**: Approve (`approve`) is solid green, Reject (`reject`: every Discard,
   member removal) a red outline; `destructive` a red tint. Badges `success` / `destructive` /
   `warning` are tints. Running campaigns green. Buttons are at least 40px tall on touch screens.

@@ -88,6 +88,9 @@ export const businessProfileSchema = z.object({
   business_type: businessTypeSchema.nullable(),
   industry: z.string().nullable(),
   website: z.string().nullable(),
+  /** The page's plain text, read when an owner asks; cleared when the website changes. */
+  website_text: z.string().nullable(),
+  website_read_at: timestampSchema.nullable(),
   offering: z.string().nullable(),
   target_customer: z.string().nullable(),
   primary_goal: businessGoalSchema.nullable(),

@@ -94,7 +94,7 @@ const SHOPIFY_STORE_COLUMNS =
 const AUDIT_COLUMNS =
   'id, organization_id, actor_id, action, target_type, target_id, metadata, created_at';
 const BUSINESS_PROFILE_COLUMNS =
-  'organization_id, business_type, industry, website, offering, target_customer, primary_goal, conversion_definition, locations_served, currency, monthly_ad_budget_micros, average_order_value_micros, gross_margin_pct, customer_lifetime_value_micros, seasonality, competitors, updated_by, updated_at';
+  'organization_id, business_type, industry, website, website_text, website_read_at, offering, target_customer, primary_goal, conversion_definition, locations_served, currency, monthly_ad_budget_micros, average_order_value_micros, gross_margin_pct, customer_lifetime_value_micros, seasonality, competitors, updated_by, updated_at';
 const BUDGET_COLUMNS =
   'organization_id, currency, monthly_budget_micros, daily_cap_micros, alert_thresholds, updated_by, updated_at';
 const CAMPAIGN_COLUMNS =
@@ -966,6 +966,16 @@ export function createSupabaseRepositories(db: SupabaseClient): Repositories {
           .select(BUSINESS_PROFILE_COLUMNS)
           .single();
         if (error) fail('business_profiles.upsert', error);
+        return data as BusinessProfile;
+      },
+      async saveWebsiteText(organizationId, text, readAt) {
+        const { data, error } = await db
+          .from('business_profiles')
+          .update({ website_text: text, website_read_at: readAt })
+          .eq('organization_id', organizationId)
+          .select(BUSINESS_PROFILE_COLUMNS)
+          .single();
+        if (error) fail('business_profiles.saveWebsiteText', error);
         return data as BusinessProfile;
       },
     },

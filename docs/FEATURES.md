@@ -200,6 +200,13 @@ Moved from the working context file on 2026-12-12 (full text). Current behaviour
   order value and margin from the store (`storeFigures`) and lists only missing answers that
   would change the advice (`missingAnswers`). Nothing in it is specific to insurance or other
   regulated businesses.
+  **Read my website** (2026-12-14, the owner's request; **uncommitted, migration
+  `20270111000001_business_profile_website_text.sql` not applied**): `POST
+  /org/business-profile/website`, owners, audited `business_profile.website_read`. One fetch of
+  the saved address (`lib/webpage.ts`: public IPs only, re-checked on each of ≤3 redirects, ports
+  80/443, 10 s, 1 MB, HTML only), reduced to plain text (≤3,000 characters) in `website_text` /
+  `website_read_at`; cleared when the address changes. Sent to the AI as `website_text` (data
+  only). No crawling, no JavaScript rendering. `AI_PROMPT_VERSION` is 9.
 - **Product mapping** (`services/productMappingService.ts`, after every sync,
   `product_mappings` with evidence). `confirmed`: a Google product id
   `shopify_<cc>_<productId>_<variantId>` whose product and variant are both this store's (the
@@ -332,7 +339,7 @@ Moved from the working context file on 2026-12-12 (full text). Current behaviour
   named in the owner's words (title or handle, ≥4 characters), advertised, best sellers,
   running out, then title; what was said before. It is told unreadable store orders mean unknown,
   not zero, and that AdNest is connected to Google Ads only for ads (`OTHER_PLATFORM_RULES`).
-  `AI_PROMPT_VERSION` is 8 (in `billing/aiContextRecording.ts`).
+  `AI_PROMPT_VERSION` is 10 (in `billing/aiContextRecording.ts`).
 - **Requests the patterns recognise skip the chat model**:
   - New campaigns: `asksForNewCampaign(message, existingCampaigns)` in shared
     `schemas/campaignPlan.ts` (word patterns; not for other platforms, pause / resume words,
@@ -385,8 +392,14 @@ Moved from the working context file on 2026-12-12 (full text). Current behaviour
   conversion measurement, locations, campaign types, Performance Max, Shopping, Demand Gen, RSA
   limits) and 11 strategies. Up to 8 per request, picked by code from the owner's words and
   account signals; prompts say to state facts as facts, AdNest's approach as a recommendation,
-  "not certain" otherwise. Not added because not verified: recommendations / optimization
-  score, bid-strategy learning-period length, Search negative-list limits.
+  "not certain" otherwise. 2026-12-14: 20 more facts read, many with Google's current click
+  paths for doing it yourself (sitelinks, search terms, budget, pause, bid strategy, locations, ad
+  schedule, conversion setup, Merchant Center link; re-read every 60 days) and assets, ad statuses,
+  Ad Strength, learning status, audiences, enhanced conversions, consent mode, negative lists,
+  optimization score, impression share, experiments. Facts reach the model with `source_url`, and
+  asked how to do something themselves it gives the steps and the page. Not added because Google's
+  pages gave no steps: adding keywords, creating a negative list, creating an experiment, lost
+  impression share.
 
 - **Knowledge search** (2026-12-13, `knowledge/search.ts`; off until `AI_EMBEDDING_MODEL` is
   set): the owner's request or campaign brief is embedded by the same AI provider and compared

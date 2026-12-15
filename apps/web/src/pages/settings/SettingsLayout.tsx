@@ -69,8 +69,8 @@ function SettingsNav({ sections }: { sections: SettingsSection[] }) {
 
 /**
  * Settings, on a page of its own for customers and admins alike: the same header as the app,
- * a navigation that splits Settings into sections, the section, and the footer. Like the app,
- * the frame fills the screen and only the section scrolls.
+ * a navigation that splits Settings into sections, the section, and the footer along the
+ * bottom. Like the app, the frame fills the screen and only the section scrolls.
  */
 export function SettingsLayout() {
   const { organization } = useCurrentUser();
@@ -87,9 +87,9 @@ export function SettingsLayout() {
           <main className="mx-auto w-full max-w-4xl flex-1 px-4 py-6 sm:px-8 sm:py-8">
             <Outlet />
           </main>
-          <SiteFooter className="shrink-0" />
         </div>
       </div>
+      <SiteFooter className="shrink-0 bg-card" />
     </div>
   );
 }

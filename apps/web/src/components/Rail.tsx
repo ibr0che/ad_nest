@@ -73,25 +73,34 @@ const ITEM_STATE = ({ isActive }: { isActive: boolean }) =>
 
 /**
  * The main navigation from `md` up: a column on the left, each page an icon with its
- * name beside it, and Settings apart at the bottom. On phones the rail is hidden and
+ * name beside it, and Settings apart at the bottom. Collapsed, only the icons show (the
+ * names stay as each link's tooltip and accessible name). On phones the rail is hidden and
  * `NavMenu` in the header takes its place.
  */
-export function Rail({ items }: { items: NavItem[] }) {
+export function Rail({ items, collapsed = false }: { items: NavItem[]; collapsed?: boolean }) {
   return (
     <nav aria-label="Main" className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto">
       {items.map(({ to, label, icon: Icon, end }) => (
-        <NavLink key={to} to={to} end={end} className={(state) => cn(ITEM, ITEM_STATE(state))}>
+        <NavLink
+          key={to}
+          to={to}
+          end={end}
+          title={collapsed ? label : undefined}
+          aria-label={collapsed ? label : undefined}
+          className={(state) => cn(ITEM, ITEM_STATE(state))}
+        >
           <Icon className="size-6 shrink-0" aria-hidden />
-          <span className="truncate">{label}</span>
+          {collapsed ? null : <span className="truncate">{label}</span>}
         </NavLink>
       ))}
       <NavLink
         to={SETTINGS_PATH}
         title="Settings"
+        aria-label={collapsed ? 'Settings' : undefined}
         className={(state) => cn(ITEM, 'mt-auto', ITEM_STATE(state))}
       >
         <SettingsIcon className="size-6 shrink-0" aria-hidden />
-        <span className="truncate">Settings</span>
+        {collapsed ? null : <span className="truncate">Settings</span>}
       </NavLink>
     </nav>
   );

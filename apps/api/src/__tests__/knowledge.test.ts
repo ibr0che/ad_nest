@@ -103,6 +103,17 @@ describe('selectKnowledge', () => {
     expect(ids(chosen)).not.toContain('fact.ads.responsive_search_ads');
   });
 
+  it('gives a do-it-yourself question the steps from Google’s page', () => {
+    const chosen = selectKnowledge({
+      request: 'How do I add sitelinks myself?',
+      signals: none,
+    });
+    expect(ids(chosen)[0]).toBe('fact.ads.sitelinks_steps');
+    expect(knowledgeForPrompt(chosen)[0]).toMatchObject({
+      source_url: 'https://support.google.com/google-ads/answer/2375416',
+    });
+  });
+
   it('adds entries from the account’s signals, and always-entries last', () => {
     const chosen = selectKnowledge({ request: null, signals: new Set(['no_conversions']) });
     expect(ids(chosen).slice(0, 2)).toEqual([

@@ -3,6 +3,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BusinessSummary } from '@adnest/shared';
 import type { AiClient } from '../lib/ai';
 import { buildSuggestionRequest } from '../ai/suggestionPrompt';
+import { badRequest } from '../lib/errors';
+import { fetchPageText } from '../lib/webpage';
 import { emptyProfile, missingAnswers, storeFigures } from '../services/businessProfileService';
 import {
   ADMIN,
@@ -13,6 +15,9 @@ import {
   ORG_B,
   createTestContext,
 } from './helpers';
+
+// The real fetch would open the network: only the page reader is replaced.
+vi.mock('../lib/webpage', () => ({ fetchPageText: vi.fn() }));
 
 type Context = Awaited<ReturnType<typeof createTestContext>>;
 let ctx: Context;
@@ -144,6 +149,75 @@ describe('PUT /org/business-profile', () => {
   ])('refuses %s', async (_, change) => {
     const res = await putProfile(CUSTOMER_A.id, { ...ANSWERS, ...change });
     expect(res.status).toBe(400);
+  });
+});
+
+describe('POST /org/business-profile/website', () => {
+  const readWebsite = async (userId: string) =>
+    request(ctx.app)
+      .post('/api/v1/org/business-profile/website')
+      .set(await as(userId));
+
+  beforeEach(() => {
+    vi.mocked(fetchPageText).mockReset();
+    vi.mocked(fetchPageText).mockResolvedValue('Roofs\nWe repair roofs in San Diego');
+  });
+
+  it('reads the saved address once, keeps the text and records it without the text', async () => {
+    await putProfile(CUSTOMER_A.id, ANSWERS);
+    const res = await readWebsite(CUSTOMER_A.id);
+    expect(res.status).toBe(200);
+    expect(res.body.profile).toMatchObject({
+      website_text: 'Roofs\nWe repair roofs in San Diego',
+      website_read_at: expect.any(String),
+    });
+    expect(fetchPageText).toHaveBeenCalledExactlyOnceWith('https://roofs.example.com');
+    const entry = ctx.auditEntries.at(-1)!;
+    expect(entry).toMatchObject({
+      action: 'business_profile.website_read',
+      organization_id: ORG_A.id,
+    });
+    expect(JSON.stringify(entry.metadata)).not.toContain('San Diego');
+  });
+
+  it('asks for an address first, and is for owners only', async () => {
+    expect((await readWebsite(CUSTOMER_A.id)).status).toBe(400);
+    await putProfile(CUSTOMER_A.id, ANSWERS);
+    expect((await readWebsite(MEMBER_A.id)).status).toBe(403);
+    expect(fetchPageText).not.toHaveBeenCalled();
+  });
+
+  it('passes on why a page cannot be read', async () => {
+    vi.mocked(fetchPageText).mockRejectedValue(badRequest('AdNest could not find that website.'));
+    await putProfile(CUSTOMER_A.id, ANSWERS);
+    const res = await readWebsite(CUSTOMER_A.id);
+    expect(res.status).toBe(400);
+    expect(res.body.error.message).toBe('AdNest could not find that website.');
+  });
+
+  it('forgets the text when the address changes, not when other answers do', async () => {
+    await putProfile(CUSTOMER_A.id, ANSWERS);
+    await readWebsite(CUSTOMER_A.id);
+    const other = await putProfile(CUSTOMER_A.id, { ...ANSWERS, industry: 'Gutters' });
+    expect(other.body.profile.website_text).not.toBeNull();
+    const moved = await putProfile(CUSTOMER_A.id, {
+      ...ANSWERS,
+      website: 'https://new.example.com',
+    });
+    expect(moved.body.profile).toMatchObject({ website_text: null, website_read_at: null });
+  });
+
+  it('is given to the AI as data', async () => {
+    await request(ctx.app)
+      .post(`/api/v1/admin/organizations/${ORG_A.id}/sample-campaigns`)
+      .set(await as(ADMIN.id));
+    await putProfile(CUSTOMER_A.id, ANSWERS);
+    await readWebsite(CUSTOMER_A.id);
+    await request(ctx.app)
+      .post('/api/v1/org/approvals/suggest')
+      .set(await as(CUSTOMER_A.id));
+    const { user } = generate.mock.calls.at(-1)![0];
+    expect(user).toContain('We repair roofs in San Diego');
   });
 });
 

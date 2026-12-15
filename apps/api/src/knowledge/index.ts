@@ -91,6 +91,7 @@ export function knowledgeForPrompt(entries: readonly KnowledgeEntry[]) {
           checked_on: entry.last_checked,
           title: entry.title,
           text: entry.text,
+          source_url: entry.source.url,
         }
       : { id: entry.id, type: 'adnest_approach', title: entry.title, text: entry.text },
   );

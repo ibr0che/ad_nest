@@ -916,6 +916,18 @@ export function useUpdateBusinessProfile() {
   });
 }
 
+/** Reads the saved website once so the AI knows the business. */
+export function useReadBusinessWebsite() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: () => api.org.readBusinessWebsite(),
+    onSuccess: (saved) => {
+      client.setQueryData(queryKeys.orgBusinessProfile, saved);
+      return client.invalidateQueries({ queryKey: ['org', 'activity'] });
+    },
+  });
+}
+
 /** The organization's campaign plans that are not discarded, newest first. */
 export function useCampaignPlans() {
   return useQuery({

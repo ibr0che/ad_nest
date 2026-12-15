@@ -1,5 +1,5 @@
 import { useId, useState, type ReactNode } from 'react';
-import { Controller, useForm } from 'react-hook-form';
+import { Controller, useForm, useWatch } from 'react-hook-form';
 import { toast } from 'sonner';
 import {
   BUDGET_CURRENCIES,
@@ -25,8 +25,12 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import { useBusinessProfile, useUpdateBusinessProfile } from '@/hooks/queries';
-import { errorMessage } from '@/lib/format';
+import {
+  useBusinessProfile,
+  useReadBusinessWebsite,
+  useUpdateBusinessProfile,
+} from '@/hooks/queries';
+import { errorMessage, formatDate } from '@/lib/format';
 import { formatMoney, inputToMicros } from '@/lib/money';
 
 export const BUSINESS_TYPE_LABELS: Record<BusinessType, string> = {
@@ -186,6 +190,21 @@ function ProfileForm({ data }: { data: BusinessProfileResponse }) {
   const form = useForm<Values>({ defaultValues: toValues(data.profile) });
   const { errors } = form.formState;
   const store = data.from_store;
+  const readWebsite = useReadBusinessWebsite();
+  const savedWebsite = data.profile.website;
+  // The button reads the saved address, so an edited one must be saved first.
+  const typedWebsite = useWatch({ control: form.control, name: 'website' });
+  const websiteEdited = typedWebsite.trim() !== (savedWebsite ?? '');
+
+  async function onReadWebsite() {
+    setFormError(null);
+    try {
+      await readWebsite.mutateAsync();
+      toast.success('Website read');
+    } catch (error) {
+      setFormError(errorMessage(error));
+    }
+  }
 
   const onSubmit = form.handleSubmit(async (values) => {
     setFormError(null);
@@ -276,13 +295,37 @@ function ProfileForm({ data }: { data: BusinessProfileResponse }) {
           error={errors.industry?.message}
           {...form.register('industry')}
         />
-        <FormField
-          label="Website"
-          placeholder="https://"
-          inputMode="url"
-          error={errors.website?.message}
-          {...form.register('website')}
-        />
+        <div className="space-y-2">
+          <FormField
+            label="Website"
+            placeholder="https://"
+            inputMode="url"
+            error={errors.website?.message}
+            {...form.register('website')}
+          />
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={!savedWebsite || websiteEdited || readWebsite.isPending}
+              onClick={onReadWebsite}
+            >
+              {readWebsite.isPending
+                ? 'Reading…'
+                : data.profile.website_read_at
+                  ? 'Read again'
+                  : 'Read my website'}
+            </Button>
+            <p className="text-sm text-muted-foreground">
+              {websiteEdited
+                ? 'Save the new address first.'
+                : data.profile.website_read_at
+                  ? `Read ${formatDate(data.profile.website_read_at)}. The AI uses what it says.`
+                  : 'AdNest reads this one page, once, so the AI knows your business.'}
+            </p>
+          </div>
+        </div>
       </div>
 
       <TextArea

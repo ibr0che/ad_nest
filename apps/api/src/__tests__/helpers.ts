@@ -2160,11 +2160,23 @@ export function createFakeRepos() {
     businessProfiles: {
       findByOrganization: async (organizationId) => businessProfiles.get(organizationId) ?? null,
       upsert: async (organizationId, profile, updatedBy) => {
+        const before = businessProfiles.get(organizationId);
         const saved: BusinessProfile = {
           organization_id: organizationId,
+          website_text: before?.website_text ?? null,
+          website_read_at: before?.website_read_at ?? null,
           ...profile,
           updated_by: updatedBy,
           updated_at: '2026-05-01T00:00:00.000Z',
+        };
+        businessProfiles.set(organizationId, saved);
+        return saved;
+      },
+      saveWebsiteText: async (organizationId, text, readAt) => {
+        const saved = {
+          ...businessProfiles.get(organizationId)!,
+          website_text: text,
+          website_read_at: readAt,
         };
         businessProfiles.set(organizationId, saved);
         return saved;

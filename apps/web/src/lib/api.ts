@@ -321,6 +321,10 @@ export function createApiClient(options: {
           method: 'PUT',
           body: input,
         }),
+      readBusinessWebsite: () =>
+        request('/org/business-profile/website', businessProfileResponseSchema, {
+          method: 'POST',
+        }),
       getAttention: () => request('/org/attention', attentionSchema),
       getAudit: () => request('/org/audit', accountAuditSchema),
       getPerformance: (period: PerformancePeriod) =>

@@ -27,6 +27,28 @@ export type ReleaseNote = {
 /** Newest first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    id: '2026-12-14-step-by-step-help',
+    date: '2026-12-14',
+    title: 'AdNest AI knows more about Google Ads',
+    for: 'customers',
+    points: [
+      'Ask how to do something yourself in Google Ads, such as adding sitelinks or an ad schedule, and AdNest AI walks you through the clicks.',
+      'Each answer links to Google’s own help page, which has the latest steps.',
+      'It can now explain assets, ad statuses, Ad Strength, audiences, consent mode and more.',
+    ],
+  },
+  {
+    id: '2026-12-14-read-my-website',
+    date: '2026-12-14',
+    title: 'AdNest AI can read your website',
+    for: 'customers',
+    points: [
+      'In Settings → Business, save your website address and press “Read my website”.',
+      'AdNest reads that one page, once, so the AI understands what you do. It does not follow links.',
+      'Press “Read again” whenever your site changes.',
+    ],
+  },
+  {
     id: '2026-12-13-chats-and-folders',
     date: '2026-12-13',
     title: 'Separate chats and folders for AdNest AI',

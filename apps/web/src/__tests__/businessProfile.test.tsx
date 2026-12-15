@@ -37,6 +37,8 @@ const EMPTY: BusinessProfileResponse = {
     business_type: null,
     industry: null,
     website: null,
+    website_text: null,
+    website_read_at: null,
     offering: null,
     target_customer: null,
     primary_goal: null,

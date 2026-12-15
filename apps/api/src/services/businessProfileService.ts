@@ -4,7 +4,9 @@ import type {
   BusinessSummary,
   UpdateBusinessProfileInput,
 } from '@adnest/shared';
+import { badRequest } from '../lib/errors';
 import { requireOrganizationId, requireOrgOwner } from '../lib/orgScope';
+import { fetchPageText } from '../lib/webpage';
 import type { Repositories } from '../repositories/types';
 import type { AuthUser } from '../types/auth';
 
@@ -18,6 +20,8 @@ export function emptyProfile(organizationId: string): BusinessProfile {
     business_type: null,
     industry: null,
     website: null,
+    website_text: null,
+    website_read_at: null,
     offering: null,
     target_customer: null,
     primary_goal: null,
@@ -138,8 +142,12 @@ export function missingAnswers(profile: BusinessProfile, fromStore: FromStore): 
 
 export function createBusinessProfileService(
   repos: Pick<Repositories, 'businessProfiles' | 'auditLog'>,
-  deps: { summaryFor?: (organizationId: string) => Promise<BusinessSummary> } = {},
+  deps: {
+    summaryFor?: (organizationId: string) => Promise<BusinessSummary>;
+    fetchPage?: (address: string) => Promise<string>;
+  } = {},
 ) {
+  const fetchPage = deps.fetchPage ?? fetchPageText;
   async function read(organizationId: string): Promise<BusinessProfile> {
     return (
       (await repos.businessProfiles.findByOrganization(organizationId)) ??
@@ -178,7 +186,13 @@ export function createBusinessProfileService(
         (field) => JSON.stringify(current[field]) !== JSON.stringify(input[field]),
       );
       if (changed.length > 0) {
-        await repos.businessProfiles.upsert(organizationId, input, actor.id);
+        // Text read from the old address would describe the wrong site.
+        const websiteChanged = changed.includes('website');
+        await repos.businessProfiles.upsert(
+          organizationId,
+          websiteChanged ? { ...input, website_text: null, website_read_at: null } : input,
+          actor.id,
+        );
         // Only the names of what changed: the answers themselves stay in the profile.
         await repos.auditLog.insert({
           organization_id: organizationId,
@@ -189,6 +203,24 @@ export function createBusinessProfileService(
           metadata: { changed },
         });
       }
+      return responseFor(organizationId);
+    },
+
+    /** Reads the saved website once and keeps its text for the AI. Owners only; audited. */
+    async readWebsite(actor: AuthUser): Promise<BusinessProfileResponse> {
+      const organizationId = requireOrgOwner(actor);
+      const { website } = await read(organizationId);
+      if (!website) throw badRequest('Save your website address first.');
+      const text = await fetchPage(website);
+      await repos.businessProfiles.saveWebsiteText(organizationId, text, new Date().toISOString());
+      await repos.auditLog.insert({
+        organization_id: organizationId,
+        actor_id: actor.id,
+        action: 'business_profile.website_read',
+        target_type: 'business_profile',
+        target_id: organizationId,
+        metadata: {},
+      });
       return responseFor(organizationId);
     },
   };

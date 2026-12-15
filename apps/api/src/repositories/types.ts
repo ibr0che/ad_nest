@@ -389,9 +389,12 @@ export interface BusinessProfileRepository {
   /** Creates or replaces the organization's profile. */
   upsert(
     organizationId: string,
-    profile: UpdateBusinessProfileInput,
+    profile: UpdateBusinessProfileInput &
+      Partial<Pick<BusinessProfile, 'website_text' | 'website_read_at'>>,
     updatedBy: string,
   ): Promise<BusinessProfile>;
+  /** Saves the website's text on the existing profile. Leaves `updated_at` alone. */
+  saveWebsiteText(organizationId: string, text: string, readAt: string): Promise<BusinessProfile>;
 }
 
 export interface BudgetRepository {

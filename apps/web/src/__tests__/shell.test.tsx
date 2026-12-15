@@ -318,6 +318,31 @@ describe('the customer shell', () => {
     expect(items.at(-1)).toHaveAttribute('href', '/settings');
   });
 
+  it('collapses the rail to icons, keeps the names as labels, and remembers the choice', () => {
+    window.localStorage.removeItem('adnest-nav-collapsed');
+    setWide(true);
+    const { unmount } = renderShell(owner);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Collapse navigation' }));
+    const nav = screen.getByRole('navigation', { name: 'Main' });
+    expect(within(nav).getByRole('link', { name: 'Campaigns' })).toHaveTextContent('');
+    expect(within(nav).getByRole('link', { name: 'Settings' })).toHaveTextContent('');
+    expect(screen.getByRole('button', { name: 'Expand navigation' })).toHaveAttribute(
+      'aria-expanded',
+      'false',
+    );
+
+    unmount();
+    renderShell(owner);
+    expect(screen.getByRole('button', { name: 'Expand navigation' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Expand navigation' }));
+    expect(
+      within(screen.getByRole('navigation', { name: 'Main' })).getByText('Campaigns'),
+    ).toBeInTheDocument();
+    window.localStorage.removeItem('adnest-nav-collapsed');
+  });
+
   it('sends the brand link into the app, not to the landing page', () => {
     setWide(true);
     renderShell(owner);

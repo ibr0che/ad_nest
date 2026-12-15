@@ -520,6 +520,7 @@ export function createV1Router({
   router.put('/org/budget', me.updateBudget);
   router.get('/org/business-profile', me.getBusinessProfile);
   router.put('/org/business-profile', me.updateBusinessProfile);
+  router.post('/org/business-profile/website', me.readBusinessWebsite);
   router.get('/org/campaigns', me.listCampaigns);
   router.get('/org/campaigns/:id', me.getCampaign);
   router.get('/org/campaigns/:id/details', me.getCampaignDetails);
