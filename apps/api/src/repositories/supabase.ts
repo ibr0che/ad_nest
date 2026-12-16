@@ -82,7 +82,7 @@ const EXTERNAL_EVENT_COLUMNS =
 
 const PROFILE_COLUMNS =
   'id, organization_id, email, full_name, role, org_role, disabled_at, avatar_path, created_at';
-const ORG_COLUMNS = 'id, name, created_at';
+const ORG_COLUMNS = 'id, name, created_at, business_setup_completed_at';
 const SHOPIFY_STORE_COLUMNS =
   'id, organization_id, shop, first_connected_at, last_connected_at, times_connected, last_connected_by, disconnected_at';
 const AUDIT_COLUMNS =
@@ -249,6 +249,21 @@ export function createSupabaseRepositories(db: SupabaseClient): Repositories {
           .single();
         if (error) fail('organizations.rename', error);
         return data as Organization;
+      },
+      async markBusinessSetupComplete(id) {
+        const { data, error } = await db
+          .from('organizations')
+          .update({ business_setup_completed_at: new Date().toISOString() })
+          .eq('id', id)
+          .is('business_setup_completed_at', null)
+          .select(ORG_COLUMNS)
+          .maybeSingle();
+        if (error) fail('organizations.markBusinessSetupComplete', error);
+        if (data) return { organization: data as Organization, changed: true };
+        // Another request finished it first: return what it saved.
+        const current = await findById<Organization>(db, 'organizations', ORG_COLUMNS, id);
+        if (!current) fail('organizations.markBusinessSetupComplete', { message: 'not found' });
+        return { organization: current, changed: false };
       },
       async delete(id) {
         const { error } = await db.from('organizations').delete().eq('id', id);

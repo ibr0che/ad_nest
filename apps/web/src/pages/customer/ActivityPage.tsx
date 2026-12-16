@@ -29,6 +29,7 @@ const ACTION_LABELS: Record<AuditAction, string> = {
   'organization.deleted': 'Organization deleted',
   'budget.updated': 'Budget changed',
   'organization.renamed': 'Organization renamed',
+  'organization.business_setup_completed': 'Business setup finished',
   'user.removed_from_org': 'Team member removed',
   'user.profile_updated': 'Name changed',
   'user.avatar_updated': 'Profile picture changed',
@@ -252,7 +253,7 @@ export function ActivityPage() {
                     <TableBody>
                       {page.data.map((entry) => (
                         <TableRow key={entry.id}>
-                          <TableCell className="whitespace-nowrap tabular-nums">
+                          <TableCell className="whitespace-nowrap text-muted-foreground tabular-nums">
                             {formatDateTime(entry.created_at)}
                           </TableCell>
                           <TableCell className="font-medium">{labelOf(entry.action)}</TableCell>

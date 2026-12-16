@@ -28,7 +28,12 @@ const person = (orgRole: Profile['org_role']): MeResponse => ({
     avatar_path: null,
     created_at: '2026-01-01T00:00:00.000Z',
   },
-  organization: { id: ORG_ID, name: 'Org A', created_at: '2026-01-01T00:00:00.000Z' },
+  organization: {
+    id: ORG_ID,
+    name: 'Org A',
+    created_at: '2026-01-01T00:00:00.000Z',
+    business_setup_completed_at: null,
+  },
 });
 
 const EMPTY: BusinessProfileResponse = {
@@ -86,7 +91,7 @@ beforeEach(() => {
 describe('BusinessProfileCard', () => {
   it('shows an owner what is missing and what the store already shows', async () => {
     renderAs(person('owner'));
-    expect(await screen.findByText('AdNest would advise better knowing:')).toBeInTheDocument();
+    expect(await screen.findByText('2 answers would improve AdNest’s advice')).toBeInTheDocument();
     expect(screen.getByText('Your main goal')).toBeInTheDocument();
     expect(screen.getByText(/Your store shows \$50\.00/)).toBeInTheDocument();
     expect(screen.getByText(/Your store’s costs show 40%/)).toBeInTheDocument();
@@ -117,6 +122,21 @@ describe('BusinessProfileCard', () => {
     });
     fireEvent.click(screen.getByRole('button', { name: 'Save business profile' }));
     expect(await screen.findByText('Enter an amount like 1500 or 1500.50')).toBeInTheDocument();
+    expect(org.updateBusinessProfile).not.toHaveBeenCalled();
+  });
+
+  it('keeps optional answers folded, and opens them when one needs fixing', async () => {
+    renderAs(person('owner'));
+    const more = (await screen.findByText('More about your business (optional)')).closest(
+      'details',
+    )!;
+    expect(more).not.toHaveAttribute('open');
+    fireEvent.change(screen.getByLabelText('Average order value'), {
+      target: { value: 'lots' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save business profile' }));
+    expect(await screen.findByText('Enter an amount like 1500 or 1500.50')).toBeInTheDocument();
+    expect(more).toHaveAttribute('open');
     expect(org.updateBusinessProfile).not.toHaveBeenCalled();
   });
 

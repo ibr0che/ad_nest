@@ -1,22 +1,21 @@
 @import 'tailwindcss';
 @import 'tw-animate-css';
 @import 'shadcn/tailwind.css';
-@import '@fontsource-variable/ibm-plex-sans';
-@import '@fontsource/ibm-plex-mono/400.css';
-@import '@fontsource/ibm-plex-mono/500.css';
+@import '@fontsource-variable/geist';
+@import '@fontsource-variable/geist-mono';
 
 @custom-variant dark (&:is(.dark *));
 
 /* Not `inline`: the chart axes read `var(--font-figure)` from JavaScript. */
 @theme {
-  /* Professional refresh (2026-12-15): one family, IBM Plex Sans, for text, headings, figures,
-     badges and table headers; headings differ by weight, not face. IBM Plex Mono only for
-     real identifiers and codes (`font-mono`). Both have a plain zero. */
-  --font-sans: 'IBM Plex Sans Variable', ui-sans-serif, system-ui, sans-serif;
+  /* Neo Swiss (2026-12-15): one neo-grotesk, Geist, for text, headings, figures, badges and
+     table headers; headings differ by weight, size and tight tracking, not face. Geist Mono
+     only for real identifiers and codes (`font-mono`). Both have a plain zero. */
+  --font-sans: 'Geist Variable', ui-sans-serif, system-ui, sans-serif;
   --font-heading: var(--font-sans);
   --font-figure: var(--font-sans);
   --font-label: var(--font-sans);
-  --font-mono: 'IBM Plex Mono', ui-monospace, monospace;
+  --font-mono: 'Geist Mono Variable', ui-monospace, monospace;
 
   /* Small text a step larger than Tailwind's, so nothing is a strain to read. */
   --text-xs: 0.8125rem;
@@ -63,25 +62,25 @@
   --color-card: var(--card);
   --color-foreground: var(--foreground);
   --color-background: var(--background);
-  /* Two corner sizes: 8px on controls (6px on what sits inside one), 12px on cards and
+  /* Neo Swiss, nearly square: 2px on controls (1px on what sits inside one), 4px on cards and
      panels. Only profile pictures, dots and bars are fully round. */
-  --radius-sm: 0.25rem;
-  --radius-md: 0.375rem;
+  --radius-sm: 1px;
+  --radius-md: 2px;
   --radius-lg: var(--radius);
-  --radius-xl: 0.75rem;
-  --radius-2xl: 0.75rem;
-  --radius-3xl: 0.75rem;
-  --radius-4xl: 0.75rem;
+  --radius-xl: 4px;
+  --radius-2xl: 4px;
+  --radius-3xl: 4px;
+  --radius-4xl: 4px;
 }
 
 /* ---------------------------------------------------------------------------------------
    COLOURS
 
-   One colour scheme, Songbird (the owner's choice, 2026-12-12): cobalt blue on clean white
-   by day and on deep navy at night, with five bright accents that each stand for a subject
-   (see "ICONS"). Colours carry meaning: cobalt is for what you can press and where you are,
-   green for approve and good, red for reject and errors, yellow for "worth a look". Surfaces
-   are flat: no glows, no raised edges.
+   One colour scheme, Neo Swiss (the owner's choice, 2026-12-15): black on white by day,
+   white on black at night, with hairline grey rules. Colours carry meaning: black (white at
+   night) is what you press, cobalt marks links and where you are, green is approve and good,
+   red is reject and errors only, yellow is "worth a look". Surfaces are flat: no glows, no
+   raised edges, no gradients.
 
    Another colour theme would be a block below keyed on `[data-theme='<name>']`, its name in
    `COLOR_THEMES` in components/theme-provider.tsx, and its value in the start-up script's
@@ -91,25 +90,26 @@
 /* Day. Also set on any element that names a theme, so a part of the page can show another. */
 :root,
 [data-theme] {
-  --background: #f5f6f8;
-  --foreground: #172033;
+  --background: #ffffff;
+  --foreground: #000000;
   --card: #ffffff;
   --card-foreground: var(--foreground);
   --popover: #ffffff;
   --popover-foreground: var(--foreground);
-  --primary: #1d4ed8;
+  /* Neo Swiss: black is what you press; cobalt marks links and where you are. */
+  --primary: #000000;
   --primary-foreground: #ffffff;
-  --secondary: #eef1f5;
-  --secondary-foreground: #24304a;
-  --muted: #f0f2f5;
-  --muted-foreground: #525d70;
-  --accent: #e8eefc;
+  --secondary: #f0f0f0;
+  --secondary-foreground: #000000;
+  --muted: #f4f4f4;
+  --muted-foreground: #5c5c5c;
+  --accent: #eaf0ff;
   --accent-foreground: #1a3fae;
-  --border: #e1e4ea;
-  --input: #c4cad5;
+  --border: #e0e0e0;
+  --input: #8f8f8f;
   --ring: #1d4ed8;
 
-  /* The primary colour as text: "Nest", links, the chosen tab. */
+  /* Cobalt as text: "Nest", links, the chosen page and tab. */
   --brand: #1d4ed8;
   /* Good, bad and "worth a look" as text, then as solid fills with white text on them. */
   --success: #08703f;
@@ -119,8 +119,8 @@
   --destructive-solid: #c01d33;
   --on-solid: #ffffff;
 
-  /* Icons: one quiet slate for every subject (see "ICONS"). */
-  --icon: #5f6b80;
+  /* Icons: one quiet grey for every subject (see "ICONS"). */
+  --icon: #3d3d3d;
 
   --chart-1: var(--series-1);
   --chart-2: var(--series-2);
@@ -142,27 +142,27 @@
   color-scheme: light;
   /* Ticks and radio buttons in the app's blue. */
   accent-color: var(--primary);
-  --radius: 0.5rem;
+  --radius: 2px;
 }
 
 /* Night. What points at another colour above follows by itself. */
 .dark,
 .dark [data-theme] {
-  --background: #0e131b;
-  --foreground: #e9edf3;
-  --card: #151b25;
-  --popover: #1b2330;
-  --primary: #2f5fe0;
-  --primary-foreground: #ffffff;
-  --secondary: #212a39;
-  --secondary-foreground: #e9edf3;
-  --muted: #1a212d;
-  --muted-foreground: #a3adbe;
-  --accent: #1e2b4a;
+  --background: #000000;
+  --foreground: #ffffff;
+  --card: #121212;
+  --popover: #1a1a1a;
+  --primary: #ffffff;
+  --primary-foreground: #000000;
+  --secondary: #1f1f1f;
+  --secondary-foreground: #ffffff;
+  --muted: #171717;
+  --muted-foreground: #a8a8a8;
+  --accent: #14213f;
   --accent-foreground: #ffffff;
-  --border: #263041;
-  --input: #3c475b;
-  --ring: #7f9ff5;
+  --border: #2e2e2e;
+  --input: #6b6b6b;
+  --ring: #8eabf7;
 
   --brand: #8eabf7;
   --success: #4ad08f;
@@ -172,7 +172,7 @@
   --destructive-solid: #c8283f;
   --on-solid: #ffffff;
 
-  --icon: #9aa5b8;
+  --icon: #c2c2c2;
 }
 
 .dark {
@@ -183,7 +183,7 @@
    ICONS
 
    Two-tone filled icons (Phosphor's duotone set; all come from components/icons.tsx). Since
-   the professional refresh (2026-12-15) every subject's icon is one quiet slate (`--icon`), so
+   the 2026-12-15 refresh every subject's icon is one quiet grey (`--icon`), so
    colour on the page means a state: cobalt for what you press and where you are, green, red
    and yellow for good, bad and "worth a look". icons.tsx still gives each icon its subject as
    `data-tone`, should subjects get colours again. Arrows, crosses and other controls have no
@@ -314,14 +314,14 @@ svg.icon.warning-icon {
   h2,
   h3,
   .font-heading {
-    letter-spacing: -0.015em;
+    letter-spacing: -0.025em;
   }
   /* Figures: digits of one width, so columns line up. */
   .tabular-nums {
     @apply font-figure;
   }
   .font-label {
-    letter-spacing: 0.005em;
+    letter-spacing: 0;
   }
   /* The browser's own dropdown lists (<select>): their options take the field's see-through
      background, which Chrome on Windows draws as white, under dark mode's light text. Give

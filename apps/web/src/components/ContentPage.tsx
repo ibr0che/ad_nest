@@ -25,8 +25,10 @@ export function ContentPage({
   usePageTitle(title);
   return (
     <article className="mx-auto w-full max-w-3xl px-4 py-10 sm:px-8 sm:py-14">
-      <div className="mb-10 border-b pb-8">
-        <h1 className="text-3xl font-semibold text-balance sm:text-4xl">{title}</h1>
+      <div className="mb-10 border-b-2 border-foreground pb-6">
+        <h1 className="text-4xl font-semibold tracking-[-0.035em] text-balance sm:text-5xl">
+          {title}
+        </h1>
         {updated ? (
           <p className="mt-2 text-sm text-muted-foreground">Last updated {updated}</p>
         ) : null}

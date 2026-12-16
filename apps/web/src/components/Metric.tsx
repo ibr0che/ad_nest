@@ -27,11 +27,13 @@ export function Metric({ title, icon, value, format, display, caption, chart }: 
     <Card className="gap-0 p-5">
       <div className="flex items-center justify-between gap-2">
         <span className="text-sm font-medium text-muted-foreground">{title}</span>
-        <span className="icon-chip flex size-10 shrink-0 items-center justify-center rounded-lg [&>svg]:size-6">
+        <span className="icon-chip flex size-9 shrink-0 items-center justify-center rounded-lg [&>svg]:size-5">
           {icon}
         </span>
       </div>
-      <div className="mt-1 text-3xl leading-tight font-bold text-balance tabular-nums">{shown}</div>
+      <div className="mt-2 text-[1.75rem] leading-tight font-semibold tracking-tight text-balance tabular-nums">
+        {shown}
+      </div>
       {caption ? <div className="mt-1 text-xs text-muted-foreground">{caption}</div> : null}
       {/* At the bottom of the tile, so a row of tiles lines its charts up. */}
       {chart ? <div className="mt-auto pt-3">{chart}</div> : null}

@@ -107,6 +107,8 @@ export interface OrganizationRepository {
   list(page: PaginationQuery): Promise<Page<Organization>>;
   create(name: string): Promise<Organization>;
   rename(id: string, name: string): Promise<Organization>;
+  /** Sets the time only if still unset; `changed` is false when it was already set. */
+  markBusinessSetupComplete(id: string): Promise<{ organization: Organization; changed: boolean }>;
   delete(id: string): Promise<void>;
 }
 
@@ -937,7 +939,8 @@ export interface AdDraftRepository {
 export type StoredLandingPage = {
   id: string;
   organization_id: string;
-  product_id: string;
+  /** Null for a page about the business itself, leading to its website. */
+  product_id: string | null;
   concept: string;
   content: PageContent;
   target_url: string;

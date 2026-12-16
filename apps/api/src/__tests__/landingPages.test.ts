@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { allowedFrom } from '../ai/adCopyRules';
 import { checkPage, escapeHtml, renderPage } from '../landing/landingPage';
 import { AiError, type AiClient } from '../lib/ai';
+import { emptyProfile } from '../services/businessProfileService';
 import { CUSTOMER_A, CUSTOMER_B, MEMBER_A, ORG_A, createTestContext } from './helpers';
 
 const page = {
@@ -176,6 +177,47 @@ describe('landing pages through the API', () => {
     const res = await post(CUSTOMER_A.id, '/org/landing-pages/generate', { product_id: productId });
     expect(res.status).toBe(409);
     expect(res.body.error.message).toMatch(/cannot build one/);
+    expect(generate).not.toHaveBeenCalled();
+  });
+
+  it('writes pages about the business from its website when it has no product', async () => {
+    const profile = {
+      ...emptyProfile(ORG_A.id),
+      business_type: 'lead_generation' as const,
+      website: 'https://www.insure.example',
+      website_text: 'Family life insurance from a local agent who answers the phone.',
+    };
+    ctx.businessProfiles.set(ORG_A.id, profile);
+    answer([{ concept: 'benefit_first', ...page, cta: 'Get a quote' }]);
+    const res = await post(CUSTOMER_A.id, '/org/landing-pages/generate', {});
+
+    expect(res.status).toBe(201);
+    expect(res.body.drafts).toEqual([
+      expect.objectContaining({
+        product_id: null,
+        product_title: 'insure.example',
+        target_url: 'https://www.insure.example',
+        target_url_built: false,
+      }),
+    ]);
+    const { user } = generate.mock.calls[0]![0];
+    expect(user).toContain('Family life insurance from a local agent');
+    expect(user).not.toContain('"product"');
+    // No product concept is offered for a business page.
+    expect(user).not.toContain('product_spotlight');
+    expect(ctx.auditEntries.at(-1)).toMatchObject({
+      action: 'landing_pages.generated',
+      target_type: 'business_profile',
+    });
+    expect((await get(MEMBER_A.id, '/org/landing-pages')).body.data).toEqual([
+      expect.objectContaining({ product_id: null, product_title: 'insure.example' }),
+    ]);
+  });
+
+  it('asks for a website before writing a page about the business', async () => {
+    const res = await post(CUSTOMER_A.id, '/org/landing-pages/generate', {});
+    expect(res.status).toBe(409);
+    expect(res.body.error.message).toMatch(/Add your website/);
     expect(generate).not.toHaveBeenCalled();
   });
 

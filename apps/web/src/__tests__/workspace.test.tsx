@@ -13,7 +13,7 @@ import type {
   Profile,
 } from '@adnest/shared';
 import { CurrentUserContext } from '@/auth/AuthContext';
-import { ProfileCard } from '@/components/AccountCards';
+import { ProfileName } from '@/components/AccountCards';
 import { ConnectionsNote } from '@/components/ConnectionsNote';
 import { TeamCard } from '@/components/TeamCard';
 import { ApiError } from '@/lib/api';
@@ -62,6 +62,7 @@ const mocks = vi.hoisted(() => ({
     metaCampaigns: vi.fn(),
     disconnectMeta: vi.fn(),
     listProducts: vi.fn(),
+    getBusinessProfile: vi.fn(),
     getAttention: vi.fn(),
     listLandingPages: vi.fn(),
     generateLandingPages: vi.fn(),
@@ -106,7 +107,12 @@ const COLLEAGUE = profile(
 
 const owner: MeResponse = {
   user: ME,
-  organization: { id: ORG_ID, name: 'Org A', created_at: '2026-01-01T00:00:00.000Z' },
+  organization: {
+    id: ORG_ID,
+    name: 'Org A',
+    created_at: '2026-01-01T00:00:00.000Z',
+    business_setup_completed_at: null,
+  },
 };
 const member: MeResponse = { ...owner, user: { ...ME, org_role: 'member' } };
 
@@ -201,6 +207,7 @@ beforeEach(() => {
   org.listApprovals.mockResolvedValue(page([]));
   org.getSuggestionStatus.mockResolvedValue(aiStatus());
   org.listLandingPages.mockResolvedValue({ data: [], sandbox_preview: false });
+  org.getBusinessProfile.mockResolvedValue({ profile: { website: null } } as never);
   org.listConnections.mockResolvedValue(connectionsPage([]));
 });
 
@@ -616,7 +623,7 @@ describe('ApprovalsPage', () => {
     expect(screen.getByText('“Q4 push”')).toBeInTheDocument();
     expect(await screen.findByText('Pause the campaign')).toBeInTheDocument();
     expect(screen.getByText('Rejected')).toBeInTheDocument();
-    expect(await screen.findByText('Me Myself')).toBeInTheDocument();
+    expect(await screen.findByText('by Me Myself')).toBeInTheDocument();
   });
 
   it.each([
@@ -672,7 +679,7 @@ describe('ApprovalsPage', () => {
     renderAs(owner, <ApprovalsPage />);
 
     expect(await screen.findByText('“not before the sale ends”')).toBeInTheDocument();
-    expect(screen.getByText('AdNest AI', { selector: 'td' })).toBeInTheDocument();
+    expect(screen.getByText('Proposed by AdNest AI')).toBeInTheDocument();
   });
 
   it('shows the ad itself on a request to put it live', async () => {
@@ -934,11 +941,30 @@ describe('Campaigns page AI actions', () => {
     renderAs(owner, <AdsAndProductsPage />);
 
     fireEvent.click(await screen.findByRole('button', { name: 'Landing pages' }));
-    fireEvent.change(await screen.findByLabelText('Product'), { target: { value: mug } });
+    fireEvent.change(await screen.findByLabelText('Page for'), { target: { value: mug } });
     fireEvent.click(screen.getByRole('button', { name: 'Write page ideas' }));
 
     expect(await screen.findByText(/passed AdNest’s checks this time/)).toBeInTheDocument();
     expect(org.generateLandingPages).toHaveBeenCalledWith({ product_id: mug, note: undefined });
+  });
+
+  it('writes landing page ideas for the website when the business has no products', async () => {
+    org.listProducts.mockResolvedValue(page([]));
+    org.getBusinessProfile.mockResolvedValue({
+      profile: { website: 'https://insure.example', website_read_at: '2026-12-01T00:00:00.000Z' },
+    } as never);
+    org.generateLandingPages.mockResolvedValue({ drafts: [], refused: [] });
+    renderAs(owner, <AdsAndProductsPage />);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Landing pages' }));
+    fireEvent.change(await screen.findByLabelText('Page for'), { target: { value: 'website' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Write page ideas' }));
+
+    expect(await screen.findByText(/passed AdNest’s checks this time/)).toBeInTheDocument();
+    expect(org.generateLandingPages).toHaveBeenCalledWith({
+      product_id: undefined,
+      note: undefined,
+    });
   });
 
   it('gives members no AI actions and loads nothing of the AI for them', async () => {
@@ -1372,13 +1398,31 @@ describe('Shopify on the Connections page', () => {
     expect(screen.queryByRole('button', { name: 'Disconnect' })).not.toBeInTheDocument();
   });
 
-  it('says when access has expired and stops offering a sync', async () => {
+  it('says when access has expired, once, and stops offering a sync', async () => {
+    const expired = store({ status: 'error' });
     org.listConnections.mockResolvedValue(
-      connectionsPage([store({ status: 'error' })], ['shopify']),
+      connectionsPage(
+        [expired],
+        ['shopify'],
+        [
+          {
+            connection_id: expired.id,
+            provider: 'shopify',
+            automatic: true,
+            status: 'failed',
+            records: null,
+            error: 'Shopify access has expired or was removed. Connect the store again.',
+            started_at: '2026-11-27T06:00:00.000Z',
+            finished_at: '2026-11-27T06:00:04.000Z',
+          },
+        ],
+      ),
     );
     renderAs(owner, <ConnectionsPage />);
 
-    expect(await screen.findByText(/access has expired or was removed/)).toBeInTheDocument();
+    // The failed sync's reason would repeat the card's own message, so only that one shows.
+    expect(await screen.findAllByText(/access has expired or was removed/)).toHaveLength(1);
+    expect(screen.queryByText(/did not finish/)).not.toBeInTheDocument();
     expect(screen.getByText('Needs attention')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Sync now' })).toBeDisabled();
   });
@@ -1741,7 +1785,7 @@ describe('the old Approvals page', () => {
 describe('account settings', () => {
   it('saves a new name for the signed-in person', async () => {
     mocks.updateMe.mockResolvedValue({ ...ME, full_name: 'New Name' });
-    renderAs(owner, <ProfileCard />);
+    renderAs(owner, <ProfileName />);
 
     expect(screen.getByLabelText('Your name')).toHaveValue('Me Myself');
     fireEvent.change(screen.getByLabelText('Your name'), { target: { value: ' New Name ' } });
@@ -1751,7 +1795,7 @@ describe('account settings', () => {
   });
 
   it('refuses an empty name without calling the API', async () => {
-    renderAs(owner, <ProfileCard />);
+    renderAs(owner, <ProfileName />);
     fireEvent.change(screen.getByLabelText('Your name'), { target: { value: '  ' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save name' }));
 

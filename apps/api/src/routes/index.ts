@@ -497,6 +497,7 @@ export function createV1Router({
   router.delete('/me/avatar', me.removeAvatar);
   router.get('/org', me.getOrg);
   router.patch('/org', me.updateOrg);
+  router.post('/org/business-setup/complete', me.completeBusinessSetup);
   router.get('/org/members', me.listMembers);
   router.get('/org/entitlements', me.getEntitlements);
   // Autopilot: anyone in the organization reads; owners save (turning it on needs the plan).

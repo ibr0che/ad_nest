@@ -5,7 +5,7 @@ import { createMemoryRouter, RouterProvider, useLocation } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MeResponse } from '@adnest/shared';
 import { AuthContext, CurrentUserContext, type AuthContextValue } from '@/auth/AuthContext';
-import { ProfilePictureCard } from '@/components/AccountCards';
+import { ProfilePicture } from '@/components/AccountCards';
 import { Avatar } from '@/components/Avatar';
 import { ThemeProvider } from '@/components/theme-provider';
 import type * as ApiModule from '@/lib/api';
@@ -42,7 +42,12 @@ vi.mock('@/lib/avatar', async (importOriginal) => {
   return { ...actual, shrinkPicture: calls.shrinkPicture };
 });
 
-const ORG = { id: '11111111-1111-4111-8111-111111111111', name: 'Org A', created_at: '' };
+const ORG = {
+  id: '11111111-1111-4111-8111-111111111111',
+  name: 'Org A',
+  created_at: '',
+  business_setup_completed_at: null,
+};
 const person = (overrides: Partial<MeResponse['user']> = {}): MeResponse['user'] => ({
   id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
   organization_id: ORG.id,
@@ -176,7 +181,7 @@ describe('the Settings page', () => {
 
 describe('the profile picture', () => {
   const renderCard = (as: MeResponse = owner) =>
-    renderAt('/settings/profile', as, <ProfilePictureCard />);
+    renderAt('/settings/profile', as, <ProfilePicture />);
   const pick = (file: File) =>
     fireEvent.change(screen.getByLabelText('Profile picture file'), { target: { files: [file] } });
 

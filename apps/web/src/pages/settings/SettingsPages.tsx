@@ -2,12 +2,10 @@ import type { ReactNode } from 'react';
 import { useCurrentUser } from '@/auth/AuthContext';
 import {
   AppearanceCard,
-  EmailCard,
   NameForm,
   PasswordCard,
-  ProfileCard,
-  ProfilePictureCard,
-  SessionCard,
+  SignOutRow,
+  YourProfileCard,
 } from '@/components/AccountCards';
 import { ApprovalEmailsCard } from '@/components/ApprovalEmailsCard';
 import { AutopilotCard } from '@/components/AutopilotCard';
@@ -70,9 +68,7 @@ function SettingsPage({ title, children }: { title: string; children: ReactNode 
 export function ProfileSettingsPage() {
   return (
     <SettingsPage title="Profile">
-      <ProfilePictureCard />
-      <ProfileCard />
-      <EmailCard />
+      <YourProfileCard />
     </SettingsPage>
   );
 }
@@ -89,7 +85,7 @@ export function SecuritySettingsPage() {
   return (
     <SettingsPage title="Security">
       <PasswordCard />
-      <SessionCard />
+      <SignOutRow />
     </SettingsPage>
   );
 }

@@ -147,7 +147,10 @@ function Section({
 }) {
   return (
     <section aria-labelledby={id} className="mx-auto w-full max-w-6xl px-4 py-14 sm:px-8 sm:py-20">
-      <h2 id={id} className="text-2xl font-semibold text-balance sm:text-3xl">
+      <h2
+        id={id}
+        className="border-t-2 border-foreground pt-4 text-3xl font-semibold tracking-[-0.03em] text-balance sm:text-4xl"
+      >
         {title}
       </h2>
       {intro ? <p className="mt-2 max-w-2xl text-pretty text-muted-foreground">{intro}</p> : null}
@@ -208,7 +211,7 @@ export function LandingPage() {
     <>
       <section className="mx-auto grid w-full max-w-6xl items-center gap-12 px-4 py-14 sm:px-8 sm:py-20 lg:grid-cols-[1.1fr_1fr]">
         <div>
-          <h1 className="text-4xl leading-[1.1] font-semibold tracking-tight text-balance sm:text-5xl">
+          <h1 className="text-5xl leading-[1.02] font-semibold tracking-[-0.045em] text-balance sm:text-7xl">
             Let AI manage your Google Ads, with your approval on every change
           </h1>
           <p className="mt-5 max-w-xl text-lg text-pretty text-muted-foreground">
@@ -316,7 +319,10 @@ export function LandingPage() {
       </div>
 
       <section aria-labelledby="start-heading" className="px-4 py-16 text-center sm:px-8 sm:py-20">
-        <h2 id="start-heading" className="text-2xl font-semibold text-balance sm:text-3xl">
+        <h2
+          id="start-heading"
+          className="text-3xl font-semibold tracking-[-0.03em] text-balance sm:text-4xl"
+        >
           See what your Google Ads are really doing
         </h2>
         <p className="mx-auto mt-2 max-w-md text-pretty text-muted-foreground">

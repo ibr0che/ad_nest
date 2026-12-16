@@ -52,6 +52,28 @@ export function createOrganizationService(
       return renamed;
     },
 
+    /** Marks business setup finished. Idempotent: a second call changes and logs nothing. */
+    async completeBusinessSetup(actor: AuthUser): Promise<Organization> {
+      const organizationId = requireOrgOwner(actor);
+      const organization = await repos.organizations.findById(organizationId);
+      if (!organization) throw notFound('Organization not found');
+      if (organization.business_setup_completed_at) return organization;
+
+      const { organization: done, changed } =
+        await repos.organizations.markBusinessSetupComplete(organizationId);
+      // A request that lost the race changed nothing, so it logs nothing.
+      if (!changed) return done;
+      await repos.auditLog.insert({
+        organization_id: organizationId,
+        actor_id: actor.id,
+        action: 'organization.business_setup_completed',
+        target_type: 'organization',
+        target_id: organizationId,
+        metadata: {},
+      });
+      return done;
+    },
+
     /**
      * Takes a colleague out of the organization. Only owners may do this. The person
      * keeps their account but no longer sees anything of this organization.

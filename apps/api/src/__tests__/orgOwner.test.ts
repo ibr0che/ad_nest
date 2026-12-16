@@ -256,3 +256,39 @@ describe('promoting a customer to admin', () => {
     expect(ctx.profiles.get(MEMBER_A.id)?.organization_id).toBe(ORG_A.id);
   });
 });
+
+describe('POST /org/business-setup/complete', () => {
+  const complete = async (userId: string) =>
+    request(ctx.app)
+      .post('/api/v1/org/business-setup/complete')
+      .set(await as(userId));
+
+  it('an owner finishes setup, and it is audited', async () => {
+    const res = await complete(CUSTOMER_A.id);
+
+    expect(res.status).toBe(200);
+    expect(typeof res.body.business_setup_completed_at).toBe('string');
+    expect(ctx.auditEntries).toHaveLength(1);
+    expect(ctx.auditEntries[0]).toMatchObject({
+      action: 'organization.business_setup_completed',
+      target_type: 'organization',
+      target_id: ORG_A.id,
+    });
+  });
+
+  it('calling it twice keeps the first time and one audit entry', async () => {
+    const first = await complete(CUSTOMER_A.id);
+    const second = await complete(CUSTOMER_A.id);
+
+    expect(second.status).toBe(200);
+    expect(second.body.business_setup_completed_at).toBe(first.body.business_setup_completed_at);
+    expect(ctx.auditEntries).toHaveLength(1);
+  });
+
+  it('a member and an admin are refused', async () => {
+    for (const actorId of [MEMBER_A.id, ADMIN.id]) {
+      expect((await complete(actorId)).status).toBe(403);
+    }
+    expect(ctx.auditEntries).toHaveLength(0);
+  });
+});

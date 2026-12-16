@@ -50,7 +50,12 @@ const owner: MeResponse = {
     avatar_path: null,
     created_at: '2026-01-01T00:00:00.000Z',
   },
-  organization: { id: ORG_ID, name: 'Shoes Ltd', created_at: '2026-01-01T00:00:00.000Z' },
+  organization: {
+    id: ORG_ID,
+    name: 'Shoes Ltd',
+    created_at: '2026-01-01T00:00:00.000Z',
+    business_setup_completed_at: null,
+  },
 };
 const member: MeResponse = { ...owner, user: { ...owner.user, org_role: 'member' } };
 

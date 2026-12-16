@@ -96,7 +96,7 @@ function PendingRequest({
         <div className="min-w-0 flex-1 basis-64 space-y-1">
           <p className="font-medium">
             <span
-              className="mr-2 inline-flex min-w-6 items-center justify-center rounded-md bg-secondary px-1.5 py-0.5 align-middle text-xs font-semibold text-muted-foreground tabular-nums"
+              className="mr-2 inline-flex min-w-6 items-center justify-center rounded-md border bg-muted px-1.5 py-0.5 align-middle text-xs font-medium text-muted-foreground tabular-nums"
               aria-label={`Number ${number}`}
             >
               {number}
@@ -446,53 +446,54 @@ export function ApprovalHistory() {
               <TableHeader>
                 <TableRow>
                   <TableHead>Decided</TableHead>
-                  <TableHead>Campaign</TableHead>
                   <TableHead>Change</TableHead>
-                  <TableHead>Proposed by</TableHead>
                   <TableHead>Decision</TableHead>
-                  <TableHead>Decided by</TableHead>
-                  <TableHead>Mode</TableHead>
                   <TableHead>In Google Ads</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {page.data.map((request) => (
                   <TableRow key={request.id}>
-                    <TableCell className="whitespace-nowrap tabular-nums">
+                    <TableCell className="align-top whitespace-nowrap text-muted-foreground tabular-nums">
                       {request.decided_at ? formatDateTime(request.decided_at) : '—'}
                     </TableCell>
-                    <TableCell className="font-medium whitespace-normal">
-                      {request.campaign_name}
+                    {/* What changed and who proposed it, stacked, so the text has room. */}
+                    <TableCell className="min-w-64 align-top whitespace-normal">
+                      <p className="font-medium">{request.campaign_name}</p>
+                      <p className="mt-0.5 text-muted-foreground">{describeApproval(request)}</p>
+                      <p className="mt-1 text-xs text-muted-foreground">
+                        Proposed by{' '}
+                        {request.source === 'ai'
+                          ? 'AdNest AI'
+                          : request.source === 'rule'
+                            ? 'AdNest rules'
+                            : nameOf(request.requested_by)}
+                      </p>
                     </TableCell>
-                    <TableCell className="whitespace-normal text-muted-foreground">
-                      {describeApproval(request)}
-                    </TableCell>
-                    <TableCell>
-                      {request.source === 'ai'
-                        ? 'AdNest AI'
-                        : request.source === 'rule'
-                          ? 'AdNest rules'
-                          : nameOf(request.requested_by)}
-                    </TableCell>
-                    <TableCell>
-                      <Badge variant={request.status === 'approved' ? 'default' : 'secondary'}>
-                        {request.status === 'approved' ? 'Approved' : 'Rejected'}
-                      </Badge>
+                    <TableCell className="min-w-44 align-top whitespace-normal">
+                      <p className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
+                        <Badge variant={request.status === 'approved' ? 'success' : 'secondary'}>
+                          {request.status === 'approved' ? 'Approved' : 'Rejected'}
+                        </Badge>
+                        <span className="text-muted-foreground">
+                          by{' '}
+                          {request.decided_mode === 'autopilot'
+                            ? 'Autopilot'
+                            : nameOf(request.decided_by)}
+                        </span>
+                      </p>
+                      {request.status === 'approved' ? (
+                        <div className="mt-1.5 text-xs">
+                          <DecisionMode request={request} />
+                        </div>
+                      ) : null}
                       {request.decision_note ? (
-                        <p className="mt-1 max-w-xs text-sm whitespace-normal text-muted-foreground">
+                        <p className="mt-1.5 max-w-xs text-sm text-muted-foreground">
                           “{request.decision_note}”
                         </p>
                       ) : null}
                     </TableCell>
-                    <TableCell>
-                      {request.decided_mode === 'autopilot'
-                        ? 'Autopilot'
-                        : nameOf(request.decided_by)}
-                    </TableCell>
-                    <TableCell className="whitespace-normal">
-                      <DecisionMode request={request} />
-                    </TableCell>
-                    <TableCell className="max-w-xs whitespace-normal text-sm">
+                    <TableCell className="max-w-xs align-top whitespace-normal text-sm">
                       <AttemptSummary request={request} />
                     </TableCell>
                   </TableRow>
@@ -625,7 +626,7 @@ export function DecisionHistory() {
                   {request.ai_review ? <AiReviewNote value={request.ai_review} /> : null}
                   <div className="flex flex-wrap items-start gap-x-6 gap-y-2">
                     <div>
-                      <Badge variant={request.status === 'approved' ? 'default' : 'secondary'}>
+                      <Badge variant={request.status === 'approved' ? 'success' : 'secondary'}>
                         {request.status === 'approved' ? 'Approved' : 'Rejected'}
                       </Badge>{' '}
                       by{' '}

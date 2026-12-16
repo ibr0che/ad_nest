@@ -77,11 +77,13 @@ export const ORG_A: Organization = {
   id: '11111111-1111-4111-8111-111111111111',
   name: 'Org A',
   created_at: '2026-01-01T00:00:00.000Z',
+  business_setup_completed_at: null,
 };
 export const ORG_B: Organization = {
   id: '22222222-2222-4222-8222-222222222222',
   name: 'Org B',
   created_at: '2026-01-02T00:00:00.000Z',
+  business_setup_completed_at: null,
 };
 
 function profile(overrides: Partial<Profile> & Pick<Profile, 'id' | 'email'>): Profile {
@@ -560,6 +562,7 @@ export function createFakeRepos() {
           id: newId(),
           name,
           created_at: '2026-04-01T00:00:00.000Z',
+          business_setup_completed_at: null,
         };
         organizations.set(organization.id, organization);
         return organization;
@@ -570,6 +573,14 @@ export function createFakeRepos() {
         const updated = { ...existing, name };
         organizations.set(id, updated);
         return updated;
+      },
+      markBusinessSetupComplete: async (id) => {
+        const existing = organizations.get(id);
+        if (!existing) throw new Error('organization not found');
+        if (existing.business_setup_completed_at) return { organization: existing, changed: false };
+        const updated = { ...existing, business_setup_completed_at: new Date().toISOString() };
+        organizations.set(id, updated);
+        return { organization: updated, changed: true };
       },
       delete: async (id) => {
         organizations.delete(id);

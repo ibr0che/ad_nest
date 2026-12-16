@@ -286,6 +286,9 @@ export function createApiClient(options: {
         request('/org/business-profile/website', businessProfileResponseSchema, {
           method: 'POST',
         }),
+      /** Marks the organization's business setup tutorial finished (owners only). */
+      completeBusinessSetup: () =>
+        request('/org/business-setup/complete', organizationSchema, { method: 'POST' }),
       getAttention: () => request('/org/attention', attentionSchema),
       getPulse: () => request('/org/pulse', pulseSchema),
       getBusinessOutcome: () => request('/org/business-outcome', businessOutcomeSchema),

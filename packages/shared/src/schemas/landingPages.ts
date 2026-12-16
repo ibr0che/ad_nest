@@ -4,7 +4,9 @@ import { timestampSchema, uuidSchema } from './common';
 /** A landing-page variant the AI wrote and AdNest built, for an owner to preview. */
 export const landingPageDraftSchema = z.object({
   id: uuidSchema,
-  product_id: uuidSchema,
+  /** Null for a page about the business itself (no store product), leading to its website. */
+  product_id: uuidSchema.nullable(),
+  /** The product's title, or the website's host name for a page about the business. */
   product_title: z.string(),
   concept: z.string(),
   concept_name: z.string(),
@@ -15,7 +17,7 @@ export const landingPageDraftSchema = z.object({
     sections: z.array(z.object({ title: z.string(), body: z.string() })),
     cta: z.string(),
   }),
-  /** Where the page's button leads: the product's own page in the store. */
+  /** Where the page's button leads: the product's own page in the store, or the website. */
   target_url: z.string(),
   /**
    * True when Shopify gave no address for the product (a password-protected store, or a
@@ -57,10 +59,13 @@ export const landingPagePreviewSchema = z.object({
 });
 export type LandingPagePreview = z.infer<typeof landingPagePreviewSchema>;
 
-/** POST /org/landing-pages/generate. Owners only. */
+/**
+ * POST /org/landing-pages/generate. Owners only. Without `product_id` the pages are about the
+ * business itself, written from the business profile and its website's text.
+ */
 export const generateLandingPagesSchema = z
   .object({
-    product_id: uuidSchema,
+    product_id: uuidSchema.optional(),
     note: z.string().trim().max(300).optional(),
   })
   .strict();

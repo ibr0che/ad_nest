@@ -105,29 +105,32 @@ Moved from the working context file on 2026-12-12 (full text). Decisions marked 
   glass; the bars' grow animation stays; **numbers never count up**. Light / dark is chosen in
   Settings → Appearance only and saved in `user_metadata` (`auth/AccountTheme.tsx`). No
   descriptive line under page or card titles. Upgrade prompts are contextual, never popups.
-- **Professional refresh** (2026-12-15, the owner chose "new identity": "more professional to
-  appeal to business owners and managers"). Replaces Songbird's surfaces, the fonts below and
-  the icon colours: a neutral slate page (`#f5f6f8` by day, `#0e131b` at night) with white /
-  slate cards, a deeper cobalt (`#1d4ed8`) kept for actions and where you are; IBM Plex Sans for
-  everything (headings by weight), IBM Plex Mono for codes; every subject icon one slate
-  (`--icon`), so colour means a state; the chosen navigation item is a tint with cobalt text, not
-  a solid fill; page titles sit over a hairline rule. Meanings, flatness, shapes, chart series
-  and warning icons are unchanged.
+- **Neo Swiss** (2026-12-15, the owner's request "make the theme neo swiss", after a short-lived
+  IBM Plex / slate "professional refresh" the same day). Replaces Songbird's surfaces, the fonts
+  and shapes below and the icon colours. Black on white by day, white on black at night, grey
+  hairline rules. **Black (white at night) is what you press; cobalt (`--brand`) marks links,
+  the chosen page and tab** (the owner chose "black + cobalt" over Swiss red, which stays for
+  reject and errors only). Geist for everything (headings by weight, size and tight tracking),
+  Geist Mono for codes. Nearly square corners (the owner's choice): 2px on controls, 1px inside
+  one, 4px on cards and tables. Page titles stand on a 2px black rule; table headers end on a
+  black rule; the landing page's section titles sit under one. Every subject icon is one grey
+  (`--icon`), so colour means a state. Meanings, flatness, chart series and warning icons are
+  unchanged.
 - **Colours: Songbird** (2026-12-12, the owner chose it from three shown; replaces Cozy Board;
-  "vibrant colors and no odd shapes"; surfaces and icon tones replaced 2026-12-15, above). Cobalt
+  "vibrant colors and no odd shapes"; surfaces, primary and icon tones replaced by Neo Swiss 2026-12-15, above). Cobalt
   on white by day, on deep navy at night. Meaning: cobalt = what you press and where you are,
   green = approve and good, red = reject and errors only, yellow = worth a look. **Flat: no
-  glows, raised edges, gradients or card shadows.** Spend by campaign bars are cobalt
+  glows, raised edges, gradients or card shadows.** Spend by campaign bars each take the next chart series colour (2026-12-15, the owner: "more color here"; were cobalt)
   (`usageColor` and its green-to-red blend are gone); `--series-other` is slate grey. Chart
   series were checked for colour-blind separation. `themes.test.tsx` checks 4.5:1 contrast of
   every text colour on every surface. `--brand` is the primary as text (use `text-brand`, not
   `text-primary`, for text). Never hard-code a colour in a component. No theme picker; the
   machinery stays (`COLOR_THEMES`, `[data-theme]`, `colorThemes` in `index.html`).
-- **Shapes** (2026-12-12): 8px corners on controls, 6px on what sits inside one, 12px on cards
+- **Shapes** (2026-12-12; **replaced by Neo Swiss's nearly square corners 2026-12-15**): 8px corners on controls, 6px on what sits inside one, 12px on cards
   and tables; only profile pictures, dots and bars are fully round (`--radius-*` in
   `index.css`). No pills.
-- **Fonts** (2026-12-12, after Render's dashboard; made plainer 2026-12-14; **replaced by IBM
-  Plex 2026-12-15**, see the professional refresh; the roles below stay): Inter Tight for headings (`font-heading`), Host Grotesk for reading
+- **Fonts** (2026-12-12, after Render's dashboard; made plainer 2026-12-14; **replaced by Geist
+  2026-12-15**, see Neo Swiss; the roles below stay): Inter Tight for headings (`font-heading`), Host Grotesk for reading
   (`font-sans`), figures (`font-figure`, applied by `tabular-nums`), badges, table headings and
   the Beta tag (`font-label`). Chivo Mono only for real codes and IDs (`font-mono`). Instrument
   Sans is no longer imported. Fira Sans was tried and not kept. No slashed or dotted zeros (the

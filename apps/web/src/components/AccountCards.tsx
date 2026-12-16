@@ -11,13 +11,7 @@ import { useTheme } from '@/components/theme-provider';
 import { THEME_OPTIONS } from '@/components/ThemeToggle';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
+import { Separator } from '@/components/ui/separator';
 import { useRemoveAvatar, useSetAvatar, useUpdateProfile } from '@/hooks/queries';
 import { AvatarPictureError, shrinkPicture } from '@/lib/avatar';
 import {
@@ -28,6 +22,7 @@ import {
 } from '@/lib/formSchemas';
 import { supabase } from '@/lib/supabase';
 import { errorMessage } from '@/lib/format';
+import { cn } from '@/lib/utils';
 
 /** A single name field with a save button. Used for a person's name and an organization's. */
 export function NameForm({
@@ -78,24 +73,35 @@ export function NameForm({
   );
 }
 
-/** The signed-in person's own name. The email has its own card (EmailCard). */
-export function ProfileCard() {
+/** The signed-in person's own name. */
+export function ProfileName() {
   const { user } = useCurrentUser();
   const updateProfile = useUpdateProfile();
 
   return (
+    <NameForm
+      label="Your name"
+      initial={user.full_name ?? ''}
+      submitLabel="Save name"
+      savedMessage="Name saved"
+      onSave={(full_name) => updateProfile.mutateAsync({ full_name })}
+    />
+  );
+}
+
+/** Picture, name and email in one card: the whole Profile page. */
+export function YourProfileCard() {
+  return (
     <Card>
       <CardHeader>
-        <CardTitle>Profile</CardTitle>
+        <CardTitle>Your profile</CardTitle>
       </CardHeader>
-      <CardContent>
-        <NameForm
-          label="Your name"
-          initial={user.full_name ?? ''}
-          submitLabel="Save name"
-          savedMessage="Name saved"
-          onSave={(full_name) => updateProfile.mutateAsync({ full_name })}
-        />
+      <CardContent className="space-y-6">
+        <ProfilePicture />
+        <Separator />
+        <ProfileName />
+        <Separator />
+        <EmailSection />
       </CardContent>
     </Card>
   );
@@ -107,8 +113,9 @@ export function ProfileCard() {
  * changes only once the link is opened, and a database trigger then copies it to the profile.
  * While a change waits, Supabase's user carries `new_email`.
  */
-export function EmailCard() {
+export function EmailSection() {
   const { user } = useCurrentUser();
+  const [changing, setChanging] = useState(false);
   const [pending, setPending] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const form = useForm<EmailOnlyValues>({
@@ -142,25 +149,30 @@ export function EmailCard() {
     }
     setPending(data.user?.new_email ?? email);
     form.reset();
+    setChanging(false);
     toast.success('Check your email to confirm the change');
   });
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Email address</CardTitle>
-      </CardHeader>
-      <CardContent className="space-y-4">
-        <dl className="divide-y">
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <dl className="min-w-0 flex-1">
           <Detail label="Email">{user.email}</Detail>
         </dl>
-        <FormSuccess
-          message={
-            pending
-              ? `Waiting for you to confirm ${pending}. Open the link in the email we sent; until then you keep signing in with ${user.email}.`
-              : null
-          }
-        />
+        {changing ? null : (
+          <Button type="button" variant="outline" size="sm" onClick={() => setChanging(true)}>
+            Change
+          </Button>
+        )}
+      </div>
+      <FormSuccess
+        message={
+          pending
+            ? `Waiting for you to confirm ${pending}. Open the link in the email we sent; until then you keep signing in with ${user.email}.`
+            : null
+        }
+      />
+      {changing ? (
         <form onSubmit={onSubmit} noValidate className="space-y-4">
           <div className="max-w-sm">
             <FormField
@@ -172,12 +184,17 @@ export function EmailCard() {
             />
           </div>
           <FormError message={formError} />
-          <Button type="submit" disabled={form.formState.isSubmitting}>
-            {form.formState.isSubmitting ? 'Sending…' : 'Change email'}
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            <Button type="submit" disabled={form.formState.isSubmitting}>
+              {form.formState.isSubmitting ? 'Sending…' : 'Change email'}
+            </Button>
+            <Button type="button" variant="outline" onClick={() => setChanging(false)}>
+              Cancel
+            </Button>
+          </div>
         </form>
-      </CardContent>
-    </Card>
+      ) : null}
+    </div>
   );
 }
 
@@ -188,21 +205,26 @@ export function AppearanceCard() {
       <CardHeader>
         <CardTitle>Appearance</CardTitle>
       </CardHeader>
-      <CardContent className="space-y-5">
-        <div className="space-y-2">
-          <p className="text-sm font-medium">Mode</p>
-          <Select value={theme} onValueChange={setTheme}>
-            <SelectTrigger className="w-48" aria-label="Mode">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {THEME_OPTIONS.map(({ value, label }) => (
-                <SelectItem key={value} value={value}>
-                  {label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+      <CardContent>
+        <div role="radiogroup" aria-label="Mode" className="grid max-w-md grid-cols-3 gap-3">
+          {THEME_OPTIONS.map(({ value, label, icon: Icon }) => (
+            <button
+              key={value}
+              type="button"
+              role="radio"
+              aria-checked={theme === value}
+              onClick={() => setTheme(value)}
+              className={cn(
+                'flex flex-col items-center gap-2 rounded-lg border px-3 py-4 text-sm font-medium transition-colors outline-none focus-visible:ring-3 focus-visible:ring-ring/50',
+                theme === value
+                  ? 'border-brand bg-accent text-brand'
+                  : 'text-muted-foreground hover:bg-muted hover:text-foreground',
+              )}
+            >
+              <Icon className="size-6" aria-hidden />
+              {label}
+            </button>
+          ))}
         </div>
       </CardContent>
     </Card>
@@ -225,19 +247,16 @@ export function PasswordCard() {
   );
 }
 
-export function SessionCard() {
+/** Sign out, as a plain row under the password card. */
+export function SignOutRow() {
   const { signOut } = useAuth();
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Session</CardTitle>
-      </CardHeader>
-      <CardContent>
-        <Button variant="outline" onClick={() => void signOut()}>
-          Sign out
-        </Button>
-      </CardContent>
-    </Card>
+    <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border px-6 py-4 text-sm">
+      <span className="font-medium">Sign out of AdNest on this device</span>
+      <Button variant="outline" onClick={() => void signOut()}>
+        Sign out
+      </Button>
+    </div>
   );
 }
 
@@ -245,7 +264,7 @@ export function SessionCard() {
  * The signed-in person's picture: upload, change or remove. The picture is cropped to the
  * middle square and shrunk in the browser (lib/avatar.ts) before it is sent.
  */
-export function ProfilePictureCard() {
+export function ProfilePicture() {
   const { user } = useCurrentUser();
   const setAvatar = useSetAvatar();
   const removeAvatar = useRemoveAvatar();
@@ -275,46 +294,41 @@ export function ProfilePictureCard() {
   }
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Profile picture</CardTitle>
-      </CardHeader>
-      <CardContent className="flex flex-wrap items-center gap-5">
-        <Avatar name={name} path={user.avatar_path} className="size-20 text-2xl" />
-        <div className="min-w-0 flex-1 space-y-2">
-          <div className="flex flex-wrap gap-2">
-            <Button type="button" disabled={busy} onClick={() => picker.current?.click()}>
-              {setAvatar.isPending
-                ? 'Uploading…'
-                : user.avatar_path
-                  ? 'Change picture'
-                  : 'Upload picture'}
+    <div className="flex flex-wrap items-center gap-5">
+      <Avatar name={name} path={user.avatar_path} className="size-20 text-2xl" />
+      <div className="min-w-0 flex-1 space-y-2">
+        <div className="flex flex-wrap gap-2">
+          <Button type="button" disabled={busy} onClick={() => picker.current?.click()}>
+            {setAvatar.isPending
+              ? 'Uploading…'
+              : user.avatar_path
+                ? 'Change picture'
+                : 'Upload picture'}
+          </Button>
+          {user.avatar_path ? (
+            <Button type="button" variant="outline" disabled={busy} onClick={() => void remove()}>
+              {removeAvatar.isPending ? 'Removing…' : 'Remove'}
             </Button>
-            {user.avatar_path ? (
-              <Button type="button" variant="outline" disabled={busy} onClick={() => void remove()}>
-                {removeAvatar.isPending ? 'Removing…' : 'Remove'}
-              </Button>
-            ) : null}
-          </div>
-          <p className="text-xs text-muted-foreground">
-            PNG, JPEG or WebP. The middle of the picture is used, cropped to a square.
-          </p>
-          <FormError message={error} />
+          ) : null}
         </div>
-        <input
-          ref={picker}
-          type="file"
-          accept="image/png,image/jpeg,image/webp"
-          aria-label="Profile picture file"
-          className="hidden"
-          onChange={(event) => {
-            const file = event.target.files?.[0];
-            // Cleared so picking the same file again still counts as a change.
-            event.target.value = '';
-            if (file) void upload(file);
-          }}
-        />
-      </CardContent>
-    </Card>
+        <p className="text-xs text-muted-foreground">
+          PNG, JPEG or WebP. The middle of the picture is used, cropped to a square.
+        </p>
+        <FormError message={error} />
+      </div>
+      <input
+        ref={picker}
+        type="file"
+        accept="image/png,image/jpeg,image/webp"
+        aria-label="Profile picture file"
+        className="hidden"
+        onChange={(event) => {
+          const file = event.target.files?.[0];
+          // Cleared so picking the same file again still counts as a change.
+          event.target.value = '';
+          if (file) void upload(file);
+        }}
+      />
+    </div>
   );
 }

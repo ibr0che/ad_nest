@@ -3,16 +3,14 @@ import { Controller, useForm, useWatch } from 'react-hook-form';
 import { toast } from 'sonner';
 import {
   BUDGET_CURRENCIES,
-  MICROS_PER_UNIT,
-  updateBusinessProfileSchema,
   type BusinessGoal,
-  type BusinessProfile,
   type BusinessProfileField,
   type BusinessProfileResponse,
   type BusinessType,
 } from '@adnest/shared';
 import { useCurrentUser } from '@/auth/AuthContext';
 import { Detail } from '@/components/Detail';
+import { FoldSection, MoreInfo } from '@/components/Fold';
 import { FormError, FormField } from '@/components/FormField';
 import { DataState } from '@/components/states';
 import { Button } from '@/components/ui/button';
@@ -31,7 +29,13 @@ import {
   useUpdateBusinessProfile,
 } from '@/hooks/queries';
 import { errorMessage, formatDate } from '@/lib/format';
-import { formatMoney, inputToMicros } from '@/lib/money';
+import {
+  NOT_SET,
+  toUpdateBody,
+  toValues,
+  type BusinessProfileValues,
+} from '@/lib/businessProfileForm';
+import { formatMoney } from '@/lib/money';
 
 export const BUSINESS_TYPE_LABELS: Record<BusinessType, string> = {
   online_store: 'Online store',
@@ -60,61 +64,21 @@ const FIELD_LABELS: Record<BusinessProfileField, string> = {
   gross_margin_pct: 'Share kept after cost of goods',
 };
 
-const NOT_SET = 'not_set';
-const MONEY_FIELDS = [
-  'monthly_ad_budget_micros',
+/** The answers shown under "More about your business (optional)". */
+const OPTIONAL_FIELDS: (keyof BusinessProfileValues)[] = [
+  'industry',
+  'target_customer',
+  'conversion_definition',
+  'locations_served',
   'average_order_value_micros',
+  'gross_margin_pct',
   'customer_lifetime_value_micros',
-] as const;
-
-type Values = {
-  business_type: string;
-  industry: string;
-  website: string;
-  offering: string;
-  target_customer: string;
-  primary_goal: string;
-  conversion_definition: string;
-  locations_served: string;
-  currency: string;
-  monthly_ad_budget_micros: string;
-  average_order_value_micros: string;
-  gross_margin_pct: string;
-  customer_lifetime_value_micros: string;
-  seasonality: string;
-  competitors: string;
-};
-
-const moneyText = (micros: number | null) =>
-  micros === null ? '' : (micros / MICROS_PER_UNIT).toFixed(2).replace(/\.00$/, '');
-const lines = (text: string) =>
-  text
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter(Boolean);
-
-function toValues(profile: BusinessProfile): Values {
-  return {
-    business_type: profile.business_type ?? NOT_SET,
-    industry: profile.industry ?? '',
-    website: profile.website ?? '',
-    offering: profile.offering ?? '',
-    target_customer: profile.target_customer ?? '',
-    primary_goal: profile.primary_goal ?? NOT_SET,
-    conversion_definition: profile.conversion_definition ?? '',
-    locations_served: profile.locations_served.join('\n'),
-    currency: profile.currency,
-    monthly_ad_budget_micros: moneyText(profile.monthly_ad_budget_micros),
-    average_order_value_micros: moneyText(profile.average_order_value_micros),
-    gross_margin_pct: profile.gross_margin_pct === null ? '' : String(profile.gross_margin_pct),
-    customer_lifetime_value_micros: moneyText(profile.customer_lifetime_value_micros),
-    seasonality: profile.seasonality ?? '',
-    competitors: profile.competitors.join('\n'),
-  };
-}
+  'seasonality',
+  'competitors',
+];
 
 /** A multi-line text field styled like the other inputs. */
-function TextArea({
+export function TextArea({
   label,
   error,
   hint,
@@ -137,7 +101,7 @@ function TextArea({
   );
 }
 
-function ChoiceField<T extends string>({
+export function ChoiceField<T extends string>({
   label,
   value,
   onChange,
@@ -170,25 +134,26 @@ function ChoiceField<T extends string>({
 
 function MissingList({ missing }: { missing: BusinessProfileResponse['missing'] }) {
   if (missing.length === 0) return null;
+  const count = missing.length;
   return (
-    <div className="rounded-lg border bg-muted/40 p-3 text-sm">
-      <p className="font-medium">AdNest would advise better knowing:</p>
-      <ul className="mt-2 space-y-1">
+    <MoreInfo
+      label={`${count} ${count === 1 ? 'answer' : 'answers'} would improve AdNest’s advice`}
+    >
+      <ul className="space-y-1">
         {missing.map(({ field, why }) => (
           <li key={field}>
-            <span className="font-medium">{FIELD_LABELS[field]}</span>
-            <span className="text-muted-foreground"> — {why}</span>
+            <span className="font-medium text-foreground">{FIELD_LABELS[field]}</span> — {why}
           </li>
         ))}
       </ul>
-    </div>
+    </MoreInfo>
   );
 }
 
 function ProfileForm({ data }: { data: BusinessProfileResponse }) {
   const save = useUpdateBusinessProfile();
   const [formError, setFormError] = useState<string | null>(null);
-  const form = useForm<Values>({ defaultValues: toValues(data.profile) });
+  const form = useForm<BusinessProfileValues>({ defaultValues: toValues(data.profile) });
   const { errors } = form.formState;
   const store = data.from_store;
   const readWebsite = useReadBusinessWebsite();
@@ -196,6 +161,9 @@ function ProfileForm({ data }: { data: BusinessProfileResponse }) {
   // The button reads the saved address, so an edited one must be saved first.
   const typedWebsite = useWatch({ control: form.control, name: 'website' });
   const websiteEdited = typedWebsite.trim() !== (savedWebsite ?? '');
+  const [moreOpen, setMoreOpen] = useState(false);
+  // An error on a folded field opens the fold, so the person sees what to fix.
+  const moreHasError = OPTIONAL_FIELDS.some((field) => errors[field]);
 
   async function onReadWebsite() {
     setFormError(null);
@@ -210,43 +178,15 @@ function ProfileForm({ data }: { data: BusinessProfileResponse }) {
   const onSubmit = form.handleSubmit(async (values) => {
     setFormError(null);
     form.clearErrors();
-    const money: Record<string, number | null> = {};
-    for (const field of MONEY_FIELDS) {
-      const micros = inputToMicros(values[field]);
-      if (Number.isNaN(micros)) {
-        form.setError(field, { message: 'Enter an amount like 1500 or 1500.50' });
-        return;
-      }
-      money[field] = micros;
-    }
-    const margin = values.gross_margin_pct.trim();
-    const body = {
-      business_type: values.business_type === NOT_SET ? null : values.business_type,
-      industry: values.industry,
-      website: values.website,
-      offering: values.offering,
-      target_customer: values.target_customer,
-      primary_goal: values.primary_goal === NOT_SET ? null : values.primary_goal,
-      conversion_definition: values.conversion_definition,
-      locations_served: lines(values.locations_served),
-      currency: values.currency,
-      ...money,
-      gross_margin_pct: margin === '' ? null : Number(margin),
-      seasonality: values.seasonality,
-      competitors: lines(values.competitors),
-    };
-    const parsed = updateBusinessProfileSchema.safeParse(body);
-    if (!parsed.success) {
-      for (const issue of parsed.error.issues) {
-        const field = issue.path[0];
-        if (typeof field === 'string' && field in values) {
-          form.setError(field as keyof Values, { message: issue.message });
-        }
+    const result = toUpdateBody(values);
+    if (!result.ok) {
+      for (const [field, message] of Object.entries(result.errors)) {
+        form.setError(field as keyof BusinessProfileValues, { message });
       }
       return;
     }
     try {
-      const saved = await save.mutateAsync(parsed.data);
+      const saved = await save.mutateAsync(result.body);
       form.reset(toValues(saved.profile));
       toast.success('Business profile saved');
     } catch (error) {
@@ -290,12 +230,6 @@ function ProfileForm({ data }: { data: BusinessProfileResponse }) {
             />
           )}
         />
-        <FormField
-          label="Industry"
-          placeholder="Roofing, skincare…"
-          error={errors.industry?.message}
-          {...form.register('industry')}
-        />
         <div className="space-y-2">
           <FormField
             label="Website"
@@ -337,23 +271,6 @@ function ProfileForm({ data }: { data: BusinessProfileResponse }) {
         error={errors.offering?.message}
         {...form.register('offering')}
       />
-      <TextArea
-        label="Who your customers are"
-        error={errors.target_customer?.message}
-        {...form.register('target_customer')}
-      />
-      <FormField
-        label="What counts as a result (a sale, a call over a minute, a form sent…)"
-        error={errors.conversion_definition?.message}
-        {...form.register('conversion_definition')}
-      />
-      <TextArea
-        label="Where you sell or serve (one place per line)"
-        placeholder={'123 Example Street, Anytown\nUnited States'}
-        error={errors.locations_served?.message}
-        {...form.register('locations_served')}
-      />
-
       <div className="grid gap-4 @lg:grid-cols-2">
         <Controller
           control={form.control}
@@ -382,53 +299,89 @@ function ProfileForm({ data }: { data: BusinessProfileResponse }) {
           error={errors.monthly_ad_budget_micros?.message}
           {...form.register('monthly_ad_budget_micros')}
         />
-        <div className="space-y-1">
-          <FormField
-            label="Average order value"
-            inputMode="decimal"
-            error={errors.average_order_value_micros?.message}
-            {...form.register('average_order_value_micros')}
-          />
-          {storeHint(store?.average_order_value_micros) ? (
-            <p className="text-sm text-muted-foreground">
-              {storeHint(store?.average_order_value_micros)}
-            </p>
-          ) : null}
-        </div>
-        <div className="space-y-1">
-          <FormField
-            label="Share kept after cost of goods (%)"
-            inputMode="numeric"
-            error={errors.gross_margin_pct?.message}
-            {...form.register('gross_margin_pct')}
-          />
-          {store?.gross_margin_pct != null ? (
-            <p className="text-sm text-muted-foreground">
-              Your store’s costs show {store.gross_margin_pct}% over the last 30 days; leave this
-              empty to use it.
-            </p>
-          ) : null}
-        </div>
-        <FormField
-          label="What a customer is worth over time"
-          inputMode="decimal"
-          error={errors.customer_lifetime_value_micros?.message}
-          {...form.register('customer_lifetime_value_micros')}
-        />
       </div>
 
-      <TextArea
-        label="Busy and quiet times of year"
-        rows={2}
-        error={errors.seasonality?.message}
-        {...form.register('seasonality')}
-      />
-      <TextArea
-        label="Competitors (one per line)"
-        rows={2}
-        error={errors.competitors?.message}
-        {...form.register('competitors')}
-      />
+      <FoldSection
+        title="More about your business (optional)"
+        open={moreOpen || moreHasError}
+        onToggle={setMoreOpen}
+      >
+        <div className="@container space-y-5">
+          <div className="grid gap-4 @lg:grid-cols-2">
+            <FormField
+              label="Industry"
+              placeholder="Roofing, skincare…"
+              error={errors.industry?.message}
+              {...form.register('industry')}
+            />
+          </div>
+          <TextArea
+            label="Who your customers are"
+            error={errors.target_customer?.message}
+            {...form.register('target_customer')}
+          />
+          <FormField
+            label="What counts as a result (a sale, a call over a minute, a form sent…)"
+            error={errors.conversion_definition?.message}
+            {...form.register('conversion_definition')}
+          />
+          <TextArea
+            label="Where you sell or serve (one place per line)"
+            placeholder={'123 Example Street, Anytown\nUnited States'}
+            error={errors.locations_served?.message}
+            {...form.register('locations_served')}
+          />
+
+          <div className="grid gap-4 @lg:grid-cols-2">
+            <div className="space-y-1">
+              <FormField
+                label="Average order value"
+                inputMode="decimal"
+                error={errors.average_order_value_micros?.message}
+                {...form.register('average_order_value_micros')}
+              />
+              {storeHint(store?.average_order_value_micros) ? (
+                <p className="text-sm text-muted-foreground">
+                  {storeHint(store?.average_order_value_micros)}
+                </p>
+              ) : null}
+            </div>
+            <div className="space-y-1">
+              <FormField
+                label="Share kept after cost of goods (%)"
+                inputMode="numeric"
+                error={errors.gross_margin_pct?.message}
+                {...form.register('gross_margin_pct')}
+              />
+              {store?.gross_margin_pct != null ? (
+                <p className="text-sm text-muted-foreground">
+                  Your store’s costs show {store.gross_margin_pct}% over the last 30 days; leave
+                  this empty to use it.
+                </p>
+              ) : null}
+            </div>
+            <FormField
+              label="What a customer is worth over time"
+              inputMode="decimal"
+              error={errors.customer_lifetime_value_micros?.message}
+              {...form.register('customer_lifetime_value_micros')}
+            />
+          </div>
+
+          <TextArea
+            label="Busy and quiet times of year"
+            rows={2}
+            error={errors.seasonality?.message}
+            {...form.register('seasonality')}
+          />
+          <TextArea
+            label="Competitors (one per line)"
+            rows={2}
+            error={errors.competitors?.message}
+            {...form.register('competitors')}
+          />
+        </div>
+      </FoldSection>
 
       <FormError message={formError} />
       <Button type="submit" className="w-full @lg:w-auto" disabled={form.formState.isSubmitting}>

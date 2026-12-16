@@ -5,7 +5,10 @@ import { useCurrentUser } from '@/auth/AuthContext';
 import { FormError } from '@/components/FormField';
 import { DataState } from '@/components/states';
 import { NotAvailableNote } from '@/components/NotAvailableNote';
+import { FoldSection, MoreInfo, SwitchRow } from '@/components/Fold';
+import { ChevronRightIcon } from '@/components/icons';
 import { Badge } from '@/components/ui/badge';
+import { Switch } from '@/components/ui/switch';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { useAutopilot, useUpdateAutopilot } from '@/hooks/queries';
@@ -78,15 +81,24 @@ function ControlSummary({ c }: { c: Choices }) {
         : 'Only you can approve a removal. Removing a campaign is permanent.',
     },
   ];
+  // Each row shows its name and badge; the explanation opens from the row.
   return (
     <ul className="divide-y rounded-lg border" aria-label="What AdNest does">
       {rows.map((row) => (
-        <li key={row.name} className="flex flex-wrap items-start justify-between gap-2 p-3">
-          <span className="min-w-0 space-y-0.5">
-            <span className="block text-sm font-medium">{row.name}</span>
-            <span className="block text-sm text-muted-foreground">{row.note}</span>
-          </span>
-          <Badge variant={row.mode.tone}>{row.mode.label}</Badge>
+        <li key={row.name}>
+          <details className="group">
+            <summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-2 px-3 py-2.5 outline-none hover:bg-foreground/5 focus-visible:ring-3 focus-visible:ring-ring/50 [&::-webkit-details-marker]:hidden">
+              <span className="flex items-center gap-1.5 text-sm font-medium">
+                <ChevronRightIcon
+                  aria-hidden
+                  className="size-3.5 text-muted-foreground transition-transform group-open:rotate-90"
+                />
+                {row.name}
+              </span>
+              <Badge variant={row.mode.tone}>{row.mode.label}</Badge>
+            </summary>
+            <p className="px-3 pb-3 pl-8 text-sm text-muted-foreground">{row.note}</p>
+          </details>
         </li>
       ))}
     </ul>
@@ -95,11 +107,8 @@ function ControlSummary({ c }: { c: Choices }) {
 
 function Lists({ status }: { status: AutopilotStatus }) {
   return (
-    <details className="rounded-lg border p-3">
-      <summary className="cursor-pointer text-sm font-medium">
-        Exactly what AdNest may and may not do
-      </summary>
-      <div className="mt-3 grid gap-4 sm:grid-cols-2">
+    <FoldSection title="Exactly what AdNest may and may not do">
+      <div className="grid gap-4 sm:grid-cols-2">
         <section className="space-y-2">
           <h3 className="text-sm font-medium">What AdNest may do on its own, when you allow it</h3>
           <ul className="list-disc space-y-1 pl-5 text-sm text-muted-foreground">
@@ -117,7 +126,7 @@ function Lists({ status }: { status: AutopilotStatus }) {
           </ul>
         </section>
       </div>
-    </details>
+    </FoldSection>
   );
 }
 
@@ -201,6 +210,9 @@ function Settings({ status, canEdit }: { status: AutopilotStatus; canEdit: boole
     }
   }
 
+  const writingOn = [writeIdeas, writePlans, writeFollowUps].filter(Boolean).length;
+  const removalOn = [proposeRemovals, onlyAdNest].filter(Boolean).length;
+
   return (
     <form onSubmit={submit} className="space-y-4" noValidate>
       <ControlSummary
@@ -215,66 +227,56 @@ function Settings({ status, canEdit }: { status: AutopilotStatus; canEdit: boole
           proposeRemovals,
         }}
       />
-      <label className="flex items-start gap-3 rounded-lg border p-3">
-        <input
-          type="checkbox"
-          className="mt-1 size-4"
-          checked={enabled}
-          disabled={locked}
-          onChange={(e) => setEnabled(e.target.checked)}
-        />
-        <span className="space-y-0.5">
-          <span className="block text-sm font-medium">
-            Let AdNest act on its own within these limits (Autopilot)
-          </span>
-          <span className="block text-sm text-muted-foreground">
-            Off, AdNest only proposes and you approve everything. On, it may apply budget changes
-            within your limits and prepare ads and plans for you, only on figures less than a day
-            old. Each change goes through the same checks as your own approval and is read back from
-            Google Ads afterwards.
-          </span>
-        </span>
-      </label>
 
-      <fieldset className="grid gap-3 rounded-lg border p-3 sm:grid-cols-2" disabled={locked}>
+      <div className="space-y-2 rounded-lg border p-3">
+        <SwitchRow
+          label="Let AdNest act on its own within these limits (Autopilot)"
+          hint="Off, AdNest only proposes and you approve everything."
+        >
+          <Switch
+            checked={enabled}
+            disabled={locked}
+            onChange={(e) => setEnabled(e.target.checked)}
+          />
+        </SwitchRow>
+        <MoreInfo>
+          <p>
+            On, it may apply budget changes within your limits and prepare ads and plans for you,
+            only on figures less than a day old. Each change goes through the same checks as your
+            own approval and is read back from Google Ads afterwards.
+          </p>
+        </MoreInfo>
+      </div>
+
+      <fieldset className="space-y-3 rounded-lg border p-3" disabled={locked}>
         <legend className="px-1 text-sm font-medium">Budget adjustments</legend>
-        <label className="flex items-center gap-2 text-sm">
-          <input
-            type="checkbox"
-            className="size-4"
-            checked={allowDecrease}
-            onChange={(e) => setAllowDecrease(e.target.checked)}
-          />
-          Lower budgets automatically
-        </label>
-        <label className="space-y-1 text-sm">
-          <span className="text-muted-foreground">Largest automatic decrease (%)</span>
-          <input
-            className={INPUT}
-            inputMode="numeric"
-            value={maxDecrease}
-            onChange={(e) => setMaxDecrease(e.target.value)}
-          />
-        </label>
-        <label className="flex items-center gap-2 text-sm">
-          <input
-            type="checkbox"
-            className="size-4"
-            checked={allowIncrease}
-            onChange={(e) => setAllowIncrease(e.target.checked)}
-          />
-          Raise budgets automatically
-        </label>
-        <label className="space-y-1 text-sm">
-          <span className="text-muted-foreground">Largest automatic increase (%)</span>
-          <input
-            className={INPUT}
-            inputMode="numeric"
-            value={maxIncrease}
-            onChange={(e) => setMaxIncrease(e.target.value)}
-          />
-        </label>
-        <label className="space-y-1 text-sm sm:col-span-2">
+        <div className="grid items-end gap-3 sm:grid-cols-[1fr_15rem]">
+          <SwitchRow label="Lower budgets automatically">
+            <Switch checked={allowDecrease} onChange={(e) => setAllowDecrease(e.target.checked)} />
+          </SwitchRow>
+          <label className="space-y-1 text-sm">
+            <span className="text-muted-foreground">Largest automatic decrease (%)</span>
+            <input
+              className={INPUT}
+              inputMode="numeric"
+              value={maxDecrease}
+              onChange={(e) => setMaxDecrease(e.target.value)}
+            />
+          </label>
+          <SwitchRow label="Raise budgets automatically">
+            <Switch checked={allowIncrease} onChange={(e) => setAllowIncrease(e.target.checked)} />
+          </SwitchRow>
+          <label className="space-y-1 text-sm">
+            <span className="text-muted-foreground">Largest automatic increase (%)</span>
+            <input
+              className={INPUT}
+              inputMode="numeric"
+              value={maxIncrease}
+              onChange={(e) => setMaxIncrease(e.target.value)}
+            />
+          </label>
+        </div>
+        <label className="block space-y-1 text-sm">
           <span className="text-muted-foreground">
             Maximum daily spend across switched-on campaigns ({currency}), needed for raises
           </span>
@@ -288,128 +290,96 @@ function Settings({ status, canEdit }: { status: AutopilotStatus; canEdit: boole
         </label>
       </fieldset>
 
-      <fieldset className="space-y-3 rounded-lg border p-3" disabled={locked}>
-        <legend className="px-1 text-sm font-medium">Ad ideas and campaign plans</legend>
-        <p className="text-sm text-muted-foreground">
-          After a sync, Autopilot keeps an ad and a campaign ready in your approval list, one of
-          each at a time, so there is something to decide on when you sign in. It never approves
-          them: a new ad or campaign is only created, paused, once you approve it.
-        </p>
-        <label className="flex items-start gap-2 text-sm">
-          <input
-            type="checkbox"
-            className="mt-0.5 size-4"
-            checked={writeIdeas}
-            onChange={(e) => setWriteIdeas(e.target.checked)}
-          />
-          <span>
-            Fresh ad ideas
-            <span className="block text-muted-foreground">
-              Write new ads for your running Search campaigns, starting with one whose click rate is
-              falling, and send one for approval.
-            </span>
-          </span>
-        </label>
-        <label className="flex items-start gap-2 text-sm">
-          <input
-            type="checkbox"
-            className="mt-0.5 size-4"
-            checked={writePlans}
-            onChange={(e) => setWritePlans(e.target.checked)}
-          />
-          <span>
-            New campaigns
-            <span className="block text-muted-foreground">
-              Plan a campaign for a product no campaign advertises yet, best sellers first, or for
-              what your business sells when nothing is running, and send it for approval.
-            </span>
-          </span>
-        </label>
-        <label className="flex items-start gap-2 text-sm">
-          <input
-            type="checkbox"
-            className="mt-0.5 size-4"
-            checked={writeFollowUps}
-            onChange={(e) => setWriteFollowUps(e.target.checked)}
-          />
-          <span>
-            A second ad for campaigns AdNest created
-            <span className="block text-muted-foreground">
-              Once such a campaign has run for two weeks, write another ad for it and send it for
-              approval.
-            </span>
-          </span>
-        </label>
-        <div className="grid gap-3 sm:grid-cols-2">
-          <label className="space-y-1 text-sm">
-            <span className="text-muted-foreground">Ad idea batches a week, at most</span>
-            <input
-              className={INPUT}
-              inputMode="numeric"
-              value={ideasPerWeek}
-              onChange={(e) => setIdeasPerWeek(e.target.value)}
+      <FoldSection title="Ads & plans" count={`${writingOn} on`}>
+        <fieldset className="space-y-3" disabled={locked}>
+          <p className="text-sm text-muted-foreground">
+            Autopilot keeps an ad and a campaign ready for you to decide on. It never approves them:
+            a new ad or campaign is only created, paused, once you approve it.
+          </p>
+          <SwitchRow label="Fresh ad ideas">
+            <Switch checked={writeIdeas} onChange={(e) => setWriteIdeas(e.target.checked)} />
+          </SwitchRow>
+          <SwitchRow label="New campaigns">
+            <Switch checked={writePlans} onChange={(e) => setWritePlans(e.target.checked)} />
+          </SwitchRow>
+          <SwitchRow label="A second ad for campaigns AdNest created">
+            <Switch
+              checked={writeFollowUps}
+              onChange={(e) => setWriteFollowUps(e.target.checked)}
             />
-          </label>
-          <label className="space-y-1 text-sm">
-            <span className="text-muted-foreground">Campaign plans a week, at most</span>
-            <input
-              className={INPUT}
-              inputMode="numeric"
-              value={plansPerWeek}
-              onChange={(e) => setPlansPerWeek(e.target.value)}
+          </SwitchRow>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="space-y-1 text-sm">
+              <span className="text-muted-foreground">Ad idea batches a week, at most</span>
+              <input
+                className={INPUT}
+                inputMode="numeric"
+                value={ideasPerWeek}
+                onChange={(e) => setIdeasPerWeek(e.target.value)}
+              />
+            </label>
+            <label className="space-y-1 text-sm">
+              <span className="text-muted-foreground">Campaign plans a week, at most</span>
+              <input
+                className={INPUT}
+                inputMode="numeric"
+                value={plansPerWeek}
+                onChange={(e) => setPlansPerWeek(e.target.value)}
+              />
+            </label>
+          </div>
+          <MoreInfo>
+            <p>
+              Fresh ad ideas: new ads for your running Search campaigns, starting with one whose
+              click rate is falling.
+            </p>
+            <p>
+              New campaigns: a plan for a product no campaign advertises yet, best sellers first, or
+              for what your business sells when nothing is running.
+            </p>
+            <p>A second ad: once a campaign AdNest created has run for two weeks.</p>
+          </MoreInfo>
+        </fieldset>
+      </FoldSection>
+
+      <FoldSection title="Campaign removal: always ask" count={`${removalOn} on`}>
+        <fieldset className="space-y-3" disabled={locked}>
+          <p className="text-sm text-muted-foreground">
+            Removing is permanent. Only an owner approves a removal.
+          </p>
+          <SwitchRow label="Ask me about campaigns that waste money">
+            <Switch
+              checked={proposeRemovals}
+              onChange={(e) => setProposeRemovals(e.target.checked)}
             />
-          </label>
-        </div>
-      </fieldset>
+          </SwitchRow>
+          <SwitchRow label="Only campaigns AdNest created">
+            <Switch checked={onlyAdNest} onChange={(e) => setOnlyAdNest(e.target.checked)} />
+          </SwitchRow>
+          <MoreInfo>
+            <p>
+              AdNest never removes a campaign by itself: Google Ads never switches a removed
+              campaign back on. AdNest counts a campaign as wasting money only when it is running,
+              has been running for more than {status.removal_rule.days} days, spent money on at
+              least {status.removal_rule.min_clicks} clicks in the last {status.removal_rule.days}{' '}
+              days and brought no sales or leads, while conversion tracking was recording them.
+            </p>
+            <p>
+              While Autopilot is on, AdNest proposes one such campaign at a time; it waits on the
+              Campaigns page. With &ldquo;Only campaigns AdNest created&rdquo; off, it may pick any
+              campaign. Your own Delete button works on any campaign either way.
+            </p>
+          </MoreInfo>
+        </fieldset>
+      </FoldSection>
 
-      <fieldset className="space-y-3 rounded-lg border p-3" disabled={locked}>
-        <legend className="px-1 text-sm font-medium">Campaign removal: always ask</legend>
-        <p className="text-sm text-muted-foreground">
-          AdNest never removes a campaign by itself. Removing is permanent: Google Ads never
-          switches a removed campaign back on, so an owner approves every removal. AdNest counts a
-          campaign as wasting money only when it is running, has been running for more than{' '}
-          {status.removal_rule.days} days, spent money on at least {status.removal_rule.min_clicks}{' '}
-          clicks in the last {status.removal_rule.days} days and brought no sales or leads, while
-          conversion tracking was recording them.
+      <MoreInfo label="Where to see what Autopilot did">
+        <p>
+          Every automatic change is listed in Activity → Approval history, marked Autopilot, with
+          the limit it was checked against. What AdNest prepares waits on the Campaigns page, and
+          the approval email tells the owners about it.
         </p>
-        <label className="flex items-start gap-2 text-sm">
-          <input
-            type="checkbox"
-            className="mt-0.5 size-4"
-            checked={proposeRemovals}
-            onChange={(e) => setProposeRemovals(e.target.checked)}
-          />
-          <span>
-            Ask me about campaigns that waste money
-            <span className="block text-muted-foreground">
-              While Autopilot is on, AdNest proposes removing one such campaign at a time. It waits
-              on the Campaigns page until you approve or reject it.
-            </span>
-          </span>
-        </label>
-        <label className="flex items-start gap-2 text-sm">
-          <input
-            type="checkbox"
-            className="mt-0.5 size-4"
-            checked={onlyAdNest}
-            onChange={(e) => setOnlyAdNest(e.target.checked)}
-          />
-          <span>
-            Only campaigns AdNest created
-            <span className="block text-muted-foreground">
-              Ticked, AdNest never proposes removing a campaign you built yourself. Unticked, they
-              may pick any campaign in the account. Your own Delete button works on any campaign
-              either way.
-            </span>
-          </span>
-        </label>
-      </fieldset>
-
-      <p className="text-sm text-muted-foreground">
-        Every automatic change is listed in Activity → Approval history, marked Autopilot, with the
-        limit it was checked against. What AdNest prepares waits on the Campaigns page, and the
-        approval email below tells the owners about it.
-      </p>
+      </MoreInfo>
       <FormError message={error} />
       {canEdit ? (
         <Button type="submit" disabled={save.isPending}>

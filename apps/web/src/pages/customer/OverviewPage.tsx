@@ -287,7 +287,7 @@ export function OverviewPage() {
             </p>
           ) : (
             <ul className="space-y-3">
-              {topSpenders.map((campaign) => (
+              {topSpenders.map((campaign, index) => (
                 <li key={campaign.id}>
                   <div className="mb-1 flex items-center justify-between gap-2 text-sm">
                     <span className="truncate font-medium">{campaign.name}</span>
@@ -295,7 +295,10 @@ export function OverviewPage() {
                       {formatMoney(campaign.spend_month_micros, campaign.currency)}
                     </span>
                   </div>
-                  <GrowBar percent={(campaign.spend_month_micros / maxSpend) * 100} />
+                  <GrowBar
+                    percent={(campaign.spend_month_micros / maxSpend) * 100}
+                    color={SERIES_COLORS[index] ?? OTHER_COLOR}
+                  />
                 </li>
               ))}
             </ul>
@@ -345,8 +348,8 @@ function TileBar({
 function Heading({ firstName }: { firstName?: string }) {
   usePageTitle('Overview');
   return (
-    <div className="mb-6">
-      <h1 className="text-3xl font-bold text-balance sm:text-4xl">
+    <div className="mb-8 border-b-2 border-foreground pb-4">
+      <h1 className="text-3xl font-semibold tracking-[-0.035em] text-balance sm:text-4xl">
         {firstName ? `Welcome back, ${firstName}` : 'Overview'}
       </h1>
     </div>

@@ -67,7 +67,10 @@ function TableHeader({ className, ...props }: React.ComponentProps<'thead'>) {
   return (
     <thead
       data-slot="table-header"
-      className={cn('bg-muted/60 [&_tr]:border-b [&_tr]:hover:bg-transparent', className)}
+      className={cn(
+        '[&_tr]:border-b [&_tr]:border-foreground [&_tr]:hover:bg-transparent',
+        className,
+      )}
       {...props}
     />
   );

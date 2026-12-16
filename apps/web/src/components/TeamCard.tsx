@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { toast } from 'sonner';
 import type { Profile } from '@adnest/shared';
 import { useCurrentUser } from '@/auth/AuthContext';
+import { MoreInfo } from '@/components/Fold';
 import { InviteUserForm } from '@/components/InviteUserForm';
 import { DataState } from '@/components/states';
 import {
@@ -137,12 +138,14 @@ export function TeamCard() {
         <Separator />
         {isOwner ? (
           <div className="space-y-3">
-            <div>
+            <div className="space-y-1">
               <p className="text-sm font-medium">Invite a team member</p>
-              <p className="text-sm text-muted-foreground">
-                They join as a member. Someone new gets an email with a link to choose a password;
-                someone who already has an account is added straight away.
-              </p>
+              <MoreInfo>
+                <p>
+                  They join as a member. Someone new gets an email with a link to choose a password;
+                  someone who already has an account is added straight away.
+                </p>
+              </MoreInfo>
             </div>
             <InviteUserForm
               onInvite={({ email, full_name }) => invite.mutateAsync({ email, full_name })}

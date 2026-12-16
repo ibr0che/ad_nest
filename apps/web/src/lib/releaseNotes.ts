@@ -27,13 +27,44 @@ export type ReleaseNote = {
 /** Newest first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    id: '2026-12-16-zz-business-setup-tutorial',
+    date: '2026-12-16',
+    title: 'A short setup tour',
+    for: 'customers',
+    points: [
+      'Owners now get a short setup tour that walks them through describing their business, step by step.',
+      'Skip any step that does not apply; change answers later in Settings → Business.',
+    ],
+  },
+  {
+    id: '2026-12-16-tidier-settings',
+    date: '2026-12-16',
+    title: 'Tidier Settings',
+    points: [
+      'Settings pages are shorter: on/off switches, and the longer explanations open from "Learn more".',
+      'Your picture, name and email are on one Profile card.',
+      'Pick light, dark or system mode with one click.',
+      'In Business, the optional questions are folded away until you want them.',
+    ],
+  },
+  {
+    id: '2026-12-15-zzzzzzzzz-website-landing-pages',
+    date: '2026-12-15',
+    title: 'Landing pages for your website',
+    for: 'customers',
+    points: [
+      'No products to sell? Landing pages can now be written for your website, using what your site says about your business.',
+      'Download a page as an HTML file, or copy it into an HTML block on your own site, where it takes your site’s fonts and colours.',
+    ],
+  },
+  {
     id: '2026-12-15-zzzzzzzz-new-look',
     date: '2026-12-15',
-    title: 'A cleaner, calmer look',
+    title: 'A cleaner, sharper look',
     points: [
-      'New type that is easier to read, with figures that line up in columns.',
-      'Quieter colours: blue marks what you can press and where you are, green, red and yellow show how things are going.',
-      'Tidier spacing, borders and page headings throughout.',
+      'Crisp black-and-white design with clear type and figures that line up in columns.',
+      'Blue marks links and where you are; green, red and yellow show how things are going.',
+      'Tidier spacing, borders and page headings throughout, and the approval history is easier to read.',
     ],
   },
   {

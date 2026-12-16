@@ -3,7 +3,7 @@ import { Link } from 'react-router';
 import { LANDING_PAGE_NOTE_MAX, type LandingPageDraft, type Product } from '@adnest/shared';
 import { LandingPageCard } from '@/components/LandingPageCard';
 import { Button } from '@/components/ui/button';
-import { useProducts } from '@/hooks/queries';
+import { useBusinessProfile, useProducts } from '@/hooks/queries';
 import { formatDateTime } from '@/lib/format';
 import { CONNECTIONS_PATH } from '@/pages/settings/sections';
 
@@ -104,7 +104,7 @@ function WrittenPages({ entry, canPreview }: { entry: LandingEntry; canPreview: 
           {canPreview
             ? 'Preview them in a temporary sandbox to open them as a visitor would.'
             : 'Each is a preview only.'}{' '}
-          Nothing is published to your store.
+          Download one to put it on your own site; AdNest publishes nothing.
         </p>
       )}
       {entry.refused.length > 0 ? (
@@ -134,31 +134,48 @@ function WrittenPages({ entry, canPreview }: { entry: LandingEntry; canPreview: 
   );
 }
 
-/** Chooses the product the pages are for, with an optional note for the writer. */
+/** The choice for a page about the business itself, leading to its website. */
+const WEBSITE = 'website';
+
+/**
+ * Chooses what the pages are for: a product in the store, or the business's website (for a
+ * business with no products, such as an insurance agency), with an optional note.
+ */
 export function ChooseProduct({
   writing,
   onWrite,
 }: {
   writing: boolean;
-  onWrite: (product: Product, note: string) => void;
+  onWrite: (subject: Pick<Product, 'title'> & { id?: string }, note: string) => void;
 }) {
   const products = useProducts({ limit: 100, offset: 0 });
+  const business = useBusinessProfile();
   const list = products.data?.data ?? [];
+  const website = business.data?.profile.website ?? null;
   const [productId, setProductId] = useState('');
   const [note, setNote] = useState('');
-  if (products.isPending) return <p className="text-sm">Reading your products…</p>;
-  if (list.length === 0) {
+  if (products.isPending || business.isPending) {
+    return <p className="text-sm">Reading your products and website…</p>;
+  }
+  if (list.length === 0 && !website) {
     return (
       <p className="text-sm">
-        Landing pages are written for a product in your store.{' '}
+        Landing pages are written for your website or a product in your store. Add your website in{' '}
+        <Link to="/settings/business" className="font-medium underline">
+          Settings, under Business
+        </Link>
+        , or{' '}
         <Link to={CONNECTIONS_PATH} className="font-medium underline">
-          Connect and sync Shopify
-        </Link>{' '}
-        first.
+          connect and sync Shopify
+        </Link>
+        .
       </p>
     );
   }
-  const chosen = list.find((product) => product.id === productId);
+  const chosen =
+    website && productId === WEBSITE
+      ? { title: 'your website' }
+      : list.find((product) => product.id === productId);
   return (
     <form
       className="space-y-3"
@@ -168,13 +185,18 @@ export function ChooseProduct({
       }}
     >
       <label className="block space-y-1 text-sm">
-        <span className="font-medium">Product</span>
+        <span className="font-medium">Page for</span>
         <select
           className={`${FIELD} h-9`}
           value={productId}
           onChange={(event) => setProductId(event.target.value)}
         >
-          <option value="">Choose a product</option>
+          <option value="">
+            {website ? 'Choose your website or a product' : 'Choose a product'}
+          </option>
+          {website ? (
+            <option value={WEBSITE}>Your website, matching what it says ({website})</option>
+          ) : null}
           {list.map((product) => (
             <option key={product.id} value={product.id}>
               {product.title}
@@ -191,12 +213,22 @@ export function ChooseProduct({
           onChange={(event) => setNote(event.target.value)}
         />
       </label>
+      {productId === WEBSITE && !business.data?.profile.website_read_at ? (
+        <p className="text-xs text-muted-foreground">
+          AdNest has not read your website yet, so the page follows only what you told it about your
+          business. Read it in{' '}
+          <Link to="/settings/business" className="underline">
+            Settings, under Business
+          </Link>{' '}
+          for a page that matches your site.
+        </p>
+      ) : null}
       <div className="flex flex-wrap items-center gap-3">
         <Button type="submit" size="sm" disabled={!chosen || writing}>
           {writing ? 'Writing…' : 'Write page ideas'}
         </Button>
         <p className="text-xs text-muted-foreground">
-          Previews only: nothing is published to your store.
+          AdNest publishes nothing: download a page to put it on your own site.
         </p>
       </div>
     </form>

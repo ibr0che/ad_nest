@@ -267,7 +267,7 @@ function LandingPages({ aiOff }: { aiOff: boolean }) {
     ...savedLandingEntries(saved.data?.data ?? [], shown),
   ];
 
-  function write(product: { id: string; title: string }, note: string) {
+  function write(product: { id?: string; title: string }, note: string) {
     const base = { key: `fresh-${Date.now()}`, created_at: new Date().toISOString() };
     const entry = { ...base, product_title: product.title, drafts: [], refused: [] };
     setFresh({ ...entry, state: 'writing' });
@@ -300,14 +300,15 @@ function LandingPages({ aiOff }: { aiOff: boolean }) {
     <ActionSheet
       label="Landing pages"
       title="Landing pages"
-      description="AdNest writes landing page ideas for one of your products, checked against the same copy rules as your ads. Nothing is published to your store."
+      description="AdNest writes landing page ideas for your website or one of your products, checked against the same copy rules as your ads. Download a page to put it on your own site."
       open={open}
       onOpenChange={setOpen}
       aiOff={aiOff}
     >
       {allowed === false ? (
         <NotAvailableNote>
-          AdNest writes landing page ideas for a product and previews them in a temporary sandbox.
+          AdNest writes landing page ideas for your website or a product and previews them in a
+          temporary sandbox.
         </NotAvailableNote>
       ) : (
         <ChooseProduct writing={generate.isPending || aiOff} onWrite={write} />

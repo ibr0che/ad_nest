@@ -33,11 +33,11 @@ export function CollapsibleSection({
           onClick={() => onOpenChange(!open)}
           className="flex w-full items-center gap-2 rounded-xl border bg-card px-5 py-3.5 text-left transition-colors outline-none hover:bg-foreground/5 focus-visible:ring-3 focus-visible:ring-ring/50"
         >
-          <span id={`${id}-title`} className="text-lg font-semibold">
+          <span id={`${id}-title`} className="text-base font-semibold">
             {title}
           </span>
           {count !== undefined ? (
-            <span className="rounded-md bg-secondary px-2 py-0.5 text-xs font-semibold text-muted-foreground tabular-nums">
+            <span className="rounded-md border bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground tabular-nums">
               {count}
             </span>
           ) : null}

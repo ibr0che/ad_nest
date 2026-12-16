@@ -67,9 +67,7 @@ function Lines({ lines, none }: { lines: PulseLine[]; none: string }) {
 function Question({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="space-y-2">
-      <h3 className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
-        {title}
-      </h3>
+      <h3 className="text-sm font-semibold">{title}</h3>
       {children}
     </section>
   );

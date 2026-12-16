@@ -7,7 +7,7 @@ import type {
   LandingPagePreview,
 } from '@adnest/shared';
 import { allowedFrom } from '../ai/adCopyRules';
-import { conceptName, pickConcepts } from '../ai/adConcepts';
+import { conceptName, pickConcepts, type AdFacts } from '../ai/adConcepts';
 import {
   LANDING_PAGE_SYSTEM_PROMPT,
   checkPage,
@@ -61,13 +61,43 @@ export type LandingPageDeps = {
 
 type Repos = Pick<
   Repositories,
-  'landingPages' | 'products' | 'productVariants' | 'aiRuns' | 'auditLog' | 'connections'
+  | 'landingPages'
+  | 'products'
+  | 'productVariants'
+  | 'aiRuns'
+  | 'auditLog'
+  | 'connections'
+  | 'businessProfiles'
 >;
 
+type PageFacts = { title: string; price: string | null; storeUrl: string | null };
+
+/** What one request's pages are written from, and where their button leads. */
+type Subject = {
+  productId: string | null;
+  targetUrl: string;
+  facts: PageFacts;
+  conceptFacts: AdFacts;
+  /** Given to the model next to the concepts. */
+  data: object;
+  /** The texts whose numbers and capitals the pages may repeat. */
+  texts: Array<string | null>;
+};
+
+/** A website's host name without "www.", to name a page about the business. */
+function siteName(url: string): string {
+  try {
+    return new URL(url).hostname.replace(/^www\./, '');
+  } catch {
+    return 'Your website';
+  }
+}
+
 /**
- * Landing-page variants: the AI writes structured text for a product's page, one per
- * concept; code checks every piece and builds the page itself. Only ever previewed in
- * AdNest: nothing is published to the store.
+ * Landing-page variants: the AI writes structured text for a product's page, or for the
+ * business itself when it sells no store product (from its profile and its website's text),
+ * one per concept; code checks every piece and builds the page itself. AdNest publishes
+ * nothing: the owner may download a page and put it on their own site.
  */
 export function createLandingPageService(
   repos: Repos,
@@ -89,10 +119,20 @@ export function createLandingPageService(
     };
   }
 
-  const toDraft = (
-    page: StoredLandingPage,
-    facts: { title: string; price: string | null; storeUrl: string | null },
-  ): LandingPageDraft => ({
+  /** What a page shows besides its text: the product's, or the website's name for a business page. */
+  async function factsFor(organizationId: string, page: StoredLandingPage): Promise<PageFacts> {
+    if (page.product_id === null) {
+      return { title: siteName(page.target_url), price: null, storeUrl: null };
+    }
+    const found = await productFacts(organizationId, page.product_id);
+    return {
+      title: found?.details.title ?? 'Product',
+      price: found?.price ?? null,
+      storeUrl: found?.details.online_store_url ?? null,
+    };
+  }
+
+  const toDraft = (page: StoredLandingPage, facts: PageFacts): LandingPageDraft => ({
     id: page.id,
     product_id: page.product_id,
     product_title: facts.title,
@@ -100,8 +140,9 @@ export function createLandingPageService(
     concept_name: conceptName(page.concept),
     content: page.content,
     target_url: page.target_url,
-    // Not the address Shopify gives for the product: AdNest built it.
-    target_url_built: page.target_url !== facts.storeUrl,
+    // Not the address Shopify gives for the product: AdNest built it. A business page leads
+    // to the website the owner typed.
+    target_url_built: page.product_id !== null && page.target_url !== facts.storeUrl,
     html: renderPage(page.content, {
       productTitle: facts.title,
       price: facts.price,
@@ -112,6 +153,101 @@ export function createLandingPageService(
     created_by: page.created_by,
     created_at: page.created_at,
   });
+
+  /** What a page for one store product is written from, and where its button leads. */
+  async function productSubject(organizationId: string, productId: string): Promise<Subject> {
+    const found = await productFacts(organizationId, productId);
+    if (!found) throw notFound('Product not found');
+    const { details, price, inStock } = found;
+    // Shopify's own address for the product; when it gives none (a password-protected
+    // store, such as a development store, or a product not on the online store), the
+    // usual address built from the store and the product's handle, marked as built.
+    let targetUrl = details.online_store_url;
+    if (!targetUrl) {
+      const store = await repos.connections.findByProvider(organizationId, 'shopify');
+      const shop = store?.external_account_id;
+      if (shop && /^[a-z0-9][a-z0-9-]*\.myshopify\.com$/.test(shop) && details.handle) {
+        targetUrl = `https://${shop}/products/${encodeURIComponent(details.handle)}`;
+      }
+    }
+    if (!targetUrl) {
+      throw conflict(
+        'Shopify gives no address for this product and AdNest cannot build one, so a page would have nowhere to send people. Sync the store and try again.',
+      );
+    }
+    let bestSeller = false;
+    if (business) {
+      try {
+        const summary = await business(organizationId);
+        bestSeller = summary.products.some((p) => p.product_id === details.id && p.units_sold > 0);
+      } catch (error) {
+        logger.warn({ err: error }, 'Could not read the business summary for landing pages');
+      }
+    }
+    return {
+      productId: details.id,
+      targetUrl,
+      facts: { title: details.title, price, storeUrl: details.online_store_url },
+      conceptFacts: {
+        hasProduct: true,
+        hasPrice: price !== null,
+        isBestSeller: bestSeller,
+        hasKeywords: false,
+      },
+      data: {
+        product: {
+          title: details.title,
+          description: details.description,
+          price,
+          in_stock: inStock,
+          best_seller: bestSeller,
+        },
+      },
+      texts: [details.title, details.description, price],
+    };
+  }
+
+  /**
+   * What a page about the business itself is written from (its profile and its website's
+   * text, read in Settings), for a business with no store product. The button leads to the
+   * website saved in Settings.
+   */
+  async function businessSubject(organizationId: string): Promise<Subject> {
+    const profile = await repos.businessProfiles.findByOrganization(organizationId);
+    if (!profile?.website) {
+      throw conflict(
+        'Add your website in Settings, under Business, so the page has somewhere to send people.',
+      );
+    }
+    if (!profile.website_text && !profile.offering) {
+      throw conflict(
+        'AdNest does not know what your business offers yet. In Settings, under Business, read your website or say what you sell.',
+      );
+    }
+    const facts = {
+      industry: profile.industry,
+      offering: profile.offering,
+      target_customer: profile.target_customer,
+      locations_served: profile.locations_served,
+      conversion_definition: profile.conversion_definition,
+      website_text: profile.website_text,
+    };
+    return {
+      productId: null,
+      targetUrl: profile.website,
+      facts: { title: siteName(profile.website), price: null, storeUrl: null },
+      conceptFacts: { hasProduct: false, hasPrice: false, isBestSeller: false, hasKeywords: false },
+      data: { business: facts },
+      texts: [
+        profile.industry,
+        profile.offering,
+        profile.target_customer,
+        profile.conversion_definition,
+        profile.website_text,
+        ...profile.locations_served,
+      ],
+    };
+  }
 
   async function record(run: Parameters<typeof repos.aiRuns.insert>[0]) {
     try {
@@ -126,19 +262,14 @@ export function createLandingPageService(
     async list(user: AuthUser): Promise<LandingPageDraft[]> {
       const organizationId = requireOrganizationId(user);
       const pages = await repos.landingPages.listByOrganization(organizationId, MAX_LISTED);
-      const facts = new Map<
-        string,
-        { title: string; price: string | null; storeUrl: string | null }
-      >();
-      for (const productId of new Set(pages.map((p) => p.product_id))) {
-        const found = await productFacts(organizationId, productId);
-        facts.set(productId, {
-          title: found?.details.title ?? 'Product',
-          price: found?.price ?? null,
-          storeUrl: found?.details.online_store_url ?? null,
-        });
+      const facts = new Map<string, PageFacts>();
+      const drafts: LandingPageDraft[] = [];
+      for (const page of pages) {
+        const key = page.product_id ?? `site:${page.target_url}`;
+        if (!facts.has(key)) facts.set(key, await factsFor(organizationId, page));
+        drafts.push(toDraft(page, facts.get(key)!));
       }
-      return pages.map((page) => toDraft(page, facts.get(page.product_id)!));
+      return drafts;
     },
 
     /** Whether pages can be previewed in a sandbox on this server. */
@@ -159,13 +290,8 @@ export function createLandingPageService(
         throw notFound('Landing page not found');
       }
       if (page.status !== 'draft') throw conflict('This page was discarded');
-      const found = await productFacts(organizationId, page.product_id);
-      const facts = {
-        title: found?.details.title ?? 'Product',
-        price: found?.price ?? null,
-        storeUrl: found?.details.online_store_url ?? null,
-      };
-      // The product's other drafts come along, so every variant can be compared from one link
+      const facts = await factsFor(organizationId, page);
+      // The product's (or the business's) other drafts come along, so every variant can be compared from one link
       // (a new preview replaces the organization's previous sandbox).
       const others = (await repos.landingPages.listByOrganization(organizationId, MAX_LISTED))
         .filter((p) => p.product_id === page.product_id && p.status === 'draft' && p.id !== id)
@@ -233,57 +359,28 @@ export function createLandingPageService(
       return { id, status: 'discarded' };
     },
 
-    /** Owners only. Writes up to two page variants for a product, each on its own concept. */
+    /**
+     * Owners only. Writes up to two page variants, each on its own concept: for a product, or
+     * without `product_id` for the business itself.
+     */
     async generate(
       actor: AuthUser,
       input: GenerateLandingPagesInput,
     ): Promise<GenerateLandingPagesResponse> {
       const organizationId = requireOrgOwner(actor);
       if (!ai) throw conflict('The AI is not set up on this server');
-      const found = await productFacts(organizationId, input.product_id);
-      if (!found) throw notFound('Product not found');
-      const { details, price, inStock } = found;
-      // Shopify's own address for the product; when it gives none (a password-protected
-      // store, such as a development store, or a product not on the online store), the
-      // usual address built from the store and the product's handle, marked as built.
-      let targetUrl = details.online_store_url;
-      if (!targetUrl) {
-        const store = await repos.connections.findByProvider(organizationId, 'shopify');
-        const shop = store?.external_account_id;
-        if (shop && /^[a-z0-9][a-z0-9-]*\.myshopify\.com$/.test(shop) && details.handle) {
-          targetUrl = `https://${shop}/products/${encodeURIComponent(details.handle)}`;
-        }
-      }
-      if (!targetUrl) {
-        throw conflict(
-          'Shopify gives no address for this product and AdNest cannot build one, so a page would have nowhere to send people. Sync the store and try again.',
-        );
-      }
-
-      let bestSeller = false;
-      if (business) {
-        try {
-          const summary = await business(organizationId);
-          bestSeller = summary.products.some(
-            (p) => p.product_id === details.id && p.units_sold > 0,
-          );
-        } catch (error) {
-          logger.warn({ err: error }, 'Could not read the business summary for landing pages');
-        }
-      }
-      const recent = (await repos.landingPages.listByOrganization(organizationId, MAX_LISTED))
-        .filter((page) => page.product_id === details.id)
-        .map((page) => page.concept);
-      const concepts = pickConcepts(
-        {
-          hasProduct: true,
-          hasPrice: price !== null,
-          isBestSeller: bestSeller,
-          hasKeywords: false,
-        },
-        { recentlyUsed: recent, count: PAGES_PER_REQUEST },
-      );
       const note = input.note?.trim() || null;
+      const subject = input.product_id
+        ? await productSubject(organizationId, input.product_id)
+        : await businessSubject(organizationId);
+
+      const recent = (await repos.landingPages.listByOrganization(organizationId, MAX_LISTED))
+        .filter((page) => page.product_id === subject.productId)
+        .map((page) => page.concept);
+      const concepts = pickConcepts(subject.conceptFacts, {
+        recentlyUsed: recent,
+        count: PAGES_PER_REQUEST,
+      });
 
       const base = {
         organization_id: organizationId,
@@ -294,13 +391,7 @@ export function createLandingPageService(
       const user = `<page_data>\n${JSON.stringify(
         {
           concepts: concepts.map((c) => ({ key: c.key, name: c.name, brief: c.brief })),
-          product: {
-            title: details.title,
-            description: details.description,
-            price,
-            in_stock: inStock,
-            best_seller: bestSeller,
-          },
+          ...subject.data,
           owner_note: note,
         },
         null,
@@ -337,7 +428,7 @@ export function createLandingPageService(
       }
       const durationMs = Date.now() - started;
 
-      const allowed = allowedFrom([details.title, details.description, price, note]);
+      const allowed = allowedFrom([...subject.texts, note]);
       const wanted = new Set(concepts.map((c) => c.key));
       const used = new Set<string>();
       const refused: GenerateLandingPagesResponse['refused'] = [];
@@ -357,10 +448,10 @@ export function createLandingPageService(
         for (const why of checked.dropped) refused.push({ concept: name, why: `dropped ${why}` });
         accepted.push({
           organization_id: organizationId,
-          product_id: details.id,
+          product_id: subject.productId,
           concept: page.concept,
           content: checked.content,
-          target_url: targetUrl,
+          target_url: subject.targetUrl,
           model: result.model,
           created_by: actor.id,
         });
@@ -383,14 +474,12 @@ export function createLandingPageService(
         organization_id: organizationId,
         actor_id: actor.id,
         action: 'landing_pages.generated',
-        target_type: 'product',
-        target_id: details.id,
+        target_type: subject.productId ? 'product' : 'business_profile',
+        target_id: subject.productId ?? organizationId,
         metadata: { pages: stored.length, concepts: stored.map((p) => p.concept) },
       });
       return {
-        drafts: stored.map((page) =>
-          toDraft(page, { title: details.title, price, storeUrl: details.online_store_url }),
-        ),
+        drafts: stored.map((page) => toDraft(page, subject.facts)),
         refused,
       };
     },

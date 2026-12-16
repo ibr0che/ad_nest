@@ -8,6 +8,7 @@ import {
   VisitorsOnly,
 } from '@/auth/guards';
 import { OAUTH_AUTHORIZE_PATH } from '@/auth/paths';
+import { RequireBusinessSetup } from '@/auth/RequireBusinessSetup';
 import { AdminLayout } from '@/layouts/AdminLayout';
 import { CustomerLayout } from '@/layouts/CustomerLayout';
 import { CenteredCard, PublicLayout } from '@/layouts/PublicLayout';
@@ -113,25 +114,36 @@ export const routes: RouteObject[] = [
         element: <RequireRole role="customer" />,
         children: [
           {
-            path: '/app',
-            element: <CustomerLayout />,
+            // The business setup tutorial, outside the app's frame. Owners whose organization
+            // has not finished it are sent here from every /app page; anyone else goes to /app.
+            path: '/welcome',
+            lazy: page(() => import('@/pages/onboarding/BusinessSetupPage'), 'BusinessSetupPage'),
+          },
+          {
+            element: <RequireBusinessSetup />,
             children: [
-              { index: true, element: <OverviewPage /> },
-              // Campaigns, and approving changes to them. The products list is not shown any
-              // more; its old address arrives here.
-              { path: 'campaigns', element: <AdsAndProductsPage /> },
-              { path: 'products', element: <Navigate to="/app/campaigns" replace /> },
-              // Connections is a Settings section now; old links still arrive.
-              { path: 'connections', element: <OldConnectionsRedirect /> },
-              // The AI chat (and the short-lived Pulse page) are gone: the AI's actions are on
-              // the Campaigns page. Old links arrive there.
-              { path: 'assistant', element: <Navigate to="/app/campaigns" replace /> },
-              { path: 'pulse', element: <Navigate to="/app/campaigns" replace /> },
-              // Approvals are decided on the Campaigns page now; old links still arrive.
-              { path: 'approvals', element: <OldApprovalsRedirect /> },
-              { path: 'activity', element: <ActivityPage /> },
-              // Settings has its own page now (/settings); old links still arrive.
-              { path: 'settings', element: <OldSettingsRedirect /> },
+              {
+                path: '/app',
+                element: <CustomerLayout />,
+                children: [
+                  { index: true, element: <OverviewPage /> },
+                  // Campaigns, and approving changes to them. The products list is not shown any
+                  // more; its old address arrives here.
+                  { path: 'campaigns', element: <AdsAndProductsPage /> },
+                  { path: 'products', element: <Navigate to="/app/campaigns" replace /> },
+                  // Connections is a Settings section now; old links still arrive.
+                  { path: 'connections', element: <OldConnectionsRedirect /> },
+                  // The AI chat (and the short-lived Pulse page) are gone: the AI's actions are on
+                  // the Campaigns page. Old links arrive there.
+                  { path: 'assistant', element: <Navigate to="/app/campaigns" replace /> },
+                  { path: 'pulse', element: <Navigate to="/app/campaigns" replace /> },
+                  // Approvals are decided on the Campaigns page now; old links still arrive.
+                  { path: 'approvals', element: <OldApprovalsRedirect /> },
+                  { path: 'activity', element: <ActivityPage /> },
+                  // Settings has its own page now (/settings); old links still arrive.
+                  { path: 'settings', element: <OldSettingsRedirect /> },
+                ],
+              },
             ],
           },
         ],

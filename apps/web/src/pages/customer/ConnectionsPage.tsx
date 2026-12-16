@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
 import { AccountLimitNotice } from '@/components/AccountLimitNotice';
-import { MegaphoneIcon, PlugIcon, ShoppingBagIcon } from '@/components/icons';
 import { useSearchParams } from 'react-router';
 import { toast } from 'sonner';
 import type { Connection, ConnectionProvider, SyncRun } from '@adnest/shared';
@@ -8,7 +7,6 @@ import { useCurrentUser } from '@/auth/AuthContext';
 import { GoogleSignInButton, ProviderLogo } from '@/components/BrandLogos';
 import { Benefits, SyncButton, SyncedPageLink } from '@/components/ConnectionParts';
 import { FormError, FormSuccess } from '@/components/FormField';
-import { Metric } from '@/components/Metric';
 import { PageHeader } from '@/components/PageHeader';
 import { ShopifyConnect, ShopifyDetails } from '@/components/ShopifyConnection';
 import { StripeConnectButton, StripeDetails } from '@/components/StripeConnection';
@@ -105,14 +103,6 @@ const PROVIDER_SITE: Record<ConnectionProvider, string> = {
   meta_ads: 'Meta',
   stripe: 'Stripe',
 };
-
-/** When a connection last brought its data in, for the tiles at the top of the page. */
-const lastSynced = (connection: Connection | undefined) =>
-  !connection
-    ? 'Not linked'
-    : connection.last_synced_at
-      ? formatDateTime(connection.last_synced_at)
-      : 'Not yet';
 
 /**
  * The latest sync, when there is something to say about it: it is running, or it failed
@@ -491,28 +481,6 @@ export function ConnectionsPage() {
             );
             return (
               <>
-                <div className="grid gap-3 sm:grid-cols-3">
-                  <Metric
-                    title="Linked accounts"
-                    icon={<PlugIcon />}
-                    value={page.data.length}
-                    format={(n) => `${Math.round(n)}/${options.length}`}
-                    caption="Google Ads and Shopify"
-                  />
-                  <Metric
-                    title="Campaigns synced"
-                    icon={<MegaphoneIcon />}
-                    display={<span className="text-xl">{lastSynced(find('google_ads'))}</span>}
-                    caption="from Google Ads"
-                  />
-                  <Metric
-                    title="Products synced"
-                    icon={<ShoppingBagIcon />}
-                    display={<span className="text-xl">{lastSynced(find('shopify'))}</span>}
-                    caption="from Shopify"
-                  />
-                </div>
-
                 <div className="grid gap-4 lg:grid-cols-2">
                   {options.map(({ provider, name, benefits, connectLabel }) => {
                     const connection = find(provider);
@@ -541,7 +509,9 @@ export function ConnectionsPage() {
                           </div>
                         </CardHeader>
                         <CardContent className="flex flex-1 flex-col gap-4">
-                          {connection ? (
+                          {/* A connection that lost its access says so itself, with what to do:
+                              the failed sync's reason would only repeat it. */}
+                          {connection && connection.status !== 'error' ? (
                             <LatestSync
                               run={page.latest_runs.find(
                                 (run) => run.connection_id === connection.id,

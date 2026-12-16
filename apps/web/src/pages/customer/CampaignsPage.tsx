@@ -160,7 +160,7 @@ function ProposeChangeCard({ campaign, onDone }: { campaign: Campaign; onDone: (
 /** How many are in a tab or a group. */
 function Count({ value }: { value: number }) {
   return (
-    <span className="rounded-md bg-foreground/10 px-1.5 py-1 text-xs leading-none font-semibold tabular-nums">
+    <span className="rounded-md border bg-muted px-1.5 py-1 text-xs leading-none font-medium text-muted-foreground tabular-nums">
       {number.format(value)}
     </span>
   );
@@ -179,7 +179,7 @@ function Group({
   const id = useId();
   return (
     <section aria-labelledby={id} className="space-y-3">
-      <h2 id={id} className="flex items-center gap-2 text-lg font-semibold">
+      <h2 id={id} className="flex items-center gap-2 text-base font-semibold">
         {title}
         <Count value={count} />
       </h2>

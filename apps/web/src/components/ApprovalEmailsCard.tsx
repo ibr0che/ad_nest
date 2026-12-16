@@ -1,6 +1,8 @@
 import { toast } from 'sonner';
 import { useCurrentUser } from '@/auth/AuthContext';
+import { SwitchRow } from '@/components/Fold';
 import { DataState } from '@/components/states';
+import { Switch } from '@/components/ui/switch';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { useApprovalEmails, useUpdateApprovalEmails } from '@/hooks/queries';
 import { errorMessage, formatDateTime } from '@/lib/format';
@@ -24,10 +26,11 @@ export function ApprovalEmailsCard() {
         <DataState query={status}>
           {(data) => (
             <div className="space-y-3 text-sm">
-              <label className="flex items-start gap-2">
-                <input
-                  type="checkbox"
-                  className="mt-0.5"
+              <SwitchRow
+                label="Email the owners when changes are waiting for approval"
+                hint="At most one a day. Nothing is approved by email."
+              >
+                <Switch
                   checked={data.enabled}
                   disabled={!canEdit || save.isPending}
                   onChange={(event) =>
@@ -43,14 +46,7 @@ export function ApprovalEmailsCard() {
                     )
                   }
                 />
-                <span>
-                  Email the owners when changes are waiting for approval
-                  <span className="block text-muted-foreground">
-                    At most one email a day, only when something new is waiting. It lists the
-                    changes and links to the Campaigns page; nothing is approved by email.
-                  </span>
-                </span>
-              </label>
+              </SwitchRow>
               {data.configured ? (
                 <p className="text-muted-foreground">
                   {data.last_sent_at

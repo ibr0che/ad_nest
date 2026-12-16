@@ -5,6 +5,7 @@ const ORG = {
   id: '11111111-1111-4111-8111-111111111111',
   name: 'Org A',
   created_at: '2026-01-01T00:00:00.000Z',
+  business_setup_completed_at: null,
 };
 
 function jsonResponse(status: number, body: unknown): Response {

@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { act, render, renderHook, screen } from '@testing-library/react';
+import { act, fireEvent, render, renderHook, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppearanceCard } from '@/components/AccountCards';
 import {
@@ -43,8 +43,17 @@ describe('colours', () => {
       </ThemeProvider>,
     );
 
-    expect(screen.getByRole('combobox', { name: 'Mode' })).toBeInTheDocument();
-    expect(screen.queryByRole('radiogroup')).not.toBeInTheDocument();
+    const mode = screen.getByRole('radiogroup', { name: 'Mode' });
+    expect(
+      within(mode)
+        .getAllByRole('radio')
+        .map((tile) => tile.textContent),
+    ).toEqual(['Light', 'Dark', 'System']);
+    fireEvent.click(within(mode).getByRole('radio', { name: 'Dark' }));
+    expect(within(mode).getByRole('radio', { name: 'Dark' })).toHaveAttribute(
+      'aria-checked',
+      'true',
+    );
     expect(screen.queryByText('Theme')).not.toBeInTheDocument();
   });
 

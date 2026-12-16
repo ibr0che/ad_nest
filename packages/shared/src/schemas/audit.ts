@@ -21,6 +21,7 @@ export const AUDIT_ACTIONS = [
   'user.avatar_removed',
   'user.deleted',
   'organization.renamed',
+  'organization.business_setup_completed',
   'connection.connected',
   'connection.account_selected',
   'connection.disconnected',

@@ -48,7 +48,12 @@ const ADMIN_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 
 const current: MeResponse = {
   user: ME,
-  organization: { id: ORG_ID, name: 'Org A', created_at: '2026-01-01T00:00:00.000Z' },
+  organization: {
+    id: ORG_ID,
+    name: 'Org A',
+    created_at: '2026-01-01T00:00:00.000Z',
+    business_setup_completed_at: null,
+  },
 };
 
 function renderWithUser(ui: React.ReactNode, as: MeResponse = current) {
@@ -216,7 +221,12 @@ describe('api client writes', () => {
   });
 
   it('posts JSON when creating an organization', async () => {
-    const created = { id: ORG_ID, name: 'Acme', created_at: '2026-01-01T00:00:00.000Z' };
+    const created = {
+      id: ORG_ID,
+      name: 'Acme',
+      created_at: '2026-01-01T00:00:00.000Z',
+      business_setup_completed_at: null,
+    };
     const fetchMock = vi.fn<typeof fetch>(
       async () => new Response(JSON.stringify(created), { status: 201 }),
     );

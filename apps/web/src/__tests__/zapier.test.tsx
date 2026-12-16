@@ -32,7 +32,12 @@ const person = (orgRole: Profile['org_role']): MeResponse => ({
     avatar_path: null,
     created_at: '2026-01-01T00:00:00.000Z',
   },
-  organization: { id: ORG_ID, name: 'Org A', created_at: '2026-01-01T00:00:00.000Z' },
+  organization: {
+    id: ORG_ID,
+    name: 'Org A',
+    created_at: '2026-01-01T00:00:00.000Z',
+    business_setup_completed_at: null,
+  },
 });
 
 const NOT_CONNECTED: ZapierStatus = {

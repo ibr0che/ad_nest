@@ -210,7 +210,7 @@ function Pills<T extends string>({
           aria-pressed={value === key}
           onClick={() => onChange(key)}
           className={cn(
-            'rounded-md px-3 py-1 text-sm font-semibold transition-colors',
+            'rounded-md px-3 py-1 text-sm font-medium transition-colors',
             value === key ? 'bg-card text-brand' : 'text-foreground/75 hover:text-foreground',
           )}
         >

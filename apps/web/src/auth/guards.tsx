@@ -76,8 +76,11 @@ export function RequireAuth() {
     <CurrentUserContext.Provider value={me.data}>
       <Outlet />
       {/* Once for every signed-in page: what changed since this person was last here. Not over
-          the consent page another tool sent the browser to: that page has one question. */}
-      {location.pathname === OAUTH_AUTHORIZE_PATH ? null : <WhatsNew />}
+          the consent page another tool sent the browser to, nor the setup tutorial: those pages have
+          one job. */}
+      {location.pathname === OAUTH_AUTHORIZE_PATH || location.pathname === '/welcome' ? null : (
+        <WhatsNew />
+      )}
     </CurrentUserContext.Provider>
   );
 }

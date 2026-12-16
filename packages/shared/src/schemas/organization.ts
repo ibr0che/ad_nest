@@ -5,6 +5,8 @@ export const organizationSchema = z.object({
   id: uuidSchema,
   name: z.string().min(1),
   created_at: timestampSchema,
+  /** Null until an owner finishes the business-setup tutorial. */
+  business_setup_completed_at: timestampSchema.nullable(),
 });
 export type Organization = z.infer<typeof organizationSchema>;
 

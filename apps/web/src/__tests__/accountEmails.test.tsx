@@ -4,7 +4,7 @@ import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MeResponse } from '@adnest/shared';
 import { AuthContext, CurrentUserContext, type AuthContextValue } from '@/auth/AuthContext';
-import { EmailCard } from '@/components/AccountCards';
+import { EmailSection } from '@/components/AccountCards';
 import { NewPasswordForm } from '@/components/NewPasswordForm';
 import { AuthCallbackPage } from '@/pages/public/AuthCallbackPage';
 
@@ -46,7 +46,7 @@ afterEach(() => {
 function renderEmailCard() {
   return render(
     <CurrentUserContext.Provider value={me}>
-      <EmailCard />
+      <EmailSection />
     </CurrentUserContext.Provider>,
   );
 }
@@ -59,6 +59,9 @@ describe('changing the email address', () => {
     });
     renderEmailCard();
 
+    // The field stays hidden until the person chooses to change the address.
+    expect(screen.queryByLabelText('New email address')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Change' }));
     fireEvent.change(screen.getByLabelText('New email address'), {
       target: { value: 'new@example.com' },
     });
@@ -81,6 +84,7 @@ describe('changing the email address', () => {
 
   it('refuses the address already in use without asking Supabase', async () => {
     renderEmailCard();
+    fireEvent.click(screen.getByRole('button', { name: 'Change' }));
     fireEvent.change(screen.getByLabelText('New email address'), {
       target: { value: 'ME@example.com' },
     });

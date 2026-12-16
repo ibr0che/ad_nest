@@ -831,6 +831,16 @@ export function useReadBusinessWebsite() {
   });
 }
 
+/** Marks the business setup tutorial finished; /me is refetched so the /app gate opens. */
+export function useCompleteBusinessSetup() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: () => api.org.completeBusinessSetup(),
+    onSuccess: () =>
+      Promise.all([client.invalidateQueries({ queryKey: ['me'] }), refreshOrg(client)]),
+  });
+}
+
 /** The organization's campaign plans that are not discarded, newest first. */
 export function useCampaignPlans() {
   return useQuery({

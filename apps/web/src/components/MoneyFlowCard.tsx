@@ -111,7 +111,7 @@ function Flow({ outcome }: { outcome: BusinessOutcome }) {
                     {stage.note ? ` · ${stage.note}` : ''}
                   </span>
                 </span>
-                <span className="shrink-0 text-lg font-bold tabular-nums">
+                <span className="shrink-0 text-base font-semibold tabular-nums">
                   {formatStage(stage)}
                 </span>
               </div>

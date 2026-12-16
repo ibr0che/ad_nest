@@ -59,6 +59,7 @@ type MeController = Record<
   | 'removeAvatar'
   | 'getOrg'
   | 'updateOrg'
+  | 'completeBusinessSetup'
   | 'listMembers'
   | 'inviteMember'
   | 'updateMember'
@@ -177,6 +178,9 @@ export function createMeController(services: {
     async updateOrg(req, res) {
       const { name } = updateOrganizationSchema.parse(req.body);
       res.json(await services.organizations.renameOrganization(currentUser(req), name));
+    },
+    async completeBusinessSetup(req, res) {
+      res.json(await services.organizations.completeBusinessSetup(currentUser(req)));
     },
     async listMembers(req, res) {
       const page = paginationQuerySchema.parse(req.query);
