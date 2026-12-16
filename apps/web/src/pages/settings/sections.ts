@@ -68,7 +68,7 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
   },
   {
     path: 'autopilot',
-    label: 'Autopilot',
+    label: 'AdNest Control',
     icon: BotIcon,
     group: 'Organization',
     needsOrganization: true,

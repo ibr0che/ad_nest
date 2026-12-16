@@ -21,6 +21,7 @@ import { GrowBar } from '@/components/GrowBar';
 import { CompetitiveMapCard } from '@/components/CompetitiveMap';
 import { MarketIntelligenceCard } from '@/components/MarketIntelligenceCard';
 import { Metric } from '@/components/Metric';
+import { formatStage, MoneyFlowCard } from '@/components/MoneyFlowCard';
 import { OpportunityRadarCard } from '@/components/OpportunityRadar';
 import {
   CampaignHealthCard,
@@ -36,6 +37,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import {
   useApprovals,
+  useBusinessOutcome,
   useCampaignPerformance,
   useCampaigns,
   useConnections,
@@ -52,6 +54,8 @@ export function OverviewPage() {
   const connections = useConnections();
   // Not waited for: the page shows as soon as the three above have answered.
   const performance = useCampaignPerformance('day');
+  // The business's own results (purchases, booked jobs...) for the tiles, when known.
+  const outcome = useBusinessOutcome();
 
   const queries = [campaigns, approvals, connections];
   const isPending = queries.some((q) => q.isPending);
@@ -103,6 +107,19 @@ export function OverviewPage() {
   // Only when AdNest created one of the campaigns: its conversions apart from the rest.
   const origin =
     daily && performance.data ? conversionsByOrigin(performance.data.campaigns, daily) : null;
+  const stageOf = (key: string | null | undefined) =>
+    outcome.data?.stages.find((stage) => stage.key === key) ?? null;
+  const result = stageOf(outcome.data?.primary_result);
+  const value = stageOf(outcome.data?.primary_value);
+  const conversionsChart =
+    daily && origin ? (
+      <div className="space-y-2">
+        <SegmentedBar label="Conversions" parts={originParts(origin)} />
+        <ChartLegend items={originParts(origin)} />
+      </div>
+    ) : daily ? (
+      <Sparkline values={daily.map((b) => b.totals.conversions)} />
+    ) : null;
 
   return (
     <>
@@ -113,7 +130,7 @@ export function OverviewPage() {
 
       {/* Business performance first: money in plain words. Clicks, CTR and the audit's
           evidence are on the Campaigns page. */}
-      <div className="grid gap-4 sm:grid-cols-3">
+      <div className={`grid gap-4 sm:grid-cols-2 ${value ? 'lg:grid-cols-4' : 'lg:grid-cols-3'}`}>
         <Metric
           title="Spend this month"
           icon={<CoinsIcon />}
@@ -141,52 +158,58 @@ export function OverviewPage() {
             />
           }
         />
-        {daily ? (
+        {result ? (
+          // The business's own result, from its profile: purchases, leads, booked jobs...
+          <Metric
+            title={result.label}
+            icon={<CircleCheckIcon />}
+            display={formatStage(result)}
+            caption={`last 30 days · ${SOURCE_CAPTIONS[result.source]}`}
+            chart={result.source === 'google_ads' ? conversionsChart : undefined}
+          />
+        ) : daily ? (
           // With Google Ads figures by day: the last 30 days' sales or leads (Google's conversions).
-          <>
-            <Metric
-              title="Sales or leads"
-              icon={<CircleCheckIcon />}
-              value={daily.reduce((sum, b) => sum + b.totals.conversions, 0)}
-              format={wholeOrDecimal}
-              caption="last 30 days"
-              chart={
-                origin ? (
-                  <div className="space-y-2">
-                    <SegmentedBar label="Conversions" parts={originParts(origin)} />
-                    <ChartLegend items={originParts(origin)} />
-                  </div>
-                ) : (
-                  <Sparkline values={daily.map((b) => b.totals.conversions)} />
-                )
-              }
-            />
-          </>
+          <Metric
+            title="Sales or leads"
+            icon={<CircleCheckIcon />}
+            value={daily.reduce((sum, b) => sum + b.totals.conversions, 0)}
+            format={wholeOrDecimal}
+            caption="last 30 days"
+            chart={conversionsChart}
+          />
         ) : (
-          <>
-            <Metric
-              title="Connected systems"
-              icon={<Plug />}
-              value={connectedCount}
-              format={(n) => `${Math.round(n)}/${connectableCount}`}
-              caption="Google Ads, Shopify"
-              chart={
-                <TileBar
-                  label="Systems"
-                  parts={[
-                    { name: 'Connected', value: connectedCount, color: SERIES_COLORS[2] },
-                    {
-                      name: 'Not connected',
-                      value: Math.max(0, connectableCount - connectedCount),
-                      color: OTHER_COLOR,
-                    },
-                  ]}
-                />
-              }
-            />
-          </>
+          <Metric
+            title="Connected systems"
+            icon={<Plug />}
+            value={connectedCount}
+            format={(n) => `${Math.round(n)}/${connectableCount}`}
+            caption="Google Ads, Shopify"
+            chart={
+              <TileBar
+                label="Systems"
+                parts={[
+                  { name: 'Connected', value: connectedCount, color: SERIES_COLORS[2] },
+                  {
+                    name: 'Not connected',
+                    value: Math.max(0, connectableCount - connectedCount),
+                    color: OTHER_COLOR,
+                  },
+                ]}
+              />
+            }
+          />
         )}
+        {value ? (
+          <Metric
+            title={value.label}
+            icon={<CoinsIcon />}
+            display={formatStage(value)}
+            caption={`last 30 days · ${SOURCE_CAPTIONS[value.source]}`}
+          />
+        ) : null}
       </div>
+
+      <MoneyFlowCard className="mt-4" />
 
       <BusinessSummaryCard />
 
@@ -286,6 +309,12 @@ export function OverviewPage() {
     </>
   );
 }
+
+const SOURCE_CAPTIONS = {
+  google_ads: 'from Google Ads',
+  shopify: 'from Shopify',
+  zapier: 'sent through Zapier',
+} as const;
 
 /** Clicks are whole; conversions can be shared between clicks, so up to two decimals. */
 const wholeOrDecimal = (n: number) => n.toLocaleString(undefined, { maximumFractionDigits: 2 });

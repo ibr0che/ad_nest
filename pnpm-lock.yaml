@@ -111,18 +111,12 @@ importers:
       '@adnest/shared':
         specifier: workspace:*
         version: link:../../packages/shared
-      '@fontsource-variable/chivo-mono':
+      '@fontsource-variable/ibm-plex-sans':
         specifier: ^5.3.1
         version: 5.3.1
-      '@fontsource-variable/host-grotesk':
-        specifier: ^5.3.1
-        version: 5.3.1
-      '@fontsource-variable/instrument-sans':
-        specifier: ^5.3.1
-        version: 5.3.1
-      '@fontsource-variable/inter-tight':
-        specifier: ^5.3.1
-        version: 5.3.1
+      '@fontsource/ibm-plex-mono':
+        specifier: ^5.3.2
+        version: 5.3.2
       '@hookform/resolvers':
         specifier: ^7.0.7
         version: 7.0.8(@standard-schema/spec@1.1.0)(ajv-formats@2.1.1(ajv@8.20.0))(ajv@8.20.0)(react-hook-form@7.92.0(@types/react@19.3.0)(react@19.3.1))(zod@4.6.7)
@@ -913,17 +907,11 @@ packages:
   '@floating-ui/utils@0.2.12':
     resolution: {integrity: sha512-HpCo8tmWzLVad5s2d19EhAz5zqrrQ6s69qd6moPMQvkOuSwDT1YgRfWSVuc4ennqrgv3OHppiOGMQ7oC13yIww==}
 
-  '@fontsource-variable/chivo-mono@5.3.1':
-    resolution: {integrity: sha512-xBuFuZCUAFzE+l3gO071d1dW8GTuPMySWkqPwVqhK9KFxbxiTPw8SZfZrRLd8n+LFY57/IpdDvIZEnxrSZEjjA==}
+  '@fontsource-variable/ibm-plex-sans@5.3.1':
+    resolution: {integrity: sha512-q1+RXYULMId4Bi579nef8g5v1frmpfniMguOQrVzENha/xDrXlwP2WNl6hkZuNm0lLfHKHIaxVpZX85TKnaoyw==}
 
-  '@fontsource-variable/host-grotesk@5.3.1':
-    resolution: {integrity: sha512-tIMo3xWZ8VIZTXdnD7RGBTb4AuiyGOeoyaMLAbPu1bH1hM4mH9HZTHRv3rvg6HsJ3TTHTpKqdKafV+tmN74GAg==}
-
-  '@fontsource-variable/instrument-sans@5.3.1':
-    resolution: {integrity: sha512-wzGCv+XcXpLmEGHols6perKNHgP9yzf4Qvrr2Q7z10wb2SxAHmYJDsVzXSGhBrabKMalfFHBC0zOIL6MiGkK9A==}
-
-  '@fontsource-variable/inter-tight@5.3.1':
-    resolution: {integrity: sha512-+MF6IfFFDb20tp/oy9Cux6tGv363Li5ctAYrEuSiJHvyTDF18fWzBKRDBfCpo1XYe9qYo3KA3zjJT0q6xP5X9g==}
+  '@fontsource/ibm-plex-mono@5.3.2':
+    resolution: {integrity: sha512-FTiS2Eikv25AeMo5qslJhEAV4VWzREQE37VzgXCd3ekccNCGaegEhJdj+rPTvAIxNbshImF1GzOcLFQR9d6T/w==}
 
   '@grpc/grpc-js@1.14.7':
     resolution: {integrity: sha512-W4W/fcBMGRVtG6dW2c7cw2mnpS3hvbBd+oQXjh2iYFTZDk1JJmcNqkM5KSaPubQpamlUUurrlb7G1s9NJeERmQ==}
@@ -5884,13 +5872,9 @@ snapshots:
 
   '@floating-ui/utils@0.2.12': {}
 
-  '@fontsource-variable/chivo-mono@5.3.1': {}
+  '@fontsource-variable/ibm-plex-sans@5.3.1': {}
 
-  '@fontsource-variable/host-grotesk@5.3.1': {}
-
-  '@fontsource-variable/instrument-sans@5.3.1': {}
-
-  '@fontsource-variable/inter-tight@5.3.1': {}
+  '@fontsource/ibm-plex-mono@5.3.2': {}
 
   '@grpc/grpc-js@1.14.7':
     dependencies:

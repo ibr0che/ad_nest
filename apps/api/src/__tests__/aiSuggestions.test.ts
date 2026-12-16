@@ -59,7 +59,7 @@ const proposal = (overrides: Partial<Proposal>): Proposal => ({
   campaign_id: brand.id,
   action: 'set_daily_budget',
   daily_budget: 55,
-  reason: 'Cost per conversion is $6.38, the lowest in the account.',
+  reason: 'Cost per conversion is $8.12, the lowest in the account.',
   ...overrides,
 });
 const answerWith = (...proposals: Proposal[]) => {
@@ -116,14 +116,14 @@ describe('POST /org/approvals/suggest', () => {
         proposed: { daily_budget_micros: 55_000_000 },
         previous: { daily_budget_micros: 50_000_000, status: 'enabled', currency: 'USD' },
         source: 'ai',
-        reason: 'Cost per conversion is $6.38, the lowest in the account.',
+        reason: 'Cost per conversion is $8.12, the lowest in the account.',
         // Written by code from the stored figures, not by the model.
         evidence: [
           { label: 'Daily budget', value: '$50.00 → $55.00 (+10%)' },
-          { label: 'Spend this month', value: '$612.40' },
-          { label: 'Clicks', value: '1,840' },
-          { label: 'Conversions', value: '96' },
-          { label: 'Cost per conversion', value: '$6.38' },
+          { label: 'Spend this month', value: '$958.40' },
+          { label: 'Clicks', value: '2,310' },
+          { label: 'Conversions', value: '118' },
+          { label: 'Cost per conversion', value: '$8.12' },
         ],
         requested_by: null,
         status: 'pending',
@@ -229,32 +229,32 @@ describe('POST /org/approvals/suggest', () => {
     await suggest();
     const data = shownData();
 
-    // 20 June: 20 of 30 days gone. Sample campaigns: $2,675.55 spent, 259 conversions.
+    // 20 June: 20 of 30 days gone. Sample campaigns: $3,459.50 spent, 167 conversions.
     expect(data.account).toEqual(
       expect.objectContaining({
         currency: 'USD',
         days_elapsed_in_month: 20,
         days_in_month: 30,
-        spend_this_month: 2675.55,
-        conversions_this_month: 259,
-        cost_per_conversion: 10.33,
+        spend_this_month: 3459.5,
+        conversions_this_month: 167,
+        cost_per_conversion: 20.72,
         enabled_daily_budgets_total: 170,
         monthly_budget: null,
         daily_cap: null,
       }),
     );
-    expect(data.account.projected_month_end_spend).toBeCloseTo(4013.33, 1);
+    expect(data.account.projected_month_end_spend).toBeCloseTo(5189.25, 1);
     expect(data.campaigns.find((c: { name: string }) => c.name === 'Brand search')).toEqual(
       expect.objectContaining({
         daily_budget: 50,
         daily_budget_lowest_allowed: 40,
         daily_budget_highest_allowed: 60,
-        cost_per_conversion: 6.38,
-        cost_per_click: 0.33,
-        conversion_rate_pct: 5.2,
-        share_of_account_spend_pct: 22.9,
-        average_daily_spend: 30.62,
-        daily_budget_used_pct: 61.2,
+        cost_per_conversion: 8.12,
+        cost_per_click: 0.41,
+        conversion_rate_pct: 5.1,
+        share_of_account_spend_pct: 27.7,
+        average_daily_spend: 47.92,
+        daily_budget_used_pct: 95.8,
         has_change_waiting_for_decision: false,
       }),
     );
@@ -527,10 +527,10 @@ describe('POST /org/approvals/suggest', () => {
 
       expect(res.body.created[0].evidence).toEqual([
         { label: 'Daily budget', value: '$120.00' },
-        { label: 'Spend this month', value: '$1,975.15' },
-        { label: 'Clicks', value: '5,320' },
-        { label: 'Conversions', value: '141' },
-        { label: 'Cost per conversion', value: '$14.01' },
+        { label: 'Spend this month', value: '$2,286.30' },
+        { label: 'Clicks', value: '6,940' },
+        { label: 'Conversions', value: '11' },
+        { label: 'Cost per conversion', value: '$207.85' },
       ]);
       expect(res.body.created[1].evidence[0]).toEqual({
         label: 'Daily budget',

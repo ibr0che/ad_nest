@@ -228,6 +228,16 @@ no clicks), the business summary, **AdNest Pulse**, Opportunity Radar, Waiting o
 Flight Plans (campaign plans not discarded), Campaign health, spend, Recent AdNest activity.
 The campaign performance graphs and the account audit card are on the Campaigns page.
 
+- **Business outcome and Money Flow** (`GET /org/business-outcome`,
+  `services/businessOutcomeService.ts`, `metrics/outcome.ts`, `components/MoneyFlowCard.tsx`,
+  2026-12-15): the profile's kind of business (else its goal, else a connected store) picks the
+  steps: online store (spend, clicks, purchases, revenue, refunds, contribution), leads (leads,
+  sales or policies, revenue), local service (calls and leads, booked jobs, revenue), SaaS
+  (sign-ups or trials, paying customers, revenue). Figures over 30 days from Google Ads by day,
+  the store summary (only with `SHOPIFY_INTELLIGENCE`) and Zapier event counts. A step shows
+  only with a real figure; Google's 0 conversions and mixed currencies are unknown, listed in
+  `missing` with how to get them. The Overview's third and fourth tiles are its
+  `primary_result` and `primary_value`. No source exists for qualified leads or quotes.
 - **Pulse** (`GET /org/pulse`, `services/pulseService.ts`, `metrics/pulse.ts`,
   `components/PulseCards.tsx`): six answers built by code from the performance (by week),
   Attention, audit and approvals services; nothing is written by a model. Compares the last
@@ -327,6 +337,20 @@ The campaign performance graphs and the account audit card are on the Campaigns 
   `required_capabilities` (from `APPROVAL_CAPABILITIES`). History columns include "Decided by",
   "Mode" (Copilot, or Autopilot with its limit and change) and "In Google Ads"; a waiting
   request whose approval failed says why. `reason` and the `ai_review` note are shown.
+- **Decision memory** (2026-12-15; migration `20270118000001_decision_outcomes.sql`). A
+  decided request keeps `decision_snapshot`: the campaign's last 14 complete days from
+  `metrics_daily` and a data `confidence` (code: days with data and clicks), written in
+  `decide` and never blocking it. Every succeeded, non-`already_applied` change to an existing
+  campaign (not `campaign.create` / `campaign.remove`) gets `decision_outcomes` rows for 7 and
+  30 days (`metrics/decisionOutcome.ts`, `services/decisionOutcomeService.ts`): the same
+  number of days before and after, the applied day left out; measured by the worker after
+  each Google sync once the window is 3 days old (late conversions) and a sync ran after it;
+  other changes to the campaign in either period are counted and lower confidence. Insert-only.
+  Approval lists carry `outcomes`. Activity → "Decision history" (`?view=decisions`,
+  `DecisionHistory`) shows a timeline: reason, evidence, snapshot, AI review, decision, Google
+  verification, outcomes, worded as "performance after the change", never as cause. The AI
+  suggestion prompt gets `recent_change_results` (up to 5 decided requests with outcomes).
+  Measured on campaign totals only, not per keyword or ad.
 - **The approval queue** (`useDecideApproval`, `useDecisionQueue`): an owner can tick several or
   keep clicking; decisions are sent one at a time, first in, first out (a TanStack mutation
   `scope`), and the lists refresh once, after the last. It lives in the open tab: it survives
@@ -472,15 +496,8 @@ The campaign performance graphs and the account audit card are on the Campaigns 
   pages gave no steps: adding keywords, creating a negative list, creating an experiment, lost
   impression share.
 
-- **Google Ads Help lookup** (2026-12-15, the owner's choice of OpenRouter web search;
-  `lib/ai/helpSearch.ts`, `knowledge/help.ts`): when the provider is OpenRouter and the owner's
-  words read as a question (`isQuestion`), a separate routine-model call gets only those words
-  and searches `support.google.com` (Exa, up to 3 results); code keeps only
-  `support.google.com/google-ads` pages and drops an answer that cites none. The answer and its
-  pages go to the chat model in `<google_ads_help>` (data only, `<` escaped), which states it as
-  Google's, gives the steps and ends with the page. Runs beside knowledge search; any failure
-  means no lookup. Adds about 4–8 s and ~$0.01 a question; not in `ai_runs`. The question also
-  reaches Exa, outside OpenRouter's zero-retention routing: **the Privacy page must say so**.
+- **Google Ads Help lookup** (removed 2026-12-15 with the chat it served: `lib/ai/helpSearch.ts`,
+  `knowledge/help.ts` and the chat-only request routing in `ai/taskRouting.ts` are deleted).
 - **Knowledge search** (2026-12-13, `knowledge/search.ts`; off until `AI_EMBEDDING_MODEL` is
   set): the owner's request or campaign brief is embedded by the same AI provider and compared
   with the entries' vectors in `knowledge_embeddings`. Closeness (`MIN_SIMILARITY` 0.3) is
@@ -575,6 +592,23 @@ The campaign performance graphs and the account audit card are on the Campaigns 
   - **Completion pass**: when a group has no ad, <6 headlines or <3 keywords (`planGaps`), one
     second AI call (its own `ai_runs` row) fills gaps through the same checks
     (`applyPlanRepair`); a failed answer leaves the plan as checked.
+  - **Flight Plans** (2026-12-15, uncommitted; spec
+    `docs/superpowers/specs/2026-12-15-flight-plans-design.md`). Optional keys on the stored
+    plan JSON, no migration: `evidence` and `forecast` by code, `business_outcome`,
+    `keyword_themes`, `negative_strategy`, `research_summary` by the AI. Evidence
+    (`planning/flightEvidence.ts`): Account Brain facts, the newest finished Niche Intelligence
+    findings (≤12), opportunities (≤8; not for Autopilot's plans) and the matched searches,
+    each tagged with the parts of the plan it supports; a load that fails is logged and left
+    out. Forecast (`planning/forecast.ts`): the plan's keywords matched (exact / phrase, as
+    `negativeBlocks`) against 30 days of synced search terms; reported clicks, cost and
+    conversions, derived cost per click and conversion rate (≥20 clicks; conversions only while
+    tracking records), estimated clicks and conversions a day from the budget; unknown is null
+    with the reason. No Keyword Planner (Explorer access): the plan says so. The model gets the
+    evidence (details with a figure withheld) and the account's top 30 searches as text;
+    `checkFlightWords` drops sentences with a digit, money or percent sign, unknown evidence ids
+    and ad groups. Overlap with existing campaigns is a risk reason; the forecast's basis a
+    confidence reason. Edits recompute the forecast (plans written before keep none). The web
+    shows it as a media plan (`PlanDetails`, "View Flight Plan").
   - **Proposed at once** when ready (Google Ads connected, budget, locations, landing page, an
     ad in every group, no warnings) on a plan that allows creating campaigns; otherwise, or when
     proposing fails (logged), it stays a draft.
@@ -643,19 +677,20 @@ true }`; `rules/wastefulCampaigns.ts`, `services/campaignRemoval.ts`;
   <24 h old, tracking `recording`, a stored day before the window, and over 30 complete days
   ≥100 clicks, cost > 0, no conversions and no conversion value. `removalStandings` adds the
   owner's setting, and **never picks an AdNest campaign set up without conversion tracking**;
-  used by the chat, the policy and Autopilot.
+  used by the chat, the policy and Autopilot's proposals.
 - **The chat**: action `remove`; each campaign carries `removal_allowed` /
   `why_removal_not_allowed`; code refuses any campaign the rule did not pick (`checkProposal`'s
   `removal`); evidence is the rule's figures; always high risk (`campaign_removal`), so the
   reviewer runs.
-- **Autopilot** (Settings → Autopilot, "Delete campaigns that waste money"; `removal` on `PUT
-/org/autopilot`): `remove_wasteful_campaigns` (off by default), `only_adnest_campaigns` (on
-  by default; also limits the chat). With it on, the runner proposes one deletion itself
-  (source `rule`, the costliest candidate; none for 7 days after an owner rejected that
-  campaign's) and `autopilotDecision` applies a `rule` or `ai` deletion only when the rule
-  still holds, the review needs no person, and no automatic deletion happened in 24 h.
-  Recorded with `autopilot: { action: 'remove', … }` (`AutopilotRecord` is a union). On plans
-  without Autopilot the card shows no form, so `only_adnest_campaigns` cannot be changed there.
+- **Autopilot** (Settings → AdNest Control, "Campaign removal: always ask"; `removal` on `PUT
+/org/autopilot`): `remove_wasteful_campaigns` (off by default) now means **AdNest may propose**
+  a removal, `only_adnest_campaigns` (on by default; also limits the chat). With it on and
+  Autopilot on, the runner proposes one deletion (source `rule`, the costliest candidate; none
+  while one of its removals waits, none for 7 days after an owner rejected that campaign's).
+  **Autopilot never approves a removal** (2026-12-15, the owner's decision): `autopilotDecision`
+  refuses every `campaign.remove`, and `approveAutomatically` refuses it again. Old rows may
+  still carry `autopilot: { action: 'remove', … }` (`AutopilotRecord` stays a union to read
+  them). On plans without Autopilot the card shows no form.
 - **Applying**: live status read (already removed → recorded), dry run, `campaigns:mutate`
   with `{ remove: <resource name> }`, read back as REMOVED; AdNest's copy becomes `removed` and
   the next sync drops it. Needs GOOGLE_ADS_WRITE.
@@ -736,7 +771,7 @@ true }`; `rules/wastefulCampaigns.ts`, `services/campaignRemoval.ts`;
 ### Autopilot
 
 (`autopilot/`; `autopilot_settings`, `autopilot_writing_settings`; `GET`/`PUT
-/org/autopilot`; Settings → Autopilot card. Off by default.)
+/org/autopilot`; Settings → AdNest Control card. Off by default.)
 
 - **Budget changes**: only `campaign.set_daily_budget` from ai/rule, within the owner's
   decrease / increase limits (1–20%, never past the policy), increases only under the owner's
@@ -745,7 +780,7 @@ true }`; `rules/wastefulCampaigns.ts`, `services/campaignRemoval.ts`;
   a person. Runs after rule proposals and after the AI queues changes, through
   `approvals.approveAutomatically`, the same path as an owner's approval. Recorded with
   `decided_mode: 'autopilot'` and `autopilot` (limit, change, ceiling).
-- **Deletions**: see Deleting campaigns.
+- **Deletions**: never automatic; proposed only, an owner approves each (see Deleting campaigns).
 - **Writing** ("Write for me"; three switches, **on by default once Autopilot is on**, 2026-12-12, the owner's request: an ad and a campaign should always be waiting; a saved row keeps its choices). Writes and proposes; **never
   approves or applies what it wrote**. At most one piece per run (`chooseWork`), in order:
   `write_ad_ideas` (the running campaign whose click rate fell most; ad group: the only one or

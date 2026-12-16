@@ -697,14 +697,15 @@ true }`; `rules/wastefulCampaigns.ts`, `services/campaignRemoval.ts`;
   `why_removal_not_allowed`; code refuses any campaign the rule did not pick (`checkProposal`'s
   `removal`); evidence is the rule's figures; always high risk (`campaign_removal`), so the
   reviewer runs.
-- **Autopilot** (Settings → Autopilot, "Delete campaigns that waste money"; `removal` on `PUT
-  /org/autopilot`): `remove_wasteful_campaigns` (off by default), `only_adnest_campaigns` (on
-  by default; also limits the chat). With it on, the runner proposes one deletion itself
-  (source `rule`, the costliest candidate; none for 7 days after an owner rejected that
-  campaign's) and `autopilotDecision` applies a `rule` or `ai` deletion only when the rule
-  still holds, the review needs no person, and no automatic deletion happened in 24 h.
-  Recorded with `autopilot: { action: 'remove', … }` (`AutopilotRecord` is a union). On plans
-  without Autopilot the card shows no form, so `only_adnest_campaigns` cannot be changed there.
+- **Autopilot** (Settings → AdNest Control, "Campaign removal: always ask"; `removal` on `PUT
+  /org/autopilot`): `remove_wasteful_campaigns` (off by default) now means **AdNest may propose**
+  a removal, `only_adnest_campaigns` (on by default; also limits the chat). With it on and
+  Autopilot on, the runner proposes one deletion (source `rule`, the costliest candidate; none
+  while one of its removals waits, none for 7 days after an owner rejected that campaign's).
+  **Autopilot never approves a removal** (2026-12-15, the owner's decision): `autopilotDecision`
+  refuses every `campaign.remove`, and `approveAutomatically` refuses it again. Old rows may
+  still carry `autopilot: { action: 'remove', … }` (`AutopilotRecord` stays a union to read
+  them). On plans without Autopilot the card shows no form.
 - **Applying**: live status read (already removed → recorded), dry run, `campaigns:mutate`
   with `{ remove: <resource name> }`, read back as REMOVED; AdNest's copy becomes `removed` and
   the next sync drops it. Needs GOOGLE_ADS_WRITE.
@@ -1326,8 +1327,9 @@ and has sample campaigns (Brand search, Summer sale, Returning customers, New pr
   Confirmed again on 2026-12-10: no Meta or TikTok campaign creation for now.
 - **Meta data deletion** (2026-12-04): a Privacy Policy section (`#delete-your-data`) and a
   callback with a public status page, as the owner asked.
-- **Campaign deletion** (2026-12-03): a person's deletion is queued for an owner's approval,
-  not done at once; Autopilot may apply a deletion only when the owner switched it on.
+- **Campaign deletion** (2026-12-03, changed 2026-12-15): a person's deletion is queued for an
+  owner's approval, not done at once. **Autopilot never deletes a campaign** (2026-12-15): AdNest
+  may detect and propose a removal, and an owner approves every one.
 - **Approvals live on Campaigns** (2026-12-03): no Approvals page; history on Activity;
   products list hidden "for now".
 - **No Create page** (2026-12-10): landing pages and campaign plans come from the AI chat.

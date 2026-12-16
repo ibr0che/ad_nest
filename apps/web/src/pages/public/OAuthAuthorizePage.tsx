@@ -31,7 +31,7 @@ const NEVER = ['Approve, change or pause anything', 'See passwords or connection
 function Frame({ title, children }: { title: string; children: ReactNode }) {
   return (
     <div className="flex min-h-dvh flex-col items-center justify-center gap-6 bg-background px-4 py-10">
-      <p className="flex items-center gap-2 font-heading text-2xl font-bold">
+      <p className="flex items-center gap-2 font-heading text-2xl font-semibold">
         <BrandLogo />
         <span>
           <BrandName />

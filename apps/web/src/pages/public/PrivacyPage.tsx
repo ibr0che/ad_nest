@@ -73,9 +73,9 @@ const SECTIONS: ContentSection[] = [
         </li>
         <li>
           <strong>What you do in {SITE_NAME}:</strong> the changes you propose, approve or reject;
-          your Autopilot and email settings; the questions you type to the AI assistant and its
-          answers; the ad ideas, landing page drafts and campaign plans written for you and your
-          edits to them; and a log of who changed what and when.
+          your Autopilot and email settings; what {SITE_NAME} found and recommended; the ad ideas,
+          landing page drafts and campaign plans written for you and your edits to them; and a log
+          of who changed what and when.
         </li>
         <li>
           <strong>Your organization’s access:</strong> which features your organization can use,
@@ -90,7 +90,7 @@ const SECTIONS: ContentSection[] = [
       <>
         <p>
           Only to provide the service: to show you your campaigns and how they are doing, to check
-          your account for problems, to produce the assistant’s answers, suggestions and drafts, to
+          your account for problems, to produce {SITE_NAME}’s recommendations, plans and drafts, to
           apply the changes you approve or that you allowed Autopilot to make, to bill you for your
           plan, and to keep the service secure. We do not sell your data, and we do not use it for
           advertising of our own.
@@ -131,30 +131,29 @@ const SECTIONS: ContentSection[] = [
     ),
   },
   {
-    heading: 'The AI assistant',
+    heading: `How ${SITE_NAME} uses AI`,
     body: (
       <>
         <p>
-          When you ask the assistant something, ask it to review your campaigns, or ask it to write
-          ad ideas, a landing page draft or a campaign plan, the information it needs is sent to an
-          AI model: your campaign figures and statuses, your keywords and search terms, the changes
-          waiting for your decision, what you told us about your business, your products’ titles,
-          descriptions, prices and stock, and the words you typed. For a change that carries more
-          risk, a second AI model is asked to check the suggestion and sees that suggestion and the
-          figures behind it.
+          When {SITE_NAME} reviews your campaigns, or writes ad ideas, a landing page draft or a
+          campaign plan, the information it needs is sent to an AI model: your campaign figures and
+          statuses, your keywords and search terms, the changes waiting for your decision, what you
+          told us about your business, your products’ titles, descriptions, prices and stock, and
+          the brief you write for a campaign plan. For a change that carries more risk, a second AI
+          model is asked to check the suggestion and sees that suggestion and the figures behind it.
         </p>
         <p>
           The models receive no passwords, no access tokens and no organization identifiers. They
           are run by other companies, and we require that your data only be processed by providers
-          that do not store it or train on it. We keep your question, the assistant’s answer, and a
-          record that each call happened (which model, how long it took, how much it used); we do
-          not keep the full text that was sent to the model.
+          that do not store it or train on it. We keep what the AI produced (its recommendations,
+          drafts and plans) and a record that each call happened (which model, how long it took, how
+          much it used); we do not keep the full text that was sent to the model.
         </p>
         <p>
-          The assistant cannot change anything itself. Its suggestions are checked by our own code
-          and wait for an owner’s approval. If an owner switches Autopilot on, {SITE_NAME} applies
-          certain changes without asking, within the limits that owner set; that decision is made by
-          fixed rules in our code, not by an AI model.
+          The AI cannot change anything itself. Its suggestions are checked by our own code and wait
+          for an owner’s approval. If an owner switches Autopilot on, {SITE_NAME} applies certain
+          changes without asking, within the limits that owner set; that decision is made by fixed
+          rules in our code, not by an AI model.
         </p>
       </>
     ),

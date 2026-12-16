@@ -1,6 +1,9 @@
 import type { Logger } from 'pino';
 import type {
+  AccountBrain,
   BusinessSummary,
+  MarketResearch,
+  Opportunity,
   Campaign,
   CampaignPlan,
   GenerateCampaignPlanInput,
@@ -34,10 +37,14 @@ import { requireOrganizationId, requireOrgOwner } from '../lib/orgScope';
 import { conversionTracking } from '../metrics/accountSignals';
 import { formatAmount } from '../metrics/attention';
 import { checkPlanEdit } from '../planning/editPlan';
+import { buildEvidence } from '../planning/flightEvidence';
+import { forecastPlan, forecastReasons, HISTORY_DAYS } from '../planning/forecast';
 import { storeHomeUrl, storeProductUrl } from '../planning/landingPage';
 import {
   applyPlanRepair,
+  checkFlightWords,
   checkModelPlan,
+  FIGURE,
   decideBidding,
   decideBudget,
   noTrackingBiddingWhy,
@@ -69,6 +76,8 @@ const DESCRIPTION_CHARS = 800;
 const BEST_SELLERS = 10;
 /** Product titles shown to the model when no product is chosen. */
 const MAX_CATALOG_TITLES = 40;
+/** The account's own searches shown to the model (text only), most clicked first. */
+const MAX_ACCOUNT_SEARCHES = 30;
 
 export type CampaignPlanDeps = {
   ai: AiClient | null;
@@ -96,6 +105,10 @@ export type CampaignPlanDeps = {
    * or false, plans stay drafts until an owner sends them.
    */
   canCreateCampaigns?: (organizationId: string) => Promise<boolean>;
+  /** Flight Plan evidence: the Account Brain (accountBrainService.brainFor). */
+  brain?: (organizationId: string) => Promise<AccountBrain>;
+  /** Flight Plan evidence: the Opportunity Radar (opportunityService.opportunitiesFor). */
+  opportunities?: (organizationId: string) => Promise<Opportunity[]>;
 };
 
 /** English (Google's language id 1000; the v26 codes and formats page, read 2026-11-28). */
@@ -124,6 +137,8 @@ export function createCampaignPlanService(
     | 'auditLog'
     | 'approvals'
     | 'knowledgeEmbeddings'
+    | 'marketResearch'
+    | 'keywordData'
   >,
   {
     ai,
@@ -133,6 +148,8 @@ export function createCampaignPlanService(
     resolveLocations,
     rejectRequest,
     canCreateCampaigns,
+    brain,
+    opportunities,
   }: CampaignPlanDeps,
 ) {
   const searchKnowledge = createKnowledgeSearch(repos.knowledgeEmbeddings, { ai, logger });
@@ -192,6 +209,61 @@ export function createCampaignPlanService(
       conversions30d: Math.round(recent.reduce((s, d) => s + d.conversions, 0) * 100) / 100,
       cost30d: recent.reduce((s, d) => s + d.cost_micros, 0),
     };
+  }
+
+  /** A Flight Plan input that could not be read is logged and left out; the plan is still written. */
+  async function optional<T>(what: string, load: () => Promise<T>): Promise<T | null> {
+    try {
+      return await load();
+    } catch (error) {
+      logger.warn({ err: error }, `Could not read ${what} for a Flight Plan`);
+      return null;
+    }
+  }
+
+  /** The account's searches over the forecast's days; none when they cannot be read. */
+  async function recentSearchTerms(organizationId: string) {
+    const from = isoDate(now() - HISTORY_DAYS * DAY_MS);
+    return (
+      (await optional('search terms', () =>
+        repos.keywordData.listSearchTermDaysSince(organizationId, from),
+      )) ?? []
+    );
+  }
+
+  /** What a Flight Plan's evidence is built from, each read on its own. */
+  async function flightInputs(organizationId: string) {
+    const [brainFacts, research, found, terms] = await Promise.all([
+      brain ? optional('the Account Brain', () => brain(organizationId)) : null,
+      optional('Niche Intelligence', () => repos.marketResearch.latest(organizationId)),
+      opportunities ? optional('opportunities', () => opportunities(organizationId)) : null,
+      recentSearchTerms(organizationId),
+    ]);
+    const finished: MarketResearch | null = research?.status === 'done' ? research : null;
+    return { brain: brainFacts, research: finished, opportunities: found ?? [], terms };
+  }
+
+  /** The forecast for a plan's keywords and budget, and its reasons added to the checks. */
+  function withForecast(
+    plan: SearchCampaignPlan,
+    checks: ReturnType<typeof planChecks>,
+    input: {
+      terms: Parameters<typeof forecastPlan>[0]['terms'];
+      campaigns: Campaign[];
+      tracking: string | null;
+    },
+  ) {
+    const result = forecastPlan({
+      keywords: plan.ad_groups.flatMap((g) => g.keywords),
+      dailyBudgetMicros: plan.daily_budget_micros,
+      terms: input.terms,
+      campaignNames: new Map(input.campaigns.map((c) => [c.id, c.name])),
+      trackingRecording: input.tracking === 'recording',
+    });
+    const reasons = forecastReasons(result.forecast);
+    checks.risk_reasons = [...checks.risk_reasons, ...reasons.risk];
+    checks.confidence_reasons = [...checks.confidence_reasons, ...reasons.confidence];
+    return result;
   }
 
   const service = {
@@ -586,6 +658,22 @@ export function createCampaignPlanService(
             },
       });
       checks.warnings = [...checks.warnings, ...warnings];
+      // Keyword themes name only ad groups the edited plan still has.
+      if (plan.keyword_themes) {
+        const names = new Set(plan.ad_groups.map((g) => g.name));
+        const themes = plan.keyword_themes
+          .map((t) => ({ ...t, ad_groups: t.ad_groups.filter((g) => names.has(g)) }))
+          .filter((t) => t.ad_groups.length > 0);
+        plan.keyword_themes = themes.length > 0 ? themes : undefined;
+      }
+      // A Flight Plan's forecast follows the edited keywords and budget; older plans have none.
+      if (found.plan.forecast) {
+        plan.forecast = withForecast(plan, checks, {
+          terms: await recentSearchTerms(organizationId),
+          campaigns: facts.campaigns,
+          tracking: facts.tracking,
+        }).forecast;
+      }
 
       const editedAt = new Date(now()).toISOString();
       if (waitingRequest && rejectRequest) {
@@ -650,6 +738,17 @@ export function createCampaignPlanService(
         conversions30d,
         cost30d,
       } = await accountFacts(organizationId);
+      const flight = await flightInputs(organizationId);
+      // Evidence ids the model may cite; the account's searches join once the keywords exist.
+      const givenEvidence = buildEvidence({ ...flight, matchedTerms: [] });
+      const clicksByTerm = new Map<string, number>();
+      for (const row of flight.terms) {
+        clicksByTerm.set(row.search_term, (clicksByTerm.get(row.search_term) ?? 0) + row.clicks);
+      }
+      const accountSearches = [...clicksByTerm]
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, MAX_ACCOUNT_SEARCHES)
+        .map(([t]) => t);
       const catalogTitles = input.product_id
         ? []
         : (await repos.products.listCatalog(organizationId, 'shopify').catch(() => []))
@@ -768,6 +867,15 @@ export function createCampaignPlanService(
         store_products: product ? [] : catalogTitles,
         existing_campaigns: campaigns.map((c) => c.name),
         conversion_tracking: tracking,
+        // Words only: a detail with a figure in it is withheld, and the searches carry none.
+        evidence: givenEvidence.map((e) => ({
+          id: e.id,
+          about: e.label,
+          says: FIGURE.test(e.detail) ? null : e.detail,
+          basis: e.kind === 'estimated' ? 'inference' : 'fact',
+          speaks_to: e.supports,
+        })),
+        account_searches: accountSearches,
       };
       const signalsForKnowledge = new Set<KnowledgeSignal>(['always']);
       if (tracking !== 'recording') signalsForKnowledge.add('no_conversions');
@@ -935,6 +1043,21 @@ export function createCampaignPlanService(
         dropped: checked.dropped,
         assumptions: [...assumptions, ...modelAssumptions],
       });
+      // Flight Plan: forecast and evidence by code, the model's words checked against them.
+      const { forecast, matchedTerms } = withForecast(plan, checks, {
+        terms: flight.terms,
+        campaigns,
+        tracking,
+      });
+      const evidence = buildEvidence({ ...flight, matchedTerms });
+      Object.assign(
+        plan,
+        checkFlightWords(parsed, {
+          evidenceIds: new Set(evidence.map((e) => e.id)),
+          adGroupNames: new Set(plan.ad_groups.map((g) => g.name)),
+        }),
+        { evidence, forecast },
+      );
       if (checked.adGroups.length === 0) {
         await record({
           ...base,

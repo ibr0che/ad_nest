@@ -66,10 +66,13 @@ export function NavMenu({ items, className }: { items: NavItem[]; className?: st
 export const SETTINGS_PATH = '/settings';
 
 const ITEM =
-  'flex h-11 shrink-0 items-center gap-3 rounded-lg px-3 text-sm font-semibold outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset';
+  'flex h-10 shrink-0 items-center gap-3 rounded-lg px-3 text-sm font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset';
 
+// The chosen page: a quiet tint with cobalt text, not a solid fill.
 const ITEM_STATE = ({ isActive }: { isActive: boolean }) =>
-  isActive ? 'bg-primary text-primary-foreground' : 'text-foreground hover:bg-secondary';
+  isActive
+    ? 'bg-accent text-brand font-semibold'
+    : 'text-muted-foreground hover:bg-muted hover:text-foreground';
 
 /**
  * The main navigation from `md` up: a column on the left, each page an icon with its
@@ -89,7 +92,7 @@ export function Rail({ items, collapsed = false }: { items: NavItem[]; collapsed
           aria-label={collapsed ? label : undefined}
           className={(state) => cn(ITEM, ITEM_STATE(state))}
         >
-          <Icon className="size-6 shrink-0" aria-hidden />
+          <Icon className="size-5 shrink-0" aria-hidden />
           {collapsed ? null : <span className="truncate">{label}</span>}
         </NavLink>
       ))}
@@ -99,7 +102,7 @@ export function Rail({ items, collapsed = false }: { items: NavItem[]; collapsed
         aria-label={collapsed ? 'Settings' : undefined}
         className={(state) => cn(ITEM, 'mt-auto', ITEM_STATE(state))}
       >
-        <SettingsIcon className="size-6 shrink-0" aria-hidden />
+        <SettingsIcon className="size-5 shrink-0" aria-hidden />
         {collapsed ? null : <span className="truncate">Settings</span>}
       </NavLink>
     </nav>

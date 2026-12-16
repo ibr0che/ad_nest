@@ -58,7 +58,7 @@ export async function removalStandings(
       plan && !conversionTrackingOn(plan.plan)
         ? 'it was set up without conversion tracking, so having no conversions does not mean it wastes money; you can still delete it yourself on the Campaigns page'
         : settings.only_adnest_campaigns && !ours
-          ? 'your settings let AdNest pick only campaigns it created for deletion (Settings, Autopilot); you can still delete this one yourself on the Campaigns page'
+          ? 'your settings let AdNest pick only campaigns it created for deletion (Settings, AdNest Control); you can still delete this one yourself on the Campaigns page'
           : verdict.wasteful
             ? null
             : `it does not meet AdNest’s rule for a campaign that wastes money: ${verdict.why}`;

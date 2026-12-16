@@ -28,6 +28,7 @@ export * from './schemas/approvalEmails';
 export * from './schemas/aiContext';
 export * from './schemas/performance';
 export * from './schemas/pulse';
+export * from './schemas/businessOutcome';
 export * from './schemas/opportunity';
 export * from './schemas/zapier';
 export * from './schemas/accountBrain';

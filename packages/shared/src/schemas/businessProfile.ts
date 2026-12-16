@@ -11,6 +11,7 @@ export const BUSINESS_TYPES = [
   'online_store',
   'local_service',
   'lead_generation',
+  'saas',
   'other',
 ] as const;
 export const businessTypeSchema = z.enum(BUSINESS_TYPES);

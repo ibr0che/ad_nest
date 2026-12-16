@@ -152,6 +152,7 @@ export function createAiSuggestionService(
     | 'accountSignals'
     | 'campaignPlans'
     | 'autopilotRemoval'
+    | 'decisionOutcomes'
   >,
   {
     ai,
@@ -214,69 +215,88 @@ export function createAiSuggestionService(
     };
 
     // The loads are independent, so they run at once rather than one after another.
-    const [keywords, daily, business, savedProfile, signals, audit, otherEvents, removal] =
-      await Promise.all([
-        // Keywords come straight from Google, so a keyword change is judged on what is true
-        // now. Sample campaigns have none. Not optional: a failure stops the request.
-        loadKeywords && hasGoogle ? loadKeywords(organizationId) : null,
-        // The last seven complete days against the seven before, from the figures the
-        // background sync stored: read from AdNest, never from Google, so this is quick.
-        hasGoogle
-          ? optional(
-              () => repos.metricsDaily.listSince(organizationId, comparisonStart(isoToday)),
-              null,
-              'Could not read the daily figures for the AI',
-            )
-          : null,
-        // The business side: computed by code from AdNest's copies, never by the model.
-        loadBusiness
-          ? optional<BusinessSummary | null>(
-              () => loadBusiness(organizationId),
-              null,
-              'Could not work out the business figures for the AI',
-            )
-          : null,
-        // What the owner told AdNest about the business; `undefined` when it could not be read.
-        optional(
-          async () =>
-            (await repos.businessProfiles.findByOrganization(organizationId)) ??
-            emptyProfile(organizationId),
-          undefined,
-          'Could not read the business profile for the AI',
-        ),
-        // What Google says about the account beyond figures, from the last sync's copy.
-        hasGoogle
-          ? optional<PromptContext['signals']>(
-              () => repos.accountSignals.list(organizationId),
-              null,
-              'Could not read the Google Ads account checks for the AI',
-            )
-          : null,
-        // AdNest's own audit of the account: the same findings the Overview shows.
-        loadAudit && hasGoogle
-          ? optional<AccountAudit | null>(
-              () => loadAudit(organizationId),
-              null,
-              'Could not work out the account audit for the AI',
-            )
-          : null,
-        // Leads, sales and the like that other tools sent in through Zapier: counts only.
-        loadOtherEvents
-          ? optional<ExternalEventSummary | null>(
-              () => loadOtherEvents(organizationId),
-              null,
-              'Could not read the events from other tools for the AI',
-            )
-          : null,
-        // Which campaigns may be picked for deletion: AdNest's own rule and the owner's
-        // setting, worked out by code. If it cannot be worked out, none may.
-        optional(
-          async () =>
-            (await removalStandings(repos, organizationId, campaigns, today.getTime())).standings,
-          undefined,
-          'Could not judge which campaigns waste money for the AI',
-        ),
-      ]);
+    const [
+      keywords,
+      daily,
+      business,
+      savedProfile,
+      signals,
+      audit,
+      otherEvents,
+      removal,
+      outcomes,
+    ] = await Promise.all([
+      // Keywords come straight from Google, so a keyword change is judged on what is true
+      // now. Sample campaigns have none. Not optional: a failure stops the request.
+      loadKeywords && hasGoogle ? loadKeywords(organizationId) : null,
+      // The last seven complete days against the seven before, from the figures the
+      // background sync stored: read from AdNest, never from Google, so this is quick.
+      hasGoogle
+        ? optional(
+            () => repos.metricsDaily.listSince(organizationId, comparisonStart(isoToday)),
+            null,
+            'Could not read the daily figures for the AI',
+          )
+        : null,
+      // The business side: computed by code from AdNest's copies, never by the model.
+      loadBusiness
+        ? optional<BusinessSummary | null>(
+            () => loadBusiness(organizationId),
+            null,
+            'Could not work out the business figures for the AI',
+          )
+        : null,
+      // What the owner told AdNest about the business; `undefined` when it could not be read.
+      optional(
+        async () =>
+          (await repos.businessProfiles.findByOrganization(organizationId)) ??
+          emptyProfile(organizationId),
+        undefined,
+        'Could not read the business profile for the AI',
+      ),
+      // What Google says about the account beyond figures, from the last sync's copy.
+      hasGoogle
+        ? optional<PromptContext['signals']>(
+            () => repos.accountSignals.list(organizationId),
+            null,
+            'Could not read the Google Ads account checks for the AI',
+          )
+        : null,
+      // AdNest's own audit of the account: the same findings the Overview shows.
+      loadAudit && hasGoogle
+        ? optional<AccountAudit | null>(
+            () => loadAudit(organizationId),
+            null,
+            'Could not work out the account audit for the AI',
+          )
+        : null,
+      // Leads, sales and the like that other tools sent in through Zapier: counts only.
+      loadOtherEvents
+        ? optional<ExternalEventSummary | null>(
+            () => loadOtherEvents(organizationId),
+            null,
+            'Could not read the events from other tools for the AI',
+          )
+        : null,
+      // Which campaigns may be picked for deletion: AdNest's own rule and the owner's
+      // setting, worked out by code. If it cannot be worked out, none may.
+      optional(
+        async () =>
+          (await removalStandings(repos, organizationId, campaigns, today.getTime())).standings,
+        undefined,
+        'Could not judge which campaigns waste money for the AI',
+      ),
+      // Decision memory: performance measured after the decided changes.
+      optional(
+        () =>
+          repos.decisionOutcomes.listByRequests(
+            organizationId,
+            decidedPage.data.map((request) => request.id),
+          ),
+        [],
+        'Could not read decision outcomes for the AI',
+      ),
+    ]);
 
     // Without daily figures (none synced yet) the model gets month totals only.
     let periods: PeriodComparison | null = null;
@@ -309,6 +329,7 @@ export function createAiSuggestionService(
       productTotal: allProducts.length,
       pending: pendingPage.data,
       decided: decidedPage.data,
+      outcomes,
       periods,
       removal,
       days,
@@ -344,7 +365,7 @@ export function createAiSuggestionService(
     const timed = () => ({ duration_ms: Date.now() - started });
     // Most requests run on the routine model; strategy questions and large accounts on the
     // complex one. Decided by code (ai/taskRouting.ts), never by a model.
-    const task = suggestionTask(null, campaigns.length);
+    const task = suggestionTask(campaigns.length);
     // What the model was given, kept with the run when context recording is on.
     const prompt = (output: unknown) => ({ system, user, output });
     try {

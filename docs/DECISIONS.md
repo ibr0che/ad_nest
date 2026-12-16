@@ -50,8 +50,9 @@ Moved from the working context file on 2026-12-12 (full text). Decisions marked 
   Confirmed again on 2026-12-10: no Meta or TikTok campaign creation for now.
 - **Meta data deletion** (2026-12-04): a Privacy Policy section (`#delete-your-data`) and a
   callback with a public status page, as the owner asked.
-- **Campaign deletion** (2026-12-03): a person's deletion is queued for an owner's approval,
-  not done at once; Autopilot may apply a deletion only when the owner switched it on.
+- **Campaign deletion** (2026-12-03, changed 2026-12-15): a person's deletion is queued for an
+  owner's approval, not done at once. **Autopilot never deletes a campaign** (2026-12-15): AdNest
+  may detect and propose a removal, and an owner approves every one.
 - **Approvals live on Campaigns** (2026-12-03): no Approvals page; history on Activity;
   products list hidden "for now".
 - **No Create page** (2026-12-10): landing pages and campaign plans come from the AI chat.
@@ -104,8 +105,16 @@ Moved from the working context file on 2026-12-12 (full text). Decisions marked 
   glass; the bars' grow animation stays; **numbers never count up**. Light / dark is chosen in
   Settings → Appearance only and saved in `user_metadata` (`auth/AccountTheme.tsx`). No
   descriptive line under page or card titles. Upgrade prompts are contextual, never popups.
+- **Professional refresh** (2026-12-15, the owner chose "new identity": "more professional to
+  appeal to business owners and managers"). Replaces Songbird's surfaces, the fonts below and
+  the icon colours: a neutral slate page (`#f5f6f8` by day, `#0e131b` at night) with white /
+  slate cards, a deeper cobalt (`#1d4ed8`) kept for actions and where you are; IBM Plex Sans for
+  everything (headings by weight), IBM Plex Mono for codes; every subject icon one slate
+  (`--icon`), so colour means a state; the chosen navigation item is a tint with cobalt text, not
+  a solid fill; page titles sit over a hairline rule. Meanings, flatness, shapes, chart series
+  and warning icons are unchanged.
 - **Colours: Songbird** (2026-12-12, the owner chose it from three shown; replaces Cozy Board;
-  "vibrant colors and no odd shapes"; uncommitted; seen in the browser in both modes). Cobalt
+  "vibrant colors and no odd shapes"; surfaces and icon tones replaced 2026-12-15, above). Cobalt
   on white by day, on deep navy at night. Meaning: cobalt = what you press and where you are,
   green = approve and good, red = reject and errors only, yellow = worth a look. **Flat: no
   glows, raised edges, gradients or card shadows.** Spend by campaign bars are cobalt
@@ -117,8 +126,8 @@ Moved from the working context file on 2026-12-12 (full text). Decisions marked 
 - **Shapes** (2026-12-12): 8px corners on controls, 6px on what sits inside one, 12px on cards
   and tables; only profile pictures, dots and bars are fully round (`--radius-*` in
   `index.css`). No pills.
-- **Fonts** (2026-12-12, after Render's dashboard; made plainer 2026-12-14, "less comical, more
-  professional"): Inter Tight for headings (`font-heading`), Host Grotesk for reading
+- **Fonts** (2026-12-12, after Render's dashboard; made plainer 2026-12-14; **replaced by IBM
+  Plex 2026-12-15**, see the professional refresh; the roles below stay): Inter Tight for headings (`font-heading`), Host Grotesk for reading
   (`font-sans`), figures (`font-figure`, applied by `tabular-nums`), badges, table headings and
   the Beta tag (`font-label`). Chivo Mono only for real codes and IDs (`font-mono`). Instrument
   Sans is no longer imported. Fira Sans was tried and not kept. No slashed or dotted zeros (the

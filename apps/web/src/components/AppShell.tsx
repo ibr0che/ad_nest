@@ -39,8 +39,11 @@ export function ShellHeader({
   menu?: ReactNode;
 }) {
   return (
-    <header className="flex h-16 shrink-0 items-center gap-3 border-b bg-card px-4 md:px-6">
-      <Link to="/home" className="flex shrink-0 items-center gap-2 font-heading text-xl font-bold">
+    <header className="flex h-14 shrink-0 items-center gap-3 border-b bg-card px-4 md:px-6">
+      <Link
+        to="/home"
+        className="flex shrink-0 items-center gap-2 font-heading text-lg font-semibold tracking-tight"
+      >
         <BrandLogo />
         <span>
           <BrandName />
@@ -48,7 +51,7 @@ export function ShellHeader({
       </Link>
       <BetaTag />
       {badge ? (
-        <span className="shrink-0 rounded-md bg-primary px-2 py-1 text-xs leading-none font-semibold text-primary-foreground">
+        <span className="shrink-0 rounded-md border bg-muted px-2 py-1 text-xs leading-none font-medium text-muted-foreground">
           {badge}
         </span>
       ) : null}
@@ -114,7 +117,7 @@ export function AppShell({
       <div className="flex min-h-0 flex-1 flex-col md:flex-row">
         <aside
           className={cn(
-            'hidden shrink-0 gap-1 border-r bg-card px-3 py-5 md:flex md:flex-col',
+            'hidden shrink-0 gap-1 border-r bg-card px-3 py-4 md:flex md:flex-col',
             collapsed ? 'md:w-[4.5rem]' : 'md:w-52',
           )}
         >
@@ -139,7 +142,7 @@ export function AppShell({
         </aside>
 
         <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto [scrollbar-gutter:stable]">
-          <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 sm:px-8 sm:py-8">
+          <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 sm:px-8 sm:py-10">
             <Outlet />
           </main>
         </div>

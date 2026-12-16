@@ -282,7 +282,7 @@ describe('AutopilotCard', () => {
     expect(await screen.findByText('Not available for your organization.')).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: /upgrade/i })).toBeNull();
     expect(screen.getByText('Creating or launching campaigns')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Save Autopilot settings' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Save AdNest Control' })).toBeNull();
   });
 
   it('saves an owner’s limits, and refuses limits over 20%', async () => {
@@ -295,18 +295,18 @@ describe('AutopilotCard', () => {
       }),
     );
     renderAs(owner, <AutopilotCard />, '/settings/autopilot');
-    fireEvent.click(await screen.findByLabelText(/Let Autopilot apply allowed changes/));
+    fireEvent.click(await screen.findByLabelText(/Let AdNest act on its own within these limits/));
     fireEvent.change(screen.getByLabelText(/Largest automatic decrease/), {
       target: { value: '30' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Save Autopilot settings' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save AdNest Control' }));
     expect(await screen.findByText(/whole percentages from 1 to 20/)).toBeInTheDocument();
     expect(org.updateAutopilot).not.toHaveBeenCalled();
 
     fireEvent.change(screen.getByLabelText(/Largest automatic decrease/), {
       target: { value: '12' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Save Autopilot settings' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save AdNest Control' }));
     await vi.waitFor(() =>
       expect(org.updateAutopilot).toHaveBeenCalledWith({
         enabled: true,
@@ -323,31 +323,48 @@ describe('AutopilotCard', () => {
           max_idea_batches_per_week: 2,
           max_plans_per_week: 1,
         },
-        // Deleting campaigns: off, and only AdNest's own, until chosen.
+        // Proposing removals: off, and only AdNest's own, until chosen.
         removal: { remove_wasteful_campaigns: false, only_adnest_campaigns: true },
       }),
     );
   });
 
-  it('lets an owner allow automatic deletion and choose which campaigns may be picked', async () => {
+  it('always asks before removing a campaign, and lets an owner choose what may be proposed', async () => {
     org.getAutopilot.mockResolvedValue(autopilotStatus({ available: true }));
     org.updateAutopilot.mockImplementation(async () => autopilotStatus({ available: true }));
     renderAs(owner, <AutopilotCard />, '/settings/autopilot');
-    const allow = await screen.findByLabelText(/Let Autopilot delete them without asking/);
+    const summary = await screen.findByRole('list', { name: 'What AdNest does' });
+    const removal = within(summary).getByText('Campaign removal').closest('li')!;
+    expect(within(removal).getByText('Always ask')).toBeInTheDocument();
+    // No switch lets AdNest remove a campaign without asking.
+    expect(screen.queryByLabelText(/without asking/)).toBeNull();
+    expect(screen.getByText(/AdNest never removes a campaign by itself/)).toBeInTheDocument();
+    expect(screen.getByText(/at least 100\s+clicks in the last 30 days/)).toBeInTheDocument();
+    const ask = screen.getByLabelText(/Ask me about campaigns that waste money/);
     const onlyOurs = screen.getByLabelText(/Only campaigns AdNest created/);
-    expect(allow).not.toBeChecked();
+    expect(ask).not.toBeChecked();
     expect(onlyOurs).toBeChecked();
-    // It says what counts as wasting money, and that deleting is permanent.
-    expect(screen.getByText(/at least 100 clicks in the last 30 days/)).toBeInTheDocument();
-    expect(screen.getByText(/Deleting is permanent/)).toBeInTheDocument();
-    fireEvent.click(allow);
+    fireEvent.click(ask);
     fireEvent.click(onlyOurs);
-    fireEvent.click(screen.getByRole('button', { name: 'Save Autopilot settings' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save AdNest Control' }));
     await waitFor(() => expect(org.updateAutopilot).toHaveBeenCalledTimes(1));
     expect(org.updateAutopilot.mock.calls[0]![0].removal).toEqual({
       remove_wasteful_campaigns: true,
       only_adnest_campaigns: false,
     });
+  });
+
+  it('describes budget changes as automatic only within the owner’s limits', async () => {
+    org.getAutopilot.mockResolvedValue(autopilotStatus({ available: true }));
+    renderAs(owner, <AutopilotCard />, '/settings/autopilot');
+    const summary = await screen.findByRole('list', { name: 'What AdNest does' });
+    const budgets = () => within(summary).getByText('Budget adjustments').closest('li')!;
+    expect(within(budgets()).getByText('Approval required')).toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText(/Let AdNest act on its own within these limits/));
+    expect(within(budgets()).getByText('Automatic within your limits')).toBeInTheDocument();
+    expect(within(budgets()).getByText(/cuts up to 15%/)).toBeInTheDocument();
+    const bidding = within(summary).getByText('Bidding changes').closest('li')!;
+    expect(within(bidding).getByText('Approval required')).toBeInTheDocument();
   });
 
   it('lets an owner choose what Autopilot writes for approval, and how often', async () => {
@@ -359,12 +376,12 @@ describe('AutopilotCard', () => {
     // It says plainly that nothing it writes is approved by Autopilot.
     expect(screen.getByText(/It\s+never approves them/)).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText(/Campaign plans a week/), { target: { value: '9' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save Autopilot settings' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save AdNest Control' }));
     expect(await screen.findByText(/whole number from 1 to 7/)).toBeInTheDocument();
     expect(org.updateAutopilot).not.toHaveBeenCalled();
 
     fireEvent.change(screen.getByLabelText(/Campaign plans a week/), { target: { value: '2' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save Autopilot settings' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save AdNest Control' }));
     await waitFor(() => expect(org.updateAutopilot).toHaveBeenCalledTimes(1));
     expect(org.updateAutopilot.mock.calls[0]![0].writing).toEqual({
       write_ad_ideas: true,
@@ -379,7 +396,7 @@ describe('AutopilotCard', () => {
     org.getAutopilot.mockResolvedValue(autopilotStatus({ available: true }));
     renderAs(member, <AutopilotCard />, '/settings/autopilot');
     expect(await screen.findByText('Only an owner can change these settings.')).toBeInTheDocument();
-    expect(screen.getByLabelText(/Let Autopilot apply allowed changes/)).toBeDisabled();
+    expect(screen.getByLabelText(/Let AdNest act on its own within these limits/)).toBeDisabled();
   });
 });
 

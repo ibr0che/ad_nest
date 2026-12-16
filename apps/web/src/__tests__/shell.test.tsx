@@ -46,7 +46,7 @@ const auth: AuthContextValue = {
   signOut,
 };
 
-/** Pretends the window is (or is not) wide enough for the docked assistant. */
+/** Gives jsdom a `matchMedia`; `wide` is the answer to the 80rem width query. */
 function setWide(wide: boolean) {
   vi.stubGlobal(
     'matchMedia',

@@ -32,6 +32,7 @@ import {
   type ChangeActionResult,
   type DailyMetrics,
   type NewChangeAction,
+  type NewDecisionOutcome,
   type NewOrder,
   type NewProductVariant,
   type Job,
@@ -247,6 +248,7 @@ export function createFakeRepos() {
   const changeActions: Array<
     NewChangeAction & Partial<Omit<ChangeActionResult, 'status'>> & { id: string; status: string }
   > = [];
+  const decisionOutcomes: NewDecisionOutcome[] = [];
   /** Variants by external id, and orders by external id (each with its lines). */
   const productVariants = new Map<
     string,
@@ -2070,6 +2072,43 @@ export function createFakeRepos() {
             a.status === 'executing' &&
             a.started_at >= staleBefore,
         ),
+      listSucceededSince: async (organizationId, from) =>
+        changeActions
+          .filter(
+            (a) =>
+              a.organization_id === organizationId &&
+              a.status === 'succeeded' &&
+              (a.finished_at ?? '') >= from,
+          )
+          .map((a) => ({
+            id: a.id,
+            approval_request_id: a.approval_request_id,
+            campaign_id: a.campaign_id,
+            kind: a.kind,
+            already_applied: a.already_applied ?? null,
+            finished_at: a.finished_at!,
+          })),
+    },
+    decisionOutcomes: {
+      create: async (outcome) => {
+        const taken = decisionOutcomes.some(
+          (o) =>
+            o.approval_request_id === outcome.approval_request_id &&
+            o.window_days === outcome.window_days,
+        );
+        if (!taken) decisionOutcomes.push(outcome);
+      },
+      listByRequests: async (organizationId, approvalRequestIds) =>
+        decisionOutcomes
+          .filter(
+            (o) =>
+              o.organization_id === organizationId &&
+              approvalRequestIds.includes(o.approval_request_id),
+          )
+          .map(
+            ({ organization_id: _o, change_action_id: _c, campaign_id: _campaign, ...outcome }) =>
+              outcome,
+          ),
     },
     businessProfiles: {
       findByOrganization: async (organizationId) => businessProfiles.get(organizationId) ?? null,
@@ -2191,6 +2230,7 @@ export function createFakeRepos() {
     syncRuns,
     metricsDaily,
     changeActions,
+    decisionOutcomes,
     productVariants,
     orders,
     productMetricsDaily,

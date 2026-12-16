@@ -75,6 +75,84 @@ export const planAdGroupSchema = z.object({
 });
 export type PlanAdGroup = z.infer<typeof planAdGroupSchema>;
 
+/*
+ * Flight Plan parts: the evidence a plan was built from and a forecast from the account's own
+ * history, both by code (`planning/flightEvidence.ts`, `planning/forecast.ts`), plus a few
+ * words by the AI that code checks. All optional: plans written before them parse unchanged.
+ */
+
+/** What a piece of evidence speaks to on the plan. */
+export const PLAN_TOPICS = [
+  'budget',
+  'bidding',
+  'tracking',
+  'location',
+  'landing_page',
+  'keywords',
+  'negatives',
+  'messaging',
+  'risk',
+] as const;
+export type PlanTopic = (typeof PLAN_TOPICS)[number];
+
+/** reported: Google or a cited page states it. derived: computed from reported figures.
+ * estimated: a projection or judgement. Same meaning as the Competitive Map's kinds (not
+ * imported: approval.ts imports this file, and competitiveMap.ts imports approval.ts). */
+const figureKindSchema = z.enum(['reported', 'derived', 'estimated']);
+
+/** A figure with where it came from; `value` null means unknown, and `note` says why. */
+export const planFigureSchema = z.object({
+  value: z.number().nullable(),
+  kind: figureKindSchema.nullable(),
+  note: z.string(),
+});
+export type PlanFigure = z.infer<typeof planFigureSchema>;
+
+export const planEvidenceSchema = z.object({
+  id: z.string(),
+  source: z.enum(['account_brain', 'niche_intelligence', 'opportunity', 'account_history']),
+  label: z.string(),
+  detail: z.string(),
+  kind: figureKindSchema,
+  /** The public page, for Niche Intelligence evidence. */
+  url: z.string().nullable(),
+  checked_at: timestampSchema.nullable(),
+  supports: z.array(z.enum(PLAN_TOPICS)),
+});
+export type PlanEvidence = z.infer<typeof planEvidenceSchema>;
+
+/**
+ * What the plan's keywords did in the account's own search terms, and what the budget would
+ * buy at those prices. Never written by a model. Google's own forecast is not available yet.
+ */
+export const planForecastSchema = z.object({
+  history_days: z.number().int(),
+  keywords_with_history: z.number().int(),
+  keywords_total: z.number().int(),
+  matched_clicks: planFigureSchema,
+  matched_cost_micros: planFigureSchema,
+  matched_conversions: planFigureSchema,
+  cost_per_click_micros: planFigureSchema,
+  /** 0-1. */
+  conversion_rate: planFigureSchema,
+  clicks_per_day: planFigureSchema,
+  conversions_per_day: planFigureSchema,
+  cost_per_conversion_micros: planFigureSchema,
+  max_month_spend_micros: planFigureSchema,
+  /** Campaigns the matched searches already reach: the new campaign competes with them. */
+  overlap_campaigns: z.array(z.string()),
+  google_forecast: z.object({ available: z.literal(false), why: z.string() }),
+});
+export type PlanForecast = z.infer<typeof planForecastSchema>;
+
+export const keywordThemeSchema = z.object({
+  theme: z.string(),
+  why: z.string(),
+  ad_groups: z.array(z.string()),
+  evidence_ids: z.array(z.string()),
+});
+export type KeywordTheme = z.infer<typeof keywordThemeSchema>;
+
 export const searchCampaignPlanSchema = z.object({
   campaign_type: z.literal('search'),
   name: z.string(),
@@ -111,6 +189,14 @@ export const searchCampaignPlanSchema = z.object({
   negative_keywords: z.array(planKeywordSchema),
   /** The AI's plain-English explanation of the plan. */
   summary: z.string(),
+  /** Flight Plan words by the AI, checked by code (no figures). */
+  business_outcome: z.string().optional(),
+  keyword_themes: z.array(keywordThemeSchema).optional(),
+  negative_strategy: z.string().optional(),
+  research_summary: z.string().optional(),
+  /** Flight Plan evidence and forecast, by code. */
+  evidence: z.array(planEvidenceSchema).optional(),
+  forecast: planForecastSchema.optional(),
 });
 export type SearchCampaignPlan = z.infer<typeof searchCampaignPlanSchema>;
 

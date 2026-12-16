@@ -1,22 +1,22 @@
 @import 'tailwindcss';
 @import 'tw-animate-css';
 @import 'shadcn/tailwind.css';
-@import '@fontsource-variable/inter-tight';
-@import '@fontsource-variable/host-grotesk';
-@import '@fontsource-variable/chivo-mono';
+@import '@fontsource-variable/ibm-plex-sans';
+@import '@fontsource/ibm-plex-mono/400.css';
+@import '@fontsource/ibm-plex-mono/500.css';
 
 @custom-variant dark (&:is(.dark *));
 
 /* Not `inline`: the chart axes read `var(--font-figure)` from JavaScript. */
 @theme {
-  /* Plainer, more business-like type (2026-12-14): Host Grotesk for text and figures, Inter
-     Tight for headings, and the same sans for badges and table headers. Chivo Mono is kept
-     only for real identifiers and codes (`font-mono`). All have a plain zero. */
-  --font-sans: 'Host Grotesk Variable', ui-sans-serif, system-ui, sans-serif;
-  --font-heading: 'Inter Tight Variable', var(--font-sans);
-  --font-figure: 'Host Grotesk Variable', var(--font-sans);
+  /* Professional refresh (2026-12-15): one family, IBM Plex Sans, for text, headings, figures,
+     badges and table headers; headings differ by weight, not face. IBM Plex Mono only for
+     real identifiers and codes (`font-mono`). Both have a plain zero. */
+  --font-sans: 'IBM Plex Sans Variable', ui-sans-serif, system-ui, sans-serif;
+  --font-heading: var(--font-sans);
+  --font-figure: var(--font-sans);
   --font-label: var(--font-sans);
-  --font-mono: 'Chivo Mono Variable', ui-monospace, monospace;
+  --font-mono: 'IBM Plex Mono', ui-monospace, monospace;
 
   /* Small text a step larger than Tailwind's, so nothing is a strain to read. */
   --text-xs: 0.8125rem;
@@ -91,40 +91,36 @@
 /* Day. Also set on any element that names a theme, so a part of the page can show another. */
 :root,
 [data-theme] {
-  --background: #eff3ff;
-  --foreground: #0e1a3d;
+  --background: #f5f6f8;
+  --foreground: #172033;
   --card: #ffffff;
   --card-foreground: var(--foreground);
   --popover: #ffffff;
   --popover-foreground: var(--foreground);
-  --primary: #2447f5;
+  --primary: #1d4ed8;
   --primary-foreground: #ffffff;
-  --secondary: #dfe7ff;
-  --secondary-foreground: #1b2c66;
-  --muted: #eef2ff;
-  --muted-foreground: #4d5a80;
-  --accent: #dfe7ff;
-  --accent-foreground: #1a36c9;
-  --border: #d5def5;
-  --input: #aebce8;
-  --ring: #2447f5;
+  --secondary: #eef1f5;
+  --secondary-foreground: #24304a;
+  --muted: #f0f2f5;
+  --muted-foreground: #525d70;
+  --accent: #e8eefc;
+  --accent-foreground: #1a3fae;
+  --border: #e1e4ea;
+  --input: #c4cad5;
+  --ring: #1d4ed8;
 
   /* The primary colour as text: "Nest", links, the chosen tab. */
-  --brand: #2447f5;
+  --brand: #1d4ed8;
   /* Good, bad and "worth a look" as text, then as solid fills with white text on them. */
-  --success: #0a7443;
-  --destructive: #cf1f36;
-  --warning: #875400;
-  --success-solid: #0a8049;
-  --destructive-solid: #cf1f36;
+  --success: #08703f;
+  --destructive: #c01d33;
+  --warning: #7f4f00;
+  --success-solid: #0a7a45;
+  --destructive-solid: #c01d33;
   --on-solid: #ffffff;
 
-  /* The subjects' accents, for icons. */
-  --sun: #e08a00;
-  --coral: #f0452a;
-  --leaf: #0c9a57;
-  --grape: #7d35f0;
-  --aqua: #0090a8;
+  /* Icons: one quiet slate for every subject (see "ICONS"). */
+  --icon: #5f6b80;
 
   --chart-1: var(--series-1);
   --chart-2: var(--series-2);
@@ -152,35 +148,31 @@
 /* Night. What points at another colour above follows by itself. */
 .dark,
 .dark [data-theme] {
-  --background: #0b1330;
-  --foreground: #ffffff;
-  --card: #142047;
-  --popover: #1b2a5a;
-  --primary: #3f63ff;
+  --background: #0e131b;
+  --foreground: #e9edf3;
+  --card: #151b25;
+  --popover: #1b2330;
+  --primary: #2f5fe0;
   --primary-foreground: #ffffff;
-  --secondary: #25356f;
-  --secondary-foreground: #ffffff;
-  --muted: #1c2a59;
-  --muted-foreground: #b4c1ea;
-  --accent: #263a82;
+  --secondary: #212a39;
+  --secondary-foreground: #e9edf3;
+  --muted: #1a212d;
+  --muted-foreground: #a3adbe;
+  --accent: #1e2b4a;
   --accent-foreground: #ffffff;
-  --border: #2a3a70;
-  --input: #4a5da3;
-  --ring: #8ea4ff;
+  --border: #263041;
+  --input: #3c475b;
+  --ring: #7f9ff5;
 
-  --brand: #8ea4ff;
-  --success: #4be29a;
-  --destructive: #ff8594;
-  --warning: #ffc53d;
-  --success-solid: #0a8049;
-  --destructive-solid: #d42a42;
+  --brand: #8eabf7;
+  --success: #4ad08f;
+  --destructive: #ff8a97;
+  --warning: #f2bd4a;
+  --success-solid: #0a7a45;
+  --destructive-solid: #c8283f;
   --on-solid: #ffffff;
 
-  --sun: #ffc53d;
-  --coral: #ff7a5e;
-  --leaf: #3ddc8e;
-  --grape: #b48aff;
-  --aqua: #45d6ec;
+  --icon: #9aa5b8;
 }
 
 .dark {
@@ -190,47 +182,28 @@
 /* ---------------------------------------------------------------------------------------
    ICONS
 
-   Two-tone filled icons (Phosphor's duotone set; all come from components/icons.tsx), each
-   in the colour of its subject, which icons.tsx gives as `data-tone`:
-     sky    home, people, settings, reading      sun    money, time, notices
-     coral  campaigns                            leaf   activity, done, safe
-     grape  AI                                   aqua   products, the store, connections
-   Arrows, crosses and other controls have no tone and take the text's colour. On a solid
-   fill every icon takes the fill's text colour. Outside any layer, so these win over colour
-   classes put on single icons. Brand logos are images and are not affected.
+   Two-tone filled icons (Phosphor's duotone set; all come from components/icons.tsx). Since
+   the professional refresh (2026-12-15) every subject's icon is one quiet slate (`--icon`), so
+   colour on the page means a state: cobalt for what you press and where you are, green, red
+   and yellow for good, bad and "worth a look". icons.tsx still gives each icon its subject as
+   `data-tone`, should subjects get colours again. Arrows, crosses and other controls have no
+   tone and take the text's colour. On a solid fill, and in the chosen navigation item, every
+   icon takes the text colour. Brand logos are images and are not affected.
 
-   `icon-chip` is the tinted square an icon can sit in; it takes its icon's tone.
+   `icon-chip` is the tinted square an icon can sit in.
    --------------------------------------------------------------------------------------- */
 .icon-chip {
-  --tone: var(--brand);
-  background-color: color-mix(in srgb, var(--tone) 14%, transparent);
+  --tone: var(--icon);
+  background-color: var(--muted);
+  box-shadow: inset 0 0 0 1px var(--border);
 }
-[data-tone='sky'],
-.icon-chip:has([data-tone='sky']) {
-  --tone: var(--brand);
-}
-[data-tone='coral'],
-.icon-chip:has([data-tone='coral']) {
-  --tone: var(--coral);
-}
-[data-tone='sun'],
-.icon-chip:has([data-tone='sun']) {
-  --tone: var(--sun);
-}
-[data-tone='leaf'],
-.icon-chip:has([data-tone='leaf']) {
-  --tone: var(--leaf);
-}
-[data-tone='grape'],
-.icon-chip:has([data-tone='grape']) {
-  --tone: var(--grape);
-}
-[data-tone='aqua'],
-.icon-chip:has([data-tone='aqua']) {
-  --tone: var(--aqua);
+[data-tone] {
+  --tone: var(--icon);
 }
 .icon-chip:has(.warning-icon) {
   --tone: var(--destructive);
+  background-color: color-mix(in srgb, var(--destructive) 10%, transparent);
+  box-shadow: none;
 }
 svg.icon[data-tone] {
   color: var(--tone);
@@ -247,7 +220,8 @@ svg.icon[data-tone] {
     [data-variant='reject'],
     [data-variant='destructive']
   )
-  svg.icon {
+  svg.icon,
+[aria-current='page'] svg.icon {
   color: inherit;
 }
 
@@ -329,7 +303,7 @@ svg.icon.warning-icon {
   }
   html {
     @apply font-sans antialiased;
-    letter-spacing: 0.01em;
+    font-feature-settings: 'kern', 'liga';
   }
   h1,
   h2,
@@ -340,14 +314,14 @@ svg.icon.warning-icon {
   h2,
   h3,
   .font-heading {
-    letter-spacing: -0.01em;
+    letter-spacing: -0.015em;
   }
   /* Figures: digits of one width, so columns line up. */
   .tabular-nums {
     @apply font-figure;
   }
   .font-label {
-    letter-spacing: 0.01em;
+    letter-spacing: 0.005em;
   }
   /* The browser's own dropdown lists (<select>): their options take the field's see-through
      background, which Chrome on Windows draws as white, under dark mode's light text. Give

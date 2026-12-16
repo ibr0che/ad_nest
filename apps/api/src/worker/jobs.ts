@@ -17,6 +17,7 @@ import {
   type StripeDeps,
 } from '../services/stripeService';
 import { createWorker, type JobHandler } from './runner';
+import { createDecisionOutcomeService } from '../services/decisionOutcomeService';
 import { createApprovalService } from '../services/approvalService';
 import { createAutopilotService, type AutopilotRunner } from '../autopilot/service';
 import type { EmailSender } from '../lib/email';
@@ -110,6 +111,7 @@ export function createJobHandlers({
       await runAutopilot(organizationId);
       await runWriter(organizationId);
     };
+    const outcomes = createDecisionOutcomeService(repos, { logger, now });
     handlers['google_ads.sync'] = {
       provider: 'google_ads',
       intervalMs: env.GOOGLE_ADS_SYNC_INTERVAL_MINUTES * MINUTE_MS,
@@ -126,6 +128,12 @@ export function createJobHandlers({
           return { status: 'done' };
         }
         const { partialError } = await sync.syncAutomatically(job.organization_id);
+        // Decision memory: performance after applied changes, now that the figures are in.
+        try {
+          await outcomes.measureDue(job.organization_id);
+        } catch (error) {
+          logger.error({ err: error }, 'Could not measure decision outcomes');
+        }
         return partialError ? { status: 'retry', error: partialError } : { status: 'done' };
       },
     };

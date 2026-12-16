@@ -6,6 +6,7 @@ import {
   type ApprovalRequest,
   type CreateApprovalInput,
   type DecideApprovalInput,
+  type AutopilotBudgetRecord,
   type AutopilotRecord,
 } from '@adnest/shared';
 import type { Logger } from 'pino';
@@ -17,6 +18,7 @@ import { APPROVAL_CAPABILITIES } from '../entitlements/plans';
 import type { EntitlementService } from '../entitlements/service';
 import type { AuthUser } from '../types/auth';
 import { launchBlockers } from './launchReadiness';
+import { SNAPSHOT_DAYS, decisionSnapshot, shiftDate } from '../metrics/decisionOutcome';
 
 /**
  * What applying an approved change found. A pusher only returns once the change has been
@@ -68,6 +70,8 @@ export function createApprovalService(
     | 'adDrafts'
     | 'campaignPlans'
     | 'accountSignals'
+    | 'metricsDaily'
+    | 'decisionOutcomes'
   >,
   /** One per campaign source. Sample campaigns have none: they exist only in AdNest. */
   pushers: Partial<Record<string, CampaignChangePusher>> = {},
@@ -193,10 +197,11 @@ export function createApprovalService(
     async listApprovals(user: AuthUser, query: ApprovalListQuery): Promise<Page<ApprovalListItem>> {
       const organizationId = requireOrganizationId(user);
       const page = await repos.approvals.listByOrganization(organizationId, query);
-      const attempts = await repos.changeActions.listByRequests(
-        organizationId,
-        page.data.map((request) => request.id),
-      );
+      const ids = page.data.map((request) => request.id);
+      const [attempts, outcomes] = await Promise.all([
+        repos.changeActions.listByRequests(organizationId, ids),
+        repos.decisionOutcomes.listByRequests(organizationId, ids),
+      ]);
       return {
         total: page.total,
         data: page.data.map((request) => ({
@@ -206,6 +211,7 @@ export function createApprovalService(
           attempts: attempts
             .filter((attempt) => attempt.approval_request_id === request.id)
             .map(({ approval_request_id: _id, ...attempt }) => attempt),
+          outcomes: outcomes.filter((outcome) => outcome.approval_request_id === request.id),
         })),
       };
     },
@@ -316,7 +322,7 @@ export function createApprovalService(
     async approveAutomatically(
       organizationId: string,
       approvalId: string,
-      record: AutopilotRecord,
+      record: AutopilotBudgetRecord,
       requireCapabilities: (request: ApprovalRequest) => Promise<void>,
     ): Promise<ApprovalRequest> {
       const request = await repos.approvals.findById(approvalId);
@@ -326,12 +332,13 @@ export function createApprovalService(
       if (request.status !== 'pending') {
         throw conflict(`This request has already been ${request.status}`);
       }
+      // Second guard after the Autopilot policy: removal is permanent, so only an owner approves it.
+      if (request.kind === 'campaign.remove') {
+        throw conflict('An owner must approve every campaign removal');
+      }
       return decide(organizationId, request, {
         approving: true,
-        note:
-          'action' in record
-            ? `Deleted by Autopilot: ${record.clicks} clicks and no conversions in ${record.days} days, as you allowed in Settings.`
-            : `Applied by Autopilot: a ${Math.abs(record.change_pct)}% budget ${record.direction}, within your ${record.limit_pct}% limit.`,
+        note: `Applied by Autopilot: a ${Math.abs(record.change_pct)}% budget ${record.direction}, within your ${record.limit_pct}% limit.`,
         actorId: null,
         mode: 'autopilot',
         autopilot: record,
@@ -453,9 +460,28 @@ export function createApprovalService(
       }
     }
 
+    // Decision memory: the campaign's figures as they stood. Never blocks the decision.
+    let snapshot = null;
+    if (request.campaign_id) {
+      const today = new Date(now()).toISOString().slice(0, 10);
+      try {
+        const rows = await repos.metricsDaily.listSince(
+          organizationId,
+          shiftDate(today, -SNAPSHOT_DAYS),
+        );
+        snapshot = decisionSnapshot(rows, request.campaign_id, today);
+      } catch (error) {
+        logger?.error(
+          { err: error, approval: request.id },
+          'Could not read figures for a decision',
+        );
+      }
+    }
+
     // The repository only updates a request that is still pending, so two
     // owners deciding at the same moment cannot both win.
     const decided = await repos.approvals.decide(request.id, {
+      decision_snapshot: snapshot,
       status: approving ? 'approved' : 'rejected',
       decided_by: decider.actorId,
       decision_note: decider.note,

@@ -124,6 +124,106 @@ beforeEach(() => {
 /** The group (a section named by its heading) a plan is listed in. */
 const group = (name: RegExp) => screen.getByRole('region', { name });
 
+describe('a Flight Plan', () => {
+  const unknown = {
+    value: null,
+    kind: null,
+    note: 'Conversion tracking is not recording, so conversions are not known.',
+  };
+  const FLIGHT: CampaignPlan = {
+    ...PLAN,
+    plan: {
+      ...PLAN.plan,
+      business_outcome: 'More online orders from new riders.',
+      evidence: [
+        {
+          id: 'brain:monthly_budget',
+          source: 'account_brain',
+          label: 'Monthly ad budget',
+          detail: '$912.00',
+          kind: 'reported',
+          url: null,
+          checked_at: '2026-11-28T12:00:00.000Z',
+          supports: ['budget'],
+        },
+        {
+          id: 'niche:0',
+          source: 'niche_intelligence',
+          label: 'Keyword themes',
+          detail: 'People search for boards by size.',
+          kind: 'reported',
+          url: 'https://a.example',
+          checked_at: '2026-11-27T08:05:00.000Z',
+          supports: ['keywords'],
+        },
+      ],
+      forecast: {
+        history_days: 30,
+        keywords_with_history: 1,
+        keywords_total: 2,
+        matched_clicks: { value: 40, kind: 'reported', note: 'Searches in your account.' },
+        matched_cost_micros: {
+          value: 60_000_000,
+          kind: 'reported',
+          note: 'Searches in your account.',
+        },
+        matched_conversions: unknown,
+        cost_per_click_micros: { value: 1_500_000, kind: 'derived', note: 'Cost ÷ clicks.' },
+        conversion_rate: unknown,
+        clicks_per_day: {
+          value: 33.3,
+          kind: 'estimated',
+          note: 'If the whole daily budget is spent.',
+        },
+        conversions_per_day: unknown,
+        cost_per_conversion_micros: unknown,
+        max_month_spend_micros: {
+          value: 912_000_000,
+          kind: 'derived',
+          note: 'Daily budget × 30.4.',
+        },
+        overlap_campaigns: [],
+        google_forecast: { available: false, why: 'Google’s own forecast is not shown yet.' },
+      },
+    },
+  };
+
+  const open = async () => {
+    renderAs('owner');
+    fireEvent.click(await screen.findByRole('button', { name: 'View Flight Plan' }));
+  };
+
+  it('shows forecast figures with their kind, and unknown ones with the reason', async () => {
+    org.listCampaignPlans.mockResolvedValue({ data: [FLIGHT] });
+    await open();
+    const clicks = screen.getByText('Clicks a day').closest('div')!;
+    expect(within(clicks).getByText('33.3')).toBeInTheDocument();
+    expect(within(clicks).getByText('Estimate')).toBeInTheDocument();
+    const conversions = screen.getByText('Conversions a day').closest('div')!;
+    expect(within(conversions).getByText('Unknown')).toBeInTheDocument();
+    expect(within(conversions).getByText(unknown.note)).toBeInTheDocument();
+    expect(screen.getByText(/1 of 2 keywords match/)).toBeInTheDocument();
+    expect(screen.getByText(/Google’s own forecast is not shown yet/)).toBeInTheDocument();
+  });
+
+  it('shows the evidence beside the strategy choice it supports', async () => {
+    org.listCampaignPlans.mockResolvedValue({ data: [FLIGHT] });
+    await open();
+    const row = screen.getByText('Monthly ad budget:').closest('tr')!;
+    expect(within(row).getByText('Budget')).toBeInTheDocument();
+    expect(screen.getByText('More online orders from new riders.')).toBeInTheDocument();
+    expect(
+      screen.getByRole('link', { name: 'Source for Keyword themes (opens in a new tab)' }),
+    ).toHaveAttribute('href', 'https://a.example');
+  });
+
+  it('says a plan written before Flight Plans has no evidence recorded', async () => {
+    await open();
+    expect(screen.getByText(/No evidence recorded for this plan/)).toBeInTheDocument();
+    expect(screen.queryByText('Clicks a day')).toBeNull();
+  });
+});
+
 describe('planned campaigns on the Campaigns page', () => {
   it('shows a plan as one short row, and the whole plan only when asked', async () => {
     renderAs('owner');
@@ -133,14 +233,14 @@ describe('planned campaigns on the Campaigns page', () => {
     expect(screen.queryByText('Maximize clicks')).toBeNull();
     expect(screen.queryByText(/Confidence/)).toBeNull();
 
-    fireEvent.click(screen.getByRole('button', { name: 'View plan' }));
+    fireEvent.click(screen.getByRole('button', { name: 'View Flight Plan' }));
     expect(screen.getByText('$30.00 a day')).toBeInTheDocument();
     expect(screen.getByText('Maximize clicks')).toBeInTheDocument();
     expect(screen.getByText('"beginner snowboard"')).toBeInTheDocument();
     expect(screen.getByText('[snowboard for beginners]')).toBeInTheDocument();
     expect(screen.getByText('Ready to launch: 1 of 2')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Hide plan' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Hide Flight Plan' }));
     expect(screen.queryByText('Maximize clicks')).toBeNull();
   });
 
@@ -230,7 +330,7 @@ describe('planned campaigns on the Campaigns page', () => {
     expect(ready.getByText('Creates the campaign paused.')).toBeInTheDocument();
     // The plan is part of that card, not listed a second time.
     expect(ready.getAllByRole('listitem')).toHaveLength(1);
-    fireEvent.click(ready.getByRole('button', { name: 'View plan' }));
+    fireEvent.click(ready.getByRole('button', { name: 'View Flight Plan' }));
     expect(ready.getByText('Maximize clicks')).toBeInTheDocument();
     expect(ready.getByRole('button', { name: 'Edit plan' })).toBeInTheDocument();
   });
@@ -300,7 +400,7 @@ describe('planned campaigns on the Campaigns page', () => {
   it('lets a member read plans but not send, change or discard them', async () => {
     renderAs('member');
     expect(await screen.findByText('Snowboards - US')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'View plan' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'View Flight Plan' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Edit plan' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Create in Google Ads (paused)' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Discard' })).toBeNull();

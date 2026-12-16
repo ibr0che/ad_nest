@@ -287,11 +287,11 @@ function CampaignRow({
             variant="ghost"
             aria-expanded={planOpen}
             aria-controls={planId}
-            aria-label={`${planOpen ? 'Hide' : 'View'} the plan behind ${campaign.name}`}
+            aria-label={`${planOpen ? 'Hide' : 'View'} the Flight Plan behind ${campaign.name}`}
             onClick={() => setPlanOpen(!planOpen)}
           >
             {planOpen ? <ChevronUpIcon aria-hidden /> : <ChevronDownIcon aria-hidden />}
-            {planOpen ? 'Hide plan' : 'View plan'}
+            {planOpen ? 'Hide Flight Plan' : 'View Flight Plan'}
           </Button>
           {planOpen ? (
             <div id={planId} className="border-t pt-4">

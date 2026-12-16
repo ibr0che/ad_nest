@@ -11,6 +11,8 @@ import type {
   AutopilotRemoval,
   AutopilotWriting,
   ApprovalRequest,
+  DecisionOutcome,
+  DecisionSnapshot,
   AuditLogEntry,
   BudgetSettings,
   BusinessProfile,
@@ -43,6 +45,7 @@ import type { CatalogProduct, ProductDay, ProductLink } from '../metrics/product
 import type { AiRunFacts, MachineProposalFacts } from '../metrics/aiUsage';
 import type { AiTaskType } from '../lib/ai';
 import type { PageContent } from '../landing/landingPage';
+import type { AppliedChange } from '../metrics/decisionOutcome';
 
 export type Page<T> = { data: T[]; total: number };
 
@@ -172,6 +175,8 @@ export type ApprovalDecision = {
   decision_note: string | null;
   decided_mode?: 'person' | 'autopilot';
   autopilot?: AutopilotRecord | null;
+  /** The campaign's figures when it was decided. */
+  decision_snapshot?: DecisionSnapshot | null;
 };
 
 export interface ApprovalRepository {
@@ -1021,6 +1026,22 @@ export interface ChangeActionRepository {
     organizationId: string,
     approvalRequestIds: string[],
   ): Promise<Array<ChangeAttempt & { approval_request_id: string }>>;
+  /** The organization's attempts that succeeded and finished at or after `from`. */
+  listSucceededSince(organizationId: string, from: string): Promise<AppliedChange[]>;
+}
+
+export type NewDecisionOutcome = DecisionOutcome & {
+  organization_id: string;
+  change_action_id: string;
+  campaign_id: string;
+};
+
+/** `decision_outcomes`: performance after an applied change. Written once, never changed. */
+export interface DecisionOutcomeRepository {
+  /** Stores it unless that request's window is already measured. */
+  create(outcome: NewDecisionOutcome): Promise<void>;
+  /** The outcomes of these requests, only within the organization. */
+  listByRequests(organizationId: string, approvalRequestIds: string[]): Promise<DecisionOutcome[]>;
 }
 
 /** Profile picture files (Supabase Storage, the avatars bucket). */
@@ -1339,8 +1360,8 @@ export interface AutopilotWritingRepository {
 }
 
 /**
- * Whether Autopilot may delete wasteful campaigns, and which campaigns AdNest AI and Autopilot
- * may pick (`autopilot_removal_settings`). No row: never, and only AdNest's own.
+ * Whether AdNest may propose removing wasteful campaigns (an owner approves each), and which
+ * campaigns AdNest AI and Autopilot may pick (`autopilot_removal_settings`). No row: never, and only AdNest's own.
  */
 export interface AutopilotRemovalRepository {
   find(organizationId: string): Promise<AutopilotRemoval | null>;
@@ -1534,6 +1555,7 @@ export type Repositories = {
   syncRuns: SyncRunRepository;
   metricsDaily: MetricsDailyRepository;
   changeActions: ChangeActionRepository;
+  decisionOutcomes: DecisionOutcomeRepository;
   productVariants: ProductVariantRepository;
   orders: OrderRepository;
   productMetricsDaily: ProductMetricsDailyRepository;

@@ -27,6 +27,61 @@ export type ReleaseNote = {
 /** Newest first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    id: '2026-12-15-zzzzzzzz-new-look',
+    date: '2026-12-15',
+    title: 'A cleaner, calmer look',
+    points: [
+      'New type that is easier to read, with figures that line up in columns.',
+      'Quieter colours: blue marks what you can press and where you are, green, red and yellow show how things are going.',
+      'Tidier spacing, borders and page headings throughout.',
+    ],
+  },
+  {
+    id: '2026-12-15-zzzzzzz-adnest-control',
+    date: '2026-12-15',
+    title: 'AdNest Control',
+    for: 'customers',
+    points: [
+      'Settings → Autopilot is now AdNest Control: one list shows, in plain words, what AdNest does by itself and what waits for you.',
+      'AdNest never removes a campaign by itself any more. It may spot one wasting money and ask, and only you can approve a removal.',
+    ],
+  },
+  {
+    id: '2026-12-15-zzzzzz-decision-history',
+    date: '2026-12-15',
+    title: 'Decision history',
+    for: 'customers',
+    points: [
+      'Activity has a new Decision history tab: every approved or rejected change with why it was suggested, the campaign’s figures at the time, who decided and what Google Ads confirmed.',
+      'For changes made in Google Ads, AdNest shows the campaign’s performance 7 and 30 days after, next to the same number of days before.',
+      'It shows what happened after a change, not what the change caused: other things change too.',
+    ],
+  },
+  {
+    id: '2026-12-15-zzzzz-flight-plans',
+    date: '2026-12-15',
+    title: 'Flight Plans',
+    for: 'customers',
+    points: [
+      'Campaigns AdNest plans for you are now Flight Plans: press “View Flight Plan” to review one like a media plan.',
+      'Each choice (budget, bidding, location, landing page, keywords) shows why it was made and the evidence behind it, from your account and AdNest’s market research.',
+      'A forecast shows what your own Google Ads searches say a click and a sale cost. Figures AdNest cannot know are marked unknown, never guessed.',
+      'Edit, approve to create it paused, discard and launch work as before.',
+    ],
+  },
+  {
+    id: '2026-12-15-zzzz-money-flow',
+    date: '2026-12-15',
+    title: 'Money Flow',
+    for: 'customers',
+    points: [
+      'Your Overview now follows your ad spend step by step to the results your business counts: purchases, leads, booked jobs or paying customers.',
+      'The top tiles show those results too, based on the kind of business in your profile.',
+      'Only steps with real figures are shown. Anything unknown is listed with how to connect it, never shown as zero.',
+      'Subscription software is now a kind of business you can choose in your profile.',
+    ],
+  },
+  {
     id: '2026-12-15-zzz-competitive-map',
     date: '2026-12-15',
     title: 'Competitive Map',
@@ -43,7 +98,7 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     title: 'Market intelligence for your niche',
     for: 'customers',
     points: [
-      'Owners can ask AdNest to research how businesses like theirs compete in Google Search: what people search for, how competitors present themselves, seasons and Google Ads policies.',
+      'AdNest researches how businesses like yours compete in Google Search: what people search for, how competitors present themselves, seasons and Google Ads policies.',
       'Every point links the pages it came from and says whether it is a fact from a page or an inference.',
       'AdNest never guesses competitors’ spend or results.',
       'The research is saved on your Overview; it searches the web again only when you press Refresh.',
@@ -87,10 +142,10 @@ export const RELEASE_NOTES: ReleaseNote[] = [
   {
     id: '2026-12-15-ad-groups',
     date: '2026-12-15',
-    title: 'AdNest AI can pause and resume ad groups',
+    title: 'AdNest can pause and resume ad groups',
     for: 'customers',
     points: [
-      'Ask AdNest AI to pause an ad group that is wasting money, or to switch a paused one back on.',
+      'AdNest recommends pausing an ad group that is wasting money, or switching a paused one back on.',
       'It sees each ad group’s spend, clicks and conversions over the last 30 days.',
       'It never pauses the only running ad group in a campaign, and nothing changes until you approve.',
     ],
@@ -98,68 +153,35 @@ export const RELEASE_NOTES: ReleaseNote[] = [
   {
     id: '2026-12-14-zz-pause-ads',
     date: '2026-12-14',
-    title: 'AdNest AI can pause and resume your ads',
+    title: 'AdNest can pause and resume your ads',
     for: 'customers',
     points: [
-      'Ask AdNest AI to pause an ad that is wasting money, or to switch a paused one back on.',
+      'AdNest recommends pausing an ad that is wasting money, or switching a paused one back on.',
       'It looks at each ad’s spend, clicks, conversions and Ad Strength over the last 30 days.',
       'It never pauses the only running ad in an ad group, and nothing changes until you approve.',
-      'Ask it to rewrite an ad: it writes a new version, checked by AdNest, and sends it for approval as a new paused ad. Your current ad keeps running until you choose to swap them.',
+      'AdNest can rewrite a weak ad: it prepares a new version, checked by AdNest, and sends it for approval as a new paused ad. Your current ad keeps running until you choose to swap them.',
     ],
   },
   {
     id: '2026-12-14-your-google-scores',
     date: '2026-12-14',
-    title: 'AdNest AI can check your Google scores',
+    title: 'AdNest checks your Google scores',
     for: 'customers',
     points: [
-      'Ask about your optimization score, impression share or Ad Strength, and AdNest AI answers from your own account.',
+      'AdNest reviews your optimization score, impression share and Ad Strength from your own account.',
       'It sees how much impression share each Search campaign loses to budget and to ad rank over the last 30 days.',
       'The figures update with each Google Ads sync.',
     ],
   },
   {
-    id: '2026-12-14-step-by-step-help',
-    date: '2026-12-14',
-    title: 'AdNest AI knows more about Google Ads',
-    for: 'customers',
-    points: [
-      'Ask how to do something yourself in Google Ads, such as adding sitelinks or an ad schedule, and AdNest AI walks you through the clicks.',
-      'For questions about Google Ads, AdNest AI looks up Google’s own help pages as you ask, so the steps are current.',
-      'Each answer gives the address of the Google help page it came from.',
-    ],
-  },
-  {
     id: '2026-12-14-read-my-website',
     date: '2026-12-14',
-    title: 'AdNest AI can read your website',
+    title: 'AdNest can read your website',
     for: 'customers',
     points: [
       'In Settings → Business, save your website address and press “Read my website”.',
       'AdNest reads that one page, once, so the AI understands what you do. It does not follow links.',
       'Press “Read again” whenever your site changes.',
-    ],
-  },
-  {
-    id: '2026-12-13-chats-and-folders',
-    date: '2026-12-13',
-    title: 'Separate chats and folders for AdNest AI',
-    for: 'customers',
-    points: [
-      'Start as many chats as you like. Each is named after the first line you write.',
-      'Sort chats into folders, which you can rename or delete. Deleting a folder keeps its chats.',
-      'Archive a chat to tidy it away. You can restore it at any time.',
-      'AdNest AI remembers what you say in all your chats and folders. To keep them apart, tick “Separate memory for each folder” below your chats.',
-    ],
-  },
-  {
-    id: '2026-12-13-chat-memory',
-    date: '2026-12-13',
-    title: 'AdNest AI remembers your conversation by itself',
-    for: 'customers',
-    points: [
-      'There is nothing to save any more: AdNest AI remembers what you talked about, so you can ask follow-up questions.',
-      'To make it forget what was said so far, choose “Forget it all” under the message box.',
     ],
   },
   {
@@ -205,29 +227,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     ],
   },
   {
-    id: '2026-12-10-landing-pages-in-ai',
-    date: '2026-12-10',
-    title: 'Landing pages now come from AdNest AI',
-    for: 'customers',
-    points: [
-      'The Create page is gone. Ask AdNest AI instead, for example “Make a landing page for” and a product’s name.',
-      'AdNest AI writes page ideas for that product and shows them in the conversation, with “Preview in a sandbox” to open them as a visitor would or compare them side by side.',
-      'New campaigns are planned from AdNest AI too: ask it to create a campaign.',
-    ],
-  },
-  {
-    // "zz" sorts after the day's other notes, so it counts as the newest one.
-    id: '2026-12-04-zz-ai-chat',
-    date: '2026-12-04',
-    title: 'A roomier AdNest AI chat',
-    for: 'customers',
-    points: [
-      'The conversation now fills the page in one readable column, with the box to type in always at the bottom.',
-      'Answers are shown as plain text beside AdNest’s logo, so long answers and lists are easier to read.',
-      'Changes the AI proposes appear as a card saying what would change and why, with a button to review them on the Campaigns page.',
-    ],
-  },
-  {
     // "two-tabs" sorts after the day's other note, so it counts as the newer one.
     id: '2026-12-04-two-tabs',
     date: '2026-12-04',
@@ -246,7 +245,7 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     for: 'customers',
     points: [
       'Every campaign on the Campaigns page now has a Delete button. The deletion waits under “Ready to approve” until an owner approves it.',
-      'Ask AdNest AI which campaigns are wasting money. It proposes deleting only those that spent on at least 100 clicks in 30 days and brought no sales or leads while tracking was recording.',
+      'AdNest finds campaigns that are wasting money. It proposes deleting only those that spent on at least 100 clicks in 30 days and brought no sales or leads while tracking was recording.',
       'In Settings → Autopilot you can let Autopilot delete such campaigns on its own, at most one a day, and choose whether it may only pick campaigns AdNest created.',
       'Deleting is permanent in Google Ads. To stop a campaign for now, pause it instead.',
     ],

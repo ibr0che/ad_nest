@@ -56,7 +56,7 @@ export const CONNECTION_OPTIONS: ConnectionOption[] = [
     name: 'Google Ads',
     benefits: [
       'Your campaigns, spend, clicks and conversions in one place',
-      'AI suggestions for budgets and keywords, each waiting for your approval',
+      'AdNest recommendations for budgets and keywords, each waiting for your approval',
       'Changes you approve are applied in Google Ads for you',
     ],
     // Starts with the words on Google's button, so the name matches what is on screen.
@@ -68,7 +68,7 @@ export const CONNECTION_OPTIONS: ConnectionOption[] = [
     benefits: [
       'Your products, prices, stock and costs on the Campaigns page',
       'Your recent orders, so AdNest can compare sales with ad spend',
-      'The AI assistant is shown your products when it answers',
+      'AdNest uses your products when it plans campaigns and ads',
       'Read-only: AdNest never changes anything in your store',
     ],
     connectLabel: 'Connect Shopify',

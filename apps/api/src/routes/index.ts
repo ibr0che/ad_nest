@@ -63,6 +63,7 @@ import { createAuditService } from '../services/auditService';
 import { createOpportunityService } from '../services/opportunityService';
 import { createPerformanceService } from '../services/performanceService';
 import { createPulseService } from '../services/pulseService';
+import { createBusinessOutcomeService } from '../services/businessOutcomeService';
 import { createCampaignPlanService } from '../services/campaignPlanService';
 import { createBusinessService } from '../services/businessService';
 import { createCampaignService } from '../services/campaignService';
@@ -229,6 +230,7 @@ export function createV1Router({
     autopilot: (organizationId) => autopilot.statusFor(organizationId),
   });
   const competitiveMap = createCompetitiveMapService(repos, { audit });
+  const opportunities = createOpportunityService(repos, { attention, audit });
   const marketResearch = createMarketResearchService(aiRepos, {
     ai: ai.ai,
     brain: accountBrain.brainFor,
@@ -273,11 +275,24 @@ export function createV1Router({
     audit,
     performance,
     pulse: createPulseService(repos, { performance, attention, audit }),
-    opportunities: createOpportunityService(repos, { attention, audit }),
+    businessOutcome: createBusinessOutcomeService(repos, {
+      performance,
+      business: business.summaryFor,
+      events: zapier.summaryFor,
+      canReadStore: async (organizationId) =>
+        (await entitlements.forOrganization(organizationId)).capabilities.has(
+          'SHOPIFY_INTELLIGENCE',
+        ),
+    }),
+    opportunities,
     campaignPlans: createCampaignPlanService(aiRepos, {
       ai: ai.ai,
       business: business.summaryFor,
       logger,
+      // Flight Plan evidence; plans are written for owners.
+      brain: accountBrain.brainFor,
+      opportunities: async (organizationId) =>
+        (await opportunities.opportunitiesFor(organizationId, true)).opportunities,
       resolveLocations: googleAdsSync?.resolveLocations,
       rejectRequest: (actor, approvalId, note) =>
         approvals.decideApproval(actor, approvalId, { decision: 'reject', note }),
@@ -686,6 +701,7 @@ export function createV1Router({
   router.get('/org/opportunities', can('GOOGLE_ADS_ANALYSIS'), me.getOpportunities);
   router.get('/org/performance', can('GOOGLE_ADS_ANALYSIS'), me.getPerformance);
   router.get('/org/pulse', can('GOOGLE_ADS_ANALYSIS'), me.getPulse);
+  router.get('/org/business-outcome', can('GOOGLE_ADS_ANALYSIS'), me.getBusinessOutcome);
   // Niche Intelligence: the stored snapshot, and an owner's refresh (web research, metered).
   router.get('/org/market-research', can('GOOGLE_ADS_ANALYSIS'), async (req, res) => {
     res.json(await marketResearch.latest(currentUser(req)));

@@ -259,6 +259,41 @@ describe('PUT /org/campaign-plans/:id', () => {
     expect(ctx.auditEntries.at(-1)).toMatchObject({ action: 'campaign_plan.edited' });
   });
 
+  it('works the forecast out again from the edited budget', async () => {
+    expect(ctx.campaignPlans[0]!.plan.forecast).toBeDefined();
+    const res = await put(CUSTOMER_A.id, edit({ daily_budget_micros: 10_000_000 }));
+    expect(res.status).toBe(200);
+    expect(res.body.plan.forecast.max_month_spend_micros.value).toBe(304_000_000);
+    expect(res.body.plan.forecast.keywords_total).toBe(2);
+    expect(res.body.plan.evidence).toEqual(ctx.campaignPlans[0]!.plan.evidence);
+  });
+
+  it('keeps keyword themes pointing only at ad groups the edited plan still has', async () => {
+    ctx.campaignPlans[0]!.plan.keyword_themes = [
+      { theme: 'Boards', why: '', ad_groups: ['Beginner boards'], evidence_ids: [] },
+      { theme: 'Gone', why: '', ad_groups: ['Old group'], evidence_ids: [] },
+    ];
+    const kept = await put(CUSTOMER_A.id, edit());
+    expect(kept.body.plan.keyword_themes).toEqual([
+      { theme: 'Boards', why: '', ad_groups: ['Beginner boards'], evidence_ids: [] },
+    ]);
+    const renamed = edit();
+    renamed.ad_groups[0]!.name = 'Renamed group';
+    const res = await put(CUSTOMER_A.id, renamed);
+    expect(res.status).toBe(200);
+    expect(res.body.plan.keyword_themes).toBeUndefined();
+  });
+
+  it('edits a plan written before Flight Plans as before, without adding a forecast', async () => {
+    const stored = ctx.campaignPlans[0]!.plan;
+    delete stored.forecast;
+    delete stored.evidence;
+    const res = await put(CUSTOMER_A.id, edit());
+    expect(res.status).toBe(200);
+    expect(res.body.plan.forecast).toBeUndefined();
+    expect(res.body.checks.confidence_reasons.join(' ')).not.toContain('searches in your account');
+  });
+
   it('refuses a change that breaks the rules, with the reasons, and saves nothing', async () => {
     const res = await put(
       CUSTOMER_A.id,

@@ -268,6 +268,114 @@ describe('the campaign plan endpoints', () => {
     expect(ctx.auditEntries.at(-1)).toMatchObject({ action: 'campaign_plan.generated' });
   });
 
+  it('writes a Flight Plan: evidence, a forecast from the account, the model’s words checked', async () => {
+    ctx.keywordStore.searchTermDays.push({
+      organization_id: ORG_A.id,
+      synced_at: '2026-11-28T08:00:00.000Z',
+      date: '2026-11-20',
+      campaign_id: 'c1',
+      ad_group_external_id: '1',
+      search_term: 'beginner snowboard sale',
+      status: 'none',
+      impressions: 400,
+      clicks: 25,
+      cost_micros: 50_000_000,
+      conversions: 0,
+      conversion_value_micros: 0,
+    });
+    ctx.marketResearch.push({
+      id: 'r1',
+      organization_id: ORG_A.id,
+      status: 'done',
+      started_at: '2026-11-27T08:00:00.000Z',
+      finished_at: '2026-11-27T08:05:00.000Z',
+      error: null,
+      findings: [
+        {
+          category: 'keyword_themes',
+          observation: 'People search for beginner boards by size.',
+          basis: 'fact',
+          confidence: 'high',
+          relevance: 'high',
+          sources: [
+            {
+              url: 'https://a.example',
+              source_type: 'public_web',
+              checked_at: '2026-11-27T08:05:00.000Z',
+            },
+          ],
+        },
+      ],
+      account_terms: [],
+      account_currency: 'USD',
+      dropped: 0,
+      model: 'm',
+    });
+    generate.mockImplementation(async () => ({
+      output: {
+        ...modelPlan(),
+        business_outcome: 'More online orders from new riders. About 40 a month.',
+        research_summary: 'Searchers compare board sizes.',
+        negative_strategy: 'Keep out job searches.',
+        keyword_themes: [
+          {
+            theme: 'Beginner boards',
+            why: 'New riders search this way.',
+            ad_groups: ['Beginner boards'],
+            evidence_ids: ['niche:0', 'niche:5'],
+          },
+        ],
+      } as never,
+      model: 'test-model-1',
+      usage: { input_tokens: 1, output_tokens: 1 },
+    }));
+    const res = await post(CUSTOMER_A.id, '/org/campaign-plans/generate', {
+      brief: 'Beginner boards',
+    });
+    expect(res.status).toBe(201);
+    const { plan } = res.body;
+    expect(plan.business_outcome).toBe('More online orders from new riders.');
+    expect(plan.keyword_themes).toEqual([
+      expect.objectContaining({ evidence_ids: ['niche:0'], ad_groups: ['Beginner boards'] }),
+    ]);
+    const ids = plan.evidence.map((e: { id: string }) => e.id);
+    expect(ids).toEqual(
+      expect.arrayContaining(['niche:0', 'history:terms', 'brain:monthly_budget']),
+    );
+    expect(plan.forecast.matched_clicks).toMatchObject({ value: 25, kind: 'reported' });
+    expect(plan.forecast.cost_per_click_micros).toMatchObject({
+      value: 2_000_000,
+      kind: 'derived',
+    });
+    expect(plan.forecast.google_forecast.available).toBe(false);
+    expect(res.body.checks.confidence_reasons.join(' ')).toContain(
+      'keywords match searches in your account',
+    );
+    // The model sees the evidence and the searches as words, never the figures.
+    const { user } = generate.mock.calls[0]![0];
+    expect(user).toContain('"id": "niche:0"');
+    expect(user).toContain('beginner snowboard sale');
+    expect(user).not.toContain('50000000');
+    const data = JSON.parse(/<plan_data>\n([\s\S]*?)\n<\/plan_data>/.exec(user)![1]!);
+    expect(data.evidence).toContainEqual(
+      expect.objectContaining({ id: 'brain:monthly_budget', says: null }),
+    );
+  });
+
+  it('still writes the plan when an evidence source cannot be read', async () => {
+    ctx.marketResearch.filter = () => {
+      throw new Error('database down');
+    };
+    const res = await post(CUSTOMER_A.id, '/org/campaign-plans/generate', {
+      brief: 'Some campaign',
+    });
+    expect(res.status).toBe(201);
+    expect(res.body.plan.forecast).toBeDefined();
+    expect(res.body.plan.evidence.some((e: { id: string }) => e.id.startsWith('niche:'))).toBe(
+      false,
+    );
+  });
+
   it('is for owners only, and each organization sees only its own plans', async () => {
     expect(
       (await post(MEMBER_A.id, '/org/campaign-plans/generate', { brief: 'Some campaign' })).status,

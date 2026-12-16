@@ -159,6 +159,51 @@ export const approvalCampaignCreateSchema = z.object({
 });
 export type ApprovalCampaignCreate = z.infer<typeof approvalCampaignCreateSchema>;
 
+/** One period's campaign totals, as decision memory stores them. Money in micros. */
+export const decisionFiguresSchema = z.object({
+  from: z.string(),
+  to: z.string(),
+  /** Days in the period with any figures. */
+  days_with_data: z.number().int(),
+  impressions: z.number(),
+  clicks: z.number(),
+  cost_micros: z.number(),
+  conversions: z.number(),
+  conversion_value_micros: z.number(),
+  ctr: z.number().nullable(),
+  cpc_micros: z.number().nullable(),
+  cost_per_conversion_micros: z.number().nullable(),
+  roas: z.number().nullable(),
+});
+export type DecisionFigures = z.infer<typeof decisionFiguresSchema>;
+
+/** How much data is behind a figure or comparison, worked out by code (never a model's). */
+export const dataConfidenceSchema = z.enum(['low', 'medium', 'high']);
+export type DataConfidence = z.infer<typeof dataConfidenceSchema>;
+
+/** The campaign's last 14 complete days when the request was decided. */
+export const decisionSnapshotSchema = decisionFiguresSchema.extend({
+  confidence: dataConfidenceSchema,
+});
+export type DecisionSnapshot = z.infer<typeof decisionSnapshotSchema>;
+
+/**
+ * The campaign's performance in the days before and after a change applied in Google Ads.
+ * It says what happened after the change, never that the change caused it.
+ */
+export const decisionOutcomeSchema = z.object({
+  approval_request_id: uuidSchema,
+  window_days: z.union([z.literal(7), z.literal(30)]),
+  applied_on: z.string(),
+  before: decisionFiguresSchema,
+  after: decisionFiguresSchema,
+  /** Other changes applied to the same campaign in either period. */
+  overlapping_changes: z.number().int(),
+  confidence: dataConfidenceSchema,
+  measured_at: timestampSchema,
+});
+export type DecisionOutcome = z.infer<typeof decisionOutcomeSchema>;
+
 /** The statuses a change may ask for. Removing a campaign is its own kind ('campaign.remove'). */
 const proposableStatusSchema = z.enum(['enabled', 'paused']);
 
@@ -228,6 +273,8 @@ export const approvalRequestSchema = z.object({
   decided_mode: z.enum(['person', 'autopilot']).nullable().optional(),
   /** What Autopilot checked, when it applied the change itself. */
   autopilot: autopilotRecordSchema.nullable().optional(),
+  /** The campaign's figures when it was decided; null before decision memory or with none. */
+  decision_snapshot: decisionSnapshotSchema.nullable().optional(),
   created_at: timestampSchema,
 });
 export type ApprovalRequest = z.infer<typeof approvalRequestSchema>;
@@ -252,6 +299,8 @@ export type ChangeAttempt = z.infer<typeof changeAttemptSchema>;
 /** A request as GET /org/approvals lists it: with its attempts to apply it, newest first. */
 export const approvalListItemSchema = approvalRequestSchema.extend({
   attempts: z.array(changeAttemptSchema),
+  /** Performance after the change, once measured (7 and 30 days). */
+  outcomes: z.array(decisionOutcomeSchema).optional(),
   /** What approving it needs (worked out by the API); the API checks it again on approval. */
   required_capabilities: z.array(capabilitySchema).optional(),
 });

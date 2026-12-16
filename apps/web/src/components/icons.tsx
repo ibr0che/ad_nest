@@ -3,7 +3,6 @@ import {
   PiArrowLeftBold,
   PiArrowRightBold,
   PiArrowSquareOutBold,
-  PiArrowUpBold,
   PiArrowsClockwiseBold,
   PiArrowsLeftRightDuotone,
   PiBellDuotone,
@@ -14,7 +13,6 @@ import {
   PiCaretDownBold,
   PiCaretRightBold,
   PiCaretUpBold,
-  PiChatCircleTextDuotone,
   PiCheckBold,
   PiCheckCircleDuotone,
   PiCircleDashedDuotone,
@@ -27,7 +25,6 @@ import {
   PiCursorClickDuotone,
   PiDeviceMobileDuotone,
   PiDotsThreeBold,
-  PiFolderDuotone,
   PiHourglassDuotone,
   PiHouseDuotone,
   PiInfoDuotone,
@@ -104,7 +101,6 @@ function phosphor(Base: IconType, name: string, tone?: Tone, ownClass?: string):
 export const ActivityIcon = phosphor(PiPulseDuotone, 'ActivityIcon', 'leaf');
 export const ArrowLeftIcon = phosphor(PiArrowLeftBold, 'ArrowLeftIcon');
 export const ArrowRightIcon = phosphor(PiArrowRightBold, 'ArrowRightIcon');
-export const ArrowUpIcon = phosphor(PiArrowUpBold, 'ArrowUpIcon');
 export const ArrowsExchangeIcon = phosphor(PiArrowsLeftRightDuotone, 'ArrowsExchangeIcon', 'aqua');
 export const BellIcon = phosphor(PiBellDuotone, 'BellIcon', 'sun');
 export const BotIcon = phosphor(PiRobotDuotone, 'BotIcon', 'grape');
@@ -126,7 +122,6 @@ export const CoinsIcon = phosphor(PiCoinsDuotone, 'CoinsIcon', 'sun');
 export const CopyIcon = phosphor(PiCopyDuotone, 'CopyIcon', 'sky');
 export const CreditCardIcon = phosphor(PiCreditCardDuotone, 'CreditCardIcon', 'sun');
 export const ExternalLinkIcon = phosphor(PiArrowSquareOutBold, 'ExternalLinkIcon');
-export const FolderIcon = phosphor(PiFolderDuotone, 'FolderIcon', 'sun');
 export const HomeIcon = phosphor(PiHouseDuotone, 'HomeIcon', 'sky');
 export const InboxIcon = phosphor(PiTrayDuotone, 'InboxIcon', 'sky');
 export const InfoIcon = phosphor(PiInfoDuotone, 'InfoIcon', 'sky');
@@ -143,11 +138,6 @@ export const MegaphoneIcon = phosphor(
   'MegaphoneIcon',
   'coral',
   '-scale-x-100',
-);
-export const MessageSquareTextIcon = phosphor(
-  PiChatCircleTextDuotone,
-  'MessageSquareTextIcon',
-  'grape',
 );
 export const MonitorIcon = phosphor(PiMonitorDuotone, 'MonitorIcon', 'sky');
 export const MoonIcon = phosphor(PiMoonStarsDuotone, 'MoonIcon', 'grape');

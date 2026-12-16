@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ActivityIcon, ListChecksIcon } from '@/components/icons';
+import { ActivityIcon, ClockIcon, ListChecksIcon } from '@/components/icons';
 import { useSearchParams } from 'react-router';
 import type { AuditAction, AuditLogEntry, Profile } from '@adnest/shared';
 import { Metric } from '@/components/Metric';
@@ -17,7 +17,7 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useMemberNames, useOrgActivity } from '@/hooks/queries';
 import { formatDateTime } from '@/lib/format';
-import { ApprovalHistory } from './ApprovalLists';
+import { ApprovalHistory, DecisionHistory } from './ApprovalLists';
 
 const ACTION_LABELS: Record<AuditAction, string> = {
   'user.invited': 'Team member invited',
@@ -43,13 +43,13 @@ const ACTION_LABELS: Record<AuditAction, string> = {
   'connection.account_selected': 'Connected account chosen',
   'connection.disconnected': 'Account disconnected',
   'connection.synced': 'Data synced',
-  'ai.suggestions_requested': 'AI suggestions requested',
+  'ai.suggestions_requested': 'AdNest analysis run',
   'ad_drafts.generated': 'Ad ideas written',
   'ad_draft.discarded': 'Ad idea discarded',
   'landing_pages.generated': 'Landing pages written',
   'landing_page.discarded': 'Landing page discarded',
   'business_profile.updated': 'Business profile updated',
-  'business_profile.website_read': 'Website read for the AI',
+  'business_profile.website_read': 'Website read by AdNest',
   'market_research.refreshed': 'Market research refreshed',
   'campaign_plan.generated': 'Campaign plan written',
   'campaign_plan.discarded': 'Campaign plan discarded',
@@ -178,11 +178,13 @@ function describeEntry(entry: AuditLogEntry, members: Profile[]): string {
 
 /**
  * What happened in the organization: the recorded events, and (`?view=approvals`) every
- * change that was approved or rejected, which used to be the Approvals page's History.
+ * change that was approved or rejected, which used to be the Approvals page's History, and
+ * (`?view=decisions`) the same decisions as a timeline with their evidence and outcomes.
  */
 export function ActivityPage() {
   const [params, setParams] = useSearchParams();
-  const view = params.get('view') === 'approvals' ? 'approvals' : 'events';
+  const requested = params.get('view');
+  const view = requested === 'approvals' || requested === 'decisions' ? requested : 'events';
   const [offset, setOffset] = useState(0);
   const activity = useOrgActivity({ limit: PAGE_SIZE, offset });
   const { team, nameOf: actorLabel } = useMemberNames();
@@ -214,7 +216,14 @@ export function ActivityPage() {
             <ListChecksIcon aria-hidden />
             Approval history
           </TabsTrigger>
+          <TabsTrigger value="decisions" className="gap-2 px-4 py-1.5">
+            <ClockIcon aria-hidden />
+            Decision history
+          </TabsTrigger>
         </TabsList>
+        <TabsContent value="decisions" className="text-base">
+          <DecisionHistory />
+        </TabsContent>
         <TabsContent value="approvals" className="text-base">
           <ApprovalHistory />
         </TabsContent>

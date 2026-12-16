@@ -4,7 +4,6 @@ import {
   CircleCheckIcon,
   ClipboardCheckIcon,
   LightbulbIcon,
-  MessageSquareTextIcon,
   PauseCircleIcon,
   PlugIcon,
   ScrollTextIcon,
@@ -38,9 +37,9 @@ const STEPS = [
     text: `${SITE_NAME} checks your account and lists what needs your attention first: tracking that is not working, spend with no results, products running out.`,
   },
   {
-    icon: MessageSquareTextIcon,
-    title: 'Get suggestions',
-    text: 'AdNest reviews every campaign, shows the figures behind what it sees, and suggests specific changes.',
+    icon: LightbulbIcon,
+    title: 'Get recommendations',
+    text: 'AdNest reviews every campaign, shows the figures behind what it sees, and recommends specific changes.',
   },
   {
     icon: CircleCheckIcon,
@@ -86,7 +85,7 @@ const PROMISES = [
   {
     icon: ShieldCheckIcon,
     title: 'The AI suggests. You decide.',
-    text: 'The assistant cannot change anything itself. Every suggestion becomes a request that an owner of the business approves or rejects.',
+    text: 'AdNest’s AI cannot change anything itself. Every suggestion becomes a request that an owner of the business approves or rejects.',
   },
   {
     icon: CircleCheckIcon,
@@ -112,9 +111,9 @@ const QUESTIONS = [
       'Not unless you choose to. Every change is one an owner approved, unless you switch on Autopilot (Pro plan). Autopilot only adjusts daily budgets, only within the percentage and daily spending ceiling you set, at most once a day per campaign. You can switch it off at any time.',
   },
   {
-    question: 'What can the assistant change?',
+    question: `What can ${SITE_NAME} change?`,
     answer:
-      'It can suggest a new daily budget or keyword bid (up to 20% either way), pausing or resuming a campaign or keyword, new keywords, and searches to exclude. It can also propose new campaigns and ads. Those are created only when an owner approves them, and they start paused.',
+      'It can recommend a new daily budget or keyword bid (up to 20% either way), pausing or resuming a campaign or keyword, new keywords, and searches to exclude. It can also propose new campaigns and ads. Those are created only when an owner approves them, and they start paused.',
   },
   {
     question: 'Will it change my store?',
@@ -147,8 +146,8 @@ function Section({
   children: ReactNode;
 }) {
   return (
-    <section aria-labelledby={id} className="mx-auto w-full max-w-6xl px-4 py-14 sm:px-8">
-      <h2 id={id} className="text-3xl font-bold text-balance">
+    <section aria-labelledby={id} className="mx-auto w-full max-w-6xl px-4 py-14 sm:px-8 sm:py-20">
+      <h2 id={id} className="text-2xl font-semibold text-balance sm:text-3xl">
         {title}
       </h2>
       {intro ? <p className="mt-2 max-w-2xl text-pretty text-muted-foreground">{intro}</p> : null}
@@ -190,10 +189,10 @@ function ExampleSuggestion() {
         <GrowBar percent={71} />
       </div>
       <div className="flex gap-2" aria-hidden>
-        <span className="rounded-lg border border-transparent bg-success-solid px-3 py-1.5 text-sm font-semibold text-on-solid">
+        <span className="rounded-lg border border-transparent bg-success-solid px-3 py-1.5 text-sm font-medium text-on-solid">
           Approve
         </span>
-        <span className="rounded-lg border border-destructive/50 px-3 py-1.5 text-sm font-semibold text-destructive">
+        <span className="rounded-lg border border-destructive/50 px-3 py-1.5 text-sm font-medium text-destructive">
           Reject
         </span>
       </div>
@@ -209,7 +208,7 @@ export function LandingPage() {
     <>
       <section className="mx-auto grid w-full max-w-6xl items-center gap-12 px-4 py-14 sm:px-8 sm:py-20 lg:grid-cols-[1.1fr_1fr]">
         <div>
-          <h1 className="text-4xl leading-[1.08] font-bold text-balance sm:text-6xl">
+          <h1 className="text-4xl leading-[1.1] font-semibold tracking-tight text-balance sm:text-5xl">
             Let AI manage your Google Ads, with your approval on every change
           </h1>
           <p className="mt-5 max-w-xl text-lg text-pretty text-muted-foreground">
@@ -237,10 +236,10 @@ export function LandingPage() {
           <ol className="grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
             {STEPS.map(({ icon: Icon, title, text }, index) => (
               <li key={title}>
-                <span className="icon-chip mb-3 flex size-12 items-center justify-center rounded-lg">
-                  <Icon className="size-7" aria-hidden />
+                <span className="icon-chip mb-4 flex size-10 items-center justify-center rounded-lg">
+                  <Icon className="size-5" aria-hidden />
                 </span>
-                <h3 className="text-lg font-semibold">
+                <h3 className="text-base font-semibold">
                   {index + 1}. {title}
                 </h3>
                 <p className="mt-1 text-sm text-pretty text-muted-foreground">{text}</p>
@@ -259,10 +258,10 @@ export function LandingPage() {
           {FEATURES.map(({ icon: Icon, title, text }) => (
             <li key={title}>
               <Card className="h-full gap-2 p-5">
-                <span className="icon-chip mb-1 flex size-12 items-center justify-center rounded-lg">
-                  <Icon className="size-7" aria-hidden />
+                <span className="icon-chip mb-2 flex size-10 items-center justify-center rounded-lg">
+                  <Icon className="size-5" aria-hidden />
                 </span>
-                <h3 className="text-lg font-semibold">{title}</h3>
+                <h3 className="text-base font-semibold">{title}</h3>
                 <p className="text-sm text-pretty text-muted-foreground">{text}</p>
               </Card>
             </li>
@@ -275,11 +274,11 @@ export function LandingPage() {
           <ul className="grid gap-x-8 gap-y-6 sm:grid-cols-2">
             {PROMISES.map(({ icon: Icon, title, text }) => (
               <li key={title} className="flex gap-3">
-                <span className="icon-chip flex size-12 shrink-0 items-center justify-center rounded-lg">
-                  <Icon className="size-7" aria-hidden />
+                <span className="icon-chip flex size-10 shrink-0 items-center justify-center rounded-lg">
+                  <Icon className="size-5" aria-hidden />
                 </span>
                 <div>
-                  <h3 className="text-lg font-semibold">{title}</h3>
+                  <h3 className="text-base font-semibold">{title}</h3>
                   <p className="mt-1 text-sm text-pretty text-muted-foreground">{text}</p>
                 </div>
               </li>
@@ -293,7 +292,7 @@ export function LandingPage() {
           <dl className="grid gap-x-10 gap-y-6 md:grid-cols-2">
             {QUESTIONS.map(({ question, answer }) => (
               <div key={question}>
-                <dt className="font-heading text-lg font-semibold">{question}</dt>
+                <dt className="font-heading text-base font-semibold">{question}</dt>
                 <dd className="mt-1 text-sm text-pretty text-muted-foreground">{answer}</dd>
               </div>
             ))}
@@ -316,8 +315,8 @@ export function LandingPage() {
         </Section>
       </div>
 
-      <section aria-labelledby="start-heading" className="px-4 py-14 text-center sm:px-8">
-        <h2 id="start-heading" className="text-3xl font-bold text-balance">
+      <section aria-labelledby="start-heading" className="px-4 py-16 text-center sm:px-8 sm:py-20">
+        <h2 id="start-heading" className="text-2xl font-semibold text-balance sm:text-3xl">
           See what your Google Ads are really doing
         </h2>
         <p className="mx-auto mt-2 max-w-md text-pretty text-muted-foreground">

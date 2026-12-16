@@ -35,6 +35,7 @@ import type { BusinessProfileService } from '../services/businessProfileService'
 import type { AuditService } from '../services/auditService';
 import type { PerformanceService } from '../services/performanceService';
 import type { PulseService } from '../services/pulseService';
+import type { BusinessOutcomeService } from '../services/businessOutcomeService';
 import type { OpportunityService } from '../services/opportunityService';
 import type { CampaignPlanService } from '../services/campaignPlanService';
 import type { ApprovalService } from '../services/approvalService';
@@ -90,6 +91,7 @@ type MeController = Record<
   | 'getAudit'
   | 'getPerformance'
   | 'getPulse'
+  | 'getBusinessOutcome'
   | 'getOpportunities'
   | 'listAdDrafts'
   | 'generateAdDrafts'
@@ -130,6 +132,7 @@ export function createMeController(services: {
   audit: AuditService;
   performance: PerformanceService;
   pulse: PulseService;
+  businessOutcome: BusinessOutcomeService;
   opportunities: OpportunityService;
   adDrafts: AdDraftService;
   landingPages: LandingPageService;
@@ -318,6 +321,9 @@ export function createMeController(services: {
     },
     async getPulse(req, res) {
       res.json(await services.pulse.pulse(currentUser(req)));
+    },
+    async getBusinessOutcome(req, res) {
+      res.json(await services.businessOutcome.outcome(currentUser(req)));
     },
     async getOpportunities(req, res) {
       res.json(await services.opportunities.opportunities(currentUser(req)));

@@ -97,22 +97,18 @@ export function createAutopilotService(
 
   /**
    * AdNest's own proposal to delete one campaign that meets the waste rule (source 'rule'):
-   * the one that spent most. At most one, and none while Autopilot deleted a campaign in the
-   * last day or the owner rejected a deletion of that campaign in the last week. It passes
-   * the change policy like any proposal; Autopilot then decides it like any other request.
+   * the one that spent most. At most one waiting at a time, and none for a campaign whose
+   * deletion the owner rejected in the last week. It passes the change policy like any
+   * proposal, and an owner must approve it: Autopilot never approves a removal.
    */
   async function proposeRemoval(
     organizationId: string,
     campaigns: readonly Campaign[],
     standings: ReadonlyMap<string, RemovalStanding>,
-    {
-      waiting,
-      decided,
-      lastRemovalAt,
-    }: { waiting: ApprovalRequest[]; decided: ApprovalRequest[]; lastRemovalAt: string | null },
+    { waiting, decided }: { waiting: ApprovalRequest[]; decided: ApprovalRequest[] },
   ): Promise<ApprovalRequest | null> {
     const at = now();
-    if (lastRemovalAt && at - Date.parse(lastRemovalAt) < DAY_MS) return null;
+    if (waiting.some((r) => r.kind === 'campaign.remove' && r.source === 'rule')) return null;
     const cooldownFrom = new Date(at - REMOVAL_COOLDOWN_DAYS * DAY_MS).toISOString();
     const turnedDown = new Set(
       decided
@@ -252,17 +248,8 @@ export function createAutopilotService(
             allCampaigns(repos, organizationId),
           ]);
           const lastAutomatic = new Map<string, string>();
-          let lastRemovalAt: string | null = null;
           for (const request of decided.data) {
             if (request.decided_mode !== 'autopilot' || !request.decided_at) continue;
-            // The campaign's row is gone after the next sync, so this one is kept apart.
-            if (
-              request.kind === 'campaign.remove' &&
-              request.status === 'approved' &&
-              (!lastRemovalAt || request.decided_at > lastRemovalAt)
-            ) {
-              lastRemovalAt = request.decided_at;
-            }
             if (!request.campaign_id) continue;
             const seen = lastAutomatic.get(request.campaign_id);
             if (!seen || request.decided_at > seen) {
@@ -270,8 +257,8 @@ export function createAutopilotService(
             }
           }
 
-          // Deleting wasteful campaigns: judged by code on the stored figures. If that cannot
-          // be worked out, nothing is deleted and the rest of Autopilot carries on.
+          // Wasteful campaigns: judged by code on the stored figures and proposed for an owner
+          // to decide. If that cannot be worked out, nothing is proposed and the rest carries on.
           let removal: Awaited<ReturnType<typeof removalStandings>> | null = null;
           try {
             removal = await removalStandings(repos, organizationId, campaigns, now());
@@ -283,7 +270,6 @@ export function createAutopilotService(
             const queued = await proposeRemoval(organizationId, campaigns, removal.standings, {
               waiting,
               decided: decided.data,
-              lastRemovalAt,
             });
             if (queued) waiting.unshift(queued);
           }
@@ -299,15 +285,6 @@ export function createAutopilotService(
                 ? (lastAutomatic.get(request.campaign_id) ?? null)
                 : null,
               now: now(),
-              removal: removal
-                ? {
-                    settings: removal.settings,
-                    standing: request.campaign_id
-                      ? (removal.standings.get(request.campaign_id) ?? null)
-                      : null,
-                    lastAutomaticRemovalAt: lastRemovalAt,
-                  }
-                : undefined,
             });
             if (!decision.automatic) continue;
             try {
@@ -324,9 +301,6 @@ export function createAutopilotService(
                 },
               );
               applied += 1;
-              if (request.kind === 'campaign.remove') {
-                lastRemovalAt = new Date(now()).toISOString();
-              }
               if (request.campaign_id) {
                 lastAutomatic.set(request.campaign_id, new Date(now()).toISOString());
               }

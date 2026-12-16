@@ -11,6 +11,7 @@ import type {
   BusinessProfile,
   Campaign,
   ChangeAttempt,
+  DecisionOutcome,
   Connection,
   Product,
   Organization,
@@ -26,6 +27,7 @@ import type {
 import { AVATAR_BUCKET } from '@adnest/shared';
 import type { OrderFacts, VariantFacts } from '../metrics/business';
 import type { CatalogProduct, ProductDay, ProductLink } from '../metrics/productMapping';
+import type { AppliedChange } from '../metrics/decisionOutcome';
 import type { AiRunFacts, MachineProposalFacts } from '../metrics/aiUsage';
 import {
   EmailAlreadyRegisteredError,
@@ -92,7 +94,7 @@ const BUDGET_COLUMNS =
 const CAMPAIGN_COLUMNS =
   'id, organization_id, source, external_id, name, status, currency, daily_budget_micros, spend_month_micros, clicks_month, conversions_month, synced_at, created_at';
 const APPROVAL_COLUMNS =
-  'id, organization_id, campaign_id, campaign_name, kind, proposed, previous, note, source, reason, evidence, ai_review, status, requested_by, decided_by, decided_at, decision_note, decided_mode, autopilot, created_at';
+  'id, organization_id, campaign_id, campaign_name, kind, proposed, previous, note, source, reason, evidence, ai_review, status, requested_by, decided_by, decided_at, decision_note, decided_mode, autopilot, decision_snapshot, created_at';
 /** Deliberately without credentials_encrypted. */
 const CONNECTION_COLUMNS =
   'id, organization_id, provider, status, external_account_id, account_name, pending_account_ids, account_options, login_account_id, connected_by, last_synced_at, connected_at, updated_at';
@@ -2805,6 +2807,45 @@ export function createSupabaseRepositories(db: SupabaseClient): Repositories {
           .limit(READ_PAGE);
         if (error) fail('change_actions.listByRequests', error);
         return (data ?? []) as Array<ChangeAttempt & { approval_request_id: string }>;
+      },
+      async listSucceededSince(organizationId, from) {
+        const rows: AppliedChange[] = [];
+        for (let offset = 0; ; offset += READ_PAGE) {
+          const { data, error } = await db
+            .from('change_actions')
+            .select('id, approval_request_id, campaign_id, kind, already_applied, finished_at')
+            .eq('organization_id', organizationId)
+            .eq('status', 'succeeded')
+            .gte('finished_at', from)
+            .order('finished_at')
+            .range(offset, offset + READ_PAGE - 1);
+          if (error) fail('change_actions.listSucceededSince', error);
+          rows.push(...((data ?? []) as AppliedChange[]));
+          if ((data ?? []).length < READ_PAGE) return rows;
+        }
+      },
+    },
+    decisionOutcomes: {
+      async create(outcome) {
+        const { error } = await db.from('decision_outcomes').upsert(outcome, {
+          onConflict: 'approval_request_id,window_days',
+          ignoreDuplicates: true,
+        });
+        if (error) fail('decision_outcomes.create', error);
+      },
+      async listByRequests(organizationId, approvalRequestIds) {
+        if (approvalRequestIds.length === 0) return [];
+        const { data, error } = await db
+          .from('decision_outcomes')
+          .select(
+            'approval_request_id, window_days, applied_on, before, after, overlapping_changes, confidence, measured_at',
+          )
+          .eq('organization_id', organizationId)
+          .in('approval_request_id', approvalRequestIds)
+          .order('window_days')
+          .limit(READ_PAGE);
+        if (error) fail('decision_outcomes.listByRequests', error);
+        return (data ?? []) as DecisionOutcome[];
       },
     },
     avatarFiles: {

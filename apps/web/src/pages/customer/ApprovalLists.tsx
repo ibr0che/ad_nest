@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
-import type { ApprovalListItem } from '@adnest/shared';
+import type { ApprovalListItem, DecisionFigures, DecisionOutcome } from '@adnest/shared';
 import { useCurrentUser } from '@/auth/AuthContext';
 import { NotAvailableNote } from '@/components/NotAvailableNote';
 import { PAGE_SIZE, Pagination } from '@/components/Pagination';
@@ -27,7 +27,8 @@ import {
 } from '@/hooks/queries';
 import { describeApproval } from '@/lib/approvals';
 import { describeAttempt } from '@/lib/changeAttempts';
-import { errorMessage, formatDateTime } from '@/lib/format';
+import { errorMessage, formatDate, formatDateTime } from '@/lib/format';
+import { formatMoney } from '@/lib/money';
 import { cn } from '@/lib/utils';
 
 /** The longest note the API accepts with a decision. */
@@ -359,7 +360,7 @@ export function WaitingApprovals({
         empty={{
           title: 'Nothing to approve',
           description:
-            'Changes proposed for a campaign, or suggested by AdNest AI, wait here for a decision.',
+            'Changes proposed for a campaign, or recommended by AdNest, wait here for a decision.',
         }}
       >
         {(page) => (
@@ -499,6 +500,166 @@ export function ApprovalHistory() {
               </TableBody>
             </Table>
           </div>
+          <Pagination offset={offset} total={page.total} onChange={setOffset} />
+        </>
+      )}
+    </DataState>
+  );
+}
+
+const CONFIDENCE_LABELS = { low: 'Little data', medium: 'Some data', high: 'Plenty of data' };
+
+/** A period's main figures in one line. */
+function FiguresLine({ figures, currency }: { figures: DecisionFigures; currency: string }) {
+  if (figures.days_with_data === 0) return <span>No figures</span>;
+  return (
+    <span className="tabular-nums">
+      {formatMoney(figures.cost_micros, currency)} spent · {figures.clicks} clicks ·{' '}
+      {figures.conversions} conversions
+      {figures.cost_per_conversion_micros !== null
+        ? ` · ${formatMoney(figures.cost_per_conversion_micros, currency)} each`
+        : ''}
+    </span>
+  );
+}
+
+function OutcomeRow({ outcome, currency }: { outcome: DecisionOutcome; currency: string }) {
+  return (
+    <div className="space-y-0.5">
+      <p className="font-medium">
+        {outcome.window_days} days after the change{' '}
+        <Badge variant="secondary" className="ml-1 align-middle">
+          {CONFIDENCE_LABELS[outcome.confidence]}
+        </Badge>
+      </p>
+      <p>
+        Before: <FiguresLine figures={outcome.before} currency={currency} />
+      </p>
+      <p>
+        After: <FiguresLine figures={outcome.after} currency={currency} />
+      </p>
+      {outcome.overlapping_changes > 0 ? (
+        <p className="text-muted-foreground">
+          {outcome.overlapping_changes} other change
+          {outcome.overlapping_changes === 1 ? ' was' : 's were'} made to this campaign in these
+          days.
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+/**
+ * Decision memory as a timeline, newest first: the situation and evidence, the figures when
+ * it was decided, the AI check, the decision, what Google Ads confirmed, and performance
+ * after the change. Shown on the Activity page.
+ */
+export function DecisionHistory() {
+  const [offset, setOffset] = useState(0);
+  const decided = useApprovals({ state: 'decided', limit: PAGE_SIZE, offset });
+  const { nameOf } = useMemberNames();
+  return (
+    <DataState
+      query={decided}
+      loadingRows={2}
+      isEmpty={(page) => page.data.length === 0}
+      empty={{ title: 'No decisions yet' }}
+    >
+      {(page) => (
+        <>
+          <p className="mb-4 text-sm text-muted-foreground">
+            Performance after a change is measured 7 and 30 days later. Other things change too
+            (season, competitors, other edits), so it shows what happened after a change, not what
+            the change caused.
+          </p>
+          <ol className="space-y-4 border-l pl-5">
+            {page.data.map((request) => {
+              const currency = request.previous.currency;
+              const snapshot = request.decision_snapshot;
+              return (
+                <li
+                  key={request.id}
+                  className="relative space-y-2 rounded-xl border bg-card p-5 text-sm"
+                >
+                  <span
+                    aria-hidden
+                    className="absolute top-6 -left-[1.6rem] size-2.5 rounded-full bg-primary"
+                  />
+                  <div className="flex flex-wrap items-baseline justify-between gap-2">
+                    <p className="text-base font-medium">
+                      {describeApproval(request)}
+                      <span className="font-normal text-muted-foreground">
+                        {' '}
+                        · {request.campaign_name}
+                      </span>
+                    </p>
+                    <span className="text-muted-foreground tabular-nums">
+                      {request.decided_at ? formatDate(request.decided_at) : '—'}
+                    </span>
+                  </div>
+                  <p className="text-muted-foreground">
+                    {request.source === 'ai'
+                      ? 'Suggested by AdNest AI'
+                      : request.source === 'rule'
+                        ? 'Suggested by AdNest rules'
+                        : `Proposed by ${nameOf(request.requested_by)}`}{' '}
+                    on {formatDate(request.created_at)}
+                  </p>
+                  {request.reason ? <p>{request.reason}</p> : null}
+                  {request.evidence?.length ? (
+                    <ul className="flex flex-wrap gap-x-4 gap-y-1 text-muted-foreground">
+                      {request.evidence.map((item) => (
+                        <li key={item.label}>
+                          {item.label}: <span className="text-foreground">{item.value}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : null}
+                  {snapshot ? (
+                    <p>
+                      <span className="text-muted-foreground">Last 14 days when decided: </span>
+                      <FiguresLine figures={snapshot} currency={currency} /> (
+                      {CONFIDENCE_LABELS[snapshot.confidence].toLowerCase()})
+                    </p>
+                  ) : null}
+                  {request.ai_review ? <AiReviewNote value={request.ai_review} /> : null}
+                  <div className="flex flex-wrap items-start gap-x-6 gap-y-2">
+                    <div>
+                      <Badge variant={request.status === 'approved' ? 'default' : 'secondary'}>
+                        {request.status === 'approved' ? 'Approved' : 'Rejected'}
+                      </Badge>{' '}
+                      by{' '}
+                      {request.decided_mode === 'autopilot'
+                        ? 'Autopilot'
+                        : nameOf(request.decided_by)}
+                      {request.decision_note ? (
+                        <span className="block text-muted-foreground">
+                          “{request.decision_note}”
+                        </span>
+                      ) : null}
+                    </div>
+                    {request.status === 'approved' ? (
+                      <div>
+                        <span className="text-muted-foreground">In Google Ads: </span>
+                        <AttemptSummary request={request} />
+                      </div>
+                    ) : null}
+                  </div>
+                  {request.outcomes?.length ? (
+                    <div className="space-y-3 rounded-md bg-muted px-3 py-2">
+                      {request.outcomes.map((outcome) => (
+                        <OutcomeRow
+                          key={outcome.window_days}
+                          outcome={outcome}
+                          currency={currency}
+                        />
+                      ))}
+                    </div>
+                  ) : null}
+                </li>
+              );
+            })}
+          </ol>
           <Pagination offset={offset} total={page.total} onChange={setOffset} />
         </>
       )}

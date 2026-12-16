@@ -1,13 +1,30 @@
 import { useId, useState } from 'react';
 import { NotAvailableNote } from '@/components/NotAvailableNote';
-import { conversionTrackingOn, type CampaignPlan, type PlanBiddingStrategy } from '@adnest/shared';
+import {
+  conversionTrackingOn,
+  type CampaignPlan,
+  type PlanBiddingStrategy,
+  type PlanEvidence,
+  type PlanFigure,
+  type PlanForecast,
+  type PlanTopic,
+} from '@adnest/shared';
+import { GOAL_LABELS } from '@/components/BusinessProfileCard';
 import { ChevronDownIcon, ChevronUpIcon, CircleCheck, CircleDashed } from '@/components/icons';
 import { toast } from 'sonner';
 import { DiscardPlanButton } from '@/components/DiscardPlanButton';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table';
 import { useCreateApproval, useProposeCampaignPlan, usePlanAllows } from '@/hooks/queries';
-import { errorMessage, formatDateTime } from '@/lib/format';
+import { errorMessage, formatDate, formatDateTime } from '@/lib/format';
 import { formatMoney } from '@/lib/money';
 import { planSize, planStanding } from '@/lib/planGroups';
 import { PlanEditor } from './PlanEditor';
@@ -50,7 +67,7 @@ function Keywords({ list }: { list: CampaignPlan['plan']['negative_keywords'] })
 /**
  * One planned campaign as a short row: its name, where it stands, and the few facts a person
  * needs to decide (what it costs a day, where it shows, how big it is). Everything else
- * (bidding, keywords, the ads, AdNest's checks) opens with "View plan".
+ * (bidding, keywords, the ads, AdNest's checks) opens with "View Flight Plan".
  */
 export function PlanRow({
   plan: record,
@@ -121,7 +138,7 @@ export function PlanRow({
           }}
         >
           {open ? <ChevronUpIcon aria-hidden /> : <ChevronDownIcon aria-hidden />}
-          {open ? 'Hide plan' : 'View plan'}
+          {open ? 'Hide Flight Plan' : 'View Flight Plan'}
         </Button>
         {canManage ? <DiscardPlanButton plan={record} /> : null}
         {canManage && record.status === 'proposed' ? (
@@ -196,90 +213,277 @@ export function PlanRow({
   );
 }
 
+const KIND_LABEL: Record<NonNullable<PlanFigure['kind']>, string> = {
+  reported: 'Reported',
+  derived: 'Worked out by AdNest',
+  estimated: 'Estimate',
+};
+
+const SOURCE_LABEL: Record<PlanEvidence['source'], string> = {
+  account_brain: 'Your account',
+  niche_intelligence: 'Niche Intelligence',
+  opportunity: 'Opportunity Radar',
+  account_history: 'Your Google Ads searches',
+};
+
+const STATUS_LABEL: Record<CampaignPlan['status'], string> = {
+  draft: 'Draft: not sent for approval yet',
+  proposed: 'Waiting for an owner’s approval',
+  created: 'Created in Google Ads, paused',
+  discarded: 'Discarded',
+};
+
+/** Evidence items, each with where it came from and when it was checked. */
+function EvidenceList({ items }: { items: PlanEvidence[] }) {
+  if (items.length === 0) return null;
+  return (
+    <ul className="space-y-1">
+      {items.map((e) => (
+        <li key={e.id} className="text-xs">
+          <span className="font-medium">{e.label}:</span>{' '}
+          <span className="text-muted-foreground">{e.detail}</span>{' '}
+          <span className="text-muted-foreground">
+            ({SOURCE_LABEL[e.source]}
+            {e.kind === 'estimated' ? ', AdNest’s reading' : ''}
+            {e.checked_at ? `, ${formatDate(e.checked_at)}` : ''}
+            {e.url ? (
+              <>
+                {', '}
+                <a
+                  href={e.url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="underline"
+                  aria-label={`Source for ${e.label} (opens in a new tab)`}
+                >
+                  source
+                </a>
+              </>
+            ) : null}
+            )
+          </span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** One forecast figure: its value or "Unknown", what kind of figure it is, and why. */
+function Figure({
+  label,
+  figure,
+  show,
+}: {
+  label: string;
+  figure: PlanFigure;
+  show: (v: number) => string;
+}) {
+  return (
+    <div className="space-y-0.5 rounded-lg border p-3">
+      <dt className="text-xs text-muted-foreground">{label}</dt>
+      <dd className="text-sm font-medium">
+        <span>{figure.value === null ? 'Unknown' : show(figure.value)}</span>
+        {figure.kind ? (
+          <Badge variant="outline" className="ml-2 font-normal">
+            {KIND_LABEL[figure.kind]}
+          </Badge>
+        ) : null}
+      </dd>
+      <dd className="text-xs text-muted-foreground">{figure.note}</dd>
+    </div>
+  );
+}
+
+function Forecast({ forecast, currency }: { forecast: PlanForecast; currency: string }) {
+  const money = (v: number) => formatMoney(v, currency);
+  const count = (v: number) => v.toLocaleString();
+  const share = (v: number) => `${(v * 100).toFixed(1)}%`;
+  return (
+    <Section title="Forecast">
+      <p className="text-xs text-muted-foreground">
+        From your account’s own searches over the last {forecast.history_days} days:{' '}
+        {forecast.keywords_with_history} of {forecast.keywords_total} keywords match searches people
+        really typed. {forecast.google_forecast.why}
+      </p>
+      <dl className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+        <Figure label="Clicks a day" figure={forecast.clicks_per_day} show={count} />
+        <Figure label="Conversions a day" figure={forecast.conversions_per_day} show={count} />
+        <Figure
+          label="Cost per conversion"
+          figure={forecast.cost_per_conversion_micros}
+          show={money}
+        />
+        <Figure label="Cost per click" figure={forecast.cost_per_click_micros} show={money} />
+        <Figure label="Conversion rate" figure={forecast.conversion_rate} show={share} />
+        <Figure
+          label="Most it can spend in a month"
+          figure={forecast.max_month_spend_micros}
+          show={money}
+        />
+        <Figure label="Matching clicks (30 days)" figure={forecast.matched_clicks} show={count} />
+        <Figure label="Their cost (30 days)" figure={forecast.matched_cost_micros} show={money} />
+        <Figure
+          label="Their conversions (30 days)"
+          figure={forecast.matched_conversions}
+          show={count}
+        />
+      </dl>
+    </Section>
+  );
+}
+
 /**
- * The whole plan, for someone who wants to read it: what code decided (budget, bidding,
- * where), the checklist, each ad group with its keywords and ad, and AdNest's checks.
+ * The whole Flight Plan, read like a media plan: the goal and outcome, each strategy choice
+ * with why and the evidence behind it, keyword themes, the ad groups and their ads, the market
+ * research, the forecast, risks and confidence, and the launch checklist.
  */
 export function PlanDetails({ plan: record }: { plan: CampaignPlan }) {
   const { plan, checks } = record;
   const ready = checks.launch_requirements.filter((r) => r.done).length;
+  const evidence = plan.evidence ?? [];
+  const about = (topic: PlanTopic) => evidence.filter((e) => e.supports.includes(topic));
+  const market = evidence.filter(
+    (e) => e.source === 'niche_intelligence' || e.source === 'opportunity',
+  );
+  const byId = new Map(evidence.map((e) => [e.id, e]));
+  const strategy: Array<{
+    choice: string;
+    value: React.ReactNode;
+    why: string;
+    topic: PlanTopic | null;
+  }> = [
+    {
+      choice: 'Campaign type',
+      value: 'Search',
+      why: `Google Search only: no search partners, no Display Network. In ${plan.languages.join(', ')}.`,
+      topic: null,
+    },
+    {
+      choice: 'Budget',
+      value:
+        plan.daily_budget_micros === null
+          ? 'Not set'
+          : `${formatMoney(plan.daily_budget_micros, plan.currency)} a day`,
+      why: plan.budget_why,
+      topic: 'budget',
+    },
+    {
+      choice: 'Bidding',
+      value: `${BIDDING_LABELS[plan.bidding.strategy]}${
+        plan.bidding.target_cpa_micros !== null
+          ? `: ${formatMoney(plan.bidding.target_cpa_micros, plan.currency)}`
+          : ''
+      }${
+        plan.bidding.cpc_bid_ceiling_micros != null
+          ? `, at most ${formatMoney(plan.bidding.cpc_bid_ceiling_micros, plan.currency)} a click`
+          : ''
+      }`,
+      why: plan.bidding.why,
+      topic: 'bidding',
+    },
+    {
+      choice: 'Conversion tracking',
+      value: conversionTrackingOn(plan)
+        ? 'Enabled'
+        : `No conversion tracking · ${plan.objective === 'awareness' ? 'Awareness' : 'Traffic'}`,
+      why: conversionTrackingOn(plan)
+        ? 'Judged by sales or leads.'
+        : 'Judged by impressions, clicks, click rate, cost per click and spend.',
+      topic: 'tracking',
+    },
+    {
+      choice: 'Location',
+      value: plan.locations.length > 0 ? plan.locations.join(', ') : 'No locations yet',
+      why: 'Where your business profile says you serve.',
+      topic: 'location',
+    },
+    {
+      choice: 'Landing page',
+      value: <span className="break-all">{plan.final_url ?? 'No page yet'}</span>,
+      why: 'A page of your own business: never one the AI chose.',
+      topic: 'landing_page',
+    },
+  ];
+
   return (
-    <div className="space-y-5">
+    <div className="space-y-6">
       <p className="text-xs text-muted-foreground">
         “{record.brief}” · {formatDateTime(record.created_at)} · written by {record.model}
         {record.created_by === null ? ' · started by Autopilot' : ''}
         {record.edited_at ? ` · changed by an owner ${formatDateTime(record.edited_at)}` : ''}
       </p>
-      <p className="text-sm">{plan.summary}</p>
 
-      <div className="grid gap-4 md:grid-cols-2">
-        <Section title="Budget">
-          <p className="text-sm font-medium">
-            {plan.daily_budget_micros === null
-              ? 'Not set'
-              : `${formatMoney(plan.daily_budget_micros, plan.currency)} a day`}
-          </p>
-          <p className="text-xs text-muted-foreground">{plan.budget_why}</p>
-        </Section>
-        <Section title="Bidding">
-          <p className="text-sm font-medium">
-            {BIDDING_LABELS[plan.bidding.strategy]}
-            {plan.bidding.target_cpa_micros !== null
-              ? `: ${formatMoney(plan.bidding.target_cpa_micros, plan.currency)}`
-              : ''}
-            {plan.bidding.cpc_bid_ceiling_micros != null
-              ? `, at most ${formatMoney(plan.bidding.cpc_bid_ceiling_micros, plan.currency)} a click`
-              : ''}
-          </p>
-          <p className="text-xs text-muted-foreground">{plan.bidding.why}</p>
-        </Section>
-        <Section title="Conversion tracking">
-          <p className="text-sm font-medium">
-            {conversionTrackingOn(plan)
-              ? 'Enabled'
-              : `No conversion tracking · ${plan.objective === 'awareness' ? 'Awareness' : 'Traffic'}`}
-          </p>
-          <p className="text-xs text-muted-foreground">
-            {conversionTrackingOn(plan)
-              ? 'Judged by sales or leads.'
-              : 'Judged by impressions, clicks, click rate, cost per click and spend.'}
-          </p>
-        </Section>
-        <Section title="Where and how">
+      <div className="grid gap-4 md:grid-cols-3">
+        <Section title="Goal">
           <p className="text-sm">
-            {plan.locations.length > 0 ? plan.locations.join(', ') : 'No locations yet'} ·{' '}
-            {plan.languages.join(', ')} · Google Search only
-          </p>
-          <p className="break-all text-xs text-muted-foreground">
-            Ads lead to {plan.final_url ?? 'no page yet'}
+            {plan.goal ? GOAL_LABELS[plan.goal] : 'Not set in your business profile'}
           </p>
         </Section>
-        <Section title={`Ready to launch: ${ready} of ${checks.launch_requirements.length}`}>
-          <ul className="space-y-1">
-            {checks.launch_requirements.map((r) => (
-              <li key={r.what} className="flex items-start gap-2 text-xs">
-                {r.done ? (
-                  <CircleCheck
-                    className="mt-0.5 size-3.5 shrink-0 text-primary"
-                    aria-label="Done"
-                  />
-                ) : (
-                  <CircleDashed
-                    className="mt-0.5 size-3.5 shrink-0 text-muted-foreground"
-                    aria-label="Not done"
-                  />
-                )}
-                <span>
-                  <span className="font-medium">{r.what}.</span>{' '}
-                  <span className="text-muted-foreground">{r.why}</span>
-                </span>
+        <Section title="Business outcome">
+          <p className="text-sm">{plan.business_outcome ?? 'Not written for this plan.'}</p>
+        </Section>
+        <Section title="Approval">
+          <p className="text-sm">{STATUS_LABEL[record.status]}</p>
+        </Section>
+      </div>
+      <p className="text-sm">{plan.summary}</p>
+      {!plan.evidence && !plan.forecast ? (
+        <p className="text-xs text-muted-foreground">
+          No evidence recorded for this plan: it was written before Flight Plans.
+        </p>
+      ) : null}
+
+      <Section title="Strategy">
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>Choice</TableHead>
+              <TableHead>Plan</TableHead>
+              <TableHead>Why, and the evidence</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {strategy.map((row) => (
+              <TableRow key={row.choice}>
+                <TableCell className="align-top font-medium">{row.choice}</TableCell>
+                <TableCell className="align-top">
+                  <p className="text-sm font-medium">{row.value}</p>
+                </TableCell>
+                <TableCell className="space-y-1 align-top whitespace-normal">
+                  <p className="text-xs text-muted-foreground">{row.why}</p>
+                  {row.topic ? <EvidenceList items={about(row.topic)} /> : null}
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </Section>
+
+      {plan.keyword_themes?.length ? (
+        <Section title="Keyword themes">
+          <ul className="space-y-2">
+            {plan.keyword_themes.map((t, i) => (
+              <li key={`${t.theme}-${i}`} className="space-y-1 rounded-lg border p-3">
+                <p className="text-sm font-medium">
+                  {t.theme}{' '}
+                  <span className="font-normal text-muted-foreground">
+                    · {t.ad_groups.join(', ')}
+                  </span>
+                </p>
+                {t.why ? <p className="text-xs text-muted-foreground">{t.why}</p> : null}
+                <EvidenceList
+                  items={t.evidence_ids
+                    .map((id) => byId.get(id))
+                    .filter((e): e is PlanEvidence => !!e)}
+                />
               </li>
             ))}
           </ul>
+          <EvidenceList items={about('keywords').filter((e) => e.source === 'account_history')} />
         </Section>
-      </div>
+      ) : null}
 
-      <Section title={`Ad groups (${plan.ad_groups.length})`}>
+      <Section title={`Ad groups and messaging (${plan.ad_groups.length})`}>
         <ul className="space-y-3">
           {plan.ad_groups.map((group) => (
             <li key={group.name} className="space-y-2 rounded-lg border p-3">
@@ -320,25 +524,72 @@ export function PlanDetails({ plan: record }: { plan: CampaignPlan }) {
             </li>
           ))}
         </ul>
+        <EvidenceList items={about('messaging')} />
       </Section>
 
-      {plan.negative_keywords.length > 0 ? (
+      {plan.negative_keywords.length > 0 || plan.negative_strategy ? (
         <Section title="Searches the whole campaign avoids">
+          {plan.negative_strategy ? (
+            <p className="text-xs text-muted-foreground">{plan.negative_strategy}</p>
+          ) : null}
           <Keywords list={plan.negative_keywords} />
+          <EvidenceList items={about('negatives')} />
         </Section>
       ) : null}
 
+      {plan.research_summary || market.length > 0 ? (
+        <Section title="Research and market evidence">
+          {plan.research_summary ? <p className="text-sm">{plan.research_summary}</p> : null}
+          <EvidenceList items={market} />
+        </Section>
+      ) : null}
+
+      {plan.forecast ? <Forecast forecast={plan.forecast} currency={plan.currency} /> : null}
+
+      <div className="grid gap-4 md:grid-cols-2">
+        <Section title={`Risk: ${checks.risk_level}`}>
+          <ul className="list-disc space-y-0.5 pl-5 text-xs text-muted-foreground">
+            {checks.risk_reasons.map((r) => (
+              <li key={r}>{r}</li>
+            ))}
+          </ul>
+          <EvidenceList items={about('risk')} />
+        </Section>
+        <Section title={`Confidence: ${checks.confidence}`}>
+          <ul className="list-disc space-y-0.5 pl-5 text-xs text-muted-foreground">
+            {checks.confidence_reasons.map((r) => (
+              <li key={r}>{r}</li>
+            ))}
+          </ul>
+        </Section>
+      </div>
+
+      <Section title={`Ready to launch: ${ready} of ${checks.launch_requirements.length}`}>
+        <ul className="space-y-1">
+          {checks.launch_requirements.map((r) => (
+            <li key={r.what} className="flex items-start gap-2 text-xs">
+              {r.done ? (
+                <CircleCheck className="mt-0.5 size-3.5 shrink-0 text-primary" aria-label="Done" />
+              ) : (
+                <CircleDashed
+                  className="mt-0.5 size-3.5 shrink-0 text-muted-foreground"
+                  aria-label="Not done"
+                />
+              )}
+              <span>
+                <span className="font-medium">{r.what}.</span>{' '}
+                <span className="text-muted-foreground">{r.why}</span>
+              </span>
+            </li>
+          ))}
+        </ul>
+      </Section>
+
       <details className="text-sm">
         <summary className="cursor-pointer text-muted-foreground">
-          Confidence, risk, assumptions and checks
+          Assumptions and AdNest’s checks
         </summary>
         <div className="mt-2 space-y-2 text-xs text-muted-foreground">
-          <p>
-            Confidence is {checks.confidence}: {checks.confidence_reasons.join('; ')}.
-          </p>
-          <p>
-            Risk is {checks.risk_level}: {checks.risk_reasons.join('; ')}.
-          </p>
           {checks.missing_information.length > 0 ? (
             <p>
               Missing business answers: {checks.missing_information.map((m) => m.why).join(' ')}

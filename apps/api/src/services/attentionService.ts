@@ -33,9 +33,16 @@ export function createAttentionService(
     now?: () => number;
   },
 ) {
-  return {
+  const service = {
     async attention(user: AuthUser): Promise<Attention> {
-      const organizationId = requireOrganizationId(user);
+      return service.attentionFor(requireOrganizationId(user), user.orgRole === 'owner');
+    },
+
+    /**
+     * The same for an organization already resolved (a Flight Plan being written), as an owner
+     * or a member would see it.
+     */
+    async attentionFor(organizationId: string, isOwner: boolean): Promise<Attention> {
       const todayMs = now();
       const today = isoDate(todayMs);
 
@@ -77,7 +84,7 @@ export function createAttentionService(
           : [];
 
       const items = findAttention({
-        isOwner: user.orgRole === 'owner',
+        isOwner,
         connections,
         latestRuns,
         waitingApprovals: waiting.total,
@@ -96,6 +103,7 @@ export function createAttentionService(
       return { count: items.length, items };
     },
   };
+  return service;
 
   async function googleCampaigns(organizationId: string) {
     const found: Array<{

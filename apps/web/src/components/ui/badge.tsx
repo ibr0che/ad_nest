@@ -12,10 +12,10 @@ const badgeVariants = cva(
         secondary: 'bg-secondary text-secondary-foreground [a]:hover:bg-secondary/80',
         // A see-through tint of green, red or amber with text in that colour .
         destructive:
-          'bg-destructive/15 text-destructive focus-visible:ring-destructive/20 [a]:hover:bg-destructive/25',
-        success: 'bg-success/15 text-success [a]:hover:bg-success/25',
+          'border-destructive/20 bg-destructive/10 text-destructive focus-visible:ring-destructive/20 [a]:hover:bg-destructive/20',
+        success: 'border-success/20 bg-success/10 text-success [a]:hover:bg-success/20',
         /** Amber tint, between green and red (audit: "Worth a look"). */
-        warning: 'bg-warning/15 text-warning [a]:hover:bg-warning/25',
+        warning: 'border-warning/20 bg-warning/10 text-warning [a]:hover:bg-warning/20',
         outline: 'border-border text-foreground [a]:hover:bg-muted [a]:hover:text-muted-foreground',
         ghost: 'hover:bg-muted hover:text-muted-foreground dark:hover:bg-muted/50',
         link: 'text-brand underline-offset-4 hover:underline',

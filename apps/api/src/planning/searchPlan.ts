@@ -195,6 +195,84 @@ export function unwrapKeyword(raw: string): {
 
 const cleanName = (text: string, max: number) => text.replace(/\s+/g, ' ').trim().slice(0, max);
 
+/** The Flight Plan words the AI writes; loose, like `ModelPlan`. */
+export type ModelFlightWords = {
+  business_outcome: string;
+  negative_strategy: string;
+  research_summary: string;
+  keyword_themes: Array<{
+    theme: string;
+    why: string;
+    ad_groups: string[];
+    evidence_ids: string[];
+  }>;
+};
+
+/** A figure, money or a percentage: the AI never writes one in a Flight Plan's words. */
+export const FIGURE = /[0-9$€£%]/;
+export const FLIGHT_LIMITS = {
+  outcome: 300,
+  negatives: 500,
+  research: 1000,
+  theme: 80,
+  why: 300,
+  themes: 8,
+} as const;
+
+/** Whole sentences without a figure, while they fit in `max`; undefined when none does. */
+function figureFree(text: string, max: number): string | undefined {
+  let out = '';
+  for (const sentence of text
+    .replace(/\s+/g, ' ')
+    .trim()
+    .split(/(?<=[.!?])\s+/)) {
+    if (!sentence || FIGURE.test(sentence)) continue;
+    const next = out ? `${out} ${sentence}` : sentence;
+    if (next.length > max) break;
+    out = next;
+  }
+  return out || undefined;
+}
+
+/**
+ * The AI's Flight Plan words, checked: sentences with a figure are dropped, lengths capped, and
+ * a theme keeps only ad groups the plan has and evidence AdNest gave. A theme left with no ad
+ * group is dropped. Empty results are left out.
+ */
+export function checkFlightWords(
+  words: ModelFlightWords,
+  known: { evidenceIds: Set<string>; adGroupNames: Set<string> },
+) {
+  // The model's spelling of an ad group may differ in case or spacing: keep the plan's own.
+  const key = (name: string) => name.replace(/\s+/g, ' ').trim().toLowerCase();
+  const planName = new Map([...known.adGroupNames].map((n) => [key(n), n]));
+  const themes = words.keyword_themes
+    .map((t) => ({
+      theme: figureFree(t.theme, FLIGHT_LIMITS.theme),
+      why: figureFree(t.why, FLIGHT_LIMITS.why) ?? '',
+      ad_groups: [
+        ...new Set(t.ad_groups.map((g) => planName.get(key(g))).filter((g): g is string => !!g)),
+      ],
+      evidence_ids: [...new Set(t.evidence_ids)].filter((id) => known.evidenceIds.has(id)),
+    }))
+    .filter((t): t is typeof t & { theme: string } => !!t.theme && t.ad_groups.length > 0)
+    .slice(0, FLIGHT_LIMITS.themes);
+  const out: {
+    business_outcome?: string;
+    negative_strategy?: string;
+    research_summary?: string;
+    keyword_themes?: typeof themes;
+  } = {};
+  const outcome = figureFree(words.business_outcome, FLIGHT_LIMITS.outcome);
+  const negatives = figureFree(words.negative_strategy, FLIGHT_LIMITS.negatives);
+  const research = figureFree(words.research_summary, FLIGHT_LIMITS.research);
+  if (outcome) out.business_outcome = outcome;
+  if (negatives) out.negative_strategy = negatives;
+  if (research) out.research_summary = research;
+  if (themes.length) out.keyword_themes = themes;
+  return out;
+}
+
 /**
  * A kept ad group with no ad, fewer headlines or fewer keywords than this is sent back to the
  * AI once to be completed (Google's own minimum of 3 headlines makes a weak ad).

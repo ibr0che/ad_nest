@@ -6,6 +6,7 @@ import { meteredAiRuns, type AiPrices } from '../billing/aiMetering';
 import type { EntitlementService } from '../entitlements/service';
 import type { AiClient } from '../lib/ai';
 import type { Repositories } from '../repositories/types';
+import { createAccountBrainService } from '../services/accountBrainService';
 import { createAdDraftService } from '../services/adDraftService';
 import { createBusinessService } from '../services/businessService';
 import { createCampaignPlanService, type CampaignPlanDeps } from '../services/campaignPlanService';
@@ -67,6 +68,9 @@ export function createWriterStack({
     business: business.summaryFor,
     logger,
     now,
+    // Flight Plan evidence. shortcut: no opportunities here (they need the audit and attention
+    // services the API builds), add them if Autopilot's plans should cite the Opportunity Radar.
+    brain: createAccountBrainService(repos, { logger, business: business.summaryFor }).brainFor,
     resolveLocations: googleAds.resolveLocations,
     canCreateCampaigns: async (organizationId) => {
       const { capabilities } = await entitlements.forOrganization(organizationId);

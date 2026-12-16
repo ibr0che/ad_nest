@@ -22,9 +22,12 @@ export function PublicLayout() {
 
   return (
     <div className="flex min-h-dvh flex-col bg-background">
-      <header className="flex items-center gap-2 border-b bg-card px-4 py-3 sm:h-16 sm:gap-6 sm:px-8">
+      <header className="flex items-center gap-2 border-b bg-card px-4 py-3 sm:h-14 sm:gap-6 sm:px-8">
         <div className="flex shrink-0 items-center gap-2">
-          <Link to="/" className="flex items-center gap-2 font-heading text-xl font-bold">
+          <Link
+            to="/"
+            className="flex items-center gap-2 font-heading text-lg font-semibold tracking-tight"
+          >
             <BrandLogo />
             <span>
               <BrandName />

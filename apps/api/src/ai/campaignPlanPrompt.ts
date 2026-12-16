@@ -22,6 +22,20 @@ export const modelCampaignPlanSchema = z.object({
   name: z.string(),
   summary: z.string(),
   assumptions: z.array(z.string()).default([]),
+  // Flight Plan words: no figures, checked by `checkFlightWords`.
+  business_outcome: z.string().default(''),
+  negative_strategy: z.string().default(''),
+  research_summary: z.string().default(''),
+  keyword_themes: z
+    .array(
+      z.object({
+        theme: z.string(),
+        why: z.string().default(''),
+        ad_groups: z.array(z.string()).default([]),
+        evidence_ids: z.array(z.string()).default([]),
+      }),
+    )
+    .default([]),
   negative_keywords: z.array(keyword).default([]),
   ad_groups: z.array(
     z.object({
@@ -93,6 +107,14 @@ What you write:
 - "negative_keywords": up to ${MAX_NEGATIVES} searches the whole campaign should not show for: clearly different intents such as jobs, careers, free, DIY or second-hand when the business does not offer them.
 - "summary": one short paragraph for an owner who does not know Google Ads: what the campaign does, why it is split into these ad groups, and how the budget and bidding were chosen (from "decided_by_adnest").
 - "assumptions": what you assumed because the data did not say (e.g. "Assumed the business serves homes, not offices").
+- "business_outcome": one or two sentences on what this campaign should achieve for the business, in the owner's terms (e.g. "More booked emergency call-outs in San Diego").
+- "keyword_themes": the themes the keywords cover, one per idea: "theme" (a few words), "why" (one sentence on why people searching this are worth reaching), "ad_groups" (the names of your ad groups that cover it, exactly as you wrote them) and "evidence_ids" (the "id" of each item in "evidence" that supports it; none when nothing does). Never invent an id.
+- "negative_strategy": one or two sentences on which kinds of searches the campaign keeps out and why.
+- "research_summary": a short paragraph on what the evidence says about this market and how the plan follows it. Only what "evidence" says; when it is empty, say that no market research was available.
+
+Never write a figure in "business_outcome", "keyword_themes", "negative_strategy" or "research_summary": no digits, prices, percentages, amounts or counts, and no forecast of clicks, sales or costs. AdNest's code works out every figure itself; a sentence with a number in it is removed.
+
+"evidence" lists what AdNest knows about the account and its market: facts from the business and Google Ads account, Niche Intelligence findings from public pages (a "basis" of "inference" is AdNest's reading, not a stated fact), and opportunities AdNest's checks found. "account_searches" are searches people really typed that already reach this account's ads: prefer keywords that match them when they fit the brief.
 
 ${CHECKS}
 

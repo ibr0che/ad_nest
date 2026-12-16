@@ -9,6 +9,12 @@ const micros = (units: number) => Math.round(units * 1_000_000);
 /**
  * Made-up campaigns for trying the product before a real ad account can be connected.
  * They are stored with source "sample" and shown to customers as sample data.
+ *
+ * Each one is a different situation to look at (month-to-date figures):
+ * - Brand search: the steady winner, close to its $50 daily budget at about $8 a conversion.
+ * - Summer sale: the money pit, lots of clicks and spend but about $208 a conversion.
+ * - Returning customers: paused although it was the cheapest at about $5.65 a conversion.
+ * - New product launch: just started, no budget and no figures yet (shown as unknown).
  */
 export const SAMPLE_CAMPAIGNS: NewCampaign[] = [
   {
@@ -18,9 +24,9 @@ export const SAMPLE_CAMPAIGNS: NewCampaign[] = [
     status: 'enabled',
     currency: 'USD',
     daily_budget_micros: micros(50),
-    spend_month_micros: micros(612.4),
-    clicks_month: 1840,
-    conversions_month: 96,
+    spend_month_micros: micros(958.4),
+    clicks_month: 2310,
+    conversions_month: 118,
   },
   {
     source: SAMPLE_CAMPAIGN_SOURCE,
@@ -29,9 +35,9 @@ export const SAMPLE_CAMPAIGNS: NewCampaign[] = [
     status: 'enabled',
     currency: 'USD',
     daily_budget_micros: micros(120),
-    spend_month_micros: micros(1975.15),
-    clicks_month: 5320,
-    conversions_month: 141,
+    spend_month_micros: micros(2286.3),
+    clicks_month: 6940,
+    conversions_month: 11,
   },
   {
     source: SAMPLE_CAMPAIGN_SOURCE,
@@ -40,9 +46,9 @@ export const SAMPLE_CAMPAIGNS: NewCampaign[] = [
     status: 'paused',
     currency: 'USD',
     daily_budget_micros: micros(30),
-    spend_month_micros: micros(88),
-    clicks_month: 410,
-    conversions_month: 22,
+    spend_month_micros: micros(214.8),
+    clicks_month: 520,
+    conversions_month: 38,
   },
   {
     source: SAMPLE_CAMPAIGN_SOURCE,

@@ -127,7 +127,7 @@ export function BusinessSettingsPage() {
 export function AutopilotSettingsPage() {
   return (
     <RequireOrganization>
-      <SettingsPage title="Autopilot">
+      <SettingsPage title="AdNest Control">
         <AutopilotCard />
         <ApprovalEmailsCard />
       </SettingsPage>

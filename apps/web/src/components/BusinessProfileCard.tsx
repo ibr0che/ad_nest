@@ -37,6 +37,7 @@ export const BUSINESS_TYPE_LABELS: Record<BusinessType, string> = {
   online_store: 'Online store',
   local_service: 'Local service business',
   lead_generation: 'Gets enquiries or leads',
+  saas: 'Software or app sold by subscription',
   other: 'Something else',
 };
 
@@ -322,7 +323,7 @@ function ProfileForm({ data }: { data: BusinessProfileResponse }) {
                 ? 'Save the new address first.'
                 : data.profile.website_read_at
                   ? `Read ${formatDate(data.profile.website_read_at)}. The AI uses what it says.`
-                  : 'AdNest reads this one page, once, so the AI knows your business.'}
+                  : 'AdNest reads this one page, once, so it knows your business.'}
             </p>
           </div>
         </div>

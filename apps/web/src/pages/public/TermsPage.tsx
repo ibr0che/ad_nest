@@ -10,11 +10,10 @@ const SECTIONS: ContentSection[] = [
       <>
         <p>
           {SITE_NAME} connects to your Google Ads account and your Shopify store, shows you your
-          campaigns and how they are doing, checks the account for problems, and offers an AI
-          assistant that answers questions, suggests changes to your campaigns, and writes ad ideas,
-          landing page drafts and plans for new campaigns. You can also connect your TikTok ad
-          accounts; {SITE_NAME} keeps that connection but does not yet read or change anything in
-          TikTok.
+          campaigns and how they are doing, checks the account for problems, and uses AI to
+          recommend changes to your campaigns and to write ad ideas, landing page drafts and plans
+          for new campaigns. You can also connect your TikTok ad accounts; {SITE_NAME} keeps that
+          connection but does not yet read or change anything in TikTok.
         </p>
         <p>
           A change is made in Google Ads only after an owner of your organization approves it, or,
@@ -71,14 +70,14 @@ const SECTIONS: ContentSection[] = [
           your settings.
         </p>
         <p>
-          <strong>Deleting a campaign is permanent.</strong> Whether you delete it yourself, approve
-          a suggestion to delete it, or let Autopilot delete it, Google Ads does not switch a
-          removed campaign back on, and {SITE_NAME} cannot restore it.
+          <strong>Deleting a campaign is permanent.</strong> Whether you delete it yourself or
+          approve a suggestion to delete it, Google Ads does not switch a removed campaign back on,
+          and {SITE_NAME} cannot restore it.
         </p>
         <p>
-          The assistant’s answers and suggestions are information, not professional, financial or
-          legal advice. An AI can be wrong. Review each suggestion before approving it. We do not
-          promise that any change will increase your sales or lower your costs.
+          {SITE_NAME}’s recommendations are information, not professional, financial or legal
+          advice. An AI can be wrong. Review each suggestion before approving it. We do not promise
+          that any change will increase your sales or lower your costs.
         </p>
       </>
     ),
@@ -142,9 +141,9 @@ const SECTIONS: ContentSection[] = [
     body: (
       <p>
         To the extent the law allows, {SITE_NAME} is not liable for lost profits, lost revenue,
-        advertising spend, a campaign deleted with your approval or under your Autopilot settings,
-        or indirect or consequential losses arising from your use of the service. Nothing in these
-        terms limits liability that cannot be limited by law.
+        advertising spend, a campaign deleted with your approval, or indirect or consequential
+        losses arising from your use of the service. Nothing in these terms limits liability that
+        cannot be limited by law.
       </p>
     ),
   },

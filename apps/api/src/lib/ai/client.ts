@@ -58,12 +58,6 @@ export type AiEmbeddings = {
   embed(texts: string[]): Promise<number[][]>;
 };
 
-/** What Google Ads Help says about a question, and the help pages it came from. */
-export type HelpAnswer = { text: string; sources: Array<{ url: string; title: string }> };
-
-/** Looks an owner's question up in Google Ads Help. Throws AiError; null when it has no answer. */
-export type AiHelpSearch = { search(question: string): Promise<HelpAnswer | null> };
-
 /**
  * Public web research: the model searches and reads pages, then answers in `schema`.
  * `seenUrls` are the pages the provider reports the search returned or the model fetched or
@@ -93,8 +87,6 @@ export type AiClient = {
   models?: AiModels;
   /** Present when AI_EMBEDDING_MODEL is set. */
   embeddings?: AiEmbeddings;
-  /** Present for OpenRouter, whose web search can read Google Ads Help. */
-  helpSearch?: AiHelpSearch;
   /** Present for OpenRouter, whose web search and fetch tools can read public pages. */
   webResearch?: AiWebResearch;
   /**

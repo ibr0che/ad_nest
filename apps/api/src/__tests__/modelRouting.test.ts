@@ -126,31 +126,9 @@ describe('OpenRouter model roles', () => {
 });
 
 describe('suggestionTask', () => {
-  it.each([
-    'How did Campaign A perform this week?',
-    'What is my CPA?',
-    'Explain this campaign.',
-    'Which campaign spent the most?',
-    'Why is CTR down?',
-    "Give me today's most important recommendation.",
-  ])('keeps "%s" on the routine model', (text) => {
-    expect(suggestionTask(text, 3)).toBe('ROUTINE_ANALYSIS');
-  });
-
-  it.each([
-    'Build my Google Ads account.',
-    'Create a complete campaign strategy.',
-    'Which products should I advertise and how should I divide my budget?',
-    'Analyze my entire account and tell me what needs to change.',
-    'Should I change my bidding strategy?',
-    'Why did performance decline across multiple campaigns?',
-  ])('sends "%s" to the complex model', (text) => {
-    expect(suggestionTask(text, 3)).toBe('COMPLEX_ANALYSIS');
-  });
-
   it('reviews a large account on the complex model, a small one on the routine model', () => {
-    expect(suggestionTask(null, 3)).toBe('ROUTINE_ANALYSIS');
-    expect(suggestionTask(null, 11)).toBe('COMPLEX_ANALYSIS');
+    expect(suggestionTask(3)).toBe('ROUTINE_ANALYSIS');
+    expect(suggestionTask(11)).toBe('COMPLEX_ANALYSIS');
   });
 });
 

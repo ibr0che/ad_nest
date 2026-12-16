@@ -4,8 +4,8 @@ import type { TrackingStatus } from '../metrics/accountSignals';
 import type { DailyMetrics } from '../repositories/types';
 
 /**
- * When a campaign counts as wasting money, so that AdNest AI may propose deleting it and
- * Autopilot may delete it. Pure and deterministic: no model decides this.
+ * When a campaign counts as wasting money, so that AdNest AI or Autopilot may propose deleting
+ * it. Only an owner approves a deletion. Pure and deterministic: no model decides this.
  *
  * Deleting a campaign in Google Ads is permanent, so the bar is deliberately high and every
  * part of it must hold: the campaign is running, its figures are fresh, conversion tracking

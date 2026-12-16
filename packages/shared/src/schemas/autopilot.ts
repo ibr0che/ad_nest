@@ -48,12 +48,12 @@ export const autopilotWritingSchema = z.object({
 export type AutopilotWriting = z.infer<typeof autopilotWritingSchema>;
 
 /**
- * Deleting campaigns that waste money. Removing a campaign in Google Ads is permanent, so
- * both switches start on the careful side. What counts as wasting money is fixed in the
+ * Campaigns that waste money. Removing a campaign in Google Ads is permanent, so an owner
+ * approves every removal (Autopilot never does), and both switches start on the careful side. What counts as wasting money is fixed in the
  * API's code (apps/api/src/rules/wastefulCampaigns.ts), never chosen by a model.
  */
 export const autopilotRemovalSchema = z.object({
-  /** Autopilot may delete a campaign that meets AdNest's rule, without asking. */
+  /** AdNest may propose removing a campaign that meets its rule; an owner always decides. */
   remove_wasteful_campaigns: z.boolean(),
   /**
    * AdNest AI and Autopilot may only pick campaigns AdNest created. Off: any campaign in the
@@ -101,7 +101,7 @@ export const autopilotStatusSchema = z.object({
     max_idea_batches_per_week: 2,
     max_plans_per_week: 1,
   }),
-  /** Whether Autopilot may delete wasteful campaigns, and which ones may be picked. */
+  /** Whether AdNest may propose removing wasteful campaigns, and which ones may be picked. */
   removal: autopilotRemovalSchema.default(DEFAULT_AUTOPILOT_REMOVAL),
   /** The rule a campaign must meet to be deleted for wasting money, as numbers to show. */
   removal_rule: z
@@ -124,7 +124,10 @@ export const autopilotBudgetRecordSchema = z.object({
 });
 export type AutopilotBudgetRecord = z.infer<typeof autopilotBudgetRecordSchema>;
 
-/** A campaign Autopilot deleted: the figures the rule judged it on. */
+/**
+ * A campaign Autopilot deleted, before removals always needed an owner (2026-12-15). Kept only
+ * to read those older rows; Autopilot no longer writes it.
+ */
 export const autopilotRemovalRecordSchema = z.object({
   action: z.literal('remove'),
   days: z.number().int(),

@@ -95,15 +95,43 @@ and has sample campaigns (Brand search, Summer sale, Returning customers, New pr
   "deletes a sandbox whose creation finishes after AdNest gave up" failed once in a full run
   (2026-12-10) and passed alone: a timing test that can flake under load.
 
+## To test next: Decision memory (built 2026-12-15, uncommitted)
+
+Unit tests pass; not seen against Supabase. Apply `20270118000001_decision_outcomes.sql`, restart
+`pnpm dev` and `pnpm dev:worker`. Approve or reject a change: Activity → "Decision history"
+shows it with "Last 14 days when decided". Outcomes appear only for a change applied in Google
+Ads at least 10 days (7-day) or 33 days (30-day) earlier, after the next worker sync; changes
+approved before the migration get outcomes too, but no snapshot.
+
+## To test next: Flight Plans (built 2026-12-15, uncommitted)
+
+Unit and route tests pass; not seen with a real model or account. With `pnpm dev` running, as
+an owner on Campaigns: "Plan campaign", then "View Flight Plan". Check the strategy table's
+evidence, keyword themes citing Niche Intelligence (refresh it first), the forecast (unknown
+figures say why; an account with search terms matching the plan shows cost per click), the
+risk line naming campaigns that already reach the same searches, and that Edit changes the
+forecast with the budget. Read the run's `ai_runs` context: no figure in the evidence the
+model saw, none in its business outcome, themes, negative strategy or research summary.
+
 ## AI chat removed (2026-12-15)
 
 The AI chat is gone from the web app and the API; the "To test next" sections below about
 chats, folders, chat memory and per-folder memory are obsolete. Knowledge search remains for
-campaign plans; the Google Ads Help lookup (`knowledge/help.ts`, `lib/ai/helpSearch.ts`) has
-no caller now. Apply `20270115000001_remove_ai_chat.sql` only after the new API is deployed.
+campaign plans; the Google Ads Help lookup had no caller and was deleted in the integration pass
+below. Apply `20270115000001_remove_ai_chat.sql` only after the new API is deployed.
 To test: as an owner on Campaigns, "Run AdNest analysis", "Plan campaign" (the plan appears
 under Awaiting approval) and "Landing pages" (choose a product, preview); as a member, no
 buttons; `/app/assistant` and `/app/pulse` open Campaigns.
+
+## Integration pass (2026-12-15)
+
+Checked with the owner's running dev servers, as the test customer at 375 px and desktop:
+Overview, Campaigns (both tabs), Activity, Settings → Business, Connections and AdNest Control
+load with no error state and no sideways scrolling, and no page (nor About, Privacy, Terms)
+says chat, assistant or conversation. Navigation is Overview, Campaigns, Activity, Settings.
+Removed: the unused Google Ads Help lookup, chat-only model routing, unused chat icons, and the
+release notes describing the chat. Privacy and Terms were reworded to drop typed questions to
+an assistant (owner to review). Old Activity rows for `ai.chat_*` keep their labels.
 
 ## To test next: knowledge search (built 2026-12-13, uncommitted, no tests written or run)
 

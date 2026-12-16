@@ -16,8 +16,8 @@ const SECTIONS: ContentSection[] = [
           Has its AI review all of your campaigns, plan new ones and write landing page ideas.
         </li>
         <li>
-          Turns the assistant’s suggestions into proposed changes: a new daily budget or keyword
-          bid, pausing or resuming a campaign or a keyword, and new or negative keywords.
+          Turns what AdNest recommends into proposed changes: a new daily budget or keyword bid,
+          pausing or resuming a campaign or a keyword, and new or negative keywords.
         </li>
         <li>Applies a change to Google Ads only after an owner of your business approves it.</li>
       </ul>
@@ -28,8 +28,8 @@ const SECTIONS: ContentSection[] = [
     body: (
       <>
         <p>
-          The assistant proposes; it never applies a change. It has no access to your accounts. It
-          is shown your campaign figures, keywords and products, and answers with suggestions, and{' '}
+          The AI proposes; it never applies a change. It has no access to your accounts. It is shown
+          your campaign figures, keywords and products, and answers with suggestions, and{' '}
           {SITE_NAME}’s own code checks every suggestion against fixed limits before you ever see
           it. A budget change larger than 20% is refused, for example, however the request is
           worded.
@@ -59,8 +59,8 @@ export function AboutPage() {
       title={`About ${SITE_NAME}`}
       intro={
         <p>
-          {SITE_NAME} helps small businesses run their Google Ads with an AI assistant that explains
-          what it sees and suggests changes, while every change stays your decision.
+          {SITE_NAME} helps small businesses run their Google Ads by finding what is wasting money,
+          recommending changes and preparing new campaigns, while every change stays your decision.
         </p>
       }
       sections={SECTIONS}

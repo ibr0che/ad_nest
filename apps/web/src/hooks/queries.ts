@@ -52,6 +52,7 @@ export const queryKeys = {
   orgStripeRevenue: ['org', 'stripe-revenue'] as const,
   orgAttention: ['org', 'attention'] as const,
   orgPulse: ['org', 'pulse'] as const,
+  orgBusinessOutcome: ['org', 'business-outcome'] as const,
   orgOpportunities: ['org', 'opportunities'] as const,
   orgCompetitiveMap: ['org', 'competitive-map'] as const,
   orgMarketResearch: ['org', 'market-research'] as const,
@@ -938,6 +939,14 @@ export function useAttention() {
 /** The Overview's six answers, worked out by the API from AdNest's copies. */
 export function usePulse() {
   return useQuery({ queryKey: queryKeys.orgPulse, queryFn: () => api.org.getPulse() });
+}
+
+/** Ad spend through to the results this business cares about, worked out by the API. */
+export function useBusinessOutcome() {
+  return useQuery({
+    queryKey: queryKeys.orgBusinessOutcome,
+    queryFn: () => api.org.getBusinessOutcome(),
+  });
 }
 
 /** The Opportunity Radar, worked out by the API from AdNest's copies. Read only. */

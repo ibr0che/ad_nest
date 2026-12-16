@@ -205,106 +205,24 @@ describe('the AI proposing a deletion', () => {
 });
 
 describe('autopilotDecision for a deletion', () => {
-  const on = { ...DEFAULT_SETTINGS, enabled: true };
-  const context = (
-    settings = { remove_wasteful_campaigns: true, only_adnest_campaigns: false },
-    standing: { problem: string | null; verdict: WasteVerdict; ours: boolean } | null = {
-      problem: null,
-      verdict: wasteful,
-      ours: false,
-    },
-    lastAutomaticRemovalAt: string | null = null,
-  ) => ({
-    campaign: campaign(),
-    enabledCampaigns: [campaign()],
-    lastAutomaticChangeAt: null,
-    now: NOW,
-    removal: { settings, standing, lastAutomaticRemovalAt },
-  });
-
-  it('deletes when the owner switched it on and the rule holds now', () => {
-    expect(autopilotDecision(on, request(), context())).toEqual({
-      automatic: true,
-      record: {
-        action: 'remove',
-        days: 30,
-        clicks: 150,
-        cost_micros: 55_000_000,
-        conversions: 0,
-        only_adnest_campaigns: false,
-      },
-    });
-  });
-
-  it('never deletes with the switch off, which is the default', () => {
-    const off = { remove_wasteful_campaigns: false, only_adnest_campaigns: false };
-    expect(autopilotDecision(on, request(), context(off))).toEqual({
-      automatic: false,
-      reason: 'automatic deletion is not switched on',
-    });
-    expect(autopilotDecision(on, request(), { ...context(), removal: undefined })).toMatchObject({
-      automatic: false,
-    });
-  });
-
-  it('leaves it to an owner when anything else is off', () => {
-    const no = (decision: ReturnType<typeof autopilotDecision>) =>
-      expect(decision.automatic).toBe(false);
-    // Autopilot itself is off.
-    no(autopilotDecision(DEFAULT_SETTINGS, request(), context()));
-    // A person asked for it.
-    no(autopilotDecision(on, request({ source: 'person' }), context()));
-    // The rule no longer holds (or the setting leaves the campaign out).
-    no(
-      autopilotDecision(
-        on,
-        request(),
-        context(undefined, {
-          problem: 'it brought conversions',
-          verdict: { wasteful: false, why: 'it brought conversions' },
-          ours: false,
-        }),
-      ),
-    );
-    no(autopilotDecision(on, request(), context(undefined, null)));
-    // One deletion a day.
-    no(
-      autopilotDecision(
-        on,
-        request(),
-        context(undefined, undefined, new Date(NOW - 3_600_000).toISOString()),
-      ),
-    );
-    // The second AI check asked for a person.
-    no(
-      autopilotDecision(
-        on,
-        request({
-          source: 'ai',
-          ai_review: {
-            decision: 'UNAVAILABLE',
-            risk: 'HIGH',
-            reviewer_risk: null,
-            triggers: ['campaign_removal'],
-            reason: '',
-            requires_human_review: true,
-            model: null,
-          },
-        }),
-        context(),
-      ),
-    );
-    // The figures are stale.
-    no(
-      autopilotDecision(on, request(), {
-        ...context(),
-        campaign: campaign({ synced_at: new Date(NOW - 2 * DAY).toISOString() }),
-      }),
-    );
+  it('never deletes by itself, even when the rule holds and the figures are fresh', () => {
+    const on = { ...DEFAULT_SETTINGS, enabled: true };
+    const context = {
+      campaign: campaign(),
+      enabledCampaigns: [campaign()],
+      lastAutomaticChangeAt: null,
+      now: NOW,
+    };
+    for (const source of ['rule', 'ai'] as const) {
+      expect(autopilotDecision(on, request({ source }), context)).toEqual({
+        automatic: false,
+        reason: 'an owner approves every campaign removal',
+      });
+    }
   });
 });
 
-describe('Autopilot deleting a wasteful campaign', () => {
+describe('AdNest proposing to delete a wasteful campaign', () => {
   type Context = Awaited<ReturnType<typeof createTestContext>>;
   let ctx: Context;
   let pushed: ApprovalRequest[];
@@ -437,27 +355,50 @@ describe('Autopilot deleting a wasteful campaign', () => {
     expect(removals()).toHaveLength(0);
   });
 
-  it('proposes and applies one deletion, recorded as Autopilot’s, and never repeats it that day', async () => {
+  it('proposes one deletion for an owner to approve, and never applies it', async () => {
     await allow(false);
-    expect(await run()).toBe(1);
-
-    expect(pushed).toHaveLength(1);
+    expect(await run()).toBe(0);
+    expect(pushed).toHaveLength(0);
     expect(removals()).toHaveLength(1);
     expect(removals()[0]).toMatchObject({
       campaign_id: wastefulId,
       source: 'rule',
-      status: 'approved',
-      decided_mode: 'autopilot',
-      decided_by: null,
-      autopilot: { action: 'remove', clicks: 150, cost_micros: 55_000_000 },
+      status: 'pending',
     });
-    expect(removals()[0]!.decision_note).toMatch(/Deleted by Autopilot: 150 clicks/);
-    expect(ctx.campaigns.get(wastefulId)?.status).toBe('removed');
-    // Not audited: no person acted.
-    expect(ctx.auditEntries.some((e) => e.action === 'approval.approved')).toBe(false);
+    expect(ctx.campaigns.get(wastefulId)?.status).toBe('enabled');
 
+    // Waiting for the owner: no second proposal, still nothing applied.
     expect(await run()).toBe(0);
     expect(removals()).toHaveLength(1);
+    expect(pushed).toHaveLength(0);
+  });
+
+  it('refuses an automatic approval of a deletion even if one is attempted', async () => {
+    await allow(false);
+    await run();
+    const waiting = removals()[0]!;
+    const approvals = createApprovalService(ctx.repos, {
+      google_ads: async (_campaign, approval): Promise<PushOutcome> => {
+        pushed.push(approval);
+        return { already_applied: false, previous_state: null, request: [] };
+      },
+    });
+    await expect(
+      approvals.approveAutomatically(
+        ORG_A.id,
+        waiting.id,
+        {
+          direction: 'decrease',
+          change_pct: -10,
+          limit_pct: 15,
+          max_daily_spend_micros: null,
+          daily_spend_after_micros: null,
+        },
+        async () => undefined,
+      ),
+    ).rejects.toThrow(/owner must approve every campaign removal/);
+    expect(ctx.approvals.get(waiting.id)?.status).toBe('pending');
+    expect(pushed).toHaveLength(0);
   });
 
   it('does nothing with the switch off (the default)', async () => {

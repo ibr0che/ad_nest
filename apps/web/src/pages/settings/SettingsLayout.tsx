@@ -33,7 +33,7 @@ function SettingsNav({ sections }: { sections: SettingsSection[] }) {
     >
       <Link
         to="/home"
-        className="flex shrink-0 items-center gap-2 h-11 rounded-lg px-3 text-sm font-semibold transition-colors hover:bg-secondary"
+        className="flex h-10 shrink-0 items-center gap-2 rounded-lg px-3 text-sm font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
       >
         <ArrowLeftIcon className="size-4" aria-hidden />
         <span className="hidden md:inline">Back to the app</span>
@@ -52,12 +52,15 @@ function SettingsNav({ sections }: { sections: SettingsSection[] }) {
                 to={`/settings/${path}`}
                 className={({ isActive }) =>
                   cn(
-                    'flex shrink-0 items-center h-11 gap-3 rounded-lg px-3 text-sm font-semibold whitespace-nowrap transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring',
-                    isActive ? 'bg-primary text-primary-foreground' : 'hover:bg-secondary',
+                    'flex h-10 shrink-0 items-center gap-3 rounded-lg px-3 text-sm font-medium whitespace-nowrap transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                    // The chosen section: a quiet tint with cobalt text, as in the app's rail.
+                    isActive
+                      ? 'bg-accent font-semibold text-brand'
+                      : 'text-muted-foreground hover:bg-muted hover:text-foreground',
                   )
                 }
               >
-                <Icon className="size-6 shrink-0" aria-hidden />
+                <Icon className="size-5 shrink-0" aria-hidden />
                 {label}
               </NavLink>
             ))}
@@ -80,11 +83,11 @@ export function SettingsLayout() {
     <div className="flex h-dvh flex-col overflow-hidden bg-background">
       <ShellHeader notifications={organization ? <NotificationsButton /> : undefined} />
       <div className="flex min-h-0 flex-1 flex-col md:flex-row">
-        <aside className="shrink-0 border-b bg-card p-2 md:w-64 md:border-r md:border-b-0 md:px-3 md:py-5">
+        <aside className="shrink-0 border-b bg-card p-2 md:w-60 md:border-r md:border-b-0 md:px-3 md:py-4">
           <SettingsNav sections={sections} />
         </aside>
         <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto [scrollbar-gutter:stable]">
-          <main className="mx-auto w-full max-w-4xl flex-1 px-4 py-6 sm:px-8 sm:py-8">
+          <main className="mx-auto w-full max-w-4xl flex-1 px-4 py-6 sm:px-8 sm:py-10">
             <Outlet />
           </main>
         </div>

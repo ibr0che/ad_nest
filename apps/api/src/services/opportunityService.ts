@@ -17,12 +17,16 @@ export function createOpportunityService(
   repos: Pick<Repositories, 'approvals'>,
   services: { attention: AttentionService; audit: AuditService },
 ) {
-  return {
+  const service = {
     async opportunities(user: AuthUser): Promise<Opportunities> {
-      const organizationId = requireOrganizationId(user);
+      return service.opportunitiesFor(requireOrganizationId(user), user.orgRole === 'owner');
+    },
+
+    /** The same for an organization already resolved (a Flight Plan being written). */
+    async opportunitiesFor(organizationId: string, isOwner: boolean): Promise<Opportunities> {
       const [audit, attention, pending] = await Promise.all([
         services.audit.inputFor(organizationId),
-        services.attention.attention(user),
+        services.attention.attentionFor(organizationId, isOwner),
         repos.approvals.listByOrganization(organizationId, {
           state: 'pending',
           limit: PENDING_READ,
@@ -32,6 +36,7 @@ export function createOpportunityService(
       return findOpportunities({ audit, attention: attention.items, pending: pending.data });
     },
   };
+  return service;
 }
 
 export type OpportunityService = ReturnType<typeof createOpportunityService>;

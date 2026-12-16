@@ -8,6 +8,7 @@ import type {
   BusinessSummary,
   ExternalEventSummary,
   Campaign,
+  DecisionOutcome,
   PerformanceBucket,
   Product,
 } from '@adnest/shared';
@@ -104,6 +105,8 @@ const MAX_ADS = 40;
 const MAX_AUDIT_FINDINGS = 5;
 /** How many of the owner's past decisions on AI suggestions the model is shown. */
 export const MAX_PAST_DECISIONS = 10;
+/** Applied changes with measured performance after them, newest first. */
+export const MAX_CHANGE_RESULTS = 5;
 
 const CHANGE_RULES = `- For a campaign you can suggest: set its daily budget ("set_daily_budget"), pause it when it is enabled ("pause"), or resume it when it is paused ("resume"). Keyword changes are described further down. Nothing else can be suggested.
 - Deleting a campaign ("remove") is permanent: Google Ads never switches a removed campaign back on. You may propose "remove" only for a campaign whose "removal_allowed" is true: AdNest's own rule found that it is running, has spent money on at least ${WASTE_RULE.minClicks} clicks over the last ${WASTE_RULE.days} days and brought no conversions while conversion tracking was recording. For any other campaign never propose "remove": its "why_removal_not_allowed" is the reason to give the owner, and you may propose "pause" instead when that fits. Say in the reason that deleting is permanent.
@@ -187,6 +190,7 @@ ${KNOWLEDGE_RULES}
 
 The owner's past decisions:
 - "past_decisions" lists what the owner did with your earlier suggestions, newest first, with their note when they left one. Learn from it: favour the kind of change they approve, and do not repeat a change they rejected unless the figures have clearly moved since.
+- "recent_change_results" lists changes applied in Google Ads (by anyone) with the campaign's figures in the days before and after, measured by AdNest. Other things changed too, so describe it as performance after the change, never say the change caused it. Weigh it by "confidence" and "other_changes_in_these_days".
 
 How to write:
 - "reason": two or three plain sentences for a business owner who is not an advertising specialist. Name the figures the suggestion rests on, with their values. Do not mention ids or field names.
@@ -234,6 +238,8 @@ export type PromptContext = {
   pending: ApprovalRequest[];
   /** Decided requests, newest first. Only AI suggestions are passed on to the model. */
   decided: ApprovalRequest[];
+  /** Measured performance after the decided requests' changes (decision memory). */
+  outcomes?: DecisionOutcome[];
   /** The account's keywords as Google reports them now; null when there are none to show. */
   keywords?: KeywordContext | null;
   /**
@@ -703,6 +709,26 @@ function accountData(context: PromptContext): string {
         decided_on: request.decided_at?.slice(0, 10) ?? null,
         owner_note: request.decision_note,
       })),
+    recent_change_results: context.decided
+      .filter((request) => context.outcomes?.some((o) => o.approval_request_id === request.id))
+      .slice(0, MAX_CHANGE_RESULTS)
+      .map((request) => {
+        // The longest window measured so far.
+        const outcome = context
+          .outcomes!.filter((o) => o.approval_request_id === request.id)
+          .sort((a, b) => b.window_days - a.window_days)[0]!;
+        return {
+          campaign: request.campaign_name,
+          change: describeChange(request),
+          proposed_by: request.source,
+          applied_on: outcome.applied_on,
+          days_compared: outcome.window_days,
+          before: periodData(outcome.before),
+          after: periodData(outcome.after),
+          other_changes_in_these_days: outcome.overlapping_changes,
+          confidence: outcome.confidence,
+        };
+      }),
     ...keywordData(context),
     business_last_30_days: businessData(context.business ?? null),
     ...otherEventsData(context.otherEvents ?? null),
