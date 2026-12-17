@@ -11,7 +11,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import { useAdminBilling } from '@/hooks/queries';
+import { useAdminBilling, ADMIN_DEFAULT_DAYS } from '@/hooks/queries';
 import { formatDateTime } from '@/lib/format';
 import { formatMoney } from '@/lib/money';
 import { cn } from '@/lib/utils';
@@ -183,7 +183,7 @@ function Overview({ data }: { data: BillingOverview }) {
 
 /** Admin: subscriptions, plan changes, usage, AI cost, limits and webhook health. */
 export function BillingPage() {
-  const [days, setDays] = useState<(typeof PERIODS)[number]>(30);
+  const [days, setDays] = useState<(typeof PERIODS)[number]>(ADMIN_DEFAULT_DAYS);
   const billing = useAdminBilling(days);
   return (
     <>
@@ -200,7 +200,7 @@ export function BillingPage() {
             aria-pressed={days === value}
             onClick={() => setDays(value)}
             className={cn(
-              'rounded-md px-3 py-1 text-sm font-semibold transition-colors',
+              'press rounded-md px-3 py-1 text-sm font-semibold',
               days === value ? 'bg-card text-brand' : 'text-foreground/75 hover:text-foreground',
             )}
           >

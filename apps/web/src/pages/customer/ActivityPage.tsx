@@ -14,7 +14,7 @@ import {
 } from '@/components/ui/table';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useMemberNames, useOrgActivity } from '@/hooks/queries';
-import { formatDate } from '@/lib/format';
+import { byDay, DECISIONS, ROUTINE, timeOnly } from '@/lib/auditDisplay';
 import { cn } from '@/lib/utils';
 import { ApprovalHistory, DecisionHistory } from './ApprovalLists';
 
@@ -174,35 +174,6 @@ function describeEntry(entry: AuditLogEntry, members: Profile[]): string {
   }
   const name = entry.metadata.name;
   return typeof name === 'string' ? name : '—';
-}
-
-/** Routine bookkeeping: shown, but quieter than a decision or a change. */
-const ROUTINE = new Set<string>([
-  'connection.synced',
-  'ai.request_sent',
-  'business_profile.website_read',
-  'market_research.refreshed',
-]);
-/** Decisions and changes to what runs: they carry the page's weight. */
-const DECISIONS = new Set<string>([
-  'approval.approved',
-  'approval.rejected',
-  'approval.requested',
-  'autopilot.updated',
-  'connection.disconnected',
-]);
-
-const timeOnly = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
-
-/** The page's entries under one heading per day, newest first (the order they arrive in). */
-function byDay(entries: AuditLogEntry[]) {
-  const days: { day: string; entries: AuditLogEntry[] }[] = [];
-  for (const entry of entries) {
-    const day = formatDate(entry.created_at);
-    if (days.at(-1)?.day === day) days.at(-1)!.entries.push(entry);
-    else days.push({ day, entries: [entry] });
-  }
-  return days;
 }
 
 /**

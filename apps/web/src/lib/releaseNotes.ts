@@ -27,6 +27,18 @@ export type ReleaseNote = {
 /** Newest first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    id: '2026-12-17-organizations-and-people',
+    date: '2026-12-17',
+    title: 'Each organization has its own page',
+    for: 'admins',
+    points: [
+      'Users is now part of Organizations: click an organization to see its people, owners first.',
+      'A new organization is created together with its owner, who is invited by email.',
+      'An organization without an owner says so, with a button to invite one.',
+      'Audits is split into Customers (with their Shopify stores), Autopilot & AI, and Admins.',
+    ],
+  },
+  {
     // After "2026-12-16-zzz-overview-and-settings" when ids are compared as text.
     id: '2026-12-16-zzzz-overview-at-a-glance',
     date: '2026-12-16',

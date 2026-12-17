@@ -373,7 +373,11 @@ export function createApiClient(options: {
       listOrganizations: (page: PageParams) =>
         request('/admin/organizations', listResponseSchema(organizationSchema), { query: page }),
       createOrganization: (input: CreateOrganizationInput) =>
-        request('/admin/organizations', organizationSchema, { method: 'POST', body: input }),
+        request(
+          '/admin/organizations',
+          z.object({ organization: organizationSchema, owner: profileSchema }),
+          { method: 'POST', body: input },
+        ),
       deleteOrganization: (id: string) =>
         requestEmpty(`/admin/organizations/${encodeURIComponent(id)}`, { method: 'DELETE' }),
       loadSampleCampaigns: (id: string) =>
@@ -399,8 +403,12 @@ export function createApiClient(options: {
         }),
       deleteUser: (id: string) =>
         requestEmpty(`/admin/users/${encodeURIComponent(id)}`, { method: 'DELETE' }),
-      listAuditLog: (page: PageParams) =>
-        request('/admin/audit-log', listResponseSchema(auditLogEntrySchema), { query: page }),
+      listAuditLog: (query: PageParams & { by?: 'admins' | 'customers' }) =>
+        request('/admin/audit-log', listResponseSchema(auditLogEntrySchema), { query }),
+      listAutomaticChanges: (page: PageParams) =>
+        request('/admin/automatic-changes', listResponseSchema(approvalRequestSchema), {
+          query: page,
+        }),
       listShopifyStores: (page: PageParams) =>
         request('/admin/shopify-stores', listResponseSchema(shopifyStoreLogEntrySchema), {
           query: page,

@@ -1,5 +1,6 @@
 import type {
   AiUsage,
+  ApprovalRequest,
   AuditLogEntry,
   CreateOrganizationInput,
   NewAuditLogEntry,
@@ -13,13 +14,17 @@ import { conflict, notFound } from '../lib/errors';
 import { summarizeAiUsage } from '../metrics/aiUsage';
 import type { Page, Repositories } from '../repositories/types';
 import type { AuthUser } from '../types/auth';
+import type { createInviteService } from './inviteService';
 import { changeOrgRole } from './ownership';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 export function createAdminService(
   repos: Repositories,
-  { now = Date.now }: { now?: () => number } = {},
+  {
+    invites,
+    now = Date.now,
+  }: { invites: ReturnType<typeof createInviteService>; now?: () => number },
 ) {
   return {
     /**
@@ -47,20 +52,34 @@ export function createAdminService(
     listOrganizations: (page: PaginationQuery): Promise<Page<Organization>> =>
       repos.organizations.list(page),
 
+    /**
+     * Creates an organization with its owner: the person named is invited into it and, as the
+     * first person there, becomes its owner. If the invitation is refused (an address that
+     * already has an account, an email that cannot be sent), the new, empty organization is
+     * removed again and the refusal is passed on, so no organization is left without an owner.
+     */
     async createOrganization(
       actor: AuthUser,
       input: CreateOrganizationInput,
-    ): Promise<Organization> {
+    ): Promise<{ organization: Organization; owner: Profile }> {
       const organization = await repos.organizations.create(input.name);
+      let owner: Profile;
+      try {
+        owner = await invites.inviteToOrganization(actor, organization.id, input.owner);
+      } catch (error) {
+        // Nobody was placed in it and nothing was recorded: undo the creation.
+        await repos.organizations.delete(organization.id);
+        throw error;
+      }
       await repos.auditLog.insert({
         organization_id: organization.id,
         actor_id: actor.id,
         action: 'organization.created',
         target_type: 'organization',
         target_id: organization.id,
-        metadata: { name: organization.name },
+        metadata: { name: organization.name, owner_id: owner.id },
       });
-      return organization;
+      return { organization, owner };
     },
 
     /** Deletes an organization that has no users. Its audit history is kept. */
@@ -130,8 +149,29 @@ export function createAdminService(
 
     listUsers: (page: PaginationQuery): Promise<Page<Profile>> => repos.profiles.list(page),
 
-    listAuditLog: (page: PaginationQuery): Promise<Page<AuditLogEntry>> =>
-      repos.auditLog.list(page),
+    /**
+     * The audit log, all of it or split by who acted: AdNest's admins, or customers (anyone
+     * who is not an admin now). An admin since deleted counts as a customer here.
+     */
+    async listAuditLog(
+      page: PaginationQuery,
+      by?: 'admins' | 'customers',
+    ): Promise<Page<AuditLogEntry>> {
+      if (!by) return repos.auditLog.list(page);
+      const adminIds = await repos.profiles.listAdminIds();
+      return repos.auditLog.list(
+        page,
+        by === 'admins' ? { actorIn: adminIds } : { actorNotIn: adminIds },
+      );
+    },
+
+    /**
+     * What happened without a person: changes Autopilot, the AI on its own or AdNest's rules
+     * proposed, and changes Autopilot applied. Automatic work is not in the audit log (the
+     * request itself records it), so this is read from the requests.
+     */
+    listAutomaticChanges: (page: PaginationQuery): Promise<Page<ApprovalRequest>> =>
+      repos.approvals.listAutomatic(page),
 
     /**
      * Every Shopify store address an organization has connected, kept after it is

@@ -45,15 +45,19 @@ beforeEach(async () => {
 
 describe('POST /admin/organizations/:id/sample-campaigns', () => {
   it('gives an organization the sample campaigns and records it', async () => {
-    const created = await post(ADMIN.id, '/admin/organizations', { name: 'Fresh Co' });
+    const created = await post(ADMIN.id, '/admin/organizations', {
+      name: 'Fresh Co',
+      owner: { email: 'fresh@example.com' },
+    });
+    const freshId: string = created.body.organization.id;
     ctx.auditEntries.length = 0;
-    const res = await post(ADMIN.id, `/admin/organizations/${created.body.id}/sample-campaigns`);
+    const res = await post(ADMIN.id, `/admin/organizations/${freshId}/sample-campaigns`);
 
     expect(res.status).toBe(200);
     expect(res.body).toEqual({ count: 4 });
     expect(ctx.auditEntries).toEqual([
       expect.objectContaining({
-        organization_id: created.body.id,
+        organization_id: freshId,
         actor_id: ADMIN.id,
         action: 'campaigns.sample_loaded',
         metadata: { name: 'Fresh Co', count: 4 },
@@ -480,5 +484,62 @@ describe('GET /org/approvals', () => {
     expect(decided.body.data.map((a: { id: string }) => a.id)).toEqual([first]);
     expect((await get(CUSTOMER_B.id, '/org/approvals')).body.total).toBe(1);
     expect((await get(MEMBER_A.id, '/org/approvals?state=other')).status).toBe(400);
+  });
+});
+
+describe('the admin audits, split by who acted', () => {
+  // Each on its own campaign: one waiting change per campaign at a time.
+  const ask = async (campaignName: string) => {
+    const campaign = byName(ORG_A.id, campaignName);
+    const res = await post(MEMBER_A.id, '/org/approvals', {
+      kind: 'campaign.set_status',
+      campaign_id: campaign.id,
+      status: campaign.status === 'enabled' ? 'paused' : 'enabled',
+    });
+    expect(res.status).toBe(201);
+    return res.body.id as string;
+  };
+
+  it('lists admins’ and customers’ entries apart', async () => {
+    await ask('Brand search');
+    await post(ADMIN.id, `/admin/organizations/${ORG_B.id}/sample-campaigns`);
+
+    const customers = await get(ADMIN.id, '/admin/audit-log?by=customers');
+    const admins = await get(ADMIN.id, '/admin/audit-log?by=admins');
+    const everyone = await get(ADMIN.id, '/admin/audit-log');
+
+    expect(customers.body.data.map((e: { actor_id: string }) => e.actor_id)).toEqual([MEMBER_A.id]);
+    expect(admins.body.data.map((e: { actor_id: string }) => e.actor_id)).toEqual([ADMIN.id]);
+    expect(everyone.body.total).toBe(2);
+    expect((await get(ADMIN.id, '/admin/audit-log?by=someone')).status).toBe(400);
+  });
+
+  it('lists what no person did: proposed without one, or applied by Autopilot', async () => {
+    const byPerson = await ask('Brand search');
+    const byRules = await ask('Returning customers');
+    const appliedByAutopilot = await ask('Summer sale');
+    ctx.approvals.set(byRules, {
+      ...ctx.approvals.get(byRules)!,
+      requested_by: null,
+      source: 'rule',
+    });
+    ctx.approvals.set(appliedByAutopilot, {
+      ...ctx.approvals.get(appliedByAutopilot)!,
+      status: 'approved',
+      decided_mode: 'autopilot',
+    });
+
+    const res = await get(ADMIN.id, '/admin/automatic-changes');
+
+    expect(res.status).toBe(200);
+    const ids = res.body.data.map((r: { id: string }) => r.id);
+    expect(ids).toEqual(expect.arrayContaining([byRules, appliedByAutopilot]));
+    expect(ids).not.toContain(byPerson);
+    expect(res.body.total).toBe(2);
+  });
+
+  it('is for admins only', async () => {
+    expect((await get(CUSTOMER_A.id, '/admin/automatic-changes')).status).toBe(403);
+    expect((await get(CUSTOMER_A.id, '/admin/audit-log?by=admins')).status).toBe(403);
   });
 });

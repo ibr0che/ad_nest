@@ -69,7 +69,8 @@ export const queryKeys = {
   orgCampaignPlans: ['org', 'campaign-plans'] as const,
   adminOrganizations: (page: PageParams) => ['admin', 'organizations', page] as const,
   adminUsers: (page: PageParams) => ['admin', 'users', page] as const,
-  adminAuditLog: (page: PageParams) => ['admin', 'audit-log', page] as const,
+  adminAuditLog: (query: AdminAuditQuery) => ['admin', 'audit-log', query] as const,
+  adminAutomaticChanges: (page: PageParams) => ['admin', 'automatic-changes', page] as const,
   adminShopifyStores: (page: PageParams) => ['admin', 'shopify-stores', page] as const,
   adminAiUsage: (days: number) => ['admin', 'ai-usage', days] as const,
   adminBilling: (days: number) => ['admin', 'billing', days] as const,
@@ -170,34 +171,57 @@ export function usePrefetchWorkspace(preloadCode?: () => unknown) {
   }, [client, preloadCode]);
 }
 
+/** The period the admin AI usage and Billing pages open on. */
+export const ADMIN_DEFAULT_DAYS = 30;
+
 /**
- * The same for the admin area: what its three pages open with, fetched in the background.
- * Each entry must match its page's first request exactly, as above.
+ * The same for the admin area: what its pages open with, fetched in the background once the
+ * open page's own requests are done. Each entry must match its page's first request exactly,
+ * as above.
  */
 export function usePrefetchAdmin() {
   const client = useQueryClient();
   useEffect(() => {
     const firstPage = { limit: PAGE_SIZE, offset: 0 };
     const everything = { limit: 100, offset: 0 };
-    const timer = setTimeout(() => {
-      for (const page of [firstPage, everything]) {
-        void client.prefetchQuery({
-          queryKey: queryKeys.adminOrganizations(page),
-          queryFn: () => api.admin.listOrganizations(page),
-          staleTime: PREFETCH_FRESH_MS,
-        });
-        void client.prefetchQuery({
-          queryKey: queryKeys.adminUsers(page),
-          queryFn: () => api.admin.listUsers(page),
-          staleTime: PREFETCH_FRESH_MS,
-        });
+    let timer: ReturnType<typeof setTimeout>;
+    let waited = 0;
+    const start = () => {
+      if (client.isFetching() > 0 && waited < PREFETCH_MAX_WAIT_MS) {
+        waited += PREFETCH_POLL_MS;
+        timer = setTimeout(start, PREFETCH_POLL_MS);
+        return;
       }
+      // Organizations a page at a time, with everyone in them (Organizations and Audits).
       void client.prefetchQuery({
-        queryKey: queryKeys.adminAuditLog(firstPage),
-        queryFn: () => api.admin.listAuditLog(firstPage),
+        queryKey: queryKeys.adminOrganizations(firstPage),
+        queryFn: () => api.admin.listOrganizations(firstPage),
         staleTime: PREFETCH_FRESH_MS,
       });
-    }, PREFETCH_DELAY_MS);
+      void client.prefetchQuery({
+        queryKey: queryKeys.adminUsers(everything),
+        queryFn: () => api.admin.listUsers(everything),
+        staleTime: PREFETCH_FRESH_MS,
+      });
+      // Audits opens on what customers did themselves.
+      const customersAudit = { ...firstPage, by: 'customers' as const };
+      void client.prefetchQuery({
+        queryKey: queryKeys.adminAuditLog(customersAudit),
+        queryFn: () => api.admin.listAuditLog(customersAudit),
+        staleTime: PREFETCH_FRESH_MS,
+      });
+      void client.prefetchQuery({
+        queryKey: queryKeys.adminAiUsage(ADMIN_DEFAULT_DAYS),
+        queryFn: () => api.admin.getAiUsage(ADMIN_DEFAULT_DAYS),
+        staleTime: PREFETCH_FRESH_MS,
+      });
+      void client.prefetchQuery({
+        queryKey: queryKeys.adminBilling(ADMIN_DEFAULT_DAYS),
+        queryFn: () => api.admin.getBilling(ADMIN_DEFAULT_DAYS),
+        staleTime: PREFETCH_FRESH_MS,
+      });
+    };
+    timer = setTimeout(start, PREFETCH_DELAY_MS);
     return () => clearTimeout(timer);
   }, [client]);
 }
@@ -226,10 +250,22 @@ export function useAdminUsers(page: PageParams) {
   });
 }
 
-export function useAdminAuditLog(page: PageParams) {
+/** A page of the audit log; `by` keeps only admins' or only customers' entries. */
+export type AdminAuditQuery = PageParams & { by?: 'admins' | 'customers' };
+
+export function useAdminAuditLog(query: AdminAuditQuery) {
   return useQuery({
-    queryKey: queryKeys.adminAuditLog(page),
-    queryFn: () => api.admin.listAuditLog(page),
+    queryKey: queryKeys.adminAuditLog(query),
+    queryFn: () => api.admin.listAuditLog(query),
+    placeholderData: keepPreviousData,
+  });
+}
+
+/** Changes Autopilot, the AI on its own or AdNest's rules proposed, or Autopilot applied. */
+export function useAdminAutomaticChanges(page: PageParams) {
+  return useQuery({
+    queryKey: queryKeys.adminAutomaticChanges(page),
+    queryFn: () => api.admin.listAutomaticChanges(page),
     placeholderData: keepPreviousData,
   });
 }

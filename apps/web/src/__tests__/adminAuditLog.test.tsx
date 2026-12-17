@@ -1,21 +1,30 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter } from 'react-router';
+import { createMemoryRouter, RouterProvider } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AuditLogEntry, ShopifyStoreLogEntry } from '@adnest/shared';
+import type { ApprovalRequest, AuditLogEntry, ShopifyStoreLogEntry } from '@adnest/shared';
 import { AuditLogPage } from '@/pages/admin/AuditLogPage';
 import type * as ApiModule from '@/lib/api';
 
 const listAuditLog = vi.hoisted(() => vi.fn());
 const listUsers = vi.hoisted(() => vi.fn());
 const listShopifyStores = vi.hoisted(() => vi.fn());
+const listAutomaticChanges = vi.hoisted(() => vi.fn());
+const listOrganizations = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/api', async (importOriginal) => {
   const actual = await importOriginal<typeof ApiModule>();
   return {
     ...actual,
     api: {
       ...actual.api,
-      admin: { ...actual.api.admin, listAuditLog, listUsers, listShopifyStores },
+      admin: {
+        ...actual.api.admin,
+        listAuditLog,
+        listUsers,
+        listShopifyStores,
+        listAutomaticChanges,
+        listOrganizations,
+      },
     },
   };
 });
@@ -47,18 +56,40 @@ const STORE: ShopifyStoreLogEntry = {
   status: 'disconnected',
 };
 
-function renderPage() {
+function renderPage(path = '/admin/audit-log') {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const router = createMemoryRouter([{ path: '/admin/audit-log', element: <AuditLogPage /> }], {
+    initialEntries: [path],
+  });
   return render(
     <QueryClientProvider client={client}>
-      <MemoryRouter>
-        <AuditLogPage />
-      </MemoryRouter>
+      <RouterProvider router={router} />
     </QueryClientProvider>,
   );
 }
 
+// An automatic change: AdNest's rules proposed it, and Autopilot applied it.
+const AUTOMATIC = {
+  id: '66666666-6666-4666-8666-666666666666',
+  organization_id: STORE.organization_id,
+  campaign_id: '77777777-7777-4777-8777-777777777777',
+  campaign_name: 'Brand search',
+  kind: 'campaign.set_status',
+  previous: { status: 'enabled' },
+  proposed: { status: 'paused' },
+  status: 'approved',
+  source: 'rule',
+  requested_by: null,
+  decided_mode: 'autopilot',
+  created_at: '2026-11-29T10:00:00.000Z',
+} as unknown as ApprovalRequest;
+
 beforeEach(() => {
+  listAutomaticChanges.mockReset().mockResolvedValue({ data: [AUTOMATIC], total: 1 });
+  listOrganizations.mockReset().mockResolvedValue({
+    data: [{ id: STORE.organization_id, name: 'Test shop', created_at: STORE.first_connected_at }],
+    total: 1,
+  });
   listShopifyStores.mockReset().mockResolvedValue({ data: [STORE], total: 1 });
   listAuditLog.mockReset().mockResolvedValue({ data: [ENTRY], total: 1 });
   listUsers.mockReset().mockResolvedValue({
@@ -71,18 +102,56 @@ beforeEach(() => {
 });
 
 describe('the admin audit log', () => {
-  it('is called Audits, and its Stores connected card swaps in the Shopify stores table', async () => {
+  it('opens on what customers did, and splits off admins, automatic work and stores', async () => {
     renderPage();
 
     expect(screen.getByRole('heading', { level: 1, name: 'Audits' })).toBeInTheDocument();
     expect(await screen.findByRole('table', { name: 'Logged events' })).toBeInTheDocument();
-    const card = screen.getByRole('button', { name: /Stores connected/ });
-    expect(await within(card).findByText('1')).toBeInTheDocument();
+    const views = screen.getByRole('navigation', { name: 'Audit views' });
+    expect(within(views).getByRole('link', { name: 'Customers' })).toHaveAttribute(
+      'aria-current',
+      'page',
+    );
+    expect(listAuditLog).toHaveBeenCalledWith({ limit: 25, offset: 0, by: 'customers' });
+    expect(within(views).getByRole('link', { name: 'Admins' })).toHaveAttribute(
+      'href',
+      '/admin/audit-log?view=admins',
+    );
+  });
 
-    fireEvent.click(card);
+  it("shows admins' entries on their own", async () => {
+    renderPage('/admin/audit-log?view=admins');
+    expect(await screen.findByRole('table', { name: 'Logged events' })).toBeInTheDocument();
+    expect(listAuditLog).toHaveBeenCalledWith({ limit: 25, offset: 0, by: 'admins' });
+  });
+
+  it('shows what Autopilot and AdNest did without a person, with who proposed it and the outcome', async () => {
+    renderPage('/admin/audit-log?view=automatic');
+
+    const table = await screen.findByRole('table', { name: 'Automatic changes' });
+    const row = within(table).getByText('Brand search').closest('tr')!;
+    expect(within(row).getByText("AdNest's rules")).toBeInTheDocument();
+    expect(within(row).getByText('Applied by Autopilot')).toBeInTheDocument();
+    expect(await within(row).findByText('Test shop')).toBeInTheDocument();
+    expect(listAuditLog).not.toHaveBeenCalled();
+  });
+
+  it('keeps the Shopify stores table under the Customers tab', async () => {
+    renderPage('/admin/audit-log?view=stores');
+
+    const tabs = screen.getByRole('navigation', { name: 'Audit views' });
+    expect(within(tabs).queryByRole('link', { name: 'Shopify stores' })).not.toBeInTheDocument();
+    expect(within(tabs).getByRole('link', { name: 'Customers' })).toHaveAttribute(
+      'aria-current',
+      'page',
+    );
+    const customerViews = screen.getByRole('navigation', { name: 'Customer audits' });
+    expect(within(customerViews).getByRole('link', { name: 'Shopify stores' })).toHaveAttribute(
+      'aria-current',
+      'page',
+    );
+
     const table = await screen.findByRole('table', { name: 'Shopify stores' });
-    expect(screen.queryByRole('table', { name: 'Logged events' })).not.toBeInTheDocument();
-    expect(card).toHaveAttribute('aria-pressed', 'true');
     const headers = within(table)
       .getAllByRole('columnheader')
       .map((header) => header.textContent);
@@ -102,7 +171,8 @@ describe('the admin audit log', () => {
 
     expect(await screen.findByText('user.role_changed')).toBeInTheDocument();
     const headers = screen.getAllByRole('columnheader').map((header) => header.textContent);
-    expect(headers).toEqual(['When', 'Action', 'By', 'Details']);
+    // The day is a heading above its rows; each row shows only the time.
+    expect(headers).toEqual(['Time', 'Action', 'By', 'Details']);
     expect(await screen.findByText('admin@example.com')).toBeInTheDocument();
     expect(screen.queryByText('shop@example.com')).not.toBeInTheDocument();
     expect(screen.queryByText(/from:/)).not.toBeInTheDocument();

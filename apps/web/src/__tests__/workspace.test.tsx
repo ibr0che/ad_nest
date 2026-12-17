@@ -1900,11 +1900,13 @@ describe('loading the other pages ahead of the click', () => {
     }
     renderAs(owner, <PrefetchAdmin />);
 
-    await waitFor(() => expect(admin.listAuditLog).toHaveBeenCalledWith({ limit: 25, offset: 0 }));
-    for (const list of [admin.listOrganizations, admin.listUsers]) {
-      expect(list).toHaveBeenCalledWith({ limit: 25, offset: 0 });
-      expect(list).toHaveBeenCalledWith({ limit: 100, offset: 0 });
-    }
+    // Audits opens on what customers did themselves.
+    await waitFor(() =>
+      expect(admin.listAuditLog).toHaveBeenCalledWith({ limit: 25, offset: 0, by: 'customers' }),
+    );
+    // Organizations a page at a time, and everyone, to list people under their organization.
+    expect(admin.listOrganizations).toHaveBeenCalledWith({ limit: 25, offset: 0 });
+    expect(admin.listUsers).toHaveBeenCalledWith({ limit: 100, offset: 0 });
     expect(org.listCampaigns).not.toHaveBeenCalled();
   });
 });

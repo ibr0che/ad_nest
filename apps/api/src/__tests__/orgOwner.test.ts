@@ -54,23 +54,19 @@ describe('inviting is for owners', () => {
     });
   });
 
-  it('the first person an admin invites into an ownerless organization becomes its owner', async () => {
+  it('an organization an admin creates starts with its owner; the next invitee is a member', async () => {
     const admin = await as(ADMIN.id);
     const created = await request(ctx.app)
       .post('/api/v1/admin/organizations')
       .set(admin)
-      .send({ name: 'Fresh Co' });
+      .send({ name: 'Fresh Co', owner: { email: 'first@example.com' } });
 
-    const first = await request(ctx.app)
-      .post('/api/v1/admin/users/invite')
-      .set(admin)
-      .send({ email: 'first@example.com', organization_id: created.body.id });
     const second = await request(ctx.app)
       .post('/api/v1/admin/users/invite')
       .set(admin)
-      .send({ email: 'second@example.com', organization_id: created.body.id });
+      .send({ email: 'second@example.com', organization_id: created.body.organization.id });
 
-    expect(first.body.org_role).toBe('owner');
+    expect(created.body.owner.org_role).toBe('owner');
     expect(second.body.org_role).toBe('member');
   });
 

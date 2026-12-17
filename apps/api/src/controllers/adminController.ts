@@ -1,5 +1,6 @@
 import type { RequestHandler } from 'express';
 import {
+  adminAuditLogQuerySchema,
   aiUsageQuerySchema,
   adminInviteUserSchema,
   createOrganizationSchema,
@@ -28,6 +29,7 @@ type AdminController = Record<
   | 'deleteUser'
   | 'listAuditLog'
   | 'listShopifyStores'
+  | 'listAutomaticChanges'
   | 'getAiUsage'
   | 'loadSampleCampaigns'
   | 'removeSampleCampaigns'
@@ -114,7 +116,11 @@ export function createAdminController(
       res.json(await campaigns.removeSampleCampaigns(currentUser(req), id));
     },
     async listAuditLog(req, res) {
-      res.json(await admin.listAuditLog(paginationQuerySchema.parse(req.query)));
+      const { by, ...page } = adminAuditLogQuerySchema.parse(req.query);
+      res.json(await admin.listAuditLog(page, by));
+    },
+    async listAutomaticChanges(req, res) {
+      res.json(await admin.listAutomaticChanges(paginationQuerySchema.parse(req.query)));
     },
     async listShopifyStores(req, res) {
       res.json(await admin.listShopifyStores(paginationQuerySchema.parse(req.query)));

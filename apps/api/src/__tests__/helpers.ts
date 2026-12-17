@@ -528,6 +528,8 @@ export function createFakeRepos() {
       findById: async (id) => profiles.get(id) ?? null,
       findByEmail: async (email) => [...profiles.values()].find((p) => p.email === email) ?? null,
       list: async (query) => page([...profiles.values()], query),
+      listAdminIds: async () =>
+        [...profiles.values()].filter((p) => p.role === 'admin').map((p) => p.id),
       listByOrganization: async (organizationId, query) =>
         page(
           [...profiles.values()].filter((p) => p.organization_id === organizationId),
@@ -590,7 +592,18 @@ export function createFakeRepos() {
       insert: async (entry) => {
         auditEntries.push(entry);
       },
-      list: async (query) => page(auditEntries.map(toEntry), query),
+      list: async (query, filter = {}) =>
+        page(
+          auditEntries
+            .map(toEntry)
+            .filter(
+              (entry) =>
+                (!filter.actorIn || filter.actorIn.includes(entry.actor_id ?? '')) &&
+                (!filter.actorNotIn ||
+                  (entry.actor_id !== null && !filter.actorNotIn.includes(entry.actor_id))),
+            ),
+          query,
+        ),
       listByOrganization: async (organizationId, query) =>
         page(
           auditEntries.map(toEntry).filter((entry) => entry.organization_id === organizationId),
@@ -678,6 +691,13 @@ export function createFakeRepos() {
         approvals.set(created.id, created);
         return created;
       },
+      listAutomatic: async (query) =>
+        page(
+          [...approvals.values()]
+            .filter((a) => a.requested_by === null || a.decided_mode === 'autopilot')
+            .reverse(),
+          query,
+        ),
       listMachineProposalsSince: async (from) =>
         [...approvals.values()]
           .filter(

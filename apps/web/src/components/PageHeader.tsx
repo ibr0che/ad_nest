@@ -1,7 +1,17 @@
 import type { ReactNode } from 'react';
+import { NestMark } from '@/components/NestMark';
 import { usePageTitle } from '@/hooks/usePageTitle';
 
-export function PageHeader({ title, actions }: { title: string; actions?: ReactNode }) {
+export function PageHeader({
+  title,
+  actions,
+  signature = false,
+}: {
+  title: string;
+  actions?: ReactNode;
+  /** AdNest's nest lines at the far edge: only on an area's first page (Overview, admin). */
+  signature?: boolean;
+}) {
   usePageTitle(title);
   return (
     // Neo Swiss: the title stands on a heavy black rule.
@@ -12,6 +22,11 @@ export function PageHeader({ title, actions }: { title: string; actions?: ReactN
         </h1>
       </div>
       {actions}
+      {signature ? (
+        <div className="relative -mb-4 hidden h-24 w-56 shrink-0 overflow-hidden sm:block lg:w-80">
+          <NestMark className="absolute -top-6 -right-12 h-44 w-auto" />
+        </div>
+      ) : null}
     </div>
   );
 }

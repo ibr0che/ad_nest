@@ -21,45 +21,81 @@ beforeEach(async () => {
 const as = async (userId: string) => ({ Authorization: await ctx.bearer(userId) });
 
 describe('POST /admin/organizations', () => {
-  it('creates an organization and records an audit entry', async () => {
+  it('creates an organization with its owner and records both', async () => {
     const res = await request(ctx.app)
       .post('/api/v1/admin/organizations')
       .set(await as(ADMIN.id))
-      .send({ name: '  Acme Ltd  ' });
+      .send({ name: '  Acme Ltd  ', owner: { email: 'Owner@Acme.test', full_name: 'Ada' } });
 
     expect(res.status).toBe(201);
-    expect(res.body.name).toBe('Acme Ltd');
-    expect(ctx.organizations.get(res.body.id)?.name).toBe('Acme Ltd');
-    expect(ctx.auditEntries).toEqual([
-      {
-        organization_id: res.body.id,
-        actor_id: ADMIN.id,
-        action: 'organization.created',
-        target_type: 'organization',
-        target_id: res.body.id,
-        metadata: { name: 'Acme Ltd' },
-      },
+    const { organization, owner } = res.body;
+    expect(organization.name).toBe('Acme Ltd');
+    expect(ctx.organizations.get(organization.id)?.name).toBe('Acme Ltd');
+    expect(owner).toMatchObject({
+      email: 'owner@acme.test',
+      organization_id: organization.id,
+      org_role: 'owner',
+    });
+    expect(ctx.inviteCalls).toEqual([expect.objectContaining({ email: 'owner@acme.test' })]);
+    expect(ctx.auditEntries.map((entry) => entry.action)).toEqual([
+      'user.invited',
+      'organization.created',
     ]);
+    expect(ctx.auditEntries.at(-1)).toEqual({
+      organization_id: organization.id,
+      actor_id: ADMIN.id,
+      action: 'organization.created',
+      target_type: 'organization',
+      target_id: organization.id,
+      metadata: { name: 'Acme Ltd', owner_id: owner.id },
+    });
   });
 
-  it.each([{}, { name: '   ' }, { name: 'x'.repeat(121) }, { name: 'Ok', extra: true }])(
-    'rejects invalid body %j',
-    async (body) => {
-      const res = await request(ctx.app)
-        .post('/api/v1/admin/organizations')
-        .set(await as(ADMIN.id))
-        .send(body);
-      expect(res.status).toBe(400);
-      expect(res.body.error.code).toBe('validation_error');
-      expect(ctx.organizations.size).toBe(2);
-    },
-  );
+  it('leaves no organization behind when the owner cannot be invited', async () => {
+    ctx.inviteBehaviour.rateLimited = true;
+    const res = await request(ctx.app)
+      .post('/api/v1/admin/organizations')
+      .set(await as(ADMIN.id))
+      .send({ name: 'Ownerless', owner: { email: 'someone@example.com' } });
+
+    expect(res.status).toBe(429);
+    expect(ctx.organizations.size).toBe(2);
+    expect(ctx.auditEntries).toHaveLength(0);
+  });
+
+  it('refuses an owner whose address already has an account elsewhere', async () => {
+    const res = await request(ctx.app)
+      .post('/api/v1/admin/organizations')
+      .set(await as(ADMIN.id))
+      .send({ name: 'Taken', owner: { email: CUSTOMER_A.email } });
+
+    expect(res.status).toBe(409);
+    expect(ctx.organizations.size).toBe(2);
+    expect(ctx.auditEntries).toHaveLength(0);
+  });
+
+  it.each([
+    {},
+    { name: 'No owner' },
+    { name: '   ', owner: { email: 'a@example.com' } },
+    { name: 'x'.repeat(121), owner: { email: 'a@example.com' } },
+    { name: 'Ok', owner: { email: 'not an email' } },
+    { name: 'Ok', owner: { email: 'a@example.com' }, extra: true },
+  ])('rejects invalid body %j', async (body) => {
+    const res = await request(ctx.app)
+      .post('/api/v1/admin/organizations')
+      .set(await as(ADMIN.id))
+      .send(body);
+    expect(res.status).toBe(400);
+    expect(res.body.error.code).toBe('validation_error');
+    expect(ctx.organizations.size).toBe(2);
+  });
 
   it('blocks a customer and creates nothing', async () => {
     const res = await request(ctx.app)
       .post('/api/v1/admin/organizations')
       .set(await as(CUSTOMER_A.id))
-      .send({ name: 'Sneaky' });
+      .send({ name: 'Sneaky', owner: { email: 'sneaky@example.com' } });
     expect(res.status).toBe(403);
     expect(ctx.organizations.size).toBe(2);
     expect(ctx.auditEntries).toHaveLength(0);
@@ -77,24 +113,27 @@ describe('DELETE /admin/organizations/:id', () => {
     expect(ctx.auditEntries).toHaveLength(0);
   });
 
-  it('deletes an empty organization and records an audit entry', async () => {
+  it('deletes an organization once its people are gone, and records an audit entry', async () => {
+    const admin = await as(ADMIN.id);
     const created = await request(ctx.app)
       .post('/api/v1/admin/organizations')
-      .set(await as(ADMIN.id))
-      .send({ name: 'Abandoned' });
+      .set(admin)
+      .send({ name: 'Abandoned', owner: { email: 'leaving@example.com' } });
+    const { organization, owner } = created.body;
+    await request(ctx.app).delete(`/api/v1/admin/users/${owner.id}`).set(admin).expect(204);
 
     const res = await request(ctx.app)
-      .delete(`/api/v1/admin/organizations/${created.body.id}`)
+      .delete(`/api/v1/admin/organizations/${organization.id}`)
       .set(await as(ADMIN.id));
 
     expect(res.status).toBe(204);
-    expect(ctx.organizations.has(created.body.id)).toBe(false);
+    expect(ctx.organizations.has(organization.id)).toBe(false);
     expect(ctx.auditEntries.at(-1)).toEqual({
-      organization_id: created.body.id,
+      organization_id: organization.id,
       actor_id: ADMIN.id,
       action: 'organization.deleted',
       target_type: 'organization',
-      target_id: created.body.id,
+      target_id: organization.id,
       metadata: { name: 'Abandoned' },
     });
   });

@@ -1,25 +1,15 @@
 import { useState } from 'react';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { Building2Icon } from '@/components/icons';
 import { useForm } from 'react-hook-form';
 import { Link } from 'react-router';
 import { toast } from 'sonner';
-import type { Organization } from '@adnest/shared';
+import { z } from 'zod';
+import { useCurrentUser } from '@/auth/AuthContext';
 import { FormError, FormField } from '@/components/FormField';
-import { Metric } from '@/components/Metric';
+import { ChevronRightIcon, TriangleAlert } from '@/components/icons';
 import { PageHeader } from '@/components/PageHeader';
 import { PAGE_SIZE, Pagination } from '@/components/Pagination';
 import { DataState } from '@/components/states';
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import {
@@ -30,29 +20,43 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import {
-  useAdminOrganizations,
-  useCreateOrganization,
-  useDeleteOrganization,
-  useLoadSampleCampaigns,
-  useRemoveSampleCampaigns,
-} from '@/hooks/queries';
-import { organizationNameSchema, type OrganizationNameValues } from '@/lib/formSchemas';
+import { useAdminOrganizations, useAdminUsers, useCreateOrganization } from '@/hooks/queries';
+import { inviteSchema } from '@/lib/formSchemas';
 import { errorMessage, formatDate } from '@/lib/format';
+import { ALL_PEOPLE, byOwnerThenName, PeopleTable, usePeopleChanges } from './people';
 
-function CreateOrganizationCard() {
+/**
+ * Organizations: create one (with its owner, invited at the same time, so none starts without
+ * one), and every organization with its owner and how many people it has. Each row opens the
+ * organization's own page, where its people are managed. Customers left in no organization
+ * are listed at the end; AdNest's admins are not listed.
+ */
+
+const newOrganizationSchema = z.object({
+  name: z.string().trim().min(1, 'Enter a name').max(120, 'Use 120 characters or fewer'),
+  ownerEmail: inviteSchema.shape.email,
+  ownerName: inviteSchema.shape.fullName,
+});
+type NewOrganizationValues = z.infer<typeof newOrganizationSchema>;
+
+/** Name the organization and its owner; both are created (the owner invited) in one step. */
+function NewOrganizationCard() {
   const createOrganization = useCreateOrganization();
   const [formError, setFormError] = useState<string | null>(null);
-  const form = useForm<OrganizationNameValues>({
-    resolver: zodResolver(organizationNameSchema),
-    defaultValues: { name: '' },
+  const form = useForm<NewOrganizationValues>({
+    resolver: zodResolver(newOrganizationSchema),
+    defaultValues: { name: '', ownerEmail: '', ownerName: '' },
   });
+  const { errors } = form.formState;
 
-  const onSubmit = form.handleSubmit(async ({ name }) => {
+  const onSubmit = form.handleSubmit(async ({ name, ownerEmail, ownerName }) => {
     setFormError(null);
     try {
-      const organization = await createOrganization.mutateAsync({ name });
-      toast.success(`${organization.name} created`);
+      const { organization, owner } = await createOrganization.mutateAsync({
+        name,
+        owner: { email: ownerEmail, ...(ownerName ? { full_name: ownerName } : {}) },
+      });
+      toast.success(`${organization.name} created; ${owner.email} invited as its owner`);
       form.reset();
     } catch (error) {
       setFormError(errorMessage(error));
@@ -60,23 +64,40 @@ function CreateOrganizationCard() {
   });
 
   return (
-    <Card className="mb-6">
+    <Card className="mb-8">
       <CardHeader>
         <CardTitle>New organization</CardTitle>
       </CardHeader>
       <CardContent>
         <form onSubmit={onSubmit} noValidate className="space-y-4">
-          <div className="max-w-sm">
+          <div className="grid gap-4 sm:grid-cols-3">
             <FormField
-              label="Name"
+              label="Organization name"
               autoComplete="off"
-              error={form.formState.errors.name?.message}
+              error={errors.name?.message}
               {...form.register('name')}
             />
+            <FormField
+              label="Owner's email"
+              type="email"
+              autoComplete="off"
+              error={errors.ownerEmail?.message}
+              {...form.register('ownerEmail')}
+            />
+            <FormField
+              label="Owner's name (optional)"
+              autoComplete="off"
+              error={errors.ownerName?.message}
+              {...form.register('ownerName')}
+            />
           </div>
+          <p className="text-sm text-muted-foreground">
+            The owner gets an email to choose a password. If the invitation cannot be sent, the
+            organization is not created.
+          </p>
           <FormError message={formError} />
-          <Button type="submit" disabled={form.formState.isSubmitting}>
-            {form.formState.isSubmitting ? 'Creating…' : 'Create organization'}
+          <Button type="submit" className="press" disabled={form.formState.isSubmitting}>
+            {form.formState.isSubmitting ? 'Creating…' : 'Create and invite owner'}
           </Button>
         </form>
       </CardContent>
@@ -85,58 +106,21 @@ function CreateOrganizationCard() {
 }
 
 export function OrganizationsPage() {
+  const { user: me } = useCurrentUser();
   const [offset, setOffset] = useState(0);
-  const [toDelete, setToDelete] = useState<Organization | null>(null);
   const organizations = useAdminOrganizations({ limit: PAGE_SIZE, offset });
-  const deleteOrganization = useDeleteOrganization();
-  const loadSamples = useLoadSampleCampaigns();
-  const removeSamples = useRemoveSampleCampaigns();
-  const [toClear, setToClear] = useState<Organization | null>(null);
+  const people = useAdminUsers(ALL_PEOPLE);
+  const changes = usePeopleChanges();
 
-  function confirmRemoveSamples() {
-    if (!toClear) return;
-    const organization = toClear;
-    removeSamples.mutate(organization.id, {
-      onSuccess: ({ count, requests }) =>
-        toast.success(
-          count === 0
-            ? `${organization.name} had no sample campaigns`
-            : `${count} sample campaigns and ${requests} change requests removed from ${organization.name}`,
-        ),
-      onError: (error) => toast.error(errorMessage(error)),
-      onSettled: () => setToClear(null),
-    });
-  }
-
-  function loadSampleCampaigns(organization: Organization) {
-    loadSamples.mutate(organization.id, {
-      onSuccess: ({ count }) =>
-        toast.success(`${count} sample campaigns loaded into ${organization.name}`),
-      onError: (error) => toast.error(errorMessage(error)),
-    });
-  }
-
-  function confirmDelete() {
-    if (!toDelete) return;
-    deleteOrganization.mutate(toDelete.id, {
-      onSuccess: () => toast.success(`${toDelete.name} deleted`),
-      onError: (error) => toast.error(errorMessage(error)),
-      onSettled: () => setToDelete(null),
-    });
-  }
+  const customers = (people.data?.data ?? []).filter((person) => person.role !== 'admin');
+  const peopleIn = (organizationId: string | null) =>
+    customers.filter((person) => person.organization_id === organizationId).sort(byOwnerThenName);
+  const noOrganization = peopleIn(null);
 
   return (
     <>
-      <PageHeader title="Organizations" />
-      <div className="mb-6 max-w-xs">
-        <Metric
-          title="Total organizations"
-          icon={<Building2Icon className="size-4" />}
-          value={organizations.data?.total ?? 0}
-          display={organizations.data ? undefined : '—'}
-        />
-      </div>
-      <CreateOrganizationCard />
+      <PageHeader title="Organizations" signature />
+      <NewOrganizationCard />
       <DataState
         query={organizations}
         isEmpty={(page) => page.data.length === 0}
@@ -147,66 +131,72 @@ export function OrganizationsPage() {
       >
         {(page) => (
           <>
+            <p className="mb-3 text-sm text-muted-foreground">
+              <span className="tabular-nums">{page.total}</span>{' '}
+              {page.total === 1 ? 'organization' : 'organizations'}
+              {people.data ? (
+                <>
+                  {' · '}
+                  <span className="tabular-nums">{customers.length}</span>{' '}
+                  {customers.length === 1 ? 'person' : 'people'}
+                </>
+              ) : null}
+            </p>
             <div className="overflow-hidden rounded-xl border bg-card">
-              <Table>
+              <Table aria-label="Organizations" data-stack>
                 <TableHeader>
                   <TableRow>
-                    <TableHead>Name</TableHead>
-                    <TableHead>ID</TableHead>
-                    <TableHead>Created</TableHead>
-                    <TableHead className="text-right">Actions</TableHead>
+                    <TableHead>Organization</TableHead>
+                    <TableHead>Owner</TableHead>
+                    <TableHead className="w-24 text-right">People</TableHead>
+                    <TableHead className="w-36">Created</TableHead>
+                    <TableHead className="w-10">
+                      <span className="sr-only">Open</span>
+                    </TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {page.data.map((organization) => (
-                    <TableRow key={organization.id}>
-                      <TableCell className="font-medium">{organization.name}</TableCell>
-                      <TableCell className="font-mono text-xs text-muted-foreground">
-                        {organization.id}
-                      </TableCell>
-                      <TableCell className="whitespace-nowrap">
-                        {formatDate(organization.created_at)}
-                      </TableCell>
-                      <TableCell className="space-x-2 text-right whitespace-nowrap">
-                        <Button variant="outline" size="sm" asChild>
+                  {page.data.map((organization) => {
+                    const members = peopleIn(organization.id);
+                    const owner = members.find((m) => m.org_role === 'owner' && !m.disabled_at);
+                    return (
+                      // The name is the row's link; it stretches over the whole row.
+                      <TableRow key={organization.id} className="relative cursor-pointer">
+                        <TableCell className="font-medium">
                           <Link
-                            to={`/admin/organizations/${organization.id}/plan`}
-                            state={{ name: organization.name }}
-                            aria-label={`Plan for ${organization.name}`}
+                            to={`/admin/organizations/${organization.id}`}
+                            className="outline-none after:absolute after:inset-0 focus-visible:after:ring-3 focus-visible:after:ring-ring/50 focus-visible:after:ring-inset"
                           >
-                            Plan
+                            {organization.name}
                           </Link>
-                        </Button>
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          disabled={loadSamples.isPending}
-                          aria-label={`Load sample campaigns into ${organization.name}`}
-                          onClick={() => loadSampleCampaigns(organization)}
-                        >
-                          Load samples
-                        </Button>
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          disabled={removeSamples.isPending}
-                          aria-label={`Remove sample campaigns from ${organization.name}`}
-                          onClick={() => setToClear(organization)}
-                        >
-                          Remove samples
-                        </Button>
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          disabled={deleteOrganization.isPending}
-                          aria-label={`Delete ${organization.name}`}
-                          onClick={() => setToDelete(organization)}
-                        >
-                          Delete
-                        </Button>
-                      </TableCell>
-                    </TableRow>
-                  ))}
+                        </TableCell>
+                        <TableCell data-label="Owner">
+                          {!people.data ? (
+                            <span className="text-muted-foreground">…</span>
+                          ) : owner ? (
+                            <span className="text-muted-foreground">{owner.email}</span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1.5 font-medium">
+                              <TriangleAlert className="warning-icon size-4" aria-hidden />
+                              No owner
+                            </span>
+                          )}
+                        </TableCell>
+                        <TableCell data-label="People" className="text-right tabular-nums">
+                          {people.data ? members.length : '…'}
+                        </TableCell>
+                        <TableCell data-label="Created" className="whitespace-nowrap">
+                          {formatDate(organization.created_at)}
+                        </TableCell>
+                        <TableCell className="text-right">
+                          <ChevronRightIcon
+                            className="inline size-4 text-muted-foreground"
+                            aria-hidden
+                          />
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })}
                 </TableBody>
               </Table>
             </div>
@@ -215,56 +205,25 @@ export function OrganizationsPage() {
         )}
       </DataState>
 
-      <AlertDialog open={toDelete !== null} onOpenChange={(open) => !open && setToDelete(null)}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Delete {toDelete?.name}?</AlertDialogTitle>
-            <AlertDialogDescription>
-              This cannot be undone. Only an organization with no users can be deleted; its audit
-              history is kept.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={deleteOrganization.isPending}>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              disabled={deleteOrganization.isPending}
-              onClick={(event) => {
-                // Keep the dialog open until the request settles.
-                event.preventDefault();
-                confirmDelete();
-              }}
-            >
-              {deleteOrganization.isPending ? 'Deleting…' : 'Delete organization'}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-
-      <AlertDialog open={toClear !== null} onOpenChange={(open) => !open && setToClear(null)}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Remove sample campaigns from {toClear?.name}?</AlertDialogTitle>
-            <AlertDialogDescription>
-              The four sample campaigns are deleted with their change requests (waiting and
-              history), figures and ad drafts. Real campaigns are not touched. The audit log keeps
-              its entries.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={removeSamples.isPending}>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              disabled={removeSamples.isPending}
-              onClick={(event) => {
-                // Keep the dialog open until the request settles.
-                event.preventDefault();
-                confirmRemoveSamples();
-              }}
-            >
-              {removeSamples.isPending ? 'Removing…' : 'Remove samples'}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      {noOrganization.length > 0 ? (
+        <section aria-label="Not in an organization" className="mt-8">
+          <h2 className="mb-1 text-base font-semibold">Not in an organization</h2>
+          <p className="mb-3 text-sm text-muted-foreground">
+            Customers removed from their organization. Invite one into an organization to place them
+            again.
+          </p>
+          <div className="overflow-hidden rounded-xl border bg-card">
+            <PeopleTable
+              people={noOrganization}
+              label="People in no organization"
+              meId={me.id}
+              saving={changes.saving}
+              onChange={changes.request}
+            />
+          </div>
+        </section>
+      ) : null}
+      {changes.dialog}
     </>
   );
 }

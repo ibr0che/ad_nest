@@ -319,7 +319,7 @@ export function createV1Router({
     entitlements,
   });
   const admin = createAdminController(
-    createAdminService(repos),
+    createAdminService(repos, { invites }),
     invites,
     campaigns,
     createEntitlementAdminService(repos, entitlements),
@@ -768,6 +768,7 @@ export function createV1Router({
   adminRouter.patch('/users/:id', admin.updateUser);
   adminRouter.delete('/users/:id', admin.deleteUser);
   adminRouter.get('/audit-log', admin.listAuditLog);
+  adminRouter.get('/automatic-changes', admin.listAutomaticChanges);
   adminRouter.get('/shopify-stores', admin.listShopifyStores);
   adminRouter.get('/ai-usage', admin.getAiUsage);
   adminRouter.get('/billing', admin.getBillingOverview);

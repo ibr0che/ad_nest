@@ -1,16 +1,10 @@
-import {
-  Building2Icon,
-  CreditCardIcon,
-  ScrollTextIcon,
-  SparklesIcon,
-  UsersIcon,
-} from '@/components/icons';
+import { Building2Icon, CreditCardIcon, ScrollTextIcon, SparklesIcon } from '@/components/icons';
 import { AppShell, type NavItem } from '@/components/AppShell';
 import { usePrefetchAdmin } from '@/hooks/queries';
 
 const ITEMS: NavItem[] = [
+  // Organizations and the people in them (users were a page of their own until 2026-12-17).
   { to: '/admin/organizations', label: 'Organizations', icon: Building2Icon },
-  { to: '/admin/users', label: 'Users', icon: UsersIcon },
   // Its cards switch between the audit log and the Shopify stores table.
   { to: '/admin/audit-log', label: 'Audits', icon: ScrollTextIcon },
   { to: '/admin/ai-usage', label: 'AI usage', icon: SparklesIcon },

@@ -10,16 +10,15 @@ export const organizationSchema = z.object({
 });
 export type Organization = z.infer<typeof organizationSchema>;
 
-/** POST /admin/organizations */
-export const createOrganizationSchema = z
-  .object({
-    name: z.string().trim().min(1, 'Enter a name').max(120, 'Use 120 characters or fewer'),
-  })
-  .strict();
-export type CreateOrganizationInput = z.infer<typeof createOrganizationSchema>;
+/** An organization's name, as typed. */
+export const organizationNameSchema = z
+  .string()
+  .trim()
+  .min(1, 'Enter a name')
+  .max(120, 'Use 120 characters or fewer');
 
 /** PATCH /org. Owners only. */
-export const updateOrganizationSchema = createOrganizationSchema;
+export const updateOrganizationSchema = z.object({ name: organizationNameSchema }).strict();
 export type UpdateOrganizationInput = z.infer<typeof updateOrganizationSchema>;
 
 export const organizationIdParamsSchema = z.object({ id: uuidSchema });

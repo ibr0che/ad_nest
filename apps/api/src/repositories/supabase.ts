@@ -185,6 +185,11 @@ export function createSupabaseRepositories(db: SupabaseClient): Repositories {
         return (data as Profile | null) ?? null;
       },
       list: (page) => listPage<Profile>(db, 'profiles', PROFILE_COLUMNS, page),
+      async listAdminIds() {
+        const { data, error } = await db.from('profiles').select('id').eq('role', 'admin');
+        if (error) fail('profiles.listAdminIds', error);
+        return ((data ?? []) as Array<{ id: string }>).map((row) => row.id);
+      },
       listByOrganization: (organizationId, page) =>
         listPage<Profile>(db, 'profiles', PROFILE_COLUMNS, page, organizationId),
       async countByOrganization(organizationId) {
@@ -275,7 +280,20 @@ export function createSupabaseRepositories(db: SupabaseClient): Repositories {
         const { error } = await db.from('audit_log').insert(entry);
         if (error) fail('audit_log.insert', error);
       },
-      list: (page) => listPage<AuditLogEntry>(db, 'audit_log', AUDIT_COLUMNS, page),
+      async list({ limit, offset }, filter = {}) {
+        if (filter.actorIn?.length === 0) return { data: [], total: 0 };
+        let query = db.from('audit_log').select(AUDIT_COLUMNS, { count: 'exact' });
+        if (filter.actorIn) query = query.in('actor_id', filter.actorIn);
+        // Ids are uuids from our own profiles, so joining them into the filter is safe.
+        if (filter.actorNotIn?.length) {
+          query = query.not('actor_id', 'in', `(${filter.actorNotIn.join(',')})`);
+        }
+        const { data, error, count } = await query
+          .order('created_at', { ascending: false })
+          .range(offset, offset + limit - 1);
+        if (error) fail('audit_log.list', error);
+        return { data: (data ?? []) as AuditLogEntry[], total: count ?? 0 };
+      },
       listByOrganization: (organizationId, page) =>
         listPage<AuditLogEntry>(db, 'audit_log', AUDIT_COLUMNS, page, organizationId),
     },
@@ -402,6 +420,16 @@ export function createSupabaseRepositories(db: SupabaseClient): Repositories {
           .select('id');
         if (error) fail('approval_requests.deleteByCampaigns', error);
         return data?.length ?? 0;
+      },
+      async listAutomatic({ limit, offset }) {
+        const { data, error, count } = await db
+          .from('approval_requests')
+          .select(APPROVAL_COLUMNS, { count: 'exact' })
+          .or('requested_by.is.null,decided_mode.eq.autopilot')
+          .order('created_at', { ascending: false })
+          .range(offset, offset + limit - 1);
+        if (error) fail('approval_requests.listAutomatic', error);
+        return { data: (data ?? []) as ApprovalRequest[], total: count ?? 0 };
       },
       async listMachineProposalsSince(from) {
         const rows: MachineProposalFacts[] = [];

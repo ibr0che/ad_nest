@@ -179,13 +179,19 @@ export const routes: RouteObject[] = [
                 lazy: page(() => import('@/pages/admin/OrganizationsPage'), 'OrganizationsPage'),
               },
               {
+                // One organization and its people, opened from the list.
+                path: 'organizations/:id',
+                lazy: page(() => import('@/pages/admin/OrganizationPage'), 'OrganizationPage'),
+              },
+              {
                 path: 'organizations/:id/plan',
                 lazy: page(
                   () => import('@/pages/admin/OrganizationPlanPage'),
                   'OrganizationPlanPage',
                 ),
               },
-              { path: 'users', lazy: page(() => import('@/pages/admin/UsersPage'), 'UsersPage') },
+              // People are listed under their organization now; old links still arrive.
+              { path: 'users', element: <Navigate to="/admin/organizations" replace /> },
               {
                 path: 'audit-log',
                 lazy: page(() => import('@/pages/admin/AuditLogPage'), 'AuditLogPage'),

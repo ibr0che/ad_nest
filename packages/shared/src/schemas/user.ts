@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { timestampSchema, uuidSchema } from './common';
-import { organizationSchema } from './organization';
+import { organizationNameSchema, organizationSchema } from './organization';
 
 export const ROLES = ['customer', 'admin'] as const;
 export const roleSchema = z.enum(ROLES);
@@ -84,6 +84,15 @@ export const adminInviteUserSchema = z
   .object({ ...inviteFields, organization_id: uuidSchema })
   .strict();
 export type AdminInviteUserInput = z.infer<typeof adminInviteUserSchema>;
+
+/**
+ * POST /admin/organizations. Every organization starts with an owner: the person named here
+ * is invited with it, and as the first person in it becomes its owner.
+ */
+export const createOrganizationSchema = z
+  .object({ name: organizationNameSchema, owner: z.object(inviteFields).strict() })
+  .strict();
+export type CreateOrganizationInput = z.infer<typeof createOrganizationSchema>;
 
 /** PATCH /org/members/:id. Owners only. */
 export const updateMemberSchema = z.object({ org_role: orgRoleSchema }).strict();

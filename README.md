@@ -213,13 +213,14 @@ All routes are under `/api/v1`. Errors always look like
 | `GET`    | `/org/products`                             | Signed in | The caller's organization's products. `?limit=&offset=`                                                                            |
 | `POST`   | `/admin/organizations/:id/sample-campaigns` | Admin     | Loads or resets the sample campaigns                                                                                               |
 | `GET`    | `/admin/organizations`                      | Admin     | `?limit=&offset=`                                                                                                                  |
-| `POST`   | `/admin/organizations`                      | Admin     | Body: `{ "name": string }`                                                                                                         |
+| `POST`   | `/admin/organizations`                      | Admin     | Body: `{ "name", "owner": { "email", "full_name"? } }`; invites the owner with it, returns `{ organization, owner }`               |
 | `DELETE` | `/admin/organizations/:id`                  | Admin     | Only when the organization has no users (otherwise `409`)                                                                          |
 | `GET`    | `/admin/users`                              | Admin     | `?limit=&offset=`                                                                                                                  |
 | `POST`   | `/admin/users/invite`                       | Admin     | Body: `{ "email", "full_name"?, "organization_id" }`                                                                               |
 | `PATCH`  | `/admin/users/:id`                          | Admin     | Body: `{ "role"?, "disabled"?, "org_role"? }`                                                                                      |
 | `DELETE` | `/admin/users/:id`                          | Admin     | Deletes the account for good (204)                                                                                                 |
-| `GET`    | `/admin/audit-log`                          | Admin     | `?limit=&offset=`                                                                                                                  |
+| `GET`    | `/admin/audit-log`                          | Admin     | `?limit=&offset=&by=admins\|customers` (`by` optional: only admins' or only customers' entries)                                    |
+| `GET`    | `/admin/automatic-changes`                  | Admin     | `?limit=&offset=`; change requests no person made (Autopilot, the AI, AdNest's rules) or Autopilot applied                         |
 | `POST`   | `/org/landing-pages/:id/preview`            | Owner     | Serves the draft from a temporary sandbox; returns `{ id, preview_url, expires_at }`                                               |
 | `POST`   | `/admin/sandbox/preview-check`              | Admin     | Body: `{ "keep_seconds"?: 0-600 }`. Runs the sandbox check below (a real, billed sandbox)                                          |
 

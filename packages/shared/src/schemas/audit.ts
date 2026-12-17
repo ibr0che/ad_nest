@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { timestampSchema, uuidSchema } from './common';
+import { paginationQuerySchema, timestampSchema, uuidSchema } from './common';
 
 export const AUDIT_ACTIONS = [
   'user.role_changed',
@@ -85,6 +85,15 @@ export const auditLogEntrySchema = z.object({
   actor_kind: z.enum(['admin', 'former_member']).nullable().optional(),
 });
 export type AuditLogEntry = z.infer<typeof auditLogEntrySchema>;
+
+/**
+ * GET /admin/audit-log: a page of the log, optionally only what AdNest's admins did
+ * (`admins`) or only what customers did themselves (`customers`).
+ */
+export const adminAuditLogQuerySchema = paginationQuerySchema.extend({
+  by: z.enum(['admins', 'customers']).optional(),
+});
+export type AdminAuditLogQuery = z.infer<typeof adminAuditLogQuerySchema>;
 
 /** What the API writes; id and created_at are set by the database. */
 export type NewAuditLogEntry = {

@@ -13,7 +13,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import { useAdminAiUsage } from '@/hooks/queries';
+import { useAdminAiUsage, ADMIN_DEFAULT_DAYS } from '@/hooks/queries';
 import { cn } from '@/lib/utils';
 
 const PERIODS = [7, 30, 90] as const;
@@ -41,7 +41,7 @@ const FAILURE_LABELS: Record<string, string> = {
  * how long it took, and how often owners approved what it (and AdNest's rules) proposed.
  */
 export function AiUsagePage() {
-  const [days, setDays] = useState<(typeof PERIODS)[number]>(30);
+  const [days, setDays] = useState<(typeof PERIODS)[number]>(ADMIN_DEFAULT_DAYS);
   const usage = useAdminAiUsage(days);
 
   return (
@@ -59,7 +59,7 @@ export function AiUsagePage() {
             aria-pressed={days === value}
             onClick={() => setDays(value)}
             className={cn(
-              'rounded-md px-3 py-1 text-sm font-semibold transition-colors',
+              'press rounded-md px-3 py-1 text-sm font-semibold',
               days === value ? 'bg-card text-brand' : 'text-foreground/75 hover:text-foreground',
             )}
           >

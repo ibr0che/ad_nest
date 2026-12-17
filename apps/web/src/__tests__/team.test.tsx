@@ -242,21 +242,23 @@ describe('api client writes', () => {
     });
   });
 
-  it('posts JSON when creating an organization', async () => {
+  it('posts JSON when creating an organization with its owner', async () => {
     const created = {
-      id: ORG_ID,
-      name: 'Acme',
-      created_at: '2026-01-01T00:00:00.000Z',
-      business_setup_completed_at: null,
+      organization: {
+        id: ORG_ID,
+        name: 'Acme',
+        created_at: '2026-01-01T00:00:00.000Z',
+        business_setup_completed_at: null,
+      },
+      owner: { ...ME, organization_id: ORG_ID, org_role: 'owner' },
     };
     const fetchMock = vi.fn<typeof fetch>(
       async () => new Response(JSON.stringify(created), { status: 201 }),
     );
-    await expect(clientWith(fetchMock).admin.createOrganization({ name: 'Acme' })).resolves.toEqual(
-      created,
-    );
+    const input = { name: 'Acme', owner: { email: 'owner@acme.test' } };
+    await expect(clientWith(fetchMock).admin.createOrganization(input)).resolves.toEqual(created);
     const init = fetchMock.mock.calls[0]![1];
     expect(init?.method).toBe('POST');
-    expect(init?.body).toBe(JSON.stringify({ name: 'Acme' }));
+    expect(init?.body).toBe(JSON.stringify(input));
   });
 });

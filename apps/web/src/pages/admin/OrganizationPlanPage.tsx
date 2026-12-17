@@ -2,6 +2,7 @@ import { useState, type FormEvent, type ReactNode } from 'react';
 import { ArrowLeftIcon } from '@/components/icons';
 import { Link, useLocation, useParams } from 'react-router';
 import { toast } from 'sonner';
+import { useSavedNote } from '@/components/SavedNote';
 import {
   CAPABILITIES,
   LIMIT_KEYS,
@@ -193,6 +194,7 @@ function SubscriptionCard({
   subscription: Subscription | null;
 }) {
   const save = useSetSubscription(organizationId);
+  const saved = useSavedNote();
   const [plan, setPlan] = useState<PlanId>(subscription?.plan_id ?? 'starter');
   const [status, setStatus] = useState<SubscriptionStatus>(subscription?.status ?? 'active');
   const [periodEnd, setPeriodEnd] = useState(toDateInput(subscription?.current_period_end));
@@ -217,7 +219,7 @@ function SubscriptionCard({
         scheduled_plan_id: scheduledPlan === '' ? null : scheduledPlan,
         scheduled_change_at: fromDateInput(scheduledAt),
       });
-      toast.success('Plan saved');
+      saved.flash('Plan saved');
     } catch (e) {
       setError(errorMessage(e));
     }
@@ -305,9 +307,12 @@ function SubscriptionCard({
             audit log.
           </p>
           <FormError message={error} />
-          <Button type="submit" disabled={save.isPending}>
-            {save.isPending ? 'Saving…' : 'Save subscription'}
-          </Button>
+          <div className="flex flex-wrap items-center gap-3">
+            <Button type="submit" className="press" disabled={save.isPending}>
+              {save.isPending ? 'Saving…' : 'Save subscription'}
+            </Button>
+            {saved.note}
+          </div>
         </form>
       </CardContent>
     </Card>
@@ -622,10 +627,10 @@ export function OrganizationPlanPage() {
   return (
     <>
       <Link
-        to="/admin/organizations"
+        to={`/admin/organizations/${id}`}
         className="mb-3 inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
       >
-        <ArrowLeftIcon className="size-4" aria-hidden /> Organizations
+        <ArrowLeftIcon className="size-4" aria-hidden /> {name ?? 'Organization'}
       </Link>
       <PageHeader title={name ? `Plan for ${name}` : 'Organization plan'} />
       <DataState query={data} loadingRows={4}>

@@ -92,6 +92,8 @@ export interface ProfileRepository {
   /** Emails are stored lower-case; pass a lower-cased address. */
   findByEmail(email: string): Promise<Profile | null>;
   list(page: PaginationQuery): Promise<Page<Profile>>;
+  /** The ids of every AdNest admin (platform role `admin`), disabled or not. */
+  listAdminIds(): Promise<string[]>;
   /** Members of one organization. The filter is part of the query, never applied afterwards. */
   listByOrganization(organizationId: string, page: PaginationQuery): Promise<Page<Profile>>;
   countByOrganization(organizationId: string): Promise<number>;
@@ -114,7 +116,11 @@ export interface OrganizationRepository {
 
 export interface AuditLogRepository {
   insert(entry: NewAuditLogEntry): Promise<void>;
-  list(page: PaginationQuery): Promise<Page<AuditLogEntry>>;
+  /** Newest first; `filter` keeps only entries by these people, or by anyone but them. */
+  list(
+    page: PaginationQuery,
+    filter?: { actorIn?: string[]; actorNotIn?: string[] },
+  ): Promise<Page<AuditLogEntry>>;
   listByOrganization(organizationId: string, page: PaginationQuery): Promise<Page<AuditLogEntry>>;
 }
 
@@ -200,6 +206,12 @@ export interface ApprovalRepository {
    * their outcome. For the admin's usage page only.
    */
   listMachineProposalsSince(from: string): Promise<MachineProposalFacts[]>;
+  /**
+   * Every organization's requests that no person made or that Autopilot decided: proposed by
+   * Autopilot, the AI on its own or AdNest's rules, or applied by Autopilot. Newest first. For
+   * the admin's Audits page only.
+   */
+  listAutomatic(page: PaginationQuery): Promise<Page<ApprovalRequest>>;
   /**
    * Every organization with requests waiting for a decision: how many, and when the newest
    * was made. For the worker's approval emails only.
