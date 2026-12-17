@@ -1,7 +1,8 @@
-import { useEffect, useRef, type ReactNode } from 'react';
-import { ArrowLeftIcon } from '@/components/icons';
+import { useEffect, type ReactNode } from 'react';
+import { ArrowLeftIcon, ChevronRightIcon } from '@/components/icons';
 import { Link, NavLink, Navigate, Outlet, useLocation } from 'react-router';
 import { useCurrentUser } from '@/auth/AuthContext';
+import { homePathFor } from '@/auth/paths';
 import { ShellHeader } from '@/components/AppShell';
 import { NotificationsButton } from '@/components/NotificationsButton';
 import { SiteFooter } from '@/components/SiteFooter';
@@ -9,61 +10,62 @@ import { cn } from '@/lib/utils';
 import { CONNECTIONS_PATH, SETTINGS_SECTIONS, type SettingsSection } from './sections';
 
 /** The sections this person may open: organization sections only for someone in one. */
-function useSections(): SettingsSection[] {
+export function useSections(): SettingsSection[] {
   const { organization } = useCurrentUser();
   return SETTINGS_SECTIONS.filter((section) => !section.needsOrganization || organization);
 }
 
-/** The Settings navigation: a list on the left from `md` up, a row of tabs on phones. */
-function SettingsNav({ sections }: { sections: SettingsSection[] }) {
-  const nav = useRef<HTMLElement>(null);
-  const { pathname } = useLocation();
-  // On phones the row of tabs scrolls sideways: bring the chosen one into view.
-  useEffect(() => {
-    const row = nav.current;
-    const tab = row?.querySelector<HTMLElement>('[aria-current="page"]');
-    if (row && tab) row.scrollLeft = tab.offsetLeft - (row.clientWidth - tab.offsetWidth) / 2;
-  }, [pathname]);
+/** The sections' groups, in order, each with its sections. */
+export function groupSections(sections: SettingsSection[]) {
   const groups = [...new Set(sections.map((section) => section.group))];
+  return groups.map((group) => ({
+    group,
+    sections: sections.filter((section) => section.group === group),
+  }));
+}
+
+/** One row of the Settings directory: name, what it is for, and a chevron. */
+export function DirectoryRow({ to, label, cue }: { to: string; label: string; cue: string }) {
   return (
-    <nav
-      ref={nav}
-      aria-label="Settings"
-      className="relative flex min-w-0 items-center gap-1 overflow-x-auto [scrollbar-width:none] md:flex-col md:items-stretch md:gap-4 md:overflow-x-visible md:overflow-y-auto"
-    >
+    <li>
       <Link
-        to="/home"
-        className="flex h-10 shrink-0 items-center gap-2 rounded-lg px-3 text-sm font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+        to={to}
+        className="press flex min-h-12 items-baseline gap-3 px-4 py-2.5 outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:ring-inset sm:items-center"
       >
-        <ArrowLeftIcon className="size-4" aria-hidden />
-        <span className="hidden md:inline">Back to the app</span>
-        <span className="md:hidden">Back</span>
+        <span className="min-w-0 flex-1 sm:flex sm:items-baseline sm:gap-4">
+          <span className="block text-sm font-medium sm:w-44 sm:shrink-0">{label}</span>
+          <span className="block text-sm text-muted-foreground">{cue}</span>
+        </span>
+        <ChevronRightIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
       </Link>
-      {groups.map((group) => (
-        <div key={group} className="flex shrink-0 items-center gap-1 md:flex-col md:items-stretch">
-          <p className="hidden px-3 pb-1 text-xs font-medium text-muted-foreground md:block">
-            {group}
-          </p>
-          {sections
-            .filter((section) => section.group === group)
-            .map(({ path, label, icon: Icon }) => (
-              <NavLink
-                key={path}
-                to={`/settings/${path}`}
-                className={({ isActive }) =>
-                  cn(
-                    'flex h-10 shrink-0 items-center gap-3 rounded-lg px-3 text-sm font-medium whitespace-nowrap transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring',
-                    // The chosen section: a quiet tint with cobalt text, as in the app's rail.
-                    isActive
-                      ? 'bg-accent font-semibold text-brand'
-                      : 'text-muted-foreground hover:bg-muted hover:text-foreground',
-                  )
-                }
-              >
-                <Icon className="size-5 shrink-0" aria-hidden />
-                {label}
-              </NavLink>
-            ))}
+    </li>
+  );
+}
+
+/** From `md` up, beside a section: every section, so the next one is one click away. */
+function SettingsSideNav({ sections }: { sections: SettingsSection[] }) {
+  return (
+    <nav aria-label="Settings" className="flex flex-col gap-5">
+      {groupSections(sections).map(({ group, sections: inGroup }) => (
+        <div key={group} className="flex flex-col">
+          <p className="px-3 pb-1.5 text-xs font-medium text-muted-foreground">{group}</p>
+          {inGroup.map(({ path, label }) => (
+            <NavLink
+              key={path}
+              to={`/settings/${path}`}
+              className={({ isActive }) =>
+                cn(
+                  'press flex h-9 items-center rounded-lg border-l-2 px-3 text-sm font-medium whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                  // The chosen section: a quiet tint with cobalt text, as in the app's rail.
+                  isActive
+                    ? 'border-brand font-semibold text-brand'
+                    : 'border-transparent text-muted-foreground hover:bg-muted hover:text-foreground',
+                )
+              }
+            >
+              {label}
+            </NavLink>
+          ))}
         </div>
       ))}
     </nav>
@@ -71,23 +73,75 @@ function SettingsNav({ sections }: { sections: SettingsSection[] }) {
 }
 
 /**
+ * Opens the control a search result points to (`#anchor`) once its section has loaded:
+ * scrolls it into view and puts the keyboard there.
+ */
+function useScrollToAnchor() {
+  const { pathname, hash } = useLocation();
+  useEffect(() => {
+    if (!hash) return;
+    let tries = 0;
+    // The sections load their code and data first; look for up to five seconds.
+    const timer = setInterval(() => {
+      const target = document.getElementById(decodeURIComponent(hash.slice(1)));
+      if (!target) {
+        if (++tries > 50) clearInterval(timer);
+        return;
+      }
+      clearInterval(timer);
+      target.scrollIntoView?.({ block: 'center' });
+      const control = target.matches('input, select, textarea, button')
+        ? target
+        : target.querySelector<HTMLElement>('input, select, textarea, button');
+      control?.focus({ preventScroll: true });
+    }, 100);
+    return () => clearInterval(timer);
+  }, [pathname, hash]);
+}
+
+/**
  * Settings, on a page of its own for customers and admins alike: the same header as the app,
- * a navigation that splits Settings into sections, the section, and the footer along the
- * bottom. Like the app, the frame fills the screen and only the section scrolls.
+ * then either the Settings directory (/settings) or one section. Inside a section, "All
+ * settings" and the way back to the app are always at the top; from `md` up the sections are
+ * also listed on the left. Like the app, the frame fills the screen and only the page scrolls.
  */
 export function SettingsLayout() {
-  const { organization } = useCurrentUser();
+  const { user, organization } = useCurrentUser();
   const sections = useSections();
+  const { pathname } = useLocation();
+  const atHome = pathname.replace(/\/$/, '') === '/settings';
+  useScrollToAnchor();
 
   return (
     <div className="flex h-dvh flex-col overflow-hidden bg-background">
       <ShellHeader notifications={organization ? <NotificationsButton /> : undefined} />
-      <div className="flex min-h-0 flex-1 flex-col md:flex-row">
-        <aside className="shrink-0 border-b bg-card p-2 md:w-60 md:border-r md:border-b-0 md:px-3 md:py-4">
-          <SettingsNav sections={sections} />
-        </aside>
+      <div className="flex min-h-0 flex-1">
+        {atHome ? null : (
+          <aside className="hidden w-56 shrink-0 overflow-y-auto border-r px-3 py-6 md:block">
+            <SettingsSideNav sections={sections} />
+          </aside>
+        )}
         <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto [scrollbar-gutter:stable]">
-          <main className="mx-auto w-full max-w-4xl flex-1 px-4 py-6 sm:px-8 sm:py-10">
+          <main className="mx-auto w-full max-w-3xl flex-1 px-4 py-6 sm:px-8 sm:py-8">
+            <div className="mb-6 flex flex-wrap items-center justify-between gap-2 text-sm">
+              {atHome ? (
+                <span />
+              ) : (
+                <Link
+                  to="/settings"
+                  className="-ml-2 inline-flex h-10 items-center gap-1.5 rounded-lg px-2 font-medium text-brand outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/50"
+                >
+                  <ArrowLeftIcon className="size-4" aria-hidden />
+                  All settings
+                </Link>
+              )}
+              <Link
+                to={homePathFor(user.role)}
+                className="-mr-2 inline-flex h-10 items-center rounded-lg px-2 font-medium text-muted-foreground outline-none hover:text-foreground hover:underline focus-visible:ring-3 focus-visible:ring-ring/50"
+              >
+                {user.role === 'admin' ? 'Back to admin' : 'Back to Overview'}
+              </Link>
+            </div>
             <Outlet />
           </main>
         </div>

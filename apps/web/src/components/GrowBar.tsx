@@ -1,8 +1,11 @@
-import { useEffect, useState, type CSSProperties } from 'react';
-import { usePrefersReducedMotion } from '@/hooks/usePrefersReducedMotion';
+import type { CSSProperties } from 'react';
 import { cn } from '@/lib/utils';
 
-/** A meter/bar fill that grows in from 0 on every mount (so it replays on each page visit). */
+/**
+ * A meter/bar fill. The fill has its final width from the first frame and grows into it once,
+ * by transform (`grow-x` in index.css), when it appears; a refetch with a new figure moves it
+ * without replaying the growth. Reduced motion shows the finished bar.
+ */
 export function GrowBar({
   percent,
   className,
@@ -15,35 +18,17 @@ export function GrowBar({
   /** The fill's colour (any CSS colour); the main colour if absent. */
   color?: string;
 }) {
-  const reduced = usePrefersReducedMotion();
   const clamped = Math.max(0, Math.min(100, percent));
-  const [width, setWidth] = useState(0);
-
-  useEffect(() => {
-    if (reduced) return;
-    let growFrame = 0;
-    const resetFrame = requestAnimationFrame(() => {
-      setWidth(0);
-      growFrame = requestAnimationFrame(() => setWidth(clamped));
-    });
-    return () => {
-      cancelAnimationFrame(resetFrame);
-      cancelAnimationFrame(growFrame);
-    };
-  }, [clamped, reduced]);
-
-  const shown = reduced ? clamped : width;
-
   return (
     <div className={cn('h-2 overflow-hidden rounded-full bg-secondary', trackClassName)}>
       <div
         className={cn(
-          'h-full rounded-full bg-primary transition-[width] duration-700 ease-out',
+          'grow-x h-full rounded-full bg-primary',
           // A given colour arrives as a CSS variable, so it can be any CSS colour (color-mix too).
           color && 'bg-(--bar-fill)',
           className,
         )}
-        style={{ width: `${shown}%`, ...(color ? { '--bar-fill': color } : {}) } as CSSProperties}
+        style={{ width: `${clamped}%`, ...(color ? { '--bar-fill': color } : {}) } as CSSProperties}
       />
     </div>
   );

@@ -10,7 +10,7 @@ import { ApiError } from '@/lib/api';
 import type * as ApiModule from '@/lib/api';
 import { formatMinor } from '@/lib/money';
 import { ConnectionsPage } from '@/pages/customer/ConnectionsPage';
-import { OverviewPage } from '@/pages/customer/OverviewPage';
+import { OverviewPerformance } from '@/pages/customer/OverviewViews';
 
 /** Only what these tests need: every other card on the pages shows its error state. */
 const org = vi.hoisted(() => ({
@@ -301,15 +301,18 @@ describe('the Stripe revenue card', () => {
   });
 
   it.each([
-    ['is on the Overview once Stripe is connected', [account()], true],
+    ['is on Overview → Performance once Stripe is connected', [account()], true],
     ['is not there without Stripe', [], false],
   ])('%s', async (_what, data, shown) => {
     connections(data);
     org.listCampaigns.mockResolvedValue({ data: [], total: 0 });
     org.listApprovals.mockResolvedValue({ data: [], total: 0 });
     org.stripeRevenue.mockResolvedValue(revenue());
-    show(<OverviewPage />);
+    show(<OverviewPerformance />);
     expect(await screen.findByText('Spend by campaign')).toBeInTheDocument();
+    // The spend shows first; the Stripe card follows once the connections are known.
+    if (shown) expect(await screen.findByText('Stripe revenue, last 30 days')).toBeInTheDocument();
+    else expect(await screen.findByText(/No campaigns yet/)).toBeInTheDocument();
     expect(screen.queryAllByText('Stripe revenue, last 30 days')).toHaveLength(shown ? 1 : 0);
     expect(org.stripeRevenue).toHaveBeenCalledTimes(shown ? 1 : 0);
   });

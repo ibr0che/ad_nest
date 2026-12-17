@@ -11,14 +11,22 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
+import { MoreIcon } from '@/components/icons';
 import { Button } from '@/components/ui/button';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { useCreateApproval } from '@/hooks/queries';
 import { errorMessage } from '@/lib/format';
 
 /**
- * Asks to delete a campaign. Like every change it only joins "Ready to approve": nothing is
- * deleted until an owner approves it there. Any member may ask. Not shown for a campaign that
- * is already removed.
+ * A campaign's less frequent actions, in a menu: today, asking to delete it. Like every
+ * change a deletion only joins "Ready to approve": nothing is deleted until an owner approves
+ * it there, and the warning below says what deleting means before anything is sent. Any
+ * member may ask. Not shown for a campaign that is already removed.
  */
 export function DeleteCampaignButton({ campaign }: { campaign: Campaign }) {
   const createApproval = useCreateApproval();
@@ -27,15 +35,24 @@ export function DeleteCampaignButton({ campaign }: { campaign: Campaign }) {
   const sample = campaign.source === SAMPLE_CAMPAIGN_SOURCE;
   return (
     <>
-      <Button
-        variant="reject"
-        size="sm"
-        aria-label={`Delete ${campaign.name}`}
-        disabled={createApproval.isPending}
-        onClick={() => setConfirming(true)}
-      >
-        Delete
-      </Button>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            className="press"
+            aria-label={`More actions for ${campaign.name}`}
+            disabled={createApproval.isPending}
+          >
+            <MoreIcon aria-hidden />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end">
+          <DropdownMenuItem variant="destructive" onSelect={() => setConfirming(true)}>
+            Delete {campaign.name}…
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
       <AlertDialog open={confirming} onOpenChange={setConfirming}>
         <AlertDialogContent>
           <AlertDialogHeader>

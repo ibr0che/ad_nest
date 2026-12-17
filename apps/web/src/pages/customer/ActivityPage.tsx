@@ -1,8 +1,6 @@
-import { useState } from 'react';
-import { ActivityIcon, ClockIcon, ListChecksIcon } from '@/components/icons';
+import { Fragment, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import type { AuditAction, AuditLogEntry, Profile } from '@adnest/shared';
-import { Metric } from '@/components/Metric';
 import { PageHeader } from '@/components/PageHeader';
 import { PAGE_SIZE, Pagination } from '@/components/Pagination';
 import { DataState } from '@/components/states';
@@ -16,7 +14,8 @@ import {
 } from '@/components/ui/table';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useMemberNames, useOrgActivity } from '@/hooks/queries';
-import { formatDateTime } from '@/lib/format';
+import { formatDate } from '@/lib/format';
+import { cn } from '@/lib/utils';
 import { ApprovalHistory, DecisionHistory } from './ApprovalLists';
 
 const ACTION_LABELS: Record<AuditAction, string> = {
@@ -177,6 +176,35 @@ function describeEntry(entry: AuditLogEntry, members: Profile[]): string {
   return typeof name === 'string' ? name : '—';
 }
 
+/** Routine bookkeeping: shown, but quieter than a decision or a change. */
+const ROUTINE = new Set<string>([
+  'connection.synced',
+  'ai.request_sent',
+  'business_profile.website_read',
+  'market_research.refreshed',
+]);
+/** Decisions and changes to what runs: they carry the page's weight. */
+const DECISIONS = new Set<string>([
+  'approval.approved',
+  'approval.rejected',
+  'approval.requested',
+  'autopilot.updated',
+  'connection.disconnected',
+]);
+
+const timeOnly = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
+
+/** The page's entries under one heading per day, newest first (the order they arrive in). */
+function byDay(entries: AuditLogEntry[]) {
+  const days: { day: string; entries: AuditLogEntry[] }[] = [];
+  for (const entry of entries) {
+    const day = formatDate(entry.created_at);
+    if (days.at(-1)?.day === day) days.at(-1)!.entries.push(entry);
+    else days.push({ day, entries: [entry] });
+  }
+  return days;
+}
+
 /**
  * What happened in the organization: the recorded events, and (`?view=approvals`) every
  * change that was approved or rejected, which used to be the Approvals page's History, and
@@ -193,14 +221,6 @@ export function ActivityPage() {
   return (
     <>
       <PageHeader title="Activity" />
-      <div className="mb-6 max-w-xs">
-        <Metric
-          title="Recorded events"
-          icon={<ActivityIcon className="size-4" />}
-          value={activity.data?.total ?? 0}
-          display={activity.data ? undefined : '—'}
-        />
-      </div>
       <Tabs
         value={view}
         onValueChange={(next) =>
@@ -209,16 +229,18 @@ export function ActivityPage() {
         className="gap-4"
       >
         <TabsList className="h-auto max-w-full justify-start overflow-x-auto [scrollbar-width:none] group-data-horizontal/tabs:h-auto *:shrink-0">
-          <TabsTrigger value="events" className="gap-2 px-4 py-1.5">
-            <ActivityIcon aria-hidden />
+          <TabsTrigger value="events" className="px-4 py-1.5">
             Events
+            {activity.data ? (
+              <span className="ml-1.5 text-muted-foreground tabular-nums">
+                {activity.data.total.toLocaleString()}
+              </span>
+            ) : null}
           </TabsTrigger>
-          <TabsTrigger value="approvals" className="gap-2 px-4 py-1.5">
-            <ListChecksIcon aria-hidden />
+          <TabsTrigger value="approvals" className="px-4 py-1.5">
             Approval history
           </TabsTrigger>
-          <TabsTrigger value="decisions" className="gap-2 px-4 py-1.5">
-            <ClockIcon aria-hidden />
+          <TabsTrigger value="decisions" className="px-4 py-1.5">
             Decision history
           </TabsTrigger>
         </TabsList>
@@ -241,27 +263,55 @@ export function ActivityPage() {
             {(page) => (
               <>
                 <div className="overflow-hidden rounded-xl border bg-card">
-                  <Table>
+                  <Table data-stack>
                     <TableHeader>
                       <TableRow>
-                        <TableHead>When</TableHead>
+                        <TableHead className="w-28">Time</TableHead>
                         <TableHead>What</TableHead>
                         <TableHead>Details</TableHead>
-                        <TableHead>By</TableHead>
+                        <TableHead className="w-32">By</TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody>
-                      {page.data.map((entry) => (
-                        <TableRow key={entry.id}>
-                          <TableCell className="whitespace-nowrap text-muted-foreground tabular-nums">
-                            {formatDateTime(entry.created_at)}
-                          </TableCell>
-                          <TableCell className="font-medium">{labelOf(entry.action)}</TableCell>
-                          <TableCell className="text-muted-foreground">
-                            {describeEntry(entry, team)}
-                          </TableCell>
-                          <TableCell>{actorLabel(entry.actor_id, entry.actor_kind)}</TableCell>
-                        </TableRow>
+                      {byDay(page.data).map(({ day, entries }) => (
+                        <Fragment key={day}>
+                          <TableRow className="hover:bg-transparent">
+                            <TableCell
+                              colSpan={4}
+                              className="bg-muted/50 py-1.5 text-xs font-semibold text-muted-foreground"
+                            >
+                              {day}
+                            </TableCell>
+                          </TableRow>
+                          {entries.map((entry) => {
+                            const routine = ROUTINE.has(entry.action);
+                            return (
+                              <TableRow
+                                key={entry.id}
+                                className={cn(routine && 'text-muted-foreground')}
+                              >
+                                <TableCell className="whitespace-nowrap text-muted-foreground tabular-nums">
+                                  {timeOnly.format(new Date(entry.created_at))}
+                                </TableCell>
+                                <TableCell
+                                  data-label="What"
+                                  className={cn(
+                                    routine ? 'font-normal' : 'font-medium',
+                                    DECISIONS.has(entry.action) && 'font-semibold',
+                                  )}
+                                >
+                                  {labelOf(entry.action)}
+                                </TableCell>
+                                <TableCell data-label="Details" className="text-muted-foreground">
+                                  {describeEntry(entry, team)}
+                                </TableCell>
+                                <TableCell data-label="By">
+                                  {actorLabel(entry.actor_id, entry.actor_kind)}
+                                </TableCell>
+                              </TableRow>
+                            );
+                          })}
+                        </Fragment>
                       ))}
                     </TableBody>
                   </Table>

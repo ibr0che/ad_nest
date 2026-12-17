@@ -98,6 +98,9 @@ function refreshOrg(
 
 /** How long after the workspace opens the other pages are fetched: the open page goes first. */
 const PREFETCH_DELAY_MS = 300;
+/** While the opening page is still fetching, look again this often, for at most this long. */
+const PREFETCH_POLL_MS = 100;
+const PREFETCH_MAX_WAIT_MS = 3_000;
 /** Data newer than this is not fetched again in the background: a page has just loaded it. */
 const PREFETCH_FRESH_MS = 30_000;
 
@@ -107,7 +110,7 @@ const PREFETCH_FRESH_MS = 30_000;
  * Each entry must ask for exactly what its page asks for first (same key, same numbers),
  * otherwise the page fetches again and nothing is gained.
  */
-export function usePrefetchWorkspace() {
+export function usePrefetchWorkspace(preloadCode?: () => unknown) {
   const client = useQueryClient();
   useEffect(() => {
     const firstPage = { limit: PAGE_SIZE, offset: 0 };
@@ -115,7 +118,16 @@ export function usePrefetchWorkspace() {
     const waiting = { state: 'pending' as const, limit: MAX_WAITING_LISTED, offset: 0 };
     const fewWaiting = { state: 'pending' as const, limit: 5, offset: 0 };
     const decided = { state: 'decided' as const, ...firstPage };
-    const timer = setTimeout(() => {
+    let timer: ReturnType<typeof setTimeout>;
+    let waited = 0;
+    const start = () => {
+      // The opening page's own requests go first: nothing here competes with them.
+      if (client.isFetching() > 0 && waited < PREFETCH_MAX_WAIT_MS) {
+        waited += PREFETCH_POLL_MS;
+        timer = setTimeout(start, PREFETCH_POLL_MS);
+        return;
+      }
+      preloadCode?.();
       // prefetchQuery skips anything already loaded and fresh, and never throws.
       void client.prefetchQuery({
         queryKey: queryKeys.orgCampaigns(everything),
@@ -143,11 +155,6 @@ export function usePrefetchWorkspace() {
         staleTime: PREFETCH_FRESH_MS,
       });
       void client.prefetchQuery({
-        queryKey: queryKeys.orgProducts(firstPage),
-        queryFn: () => api.org.listProducts(firstPage),
-        staleTime: PREFETCH_FRESH_MS,
-      });
-      void client.prefetchQuery({
         queryKey: queryKeys.orgActivity(firstPage),
         queryFn: () => api.org.listActivity(firstPage),
         staleTime: PREFETCH_FRESH_MS,
@@ -157,9 +164,10 @@ export function usePrefetchWorkspace() {
         queryFn: () => api.org.listMembers(everything),
         staleTime: PREFETCH_FRESH_MS,
       });
-    }, PREFETCH_DELAY_MS);
+    };
+    timer = setTimeout(start, PREFETCH_DELAY_MS);
     return () => clearTimeout(timer);
-  }, [client]);
+  }, [client, preloadCode]);
 }
 
 /**

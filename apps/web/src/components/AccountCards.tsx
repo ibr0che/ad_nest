@@ -7,6 +7,7 @@ import { Avatar } from '@/components/Avatar';
 import { Detail } from '@/components/Detail';
 import { FormError, FormField, FormSuccess } from '@/components/FormField';
 import { NewPasswordForm } from '@/components/NewPasswordForm';
+import { useSavedNote } from '@/components/SavedNote';
 import { useTheme } from '@/components/theme-provider';
 import { THEME_OPTIONS } from '@/components/ThemeToggle';
 import { Button } from '@/components/ui/button';
@@ -39,6 +40,7 @@ export function NameForm({
   onSave: (name: string) => Promise<unknown>;
 }) {
   const [formError, setFormError] = useState<string | null>(null);
+  const saved = useSavedNote();
   const form = useForm<OrganizationNameValues>({
     resolver: zodResolver(organizationNameSchema),
     defaultValues: { name: initial },
@@ -49,7 +51,7 @@ export function NameForm({
     try {
       await onSave(name);
       form.reset({ name });
-      toast.success(savedMessage);
+      saved.flash(savedMessage);
     } catch (error) {
       setFormError(errorMessage(error));
     }
@@ -66,9 +68,12 @@ export function NameForm({
         />
       </div>
       <FormError message={formError} />
-      <Button type="submit" disabled={form.formState.isSubmitting}>
-        {form.formState.isSubmitting ? 'Saving…' : submitLabel}
-      </Button>
+      <div className="flex flex-wrap items-center gap-3">
+        <Button type="submit" className="press" disabled={form.formState.isSubmitting}>
+          {form.formState.isSubmitting ? 'Saving…' : submitLabel}
+        </Button>
+        {saved.note}
+      </div>
     </form>
   );
 }
@@ -233,7 +238,7 @@ export function AppearanceCard() {
 
 export function PasswordCard() {
   return (
-    <Card>
+    <Card id="password">
       <CardHeader>
         <CardTitle>Password</CardTitle>
       </CardHeader>

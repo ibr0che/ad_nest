@@ -137,7 +137,7 @@ export function TeamCard() {
         </DataState>
         <Separator />
         {isOwner ? (
-          <div className="space-y-3">
+          <div id="invite" className="space-y-3">
             <div className="space-y-1">
               <p className="text-sm font-medium">Invite a team member</p>
               <MoreInfo>

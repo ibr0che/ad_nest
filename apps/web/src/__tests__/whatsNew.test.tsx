@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import type { Session } from '@supabase/supabase-js';
+import type { Session } from '@supabase/auth-js';
 import type { MeResponse } from '@adnest/shared';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AuthContext, CurrentUserContext, type AuthContextValue } from '@/auth/AuthContext';

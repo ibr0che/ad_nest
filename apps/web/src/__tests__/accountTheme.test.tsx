@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import type { Session } from '@supabase/supabase-js';
+import type { Session } from '@supabase/auth-js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AccountTheme } from '@/auth/AccountTheme';
 import { AuthContext, type AuthContextValue } from '@/auth/AuthContext';

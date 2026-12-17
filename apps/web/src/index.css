@@ -276,6 +276,73 @@ svg.icon[data-tone] {
   }
 }
 
+/* ---------------------------------------------------------------------------------------
+   MOTION
+
+   A small vocabulary, reused everywhere; only transform and opacity, each played once:
+   - `--motion-feedback` (150ms): a control answering a press or a choice.
+   - `--motion-entrance` (300ms): an occasional visual arriving (the nest lines, a bar).
+   - `nest-line`: the Overview's nest lines settle into place once.
+   - `grow-x`: a bar grows from its start to the width it already has (GrowBar).
+   - `saved-pop`: the brief "Saved" beside the control that saved.
+   Never on tables, numbers or whole pages, and never replayed by a refetch (a CSS animation
+   plays when its element appears, not when its data changes). People who ask their device
+   for less motion get the finished state at once.
+   --------------------------------------------------------------------------------------- */
+:root {
+  --motion-feedback: 150ms;
+  --motion-entrance: 300ms;
+  --motion-ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+.nest-line {
+  animation: nest-settle var(--motion-entrance) var(--motion-ease) both;
+}
+@keyframes nest-settle {
+  from {
+    opacity: 0;
+    transform: translate(var(--nest-dx, 0), var(--nest-dy, 0));
+  }
+}
+.grow-x {
+  transform-origin: left center;
+  animation: grow-x var(--motion-entrance) var(--motion-ease) both;
+}
+@keyframes grow-x {
+  from {
+    transform: scaleX(0);
+  }
+}
+.saved-pop {
+  animation: saved-pop var(--motion-feedback) var(--motion-ease) both;
+}
+@keyframes saved-pop {
+  from {
+    opacity: 0;
+    transform: translateY(2px);
+  }
+}
+/* A link or button that is pressed gives way a little, for mouse, touch and keyboard alike. */
+.press {
+  transition:
+    transform var(--motion-feedback) var(--motion-ease),
+    background-color var(--motion-feedback),
+    color var(--motion-feedback),
+    border-color var(--motion-feedback);
+}
+.press:active {
+  transform: scale(0.98);
+}
+@media (prefers-reduced-motion: reduce) {
+  .nest-line,
+  .grow-x,
+  .saved-pop {
+    animation: none;
+  }
+  .press:active {
+    transform: none;
+  }
+}
+
 /* A warning icon (class `warning-icon`: urgent items, errors, failures) is always red and
    fades gently, once every 2 seconds. People who ask their device for less motion get the
    red without the fade. */

@@ -18,7 +18,7 @@ export function ApprovalEmailsCard() {
   const save = useUpdateApprovalEmails();
   const canEdit = me.user.org_role === 'owner';
   return (
-    <Card className="p-5">
+    <Card id="approval-emails" className="p-5">
       <CardHeader className="px-0 pt-0">
         <CardTitle>Approval emails</CardTitle>
       </CardHeader>

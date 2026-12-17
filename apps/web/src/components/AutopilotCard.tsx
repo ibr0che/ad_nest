@@ -1,10 +1,10 @@
 import { useState, type FormEvent } from 'react';
 import type { AutopilotStatus } from '@adnest/shared';
-import { toast } from 'sonner';
 import { useCurrentUser } from '@/auth/AuthContext';
 import { FormError } from '@/components/FormField';
 import { DataState } from '@/components/states';
 import { NotAvailableNote } from '@/components/NotAvailableNote';
+import { useSavedNote } from '@/components/SavedNote';
 import { FoldSection, MoreInfo, SwitchRow } from '@/components/Fold';
 import { ChevronRightIcon } from '@/components/icons';
 import { Badge } from '@/components/ui/badge';
@@ -132,6 +132,7 @@ function Lists({ status }: { status: AutopilotStatus }) {
 
 function Settings({ status, canEdit }: { status: AutopilotStatus; canEdit: boolean }) {
   const save = useUpdateAutopilot();
+  const saved = useSavedNote();
   const s = status.settings;
   const currency = status.currency ?? 'USD';
   const [enabled, setEnabled] = useState(s.enabled);
@@ -204,7 +205,7 @@ function Settings({ status, canEdit }: { status: AutopilotStatus; canEdit: boole
           only_adnest_campaigns: onlyAdNest,
         },
       });
-      toast.success(enabled ? 'AdNest Control saved' : 'AdNest will not act on its own');
+      saved.flash(enabled ? 'AdNest Control saved' : 'AdNest will not act on its own');
     } catch (e) {
       setError(errorMessage(e));
     }
@@ -248,7 +249,7 @@ function Settings({ status, canEdit }: { status: AutopilotStatus; canEdit: boole
         </MoreInfo>
       </div>
 
-      <fieldset className="space-y-3 rounded-lg border p-3" disabled={locked}>
+      <fieldset id="spending-limits" className="space-y-3 rounded-lg border p-3" disabled={locked}>
         <legend className="px-1 text-sm font-medium">Budget adjustments</legend>
         <div className="grid items-end gap-3 sm:grid-cols-[1fr_15rem]">
           <SwitchRow label="Lower budgets automatically">
@@ -382,9 +383,12 @@ function Settings({ status, canEdit }: { status: AutopilotStatus; canEdit: boole
       </MoreInfo>
       <FormError message={error} />
       {canEdit ? (
-        <Button type="submit" disabled={save.isPending}>
-          {save.isPending ? 'Saving…' : 'Save AdNest Control'}
-        </Button>
+        <div className="flex flex-wrap items-center gap-3">
+          <Button type="submit" className="press" disabled={save.isPending}>
+            {save.isPending ? 'Saving…' : 'Save AdNest Control'}
+          </Button>
+          {saved.note}
+        </div>
       ) : (
         <p className="text-sm text-muted-foreground">Only an owner can change these settings.</p>
       )}

@@ -140,11 +140,15 @@ export function createApp({
   // Zapier calls from addresses it shares between all its users, so `/zapier` (limited per
   // connection, and per address for wrong tokens) and the OAuth token endpoints under
   // `/oauth` have limits of their own in their routers instead of this one.
+  // Off in development: every local request shares one address and a page's queries reach
+  // the limit within minutes. Tests (NODE_ENV=test) and production keep it.
   app.use(
     createRateLimiter({
       ...rateLimit,
       skip: (req) =>
-        req.path.startsWith('/api/v1/zapier/') || req.path.startsWith('/api/v1/oauth/'),
+        env.NODE_ENV === 'development' ||
+        req.path.startsWith('/api/v1/zapier/') ||
+        req.path.startsWith('/api/v1/oauth/'),
     }),
   );
   app.use(createRequestLogger(logger));

@@ -1,10 +1,7 @@
-import {
-  ArrowRightIcon,
-  CircleCheckIcon,
-  CoinsIcon,
-  MegaphoneIcon,
-  Plug,
-} from '@/components/icons';
+import type { Campaign, Pulse } from '@adnest/shared';
+import type { ReactNode } from 'react';
+import { Link, Outlet, useLocation } from 'react-router';
+import { useCurrentUser } from '@/auth/AuthContext';
 import {
   ChartLegend,
   OTHER_COLOR,
@@ -12,92 +9,268 @@ import {
   SERIES_COLORS,
   Sparkline,
 } from '@/components/charts';
-import { Link } from 'react-router';
-import { useCurrentUser } from '@/auth/AuthContext';
-import { BusinessSummaryCard } from '@/components/BusinessSummaryCard';
 import { conversionsByOrigin, originParts } from '@/components/CampaignPerformanceCard';
 import { ConnectionsNote } from '@/components/ConnectionsNote';
-import { GrowBar } from '@/components/GrowBar';
-import { CompetitiveMapCard } from '@/components/CompetitiveMap';
-import { MarketIntelligenceCard } from '@/components/MarketIntelligenceCard';
+import { ArrowRightIcon, TriangleAlert } from '@/components/icons';
+import { LocalNav } from '@/components/LocalNav';
 import { Metric } from '@/components/Metric';
-import { formatStage, MoneyFlowCard } from '@/components/MoneyFlowCard';
-import { OpportunityRadarCard } from '@/components/OpportunityRadar';
-import {
-  CampaignHealthCard,
-  FlightPlansCard,
-  PulseCard,
-  RecentActivityCard,
-} from '@/components/PulseCards';
-import { SpendHistoryCard } from '@/components/SpendHistoryCard';
-import { StripeRevenueCard } from '@/components/StripeRevenueCard';
-import { ErrorState, LoadingState } from '@/components/states';
+import { formatStage } from '@/components/MoneyFlowCard';
+import { NestMark } from '@/components/NestMark';
+import { RecentActivityCard, REVIEW_PATH, VERDICT } from '@/components/PulseCards';
+import { ErrorState } from '@/components/states';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Skeleton } from '@/components/ui/skeleton';
 import {
   useApprovals,
   useBusinessOutcome,
   useCampaignPerformance,
   useCampaigns,
   useConnections,
+  usePulse,
 } from '@/hooks/queries';
 import { usePageTitle } from '@/hooks/usePageTitle';
-import { describeApproval } from '@/lib/approvals';
 import { formatMoney } from '@/lib/money';
 
+/** The Overview's three views, each at its own address. */
+export const OVERVIEW_VIEWS = [
+  { to: '/app', label: 'Summary' },
+  { to: '/app/performance', label: 'Performance' },
+  { to: '/app/insights', label: 'Insights' },
+] as const;
+
+// The same requests the workspace prefetch makes (usePrefetchWorkspace), so nothing is asked twice.
+export const ALL_CAMPAIGNS = { limit: 100, offset: 0 };
+const FEW_WAITING = { state: 'pending' as const, limit: 5, offset: 0 };
+
+/**
+ * The Overview's frame: the greeting with AdNest's nest lines cropped into the far edge (their
+ * own space, never behind text or controls; left out on phones), the views' navigation, then
+ * the chosen view.
+ */
 export function OverviewPage() {
   const { user } = useCurrentUser();
+  const { pathname } = useLocation();
   const firstName = user.full_name?.trim().split(/\s+/)[0];
-  const campaigns = useCampaigns({ limit: 100, offset: 0 });
-  const approvals = useApprovals({ state: 'pending', limit: 5, offset: 0 });
+  return (
+    <>
+      <div className="mb-6 flex items-end justify-between gap-6 border-b-2 border-foreground pb-4">
+        <h1 className="min-w-0 text-3xl font-semibold tracking-[-0.035em] text-balance sm:text-4xl">
+          {firstName ? `Welcome back, ${firstName}` : 'Overview'}
+        </h1>
+        <div className="relative -mb-4 hidden h-24 w-56 shrink-0 overflow-hidden sm:block lg:w-80">
+          <NestMark className="absolute -top-6 -right-12 h-44 w-auto" />
+        </div>
+      </div>
+      <LocalNav
+        label="Overview views"
+        className="mb-6"
+        items={OVERVIEW_VIEWS.map((view) => ({ ...view, current: pathname === view.to }))}
+      />
+      <Outlet />
+    </>
+  );
+}
+
+/**
+ * Summary, in reading order: how the ads are doing, the one thing that most needs the owner,
+ * then this month's figures (each opening its explanation). Each part shows as soon as its
+ * own data is in; the space is held so nothing moves under the pointer.
+ */
+export function OverviewSummary() {
+  usePageTitle('Overview');
+  const campaigns = useCampaigns(ALL_CAMPAIGNS);
+  const approvals = useApprovals(FEW_WAITING);
   const connections = useConnections();
-  // Not waited for: the page shows as soon as the three above have answered.
-  const performance = useCampaignPerformance('day');
-  // The business's own results (purchases, booked jobs...) for the tiles, when known.
-  const outcome = useBusinessOutcome();
 
-  const queries = [campaigns, approvals, connections];
-  const isPending = queries.some((q) => q.isPending);
-  const failed = queries.find((q) => q.isError);
-
-  if (isPending) {
+  const base = [campaigns, connections];
+  if (base.some((q) => q.isPending)) return <SummarySkeleton />;
+  const failed = base.find((q) => q.isError);
+  if (failed || !campaigns.data || !connections.data) {
     return (
-      <>
-        <Heading firstName={firstName} />
-        <LoadingState rows={6} />
-      </>
-    );
-  }
-  if (failed || !campaigns.data || !approvals.data || !connections.data) {
-    return (
-      <>
-        <Heading firstName={firstName} />
-        <ErrorState
-          error={failed?.error}
-          onRetry={() => queries.forEach((q) => void q.refetch())}
-        />
-      </>
+      <ErrorState error={failed?.error} onRetry={() => base.forEach((q) => void q.refetch())} />
     );
   }
 
   const activeCampaigns = campaigns.data.data.filter((c) => c.status !== 'removed');
-  const enabledCount = activeCampaigns.filter((c) => c.status === 'enabled').length;
-  const totalSpend = activeCampaigns.reduce((sum, c) => sum + c.spend_month_micros, 0);
-  const currency = activeCampaigns[0]?.currency ?? 'USD';
-  const waiting = approvals.data.total;
+  const hasGoogleAds = connections.data.data.some((c) => c.provider === 'google_ads');
+  // A new owner: one way forward, not the same "connect" message on every empty card.
+  if (!hasGoogleAds && activeCampaigns.length === 0) {
+    return (
+      <div className="grid gap-6">
+        <ConnectionsNote />
+        <WaitingLine waiting={approvals.data?.total} />
+      </div>
+    );
+  }
 
-  const connectedCount = connections.data.data.filter((c) => c.status === 'connected').length;
-  const connectableCount = connections.data.connectable.length;
+  return (
+    <div className="grid gap-10">
+      <ConnectionsNote />
+      <Lead waiting={approvals.data?.total} approvalsFailed={approvals.isError} />
+      <Figures campaigns={activeCampaigns} />
+      <RecentActivityCard />
+    </div>
+  );
+}
 
-  const topSpenders = [...activeCampaigns]
-    .sort((a, b) => b.spend_month_micros - a.spend_month_micros)
-    .slice(0, 5);
-  const maxSpend = Math.max(1, ...topSpenders.map((c) => c.spend_month_micros));
+/** Held space while the Summary's first answers arrive, in the shape of what follows. */
+function SummarySkeleton() {
+  return (
+    <div role="status" aria-label="Loading" className="grid gap-10">
+      <div className="grid gap-8 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+        <div className="min-h-32 space-y-3">
+          <Skeleton className="h-4 w-40" />
+          <Skeleton className="h-8 w-full" />
+          <Skeleton className="h-8 w-2/3" />
+        </div>
+        <Skeleton className="min-h-32" />
+      </div>
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        {[0, 1, 2].map((i) => (
+          <Skeleton key={i} className="h-40" />
+        ))}
+      </div>
+    </div>
+  );
+}
 
-  // Figures by day, Google's or the sample campaigns' (the same request the performance card
-  // makes, so nothing extra is fetched). Until they arrive, or with neither, the tiles show
-  // the counts instead.
+/** The account's verdict beside the next step. Both read the Pulse, asked for once. */
+function Lead({ waiting, approvalsFailed }: { waiting?: number; approvalsFailed: boolean }) {
+  const pulse = usePulse();
+  const data = pulse.data;
+  // The most urgent thing the Pulse found, unless it is the waiting changes already shown.
+  const top = data?.attention.find((item) => item.severity === 'urgent') ?? data?.attention[0];
+  const attention = top && top.review !== 'approvals' ? top : null;
+
+  return (
+    <section className="grid gap-8 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+      <div className="min-h-32">
+        <h2 className="text-sm font-medium text-muted-foreground">How your ads are doing</h2>
+        {pulse.isPending ? (
+          <div className="mt-3 space-y-2">
+            <Skeleton className="h-8 w-full" />
+            <Skeleton className="h-8 w-2/3" />
+          </div>
+        ) : pulse.isError || !data ? (
+          <p className="mt-3 text-sm text-muted-foreground">
+            AdNest could not read this right now.{' '}
+            <button
+              type="button"
+              className="font-medium text-brand underline-offset-4 hover:underline"
+              onClick={() => void pulse.refetch()}
+            >
+              Try again
+            </button>
+          </p>
+        ) : (
+          <>
+            <p className="mt-2 text-2xl leading-snug font-semibold tracking-tight text-balance sm:text-[1.75rem]">
+              <Badge variant={VERDICT_TONE[data.doing.verdict]} className="mr-2 align-middle">
+                {VERDICT[data.doing.verdict]}
+              </Badge>
+              {data.doing.headline}
+            </p>
+            {data.includes_samples ? (
+              <p className="mt-2 text-xs text-muted-foreground">
+                Includes made-up figures for the sample campaigns.
+              </p>
+            ) : null}
+            <Link
+              to="/app/insights"
+              className="press mt-3 inline-flex items-center gap-1 text-sm font-medium text-brand underline-offset-4 hover:underline"
+            >
+              See the full Pulse
+              <ArrowRightIcon className="size-3.5" aria-hidden />
+            </Link>
+          </>
+        )}
+      </div>
+
+      <div className="min-h-32 lg:border-l lg:pl-8">
+        <h2 className="text-sm font-medium text-muted-foreground">Next step</h2>
+        <div className="mt-2 space-y-4">
+          {approvalsFailed ? (
+            <p className="text-sm text-muted-foreground">
+              The waiting changes could not be read.{' '}
+              <Link to="/app/campaigns?view=waiting" className="font-medium text-brand">
+                Open them on Campaigns
+              </Link>
+            </p>
+          ) : waiting === undefined ? (
+            <Skeleton className="h-10 w-full" />
+          ) : (
+            <WaitingLine waiting={waiting} />
+          )}
+          {attention ? (
+            <p className="flex gap-2 text-sm">
+              {attention.severity === 'urgent' ? (
+                <TriangleAlert className="warning-icon mt-0.5 size-4 shrink-0" aria-hidden />
+              ) : null}
+              <span className="min-w-0">
+                {attention.review ? (
+                  <Link to={REVIEW_PATH[attention.review]} className="font-medium hover:underline">
+                    {attention.title}
+                  </Link>
+                ) : (
+                  <span className="font-medium">{attention.title}</span>
+                )}
+                {attention.detail ? (
+                  <span className="block text-xs text-muted-foreground">{attention.detail}</span>
+                ) : null}
+              </span>
+            </p>
+          ) : null}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+/** The verdict's colour, always beside its word: green good, amber worth a look, else quiet. */
+const VERDICT_TONE: Record<Pulse['doing']['verdict'], 'success' | 'warning' | 'secondary'> = {
+  better: 'success',
+  steady: 'secondary',
+  worse: 'warning',
+  unknown: 'secondary',
+};
+
+/** Whether anything waits for a decision: a clear count and one action, or a quiet line. */
+function WaitingLine({ waiting }: { waiting?: number }) {
+  if (!waiting) {
+    return waiting === 0 ? (
+      <p className="text-sm text-muted-foreground">
+        All caught up: nothing is waiting for your decision.
+      </p>
+    ) : null;
+  }
+  return (
+    <div className="flex flex-wrap items-center gap-3">
+      <p className="min-w-0 flex-1 text-lg font-semibold">
+        {waiting === 1
+          ? '1 change is waiting for your decision'
+          : `${waiting} changes are waiting for your decision`}
+      </p>
+      <Button asChild className="press">
+        <Link to="/app/campaigns?view=waiting">Review changes</Link>
+      </Button>
+    </div>
+  );
+}
+
+/** This month's figures; each tile opens the view that explains it. */
+function Figures({ campaigns }: { campaigns: Campaign[] }) {
+  // Not waited for: the tiles show at once and their charts fill in when these arrive.
+  const performance = useCampaignPerformance('day');
+  // The business's own results (purchases, booked jobs...) for the tiles, when known.
+  const outcome = useBusinessOutcome();
+
+  const enabledCount = campaigns.filter((c) => c.status === 'enabled').length;
+  const totalSpend = campaigns.reduce((sum, c) => sum + c.spend_month_micros, 0);
+  const currency = campaigns[0]?.currency ?? 'USD';
+
+  // Figures by day, Google's or the sample campaigns'. Until they arrive the tiles show without
+  // their charts.
   const daily =
     performance.data &&
     (performance.data.has_google_ads || performance.data.includes_samples) &&
@@ -121,19 +294,50 @@ export function OverviewPage() {
       <Sparkline values={daily.map((b) => b.totals.conversions)} />
     ) : null;
 
+  let resultTile: ReactNode = null;
+  if (result) {
+    // The business's own result, from its profile: purchases, leads, booked jobs...
+    resultTile = (
+      <Metric
+        title={result.label}
+        to="/app/performance"
+        display={formatStage(result)}
+        caption={`last 30 days · ${SOURCE_CAPTIONS[result.source]}`}
+        chart={result.source === 'google_ads' ? conversionsChart : undefined}
+      />
+    );
+  } else if (outcome.data) {
+    // Unknown is never shown as zero: nothing measures results yet (ads for visibility).
+    resultTile = (
+      <Metric
+        title="Sales or leads"
+        display="Not measured"
+        caption={outcome.data.missing[0]?.how ?? 'No sales or leads are tracked yet.'}
+      />
+    );
+  } else if (outcome.isError && daily) {
+    // The business's results could not be read: Google's conversions for the last 30 days.
+    resultTile = (
+      <Metric
+        title="Sales or leads"
+        to="/app/performance"
+        value={daily.reduce((sum, b) => sum + b.totals.conversions, 0)}
+        format={wholeOrDecimal}
+        caption="last 30 days · from Google Ads"
+        chart={conversionsChart}
+      />
+    );
+  } else if (outcome.isPending) {
+    // Its place is held, so the other tiles do not move when it arrives.
+    resultTile = <Skeleton className="min-h-32 rounded-xl" />;
+  }
+
   return (
-    <>
-      <Heading firstName={firstName} />
-
-      {/* Shown only while nothing is connected: Connections lives in Settings. */}
-      <ConnectionsNote className="mb-4" />
-
-      {/* Business performance first: money in plain words. Clicks, CTR and the audit's
-          evidence are on the Campaigns page. */}
+    <section aria-label="This month">
       <div className={`grid gap-4 sm:grid-cols-2 ${value ? 'lg:grid-cols-4' : 'lg:grid-cols-3'}`}>
         <Metric
           title="Spend this month"
-          icon={<CoinsIcon />}
+          to="/app/performance"
           value={totalSpend}
           format={(n) => formatMoney(Math.round(n), currency)}
           caption="across all campaigns"
@@ -141,186 +345,41 @@ export function OverviewPage() {
         />
         <Metric
           title="Active campaigns"
-          icon={<MegaphoneIcon />}
+          to="/app/campaigns"
           value={enabledCount}
-          caption={`${activeCampaigns.length} total`}
+          caption={`${campaigns.length} total`}
           chart={
             <TileBar
               label="Campaigns"
               parts={[
                 { name: 'Running', value: enabledCount, color: SERIES_COLORS[2] },
-                {
-                  name: 'Paused',
-                  value: activeCampaigns.length - enabledCount,
-                  color: OTHER_COLOR,
-                },
+                { name: 'Paused', value: campaigns.length - enabledCount, color: OTHER_COLOR },
               ]}
             />
           }
         />
-        {result ? (
-          // The business's own result, from its profile: purchases, leads, booked jobs...
-          <Metric
-            title={result.label}
-            icon={<CircleCheckIcon />}
-            display={formatStage(result)}
-            caption={`last 30 days · ${SOURCE_CAPTIONS[result.source]}`}
-            chart={result.source === 'google_ads' ? conversionsChart : undefined}
-          />
-        ) : daily ? (
-          // With Google Ads figures by day: the last 30 days' sales or leads (Google's conversions).
-          <Metric
-            title="Sales or leads"
-            icon={<CircleCheckIcon />}
-            value={daily.reduce((sum, b) => sum + b.totals.conversions, 0)}
-            format={wholeOrDecimal}
-            caption="last 30 days"
-            chart={conversionsChart}
-          />
-        ) : (
-          <Metric
-            title="Connected systems"
-            icon={<Plug />}
-            value={connectedCount}
-            format={(n) => `${Math.round(n)}/${connectableCount}`}
-            caption="Google Ads, Shopify"
-            chart={
-              <TileBar
-                label="Systems"
-                parts={[
-                  { name: 'Connected', value: connectedCount, color: SERIES_COLORS[2] },
-                  {
-                    name: 'Not connected',
-                    value: Math.max(0, connectableCount - connectedCount),
-                    color: OTHER_COLOR,
-                  },
-                ]}
-              />
-            }
-          />
-        )}
+        {resultTile}
         {value ? (
           <Metric
             title={value.label}
-            icon={<CoinsIcon />}
+            to="/app/performance"
             display={formatStage(value)}
             caption={`last 30 days · ${SOURCE_CAPTIONS[value.source]}`}
           />
         ) : null}
       </div>
-
-      <MoneyFlowCard className="mt-4" />
-
-      <BusinessSummaryCard />
-
-      {connections.data.data.some((c) => c.provider === 'stripe') ? <StripeRevenueCard /> : null}
-
-      <div className="mt-4 grid gap-4">
-        <PulseCard />
-        <div className="grid gap-4 lg:grid-cols-2">
-          <OpportunityRadarCard />
-          <Card className="p-5">
-            <CardHeader className="px-0 pt-0">
-              <CardTitle className="flex items-center gap-2">
-                Waiting on you
-                {waiting > 0 ? <Badge variant="secondary">{waiting}</Badge> : null}
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="px-0">
-              {approvals.data.data.length === 0 ? (
-                <p className="flex items-center gap-2 text-sm text-muted-foreground">
-                  <CircleCheckIcon className="size-5" />
-                  All caught up.
-                </p>
-              ) : (
-                <ul className="divide-y">
-                  {approvals.data.data.map((request) => (
-                    <li key={request.id} className="py-2.5 first:pt-0 last:pb-0">
-                      <p className="text-sm font-medium">
-                        {describeApproval(request)}
-                        {request.source !== 'person' ? (
-                          <Badge variant="secondary" className="ml-2 align-middle">
-                            {request.source === 'ai' ? 'AI' : 'Rule'}
-                          </Badge>
-                        ) : null}
-                      </p>
-                      <p className="truncate text-xs text-muted-foreground">
-                        {request.campaign_name}
-                      </p>
-                    </li>
-                  ))}
-                </ul>
-              )}
-              <Button asChild variant="outline" size="sm" className="mt-4">
-                <Link to="/app/campaigns?view=waiting">
-                  {waiting > approvals.data.data.length ? `See all ${waiting}` : 'Open approvals'}
-                  <ArrowRightIcon className="size-3.5" aria-hidden />
-                </Link>
-              </Button>
-            </CardContent>
-          </Card>
-        </div>
-        <div className="grid gap-4 lg:grid-cols-2">
-          <FlightPlansCard />
-          <CampaignHealthCard />
-        </div>
-      </div>
-
-      <MarketIntelligenceCard />
-
-      <CompetitiveMapCard />
-
-      <SpendHistoryCard />
-
-      <Card className="mt-4 p-5">
-        <CardHeader className="px-0 pt-0">
-          <CardTitle>Spend by campaign</CardTitle>
-        </CardHeader>
-        <CardContent className="px-0">
-          {topSpenders.length === 0 ? (
-            <p className="py-6 text-center text-sm text-muted-foreground">
-              No campaigns yet.{' '}
-              <Link to="/settings/connections" className="font-medium text-foreground underline">
-                Connect Google Ads
-              </Link>{' '}
-              to see them here.
-            </p>
-          ) : (
-            <ul className="space-y-3">
-              {topSpenders.map((campaign, index) => (
-                <li key={campaign.id}>
-                  <div className="mb-1 flex items-center justify-between gap-2 text-sm">
-                    <span className="truncate font-medium">{campaign.name}</span>
-                    <span className="shrink-0 tabular-nums text-muted-foreground">
-                      {formatMoney(campaign.spend_month_micros, campaign.currency)}
-                    </span>
-                  </div>
-                  <GrowBar
-                    percent={(campaign.spend_month_micros / maxSpend) * 100}
-                    color={SERIES_COLORS[index] ?? OTHER_COLOR}
-                  />
-                </li>
-              ))}
-            </ul>
-          )}
-        </CardContent>
-      </Card>
-
-      <div className="mt-4">
-        <RecentActivityCard />
-      </div>
-    </>
+    </section>
   );
 }
+
+/** Conversions can be shared between clicks, so up to two decimals. */
+const wholeOrDecimal = (n: number) => n.toLocaleString(undefined, { maximumFractionDigits: 2 });
 
 const SOURCE_CAPTIONS = {
   google_ads: 'from Google Ads',
   shopify: 'from Shopify',
   zapier: 'sent through Zapier',
 } as const;
-
-/** Clicks are whole; conversions can be shared between clicks, so up to two decimals. */
-const wholeOrDecimal = (n: number) => n.toLocaleString(undefined, { maximumFractionDigits: 2 });
 
 /** A thin split bar with its key, for a tile whose number is a count of two kinds. */
 function TileBar({
@@ -341,17 +400,6 @@ function TileBar({
           .filter((part) => part.value > 0)
           .map((part) => ({ ...part, display: String(part.value) }))}
       />
-    </div>
-  );
-}
-
-function Heading({ firstName }: { firstName?: string }) {
-  usePageTitle('Overview');
-  return (
-    <div className="mb-8 border-b-2 border-foreground pb-4">
-      <h1 className="text-3xl font-semibold tracking-[-0.035em] text-balance sm:text-4xl">
-        {firstName ? `Welcome back, ${firstName}` : 'Overview'}
-      </h1>
     </div>
   );
 }

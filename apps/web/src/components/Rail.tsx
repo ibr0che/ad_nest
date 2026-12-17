@@ -1,5 +1,5 @@
 import { MenuIcon, SettingsIcon } from '@/components/icons';
-import { NavLink, useLocation } from 'react-router';
+import { Link, NavLink, useLocation } from 'react-router';
 import type { NavItem } from '@/components/AppShell';
 import { Button } from '@/components/ui/button';
 import {
@@ -16,10 +16,22 @@ import { cn } from '@/lib/utils';
  * Settings last (the owner's choice, 2026-11-30, replacing the bottom tab bar). From `md` up
  * the rail is used instead.
  */
+/** Whether `pathname` is at or under `to`. */
+const under = (pathname: string, to: string) => pathname === to || pathname.startsWith(`${to}/`);
+
+/** Whether a page is the one shown: the rail and the phone menu use the same rule. */
+export function isCurrent(
+  pathname: string,
+  { to, end, also }: Pick<NavItem, 'to' | 'end' | 'also'>,
+) {
+  return (
+    (end ? pathname === to : under(pathname, to)) ||
+    (also ?? []).some((path) => under(pathname, path))
+  );
+}
+
 export function NavMenu({ items, className }: { items: NavItem[]; className?: string }) {
   const { pathname } = useLocation();
-  const isCurrent = (to: string, end?: boolean) =>
-    end ? pathname === to : pathname === to || pathname.startsWith(`${to}/`);
 
   return (
     <DropdownMenu>
@@ -29,18 +41,19 @@ export function NavMenu({ items, className }: { items: NavItem[]; className?: st
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="min-w-48">
-        {items.map(({ to, label, icon: Icon, end }) => {
-          const current = isCurrent(to, end);
+        {items.map((item) => {
+          const { to, label, icon: Icon } = item;
+          const current = isCurrent(pathname, item);
           return (
             <DropdownMenuItem
               key={to}
               asChild
-              className={cn('py-2', current && 'bg-accent font-medium text-accent-foreground')}
+              className={cn('py-2', current && 'bg-accent font-medium text-brand')}
             >
-              <NavLink to={to} end={end}>
+              <Link to={to} aria-current={current ? 'page' : undefined}>
                 <Icon aria-hidden />
                 {label}
-              </NavLink>
+              </Link>
             </DropdownMenuItem>
           );
         })}
@@ -49,7 +62,7 @@ export function NavMenu({ items, className }: { items: NavItem[]; className?: st
           asChild
           className={cn(
             'py-2',
-            isCurrent(SETTINGS_PATH) && 'bg-accent font-medium text-accent-foreground',
+            under(pathname, SETTINGS_PATH) && 'bg-accent font-medium text-brand',
           )}
         >
           <NavLink to={SETTINGS_PATH}>
@@ -81,21 +94,26 @@ const ITEM_STATE = ({ isActive }: { isActive: boolean }) =>
  * `NavMenu` in the header takes its place.
  */
 export function Rail({ items, collapsed = false }: { items: NavItem[]; collapsed?: boolean }) {
+  const { pathname } = useLocation();
   return (
     <nav aria-label="Main" className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto">
-      {items.map(({ to, label, icon: Icon, end }) => (
-        <NavLink
-          key={to}
-          to={to}
-          end={end}
-          title={collapsed ? label : undefined}
-          aria-label={collapsed ? label : undefined}
-          className={(state) => cn(ITEM, ITEM_STATE(state))}
-        >
-          <Icon className="size-5 shrink-0" aria-hidden />
-          {collapsed ? null : <span className="truncate">{label}</span>}
-        </NavLink>
-      ))}
+      {items.map((item) => {
+        const { to, label, icon: Icon } = item;
+        const isActive = isCurrent(pathname, item);
+        return (
+          <Link
+            key={to}
+            to={to}
+            aria-current={isActive ? 'page' : undefined}
+            title={collapsed ? label : undefined}
+            aria-label={collapsed ? label : undefined}
+            className={cn(ITEM, ITEM_STATE({ isActive }))}
+          >
+            <Icon className="size-5 shrink-0" aria-hidden />
+            {collapsed ? null : <span className="truncate">{label}</span>}
+          </Link>
+        );
+      })}
       <NavLink
         to={SETTINGS_PATH}
         title="Settings"

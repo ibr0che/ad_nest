@@ -14,7 +14,7 @@ import { CustomerLayout } from '@/layouts/CustomerLayout';
 import { CenteredCard, PublicLayout } from '@/layouts/PublicLayout';
 import { ActivityPage } from '@/pages/customer/ActivityPage';
 import { AdsAndProductsPage, OldApprovalsRedirect } from '@/pages/customer/AdsAndProductsPage';
-import { OverviewPage } from '@/pages/customer/OverviewPage';
+import { OverviewPage, OverviewSummary } from '@/pages/customer/OverviewPage';
 import { NotFoundPage } from '@/pages/NotFoundPage';
 import { AuthCallbackPage } from '@/pages/public/AuthCallbackPage';
 import { ForgotPasswordPage } from '@/pages/public/ForgotPasswordPage';
@@ -36,6 +36,12 @@ function page<Name extends string>(
 ): () => Promise<{ Component: ComponentType }> {
   return async () => ({ Component: (await load())[name] });
 }
+
+// The Overview's Performance and Insights views (charts, research), loaded on first use.
+// CustomerLayout fetches them in the background once the opening page is in, so a click does
+// not wait. Campaigns and Activity stay in the main code: split the same way, their first
+// visit measured 15-70 ms slower (2026-12-16), even with the code already fetched.
+const customerViews = () => import('@/pages/customer/OverviewViews');
 
 /** One Settings section, from the module that holds them all. */
 const settings = <Name extends keyof typeof SettingsPages>(name: Name) =>
@@ -99,7 +105,7 @@ export const routes: RouteObject[] = [
         path: '/settings',
         element: <SettingsLayout />,
         children: [
-          { index: true, element: <Navigate to="/settings/profile" replace /> },
+          { index: true, lazy: settings('SettingsHome') },
           { path: 'profile', lazy: settings('ProfileSettingsPage') },
           { path: 'appearance', lazy: settings('AppearanceSettingsPage') },
           { path: 'security', lazy: settings('SecuritySettingsPage') },
@@ -107,7 +113,7 @@ export const routes: RouteObject[] = [
           { path: 'connections', lazy: settings('ConnectionsSettingsPage') },
           { path: 'business', lazy: settings('BusinessSettingsPage') },
           { path: 'autopilot', lazy: settings('AutopilotSettingsPage') },
-          { path: '*', element: <Navigate to="/settings/profile" replace /> },
+          { path: '*', element: <Navigate to="/settings" replace /> },
         ],
       },
       {
@@ -126,7 +132,19 @@ export const routes: RouteObject[] = [
                 path: '/app',
                 element: <CustomerLayout />,
                 children: [
-                  { index: true, element: <OverviewPage /> },
+                  {
+                    // The Overview's three views, each at its own address.
+                    element: <OverviewPage />,
+                    children: [
+                      { index: true, element: <OverviewSummary /> },
+                      // Charts and research load with their view, not with the Summary.
+                      {
+                        path: 'performance',
+                        lazy: page(customerViews, 'OverviewPerformance'),
+                      },
+                      { path: 'insights', lazy: page(customerViews, 'OverviewInsights') },
+                    ],
+                  },
                   // Campaigns, and approving changes to them. The products list is not shown any
                   // more; its old address arrives here.
                   { path: 'campaigns', element: <AdsAndProductsPage /> },

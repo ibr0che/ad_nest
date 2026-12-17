@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import type { Session } from '@supabase/supabase-js';
+import type { Session } from '@supabase/auth-js';
 import { createMemoryRouter, RouterProvider, useLocation } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MeResponse } from '@adnest/shared';
@@ -15,6 +15,7 @@ import {
   OldSettingsRedirect,
   SettingsLayout,
 } from '@/pages/settings/SettingsLayout';
+import { SettingsHome } from '@/pages/settings/SettingsPages';
 
 const calls = vi.hoisted(() => ({
   setAvatar: vi.fn(),
@@ -61,6 +62,7 @@ const person = (overrides: Partial<MeResponse['user']> = {}): MeResponse['user']
   ...overrides,
 });
 const owner: MeResponse = { user: person(), organization: ORG };
+const member: MeResponse = { user: person({ org_role: 'member' }), organization: ORG };
 const admin: MeResponse = {
   user: person({ role: 'admin', organization_id: null, org_role: 'member' }),
   organization: null,
@@ -83,7 +85,10 @@ function renderAt(path: string, as: MeResponse, page = <Where />) {
       {
         path: '/settings',
         element: <SettingsLayout />,
-        children: [{ path: '*', element: page }],
+        children: [
+          { index: true, element: page },
+          { path: '*', element: page },
+        ],
       },
       { path: '/app/settings', element: <OldSettingsRedirect /> },
       { path: '/app/connections', element: <OldConnectionsRedirect /> },
@@ -121,14 +126,13 @@ describe('the Settings page', () => {
     const nav = screen.getByRole('navigation', { name: 'Settings' });
     const links = within(nav).getAllByRole('link');
     expect(links.map((link) => link.getAttribute('href'))).toEqual([
-      '/home',
-      '/settings/profile',
-      '/settings/appearance',
-      '/settings/security',
-      '/settings/organization',
       '/settings/connections',
       '/settings/business',
       '/settings/autopilot',
+      '/settings/organization',
+      '/settings/profile',
+      '/settings/security',
+      '/settings/appearance',
     ]);
     expect(within(nav).getByRole('link', { name: 'Profile' })).toHaveAttribute(
       'aria-current',
@@ -147,7 +151,119 @@ describe('the Settings page', () => {
       within(nav)
         .getAllByRole('link')
         .map((link) => link.textContent),
-    ).toEqual(['Back to the appBack', 'Profile', 'Appearance', 'Security']);
+    ).toEqual(['Profile', 'Security', 'Appearance']);
+    // An admin goes back to the admin area, not the customers' app.
+    expect(screen.getByRole('link', { name: 'Back to admin' })).toHaveAttribute('href', '/admin');
+  });
+
+  it('always shows the way to all settings and back to the app inside a section', () => {
+    renderAt('/settings/security', owner);
+    expect(screen.getByRole('link', { name: 'All settings' })).toHaveAttribute('href', '/settings');
+    expect(screen.getByRole('link', { name: 'Back to Overview' })).toHaveAttribute('href', '/app');
+    // From `md` up only: phones use "All settings" instead of a sideways strip of tabs.
+    expect(screen.getByRole('navigation', { name: 'Settings' }).parentElement).toHaveClass(
+      'hidden',
+      'md:block',
+    );
+  });
+});
+
+describe('the Settings home', () => {
+  it('lists the sections in two groups, each with what it is for, and no side list', async () => {
+    renderAt('/settings', owner, <SettingsHome />);
+    const business = await screen.findByRole('region', { name: 'Business and advertising' });
+    expect(
+      within(business)
+        .getAllByRole('link')
+        .map((link) => link.getAttribute('href')),
+    ).toEqual([
+      '/settings/connections',
+      '/settings/business',
+      '/settings/autopilot',
+      '/settings/organization',
+    ]);
+    expect(within(business).getByRole('link', { name: /AdNest Control/ })).toHaveTextContent(
+      'Set spending limits and approval rules',
+    );
+    const account = screen.getByRole('region', { name: 'Your account' });
+    expect(within(account).getAllByRole('link')).toHaveLength(3);
+    expect(screen.queryByRole('navigation', { name: 'Settings' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'All settings' })).not.toBeInTheDocument();
+  });
+
+  it('gives a member cues for what they can do there', async () => {
+    renderAt('/settings', member, <SettingsHome />);
+    expect(await screen.findByRole('link', { name: /Organization & team/ })).toHaveTextContent(
+      'Your organization and teammates',
+    );
+  });
+
+  it('shows an admin only their own account', async () => {
+    renderAt('/settings', admin, <SettingsHome />);
+    expect(await screen.findByRole('region', { name: 'Your account' })).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Business and advertising' })).toBeNull();
+  });
+
+  const search = (text: string) =>
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Find a setting' }), {
+      target: { value: text },
+    });
+  const results = () =>
+    within(screen.getByRole('region', { name: 'Search results' }))
+      .queryAllByRole('link')
+      .map((link) => link.getAttribute('href'));
+
+  it.each([
+    ['password', ['/settings/security#password', '/settings/security']],
+    ['Google Ads', ['/settings/connections']],
+    ['reconnect', ['/settings/connections']],
+    ['invite', ['/settings/organization#invite', '/settings/organization']],
+    [
+      'budget',
+      [
+        '/settings/business#monthly-ad-budget',
+        '/settings/autopilot#spending-limits',
+        '/settings/business',
+      ],
+    ],
+  ])('finds "%s" for an owner', async (text, found) => {
+    renderAt('/settings', owner, <SettingsHome />);
+    search(text);
+    expect(results()).toEqual(found);
+  });
+
+  it('tells the two budgets apart', () => {
+    renderAt('/settings', owner, <SettingsHome />);
+    search('budget');
+    const region = screen.getByRole('region', { name: 'Search results' });
+    expect(within(region).getByRole('link', { name: /Monthly ad budget/ })).toHaveTextContent(
+      'In Business',
+    );
+    expect(within(region).getByRole('link', { name: /Spending limits/ })).toHaveTextContent(
+      'In AdNest Control',
+    );
+  });
+
+  it('offers a member no invite, and an admin no organization result', () => {
+    const first = renderAt('/settings', member, <SettingsHome />);
+    search('invite');
+    expect(results()).toEqual(['/settings/organization']);
+    first.unmount();
+
+    renderAt('/settings', admin, <SettingsHome />);
+    search('invite');
+    expect(results()).toEqual([]);
+    search('password');
+    expect(results()).toEqual(['/settings/security#password', '/settings/security']);
+  });
+
+  it('says when nothing matches, and clears the search', () => {
+    renderAt('/settings', owner, <SettingsHome />);
+    search('zzz');
+    expect(screen.getByText('No setting matches “zzz”.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Clear search' }));
+    expect(screen.getByRole('searchbox', { name: 'Find a setting' })).toHaveValue('');
+    expect(screen.getByRole('region', { name: 'Your account' })).toBeInTheDocument();
   });
 
   it('sends the old Settings addresses, even an old upgrade link, to the profile', async () => {

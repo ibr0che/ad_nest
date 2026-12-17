@@ -1,4 +1,4 @@
-import { useId, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { Controller, useForm, useWatch } from 'react-hook-form';
 import { toast } from 'sonner';
 import {
@@ -12,6 +12,7 @@ import { useCurrentUser } from '@/auth/AuthContext';
 import { Detail } from '@/components/Detail';
 import { FoldSection, MoreInfo } from '@/components/Fold';
 import { FormError, FormField } from '@/components/FormField';
+import { useSavedNote } from '@/components/SavedNote';
 import { DataState } from '@/components/states';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -152,6 +153,7 @@ function MissingList({ missing }: { missing: BusinessProfileResponse['missing'] 
 
 function ProfileForm({ data }: { data: BusinessProfileResponse }) {
   const save = useUpdateBusinessProfile();
+  const savedNote = useSavedNote();
   const [formError, setFormError] = useState<string | null>(null);
   const form = useForm<BusinessProfileValues>({ defaultValues: toValues(data.profile) });
   const { errors } = form.formState;
@@ -164,6 +166,15 @@ function ProfileForm({ data }: { data: BusinessProfileResponse }) {
   const [moreOpen, setMoreOpen] = useState(false);
   // An error on a folded field opens the fold, so the person sees what to fix.
   const moreHasError = OPTIONAL_FIELDS.some((field) => errors[field]);
+  // After a refused save, bring the first field to fix into view (the fold has opened by then).
+  const formRef = useRef<HTMLFormElement>(null);
+  const [refusals, setRefusals] = useState(0);
+  useEffect(() => {
+    if (!refusals) return;
+    const field = formRef.current?.querySelector<HTMLElement>('[aria-invalid="true"]');
+    field?.scrollIntoView?.({ block: 'center' });
+    field?.focus({ preventScroll: true });
+  }, [refusals]);
 
   async function onReadWebsite() {
     setFormError(null);
@@ -183,12 +194,13 @@ function ProfileForm({ data }: { data: BusinessProfileResponse }) {
       for (const [field, message] of Object.entries(result.errors)) {
         form.setError(field as keyof BusinessProfileValues, { message });
       }
+      setRefusals((n) => n + 1);
       return;
     }
     try {
       const saved = await save.mutateAsync(result.body);
       form.reset(toValues(saved.profile));
-      toast.success('Business profile saved');
+      savedNote.flash('Business profile saved');
     } catch (error) {
       setFormError(errorMessage(error));
     }
@@ -202,7 +214,7 @@ function ProfileForm({ data }: { data: BusinessProfileResponse }) {
   return (
     // Two columns only when the form itself is wide enough (32rem), however wide the screen:
     // in Settings the section navigation takes part of a tablet's width.
-    <form onSubmit={onSubmit} noValidate className="@container space-y-5">
+    <form ref={formRef} onSubmit={onSubmit} noValidate className="@container space-y-5">
       <MissingList missing={data.missing} />
 
       <div className="grid gap-4 @lg:grid-cols-2">
@@ -293,12 +305,15 @@ function ProfileForm({ data }: { data: BusinessProfileResponse }) {
             </div>
           )}
         />
-        <FormField
-          label="Monthly ad budget"
-          inputMode="decimal"
-          error={errors.monthly_ad_budget_micros?.message}
-          {...form.register('monthly_ad_budget_micros')}
-        />
+        {/* Settings' search goes straight here. */}
+        <div id="monthly-ad-budget">
+          <FormField
+            label="Monthly ad budget"
+            inputMode="decimal"
+            error={errors.monthly_ad_budget_micros?.message}
+            {...form.register('monthly_ad_budget_micros')}
+          />
+        </div>
       </div>
 
       <FoldSection
@@ -384,9 +399,16 @@ function ProfileForm({ data }: { data: BusinessProfileResponse }) {
       </FoldSection>
 
       <FormError message={formError} />
-      <Button type="submit" className="w-full @lg:w-auto" disabled={form.formState.isSubmitting}>
-        {form.formState.isSubmitting ? 'Saving…' : 'Save business profile'}
-      </Button>
+      <div className="flex flex-wrap items-center gap-3">
+        <Button
+          type="submit"
+          className="press w-full @lg:w-auto"
+          disabled={form.formState.isSubmitting}
+        >
+          {form.formState.isSubmitting ? 'Saving…' : 'Save business profile'}
+        </Button>
+        {savedNote.note}
+      </div>
     </form>
   );
 }

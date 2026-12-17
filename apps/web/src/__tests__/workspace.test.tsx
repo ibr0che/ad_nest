@@ -436,7 +436,12 @@ describe('the campaigns list', () => {
     org.createApproval.mockResolvedValue(approval());
     renderAs(owner, <CampaignsPanel />);
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Delete Brand search' }));
+    // Deleting is in the campaign's "more actions" menu (Radix opens it on pointer down).
+    fireEvent.pointerDown(
+      await screen.findByRole('button', { name: 'More actions for Brand search' }),
+      { button: 0, ctrlKey: false },
+    );
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Delete Brand search…' }));
     expect(await screen.findByText(/removed from Google Ads for good/)).toBeInTheDocument();
     expect(org.createApproval).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Send deletion for approval' }));
@@ -1436,12 +1441,12 @@ describe('Shopify on the Connections page', () => {
     expect(await screen.findByText(text)).toBeInTheDocument();
   });
 
-  it('on the Overview, points to Connections in Settings while nothing is connected', async () => {
-    org.listConnections.mockResolvedValue(connectionsPage([], ['google_ads', 'shopify']));
+  it('on the Overview, offers one way to connect Google Ads while it is not connected', async () => {
+    // A store alone shows no spend or campaigns, so the way to Google Ads still shows.
+    org.listConnections.mockResolvedValue(connectionsPage([store()], ['google_ads', 'shopify']));
     const first = renderAs(owner, <ConnectionsNote />);
-    expect(await screen.findByText('Nothing is connected yet')).toBeInTheDocument();
-    expect(screen.getByText(/^Connect Google Ads and your Shopify store/)).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Open Connections' })).toHaveAttribute(
+    expect(await screen.findByText('Google Ads is not connected yet')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Connect Google Ads' })).toHaveAttribute(
       'href',
       '/settings/connections',
     );
@@ -1449,17 +1454,19 @@ describe('Shopify on the Connections page', () => {
 
     renderAs(member, <ConnectionsNote />);
     expect(
-      await screen.findByText(/^An owner of your organization can connect/),
+      await screen.findByText('An owner of your organization can connect Google Ads.'),
     ).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Connect Google Ads' })).not.toBeInTheDocument();
   });
 
-  it('on the Overview, says nothing about Connections once something is connected', async () => {
-    org.listConnections.mockResolvedValue(connectionsPage([store()], ['shopify']));
+  it('on the Overview, says nothing about Connections once Google Ads is connected', async () => {
+    org.listConnections.mockResolvedValue(
+      connectionsPage([store({ provider: 'google_ads' })], ['google_ads']),
+    );
     renderAs(owner, <ConnectionsNote />);
     await waitFor(() => expect(org.listConnections).toHaveBeenCalled());
     await Promise.resolve();
-    expect(screen.queryByText('Nothing is connected yet')).not.toBeInTheDocument();
-    expect(screen.queryByRole('link', { name: 'Open Connections' })).not.toBeInTheDocument();
+    expect(screen.queryByText('Google Ads is not connected yet')).not.toBeInTheDocument();
   });
 });
 
@@ -1858,7 +1865,8 @@ describe('loading the other pages ahead of the click', () => {
     renderAs(owner, <Prefetch />);
 
     await waitFor(() => expect(org.listCampaigns).toHaveBeenCalledWith({ limit: 100, offset: 0 }));
-    expect(org.listProducts).toHaveBeenCalledWith({ limit: 25, offset: 0 });
+    // No page shows the products list any more: nothing would use them.
+    expect(org.listProducts).not.toHaveBeenCalled();
     expect(org.listConnections).toHaveBeenCalledTimes(1);
     expect(org.listMembers).toHaveBeenCalledWith({ limit: 100, offset: 0 });
     expect(org.listApprovals).toHaveBeenCalledWith({ state: 'pending', limit: 5, offset: 0 });

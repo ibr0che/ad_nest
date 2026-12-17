@@ -202,11 +202,12 @@ function PagedRows({ rows }: { rows: React.ReactNode[] }) {
   );
 }
 
+/** One of a row's figures; right-aligned from `sm` up, so each column lines up down the list. */
 function Figure({ label, value }: { label: string; value: string }) {
   return (
-    <div>
+    <div className="sm:text-right">
       <dt className="text-xs text-muted-foreground xl:whitespace-nowrap">{label}</dt>
-      <dd className="text-lg font-semibold tabular-nums">{value}</dd>
+      <dd className="text-base font-semibold tabular-nums">{value}</dd>
     </div>
   );
 }
@@ -258,7 +259,7 @@ function CampaignRow({
           <Figure label="Clicks" value={number.format(campaign.clicks_month)} />
           <Figure label="Sales or leads" value={number.format(campaign.conversions_month)} />
         </dl>
-        <div className="flex flex-wrap gap-2 lg:shrink-0 lg:justify-end">
+        <div className="flex flex-wrap items-center gap-2 lg:shrink-0 lg:justify-end">
           <Button
             variant="ghost"
             size="sm"

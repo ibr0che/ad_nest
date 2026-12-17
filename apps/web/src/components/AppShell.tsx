@@ -14,6 +14,8 @@ export type NavItem = {
   icon: ComponentType<{ className?: string }>;
   /** Match the path exactly (for index routes). */
   end?: boolean;
+  /** Other addresses that belong to this page (an index page's own views), matched with their children. */
+  also?: string[];
 };
 
 /**

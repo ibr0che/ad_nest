@@ -182,6 +182,28 @@ describe('ActivityPage', () => {
     expect(screen.queryByText(ADMIN_ID)).not.toBeInTheDocument();
   });
 
+  it('puts entries under one heading per day', async () => {
+    org.listActivity.mockResolvedValue({
+      data: [
+        entry({}),
+        entry({ id: '00000000-0000-4000-8000-000000000002', action: 'user.disabled' }),
+        entry({
+          id: '00000000-0000-4000-8000-000000000003',
+          created_at: '2026-02-20T10:00:00.000Z',
+        }),
+      ],
+      total: 3,
+    });
+    renderWithUser(<ActivityPage />);
+
+    expect(await screen.findByText('Access disabled')).toBeInTheDocument();
+    const days = screen
+      .getAllByRole('cell')
+      .filter((cell) => cell.getAttribute('colspan') === '4')
+      .map((cell) => cell.textContent);
+    expect(days).toHaveLength(2);
+  });
+
   it('shows an error state when activity cannot be loaded', async () => {
     org.listActivity.mockRejectedValue(new ApiError(403, 'forbidden', 'No access'));
     renderWithUser(<ActivityPage />);

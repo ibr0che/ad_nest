@@ -25,7 +25,7 @@ export const REVIEW_PATH: Record<NonNullable<PulseLine['review']>, string> = {
   settings: '/settings',
 };
 
-const VERDICT: Record<Pulse['doing']['verdict'], string> = {
+export const VERDICT: Record<Pulse['doing']['verdict'], string> = {
   better: 'Going well',
   steady: 'Steady',
   worse: 'Slipping',

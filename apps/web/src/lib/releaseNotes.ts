@@ -27,6 +27,31 @@ export type ReleaseNote = {
 /** Newest first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    // After "2026-12-16-zzz-overview-and-settings" when ids are compared as text.
+    id: '2026-12-16-zzzz-overview-at-a-glance',
+    date: '2026-12-16',
+    title: 'Your Overview at a glance',
+    for: 'customers',
+    points: [
+      'The Summary starts with how your ads are doing and the one thing that most needs you.',
+      'Each figure on the Summary opens the page that explains it.',
+      'Activity groups events by day, with decisions standing out from routine syncs.',
+      'Deleting a campaign is now in its “…” menu; the warning before it is sent is unchanged.',
+      'Saving a setting shows “Saved” right beside the button.',
+    ],
+  },
+  {
+    id: '2026-12-16-zzz-overview-and-settings',
+    date: '2026-12-16',
+    title: 'A clearer Overview and Settings',
+    points: [
+      'The Overview opens on a short Summary: what you spent this month, which campaigns are running, and whether anything waits for your decision.',
+      'Performance and Insights have their own views, one click away under the Overview heading.',
+      'Settings opens on a list of everything you can change, with a search: try “password”, “invite” or “budget”.',
+      'Every Settings page has an “All settings” link at the top, also on phones.',
+    ],
+  },
+  {
     id: '2026-12-16-zz-business-setup-tutorial',
     date: '2026-12-16',
     title: 'A short setup tour',

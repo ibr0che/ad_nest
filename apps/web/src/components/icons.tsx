@@ -35,6 +35,7 @@ import {
   PiListBold,
   PiListChecksDuotone,
   PiMagicWandDuotone,
+  PiMagnifyingGlassBold,
   PiMagnifyingGlassDuotone,
   PiMegaphoneSimpleDuotone,
   PiMonitorDuotone,
@@ -151,6 +152,7 @@ export const PlusIcon = phosphor(PiPlusBold, 'PlusIcon');
 export const SidebarIcon = phosphor(PiSidebarSimpleBold, 'SidebarIcon');
 export const RefreshCwIcon = phosphor(PiArrowsClockwiseBold, 'RefreshCwIcon');
 export const ScrollTextIcon = phosphor(PiScrollDuotone, 'ScrollTextIcon', 'sky');
+export const SearchIcon = phosphor(PiMagnifyingGlassBold, 'SearchIcon');
 export const SearchCheckIcon = phosphor(PiMagnifyingGlassDuotone, 'SearchCheckIcon', 'aqua');
 export const SettingsIcon = phosphor(PiSlidersHorizontalBold, 'SettingsIcon', 'sky');
 export const ShieldCheckIcon = phosphor(PiShieldCheckDuotone, 'ShieldCheckIcon', 'leaf');
