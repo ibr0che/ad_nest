@@ -311,7 +311,7 @@ The campaign performance graphs and the account audit card are on the Campaigns 
   returned, sets each source's type (Google, the customer's website, public web) and the checked
   time, and drops competitors' private figures and inferences with money or percentages. The
   account's own top search terms (clicks, cost per click) are stored beside the findings. `GET
-  /org/market-research` (any member, `GOOGLE_ADS_ANALYSIS`) reads the newest snapshot; a
+/org/market-research` (any member, `GOOGLE_ADS_ANALYSIS`) reads the newest snapshot; a
   `running` row older than 15 minutes reads as failed. Only OpenRouter offers it. Keyword
   Planner figures are not used yet (Explorer access).
 - **Competitive Map** (2026-12-15, uncommitted; `GET /org/competitive-map`,

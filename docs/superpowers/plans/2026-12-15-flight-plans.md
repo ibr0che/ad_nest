@@ -34,10 +34,12 @@
 ### Task 1: Shared schema
 
 **Files:**
+
 - Modify: `packages/shared/src/schemas/campaignPlan.ts`
 - Test: `packages/shared/src/schemas/campaignPlan.test.ts`
 
 **Interfaces:**
+
 - Produces: `PLAN_TOPICS`, `PlanTopic`, `planEvidenceSchema`/`PlanEvidence`, `planForecastSchema`/`PlanForecast`, `keywordThemeSchema`/`KeywordTheme`; optional plan keys `business_outcome`, `keyword_themes`, `negative_strategy`, `research_summary`, `evidence`, `forecast`.
 - `PlanForecast = { history_days: 30, keywords_with_history: int, keywords_total: int, matched_clicks, matched_cost_micros, matched_conversions, cost_per_click_micros, conversion_rate, clicks_per_day, conversions_per_day, cost_per_conversion_micros, max_month_spend_micros: MapFigure, overlap_campaigns: string[], google_forecast: { available: false, why: string } }` (reuse `mapFigureSchema` from `competitiveMap.ts`).
 
@@ -47,10 +49,12 @@
 ### Task 2: Forecast and evidence (pure)
 
 **Files:**
+
 - Create: `apps/api/src/planning/forecast.ts`, `apps/api/src/planning/flightEvidence.ts`
 - Test: `apps/api/src/__tests__/flightPlan.test.ts`
 
 **Interfaces:**
+
 - `matchesKeyword(term: string, k: PlanKeyword): boolean` — exact: same normalized words; phrase: keyword words in order inside the term.
 - `forecastPlan(input: { keywords: PlanKeyword[]; dailyBudgetMicros: number | null; terms: SearchTermDay[]; campaignNames: Map<string, string>; trackingRecording: boolean; currency: string }): PlanForecast`
 - `buildEvidence(input: { brain: AccountBrain | null; research: MarketResearch | null; opportunities: Opportunity[]; forecast: PlanForecast; matchedTerms: string[] }): PlanEvidence[]` — ids `brain:<field>`, `niche:<n>`, `opp:<id>`, `history:terms`; category/type → topics per the spec; at most 12 niche, 8 opportunity.
@@ -61,10 +65,12 @@
 ### Task 3: Model words and their checks
 
 **Files:**
+
 - Modify: `apps/api/src/ai/campaignPlanPrompt.ts`, `apps/api/src/planning/searchPlan.ts`
 - Test: `apps/api/src/__tests__/flightPlan.test.ts`
 
 **Interfaces:**
+
 - `modelCampaignPlanSchema` gains `business_outcome`, `negative_strategy`, `research_summary` (string, default `''`) and `keyword_themes` (array of `{ theme, why, ad_groups: string[], evidence_ids: string[] }`, default `[]`).
 - `checkFlightWords(parsed, { evidenceIds: Set<string>; adGroupNames: Set<string> }): { business_outcome?, negative_strategy?, research_summary?, keyword_themes? }` in `searchPlan.ts`. Caps: outcome 300, negative strategy 500, research 1000, theme 80, why 300, 8 themes. Empty after checks → key omitted.
 - Prompt: describe the four new fields, the `evidence` list in data, and "never write a number".
@@ -75,10 +81,12 @@
 ### Task 4: Service wiring
 
 **Files:**
+
 - Modify: `apps/api/src/services/campaignPlanService.ts`, `attentionService.ts` (add `attentionFor(organizationId)`), `opportunityService.ts` (add `opportunitiesFor(organizationId)`), `apps/api/src/routes/index.ts`, `apps/api/src/autopilot/stack.ts`
 - Test: `apps/api/src/__tests__/campaignPlans.test.ts`, `campaignPlanEdits.test.ts`
 
 **Interfaces:**
+
 - `CampaignPlanDeps` gains `brain?: (orgId) => Promise<AccountBrain>` and `opportunities?: (orgId) => Promise<Opportunity[]>`; repos pick adds `marketResearch`, `keywordData`.
 - `generateFor`: loads brain, research (finished only), opportunities, 30-day search terms, each in a logged try; builds forecast and evidence; passes `evidence` (id, label, detail) and matched terms (text) to the model; sets the new keys; adds risk reason for overlap and a confidence reason for the forecast basis.
 - `edit`: recomputes `forecast` from the edited keywords and budget; keeps the other keys.
@@ -89,6 +97,7 @@
 ### Task 5: Media-plan review (web)
 
 **Files:**
+
 - Modify: `apps/web/src/pages/customer/CampaignPlansPanel.tsx`, `apps/web/src/lib/releaseNotes.ts`
 - Test: `apps/web/src/__tests__/campaignPlans.test.tsx`
 

@@ -152,7 +152,7 @@ placeholders:
   `campaignRemoval.ts`; `launchReadiness.ts`; `tiktokConnectService.ts`,
   `tiktokAccountService.ts`; `metaService.ts`; and one service per feature below.
 - `worker/`: `runner.ts` claims due `jobs` rows through `claim_jobs` (`for update skip
-  locked`; a crashed worker's lock expires after 10 min), retries after 1, 5 and 30 min, gives
+locked`; a crashed worker's lock expires after 10 min), retries after 1, 5 and 30 min, gives
   up after 5 until the next regular run, schedules a job per connection every 5 min (a job not
   retrying and due more than one interval away moves to last sync + interval, so a shortened
   interval applies at once), daily removes sync history over 90 days (keeping each
@@ -698,7 +698,7 @@ true }`; `rules/wastefulCampaigns.ts`, `services/campaignRemoval.ts`;
   `removal`); evidence is the rule's figures; always high risk (`campaign_removal`), so the
   reviewer runs.
 - **Autopilot** (Settings → AdNest Control, "Campaign removal: always ask"; `removal` on `PUT
-  /org/autopilot`): `remove_wasteful_campaigns` (off by default) now means **AdNest may propose**
+/org/autopilot`): `remove_wasteful_campaigns` (off by default) now means **AdNest may propose**
   a removal, `only_adnest_campaigns` (on by default; also limits the chat). With it on and
   Autopilot on, the runner proposes one deletion (source `rule`, the costliest candidate; none
   while one of its removals waits, none for 7 days after an owner rejected that campaign's).
@@ -845,7 +845,7 @@ queries or business logic. Landing page previews are the only product use.
 ### Admin and account
 
 - **Admin**: organizations ("Plan"; "Remove samples": `DELETE
-  /admin/organizations/:id/sample-campaigns` deletes sample campaigns and their approval
+/admin/organizations/:id/sample-campaigns` deletes sample campaigns and their approval
   requests, audited `campaigns.sample_removed`); users (change role, disable (bans in auth),
   **Delete**: `DELETE /admin/users/:id` deletes the auth user, the profile by cascade and the
   picture, drops the cache entry; audited `user.deleted` with only the role; organization and
@@ -866,7 +866,7 @@ queries or business logic. Landing page previews are the only product use.
   drops metadata); `PUT /me/avatar` takes the raw file (`express.raw`, 1 MB), reads the type
   from the bytes (`lib/imageType.ts`), stores under a new random path through
   `repos.profiles.update`, removes the old file, audits `user.avatar_updated`; `DELETE
-  /me/avatar` audits `user.avatar_removed`. Storage is `repos.avatarFiles`.
+/me/avatar` audits `user.avatar_removed`. Storage is `repos.avatarFiles`.
 - **Auth emails**: templates for confirmation, invite, magic link, email change, recovery and
   reauthentication in `supabase/templates/` (local stack); hosted copies pasted into the
   Supabase dashboard. Commit `a944d32` says SMTP was added; the hosted SMTP setting cannot be
@@ -1086,7 +1086,7 @@ queries or business logic. Landing page previews are the only product use.
 - `appsecret_proof` is an HMAC-SHA256 of the token keyed with the app secret (hex encoding
   assumed: not stated).
 - Errors `{ error: { message, type, code, error_subcode, error_user_title, error_user_msg,
-  fbtrace_id } }`. 190 token (subcodes 463 expired, 460 password changed, 458 app not
+fbtrace_id } }`. 190 token (subcodes 463 expired, 460 password changed, 458 app not
   installed, 467 invalid, 492 invalid session); 10 and 200–299 permission; 4, 17, 613, 80004
   rate limits (32 not found in the docs read); 100 invalid parameter.
 - `/me/permissions` statuses: granted, declined, expired. Ad account `id` is `act_<number>`,
@@ -1103,7 +1103,7 @@ queries or business logic. Landing page previews are the only product use.
 - `ads_read` reads the Ads Insights API; `business_management` reads and writes Business
   Manager. Apps must say in the privacy policy how to request deletion and give either data
   deletion instructions or a callback URL (the callback answers JSON `{ url,
-  confirmation_code }`); `signed_request` is `<signature>.<payload>` in base64url, the
+confirmation_code }`); `signed_request` is `<signature>.<payload>` in base64url, the
   signature an HMAC-SHA256 of the encoded payload (from Meta's PHP example).
 - Serving other businesses' ad accounts (2026-11-30) needs Full (formerly Advanced) access to
   `ads_read` / `ads_management` through App Review, and Business Verification; Limited is "for
@@ -1163,7 +1163,7 @@ queries or business logic. Landing page previews are the only product use.
   collection denied (`OPENROUTER_*` settings, validated at start-up; privacy settings are never
   loosened to make a request succeed). `require_parameters` is always sent.
 - **OpenRouter reports each call's cost** in `usage.cost` by default (`usage: { include: true
-  }` is deprecated); the unit is "credits" (2026-11-30; not said to be dollars; AdNest counts
+}` is deprecated); the unit is "credits" (2026-11-30; not said to be dollars; AdNest counts
   one credit as $1).
 - The owner's local role models (checked 2026-11-30): `deepseek/deepseek-v4.1-flash-1017`
   ($0.02 / $0.20 per million, many zero-retention hosts), `anthropic/Codex-sonnet-5.5` ($2 /
@@ -1465,7 +1465,7 @@ The owner has not recorded an order beyond these:
 
 - Multi-file edits: a small Node script written with the Write tool to the scratch directory,
   doing exact replacement, run with `node`. **Replace with a function** (`s.replace(a, () =>
-  b)`): a plain string replacement turns `$$` into `$` (it once broke the SQL tests' `$$`
+b)`): a plain string replacement turns `$$` into `$` (it once broke the SQL tests' `$$`
   quotes). Make scripts safe to rerun and check removals took effect. A script that fails on
   one pair writes nothing for that file: fix the anchor and rerun.
 - **`node -e` and heredocs with backticks, `${…}` or `\n` break in Git Bash**; regular

@@ -46,9 +46,9 @@ professional media plan. An evolution, not a rewrite (`docs/DECISIONS.md`, 2026-
 - `negative_strategy: string` — AI words.
 - `research_summary: string` — AI words.
 - `evidence: Array<PlanEvidence>` — code. `{ id, source: 'account_brain' | 'niche_intelligence'
-  | 'opportunity' | 'account_history', label, detail, kind: ValueKind, url | null,
-  checked_at | null, supports: PlanTopic[] }`, topics `budget | bidding | tracking | location |
-  landing_page | keywords | negatives | messaging | risk`.
+| 'opportunity' | 'account_history', label, detail, kind: ValueKind, url | null,
+checked_at | null, supports: PlanTopic[] }`, topics `budget | bidding | tracking | location |
+landing_page | keywords | negatives | messaging | risk`.
 - `forecast: PlanForecast` — code. Figures use the Competitive Map's `mapFigureSchema`
   (value / kind / note; null value = unknown with the reason).
 

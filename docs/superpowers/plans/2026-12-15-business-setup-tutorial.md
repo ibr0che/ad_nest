@@ -34,6 +34,7 @@
 ### Task 1: Organization flag and complete endpoint (API + shared + migration)
 
 **Files:**
+
 - Create: `supabase/migrations/20270120000001_business_setup_completed.sql`
 - Modify: `packages/shared/src/schemas/organization.ts`, `packages/shared/src/schemas/audit.ts`
 - Modify: `apps/api/src/repositories/types.ts` (OrganizationRepository), `apps/api/src/repositories/supabase.ts` (`ORG_COLUMNS`, method), `apps/api/src/__tests__/helpers.ts` (fake + organization fixtures)
@@ -42,6 +43,7 @@
 - Test: `apps/api/src/__tests__/orgOwner.test.ts`
 
 **Interfaces:**
+
 - Produces: `organizationSchema.business_setup_completed_at: timestampSchema.nullable()`; `OrganizationRepository.markBusinessSetupComplete(id: string): Promise<Organization>`; service `completeBusinessSetup(actor: AuthUser): Promise<Organization>`; route `POST /org/business-setup/complete` → 200 `Organization`; audit action `'organization.business_setup_completed'`.
 
 - [ ] **Step 1:** Migration: `alter table public.organizations add column business_setup_completed_at timestamptz;` with a header comment (why, null = not finished, existing organizations see the tutorial). Table-level select already granted; no new grant.
@@ -56,11 +58,13 @@
 ### Task 2: Shared form conversion
 
 **Files:**
+
 - Create: `apps/web/src/lib/businessProfileForm.ts`
 - Modify: `apps/web/src/components/BusinessProfileCard.tsx` (import instead of local copies)
 - Test: `apps/web/src/__tests__/businessProfile.test.tsx` (existing tests must still pass)
 
 **Interfaces:**
+
 - Produces: `type BusinessProfileValues` (the current `Values`), `NOT_SET`, `toValues(profile: BusinessProfile): BusinessProfileValues`, `toUpdateBody(values: BusinessProfileValues): { ok: true; body: UpdateBusinessProfileInput } | { ok: false; errors: Partial<Record<keyof BusinessProfileValues, string>> }` — the money conversion and `updateBusinessProfileSchema.safeParse` moved out of `ProfileForm.onSubmit` unchanged in behaviour.
 
 - [ ] **Step 1:** Move `Values`, `NOT_SET`, `MONEY_FIELDS`, `moneyText`, `lines`, `toValues` and the body-building/validation into the new module; `ProfileForm.onSubmit` calls `toUpdateBody` and maps `errors` onto `form.setError`.
@@ -69,11 +73,13 @@
 ### Task 3: Gate and route
 
 **Files:**
+
 - Create: `apps/web/src/auth/RequireBusinessSetup.tsx`
 - Modify: `apps/web/src/routes.tsx`, `apps/web/src/hooks/queries.ts`, `apps/web/src/lib/api.ts`
 - Test: `apps/web/src/__tests__/businessSetup.test.tsx`
 
 **Interfaces:**
+
 - Consumes: Task 1 field and route.
 - Produces: `needsBusinessSetup(me: Me): boolean` (customer, owner, organization present, timestamp null); `RequireBusinessSetup` (outlet or `<Navigate to="/welcome" replace />`); `api.org.completeBusinessSetup(): Promise<Organization>`; `useCompleteBusinessSetup()` (invalidates `['me']` and calls `refreshOrg`).
 - Routes: `/app` element wrapped by `<RequireBusinessSetup />`; `/welcome` lazy `BusinessSetupPage` under `RequireRole role="customer"`, outside `CustomerLayout`. `BusinessSetupPage` redirects to `/app` when `!needsBusinessSetup`.
@@ -84,11 +90,13 @@
 ### Task 4: The wizard
 
 **Files:**
+
 - Create: `apps/web/src/pages/onboarding/BusinessSetupPage.tsx`
 - Modify: `apps/web/src/lib/releaseNotes.ts`
 - Test: `apps/web/src/__tests__/businessSetup.test.tsx`
 
 **Interfaces:**
+
 - Consumes: `toValues`, `toUpdateBody`, `NOT_SET` (Task 2); `BUSINESS_TYPE_LABELS`, `GOAL_LABELS` (BusinessProfileCard); `useBusinessProfile`, `useUpdateBusinessProfile`, `useReadBusinessWebsite`, `useCompleteBusinessSetup`; `FormField`, `Select`, `Button`, `DataState`, `ShellHeader` (with sign-out reachable) and a link to `/settings`.
 - `STEPS: { title: string; fields: (keyof BusinessProfileValues)[] }[]` with the 7 steps from the spec, in that order.
 

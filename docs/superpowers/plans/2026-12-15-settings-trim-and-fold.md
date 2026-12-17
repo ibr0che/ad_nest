@@ -34,10 +34,12 @@ validation and routes are untouched.
 ### Task 1: Shared pieces
 
 **Files:**
+
 - Create: `apps/web/src/components/ui/switch.tsx`
 - Create: `apps/web/src/components/Fold.tsx`
 
 **Interfaces:**
+
 - Produces: `Switch(props: Omit<ComponentProps<'input'>, 'type'>)`: an `<input type="checkbox" role="switch">` styled as a track and knob (`appearance-none`), so `checked`/`onChange`/labels work as before.
 - Produces: `MoreInfo({ children, label = 'Learn more' })`: `<details>` with a small muted summary.
 - Produces: `FoldSection({ title, count?, open?, onToggle?, children })`: `<details>` styled like `CollapsibleSection`'s bar; `count` shown as a small tag ("2 on").
